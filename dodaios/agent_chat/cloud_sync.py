@@ -77,7 +77,6 @@ def _identity(session: Any) -> tuple[Any, ...]:
         session.account_id,
         session.computer_id,
         session.provider,
-        session.runtime,
         session.cleared_seq,
     )
 

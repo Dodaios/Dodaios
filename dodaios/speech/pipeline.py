@@ -234,7 +234,6 @@ _HELD_FOR_CALL_SOURCES: frozenset[str] = frozenset(
         "tasks.runner",
         "workflows.runner",
         "workflows.scheduler",
-        "desktop_app.conductor",
     }
 )
 

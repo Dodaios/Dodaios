@@ -9,10 +9,10 @@ import pytest
 from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
 from dodaios.core import runtime_refs
 from dodaios.core.live_config import LiveConfig
+from dodaios.live.config import build_session_config
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.plugins.tool import product_help
 from dodaios.plugins.tool.product_help import ProductHelpTool
-from dodaios.live.config import build_session_config
 
 
 @pytest.fixture(autouse=True)

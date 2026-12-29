@@ -11,6 +11,7 @@ import { ONE_SHOT_MS, type PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
+import { useFirstSeatStore } from "@/store/firstSeat";
 
 export { petStateForFamily as petForFamily };
 
@@ -26,7 +27,7 @@ const DOT: Record<Tone, string> = {
 
 /** What the panel's header shows: the line under the name and the pet's row beside it. */
 export interface PanelNow {
-  /** `data-state` of the line: idle, working, waiting, background, call, starting, offline. */
+  /** `data-state` of the line: idle, working, waiting, background, call, starting, offline, no_ai, unverified. */
   state: string;
   tone: Tone;
   text: string;
@@ -90,6 +91,7 @@ export function usePanelNow(leadId: string | null, onCall: boolean): PanelNow {
   const t = useT();
   const { connected, bootWarming } = useVoiceReadiness();
   const voiceState = useEventStore((s) => s.voiceState);
+  const seat = useFirstSeatStore((s) => s.state);
   // Until the conversation's id is known, the chat on stage is taken for it.
   const onStage = useAgentChatStore((s) => leadId === null || s.activeSessionId === leadId);
   const items = useAgentChatStore((s) => s.timeline.items);
@@ -142,6 +144,8 @@ export function usePanelNow(leadId: string | null, onCall: boolean): PanelNow {
     return { state: "background", tone: "life", text, pet };
   }
   if (!onStage && listedRunning) return { state: "working", tone: "life", text: t("sidebar.status_working"), pet };
+  if (seat === "missing") return { state: "no_ai", tone: "attention", text: t("sidebar.status_no_ai"), pet };
+  if (seat === "unverified") return { state: "unverified", tone: "quiet", text: t("sidebar.status_unverified"), pet };
   return { state: "idle", tone: "quiet", text: t("sidebar.status_idle"), pet };
 }
 

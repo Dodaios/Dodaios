@@ -8,7 +8,7 @@ order: 5
 diataxis: tutorial
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [chat, conversations, attachments, dictation, history, context]
@@ -34,7 +34,8 @@ and always reopens.
 
 ## Send the First Message
 
-1. Select **Dodaios** at the top of the sidebar. While the app says **Dodaios is
+1. Select **Dodaios** at the top of the sidebar. If the chat says **Connect an AI
+   to start chatting**, select **Connect an AI** and connect one first. While the app says **Dodaios is
    starting up**, voice is still warming; typed messages may already work.
 
 2. Enter `Create a simple three-step plan for a quiet weekend.` Press **Enter**
@@ -97,8 +98,9 @@ button at the right end of the top bar shows or hides the panel.
 
 The model picker in the message box shows which model answers. If it fails,
 another compatible configured provider may be tried. If none answers, the
-conversation shows the error. Test provider health under **Settings > API Keys**
-before retrying.
+conversation shows why below your message. **Retry** sends the message again, and
+**Open API Keys** appears when a key or a sign-in is missing. The notice
+disappears with your next message.
 
 A short answer stays in the conversation. Pages and files the assistant makes for
 you are under **Nodes**.

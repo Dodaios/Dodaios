@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { TimelineItem, TurnBlock } from "@/components/agentchat/reduce";
+import type { TimelineItem, TurnBlock, TurnItem, UserItem } from "@/components/agentchat/reduce";
 import { isNodeSlug } from "@/components/nodes/nodeModel";
 import { splitNodeRef } from "@/store/nodePeek";
 
@@ -14,10 +14,32 @@ function needsInput(block: TurnBlock): boolean {
   );
 }
 
+/** The answer to the person's latest message when it failed, with that message. */
+export function failedAnswer(items: readonly TimelineItem[]): { turn: TurnItem; message: UserItem } | null {
+  let message: UserItem | null = null;
+  let turn: TurnItem | null = null;
+  // Work the person did not ask for (a report, a routine) neither counts as
+  // the answer nor hides that it failed.
+  let own = false;
+  for (const item of items) {
+    if (item.type === "user") {
+      own = !item.origin;
+      if (own) [message, turn] = [item, null];
+    } else if (item.type === "turn" && own) {
+      turn = item;
+    }
+  }
+  if (!message || !turn) return null;
+  const silent = !turn.blocks.some((block) => block.kind === "text" && block.text.trim());
+  const failed = turn.status === "error" || (turn.status === "done" && silent && Boolean(turn.error));
+  return failed ? { turn, message } : null;
+}
+
 /** Project the visible history only. Session replay, the model's context and
  * the cursor for a cleared view all continue to use the original records. */
 export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
   const visible: TimelineItem[] = [];
+  const failed = failedAnswer(items)?.turn;
   for (const item of items) {
     if (item.type === "user") {
       if (!item.origin && (item.text.trim() || item.attachments.length)) visible.push(item);
@@ -26,8 +48,11 @@ export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
     if (item.type === "turn") {
       // Keep a live turn and interactive questions functional. Once settled,
       // only actual words belong in history, including a partial reply.
+      // An unanswered message says why; older failures stay out of the way.
       if (item.status === "running" || item.blocks.some(needsInput)) {
         visible.push(item);
+      } else if (item === failed) {
+        visible.push(item.error === null ? { ...item, error: "" } : item);
       } else {
         const blocks = item.blocks.filter((block) => block.kind === "text" && block.text.trim());
         if (blocks.length) {

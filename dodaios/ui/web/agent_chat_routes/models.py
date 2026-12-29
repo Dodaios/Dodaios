@@ -283,6 +283,14 @@ class ProviderHealthResponse(BaseModel):
     cached: bool = False
 
 
+class LeadFirstSeatBody(BaseModel):
+    """What the person connected in setup; empty = the first provider that works here."""
+
+    #: A catalog provider id or a coding CLI's registry name.
+    provider: str = Field(default="", max_length=128)
+    model: str = Field(default="", max_length=256)
+
+
 class LeadBriefBody(BaseModel):
     enabled: bool
     #: Local wall-clock time, ``HH:MM``.

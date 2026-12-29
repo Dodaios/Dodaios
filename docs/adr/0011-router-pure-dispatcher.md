@@ -1299,7 +1299,7 @@ the feature.
 
 `delegate-to-agent` (risk `monitor`) and `society-status` (risk `safe`) join
 `ROUTER_TOOLS`. They are the voice front door of the agent society
-(`docs/agent-society/MASTERPLAN.md` §3.2): "Dodaios, let Scout research that"
+([master plan](https://github.com/Dodaios/Dodaios/blob/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society/MASTERPLAN.md) §3.2): "Dodaios, let Scout research that"
 becomes ONE typed `ASSIGN` envelope on the society board, acknowledged inside
 the 5-second voice budget; "what is Scout doing?" is answered from the roster
 and the last board events without a model call.
@@ -1622,3 +1622,14 @@ as well.
   gate, two threads at once, a restart, the command line)
 - `tests/unit/app_actions/test_app_actions.py` (what is kept out of the catalog)
 - `tests/unit/cli_ctl/test_commands_actions.py`
+
+## Amendment 2026-12-29 - the retired vehicles are deleted
+
+`multi-spawn`, `dispatch-with-review` and `dispatch-to-admin` had been out of every
+allow-set since their retirement above, and stayed registered only for guard tests.
+Their code, entry points, the `[review]` section, the review pipeline in
+`dodaios/core/review` and the admin helper (ADR-0020) are gone. An old `[review]`
+section in a configuration file is ignored.
+
+The three names stay in the forbidden lists of the worker broker, the tool server
+and the risk tiers: an outside tool server could still offer a tool of that name.

@@ -53,7 +53,7 @@ name with this project, a feature, or a word a user could choose.
 
 Dodaios can start and drive coding-agent command-line tools that you install and sign in
 to yourself, such as Claude Code, OpenAI Codex CLI, Google Gemini CLI, Kimi CLI, GLM-based
-CLIs, OpenCode, OpenClaw, Hermes Agent, Cursor's CLI, and Grok tools. Supporting a tool
+CLIs, OpenCode, Cursor's CLI, and Grok tools. Supporting a tool
 does not mean its vendor supports or approves of Dodaios.
 
 ## Third-party names and logos

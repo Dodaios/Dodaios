@@ -12,26 +12,34 @@
 <h3 align="center">توقّف عن إدارة وكلاء البرمجة لديك يدويًا.</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> هو وكيل الذكاء الاصطناعي الشخصي مفتوح المصدر لتطوير البرمجيات.<br>
-  صِف ما تحتاجه نصًا أو صوتًا. يستدعي قرارات المشروع السابقة، ويكتب تكليفات مستندة إلى مستودعك لكل من Claude Code وCodex وCursor CLI وOpenCode على خططك أو مفاتيحك أو نماذجك المحلية، ويشغّلها بالتوازي، ثم يعيد النتائج إلى محادثة واحدة.
+  <strong>Dodaios</strong> هو تطبيق سطح مكتب مفتوح المصدر (Windows وmacOS وLinux) يضع مساعدًا شخصيًا واحدًا فوق وكلاء البرمجة لديك.<br>
+  صِف ما تحتاجه نصًا أو صوتًا. يستدعي المساعد قرارات المشروع السابقة، ويكتب تكليفات مستندة إلى مستودعك لكل من Claude Code وCodex وCursor CLI وOpenCode على خططك أو مفاتيحك أو نماذجك المحلية، ويشغّلها بالتوازي، ثم يعيد النتائج إلى محادثة واحدة.
 </p>
 
 <p align="center">
-  <a href="#التثبيت"><strong>التثبيت</strong></a> ·
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest">التنزيل</a> ·
-  <a href="#لماذا-dodaios">لماذا Dodaios</a> ·
-  <a href="#التوثيق">التوثيق</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">الموقع</a>
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&labelColor=0A0A0A&color=FAFAFA" alt="أحدث إصدار"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Dodaios/Dodaios?style=flat-square&label=license&labelColor=0A0A0A&color=FAFAFA" alt="رخصة Apache 2.0"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md"><img src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Windows وmacOS وLinux"></a>
+  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/Discord-community-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="مجتمع Discord"></a>
 </p>
 
-![عرض توضيحي لسطح مكتب Dodaios: يكلّف المساعد Codex بفحص إعدادات السرعة عبر عشرة مشغّلات، ويكلّف Antigravity بإضافة اقتباسات الرد المضمّنة، ثم يعيد النتيجتين إلى المحادثة نفسها.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+<p align="center">
+  <a href="#التثبيت"><strong>التثبيت</strong></a> · <a href="https://github.com/Dodaios/Dodaios/releases/latest">التنزيل</a> · <a href="#لماذا-dodaios">لماذا Dodaios</a> · <a href="#التوثيق">التوثيق</a> · <a href="https://discord.gg/x7USduHxbc">Discord</a> · <a href="https://dodaios.ai/">الموقع</a>
+</p>
 
 <p align="center">
-  <sub>جولة مُعدّة مسبقًا في تطبيق سطح المكتب Dodaios: يكلّف مساعد واحد أداتَي برمجة بمهمتين منفصلتين (فحص أوضاع السرعة عبر عشرة مشغّلات وإضافة اقتباسات الرد المضمّنة) ويعيد النتيجتين إلى المحادثة نفسها.</sub>
+  <sub><a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> · <strong>العربية</strong> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a></sub>
+</p>
+
+![جولة مُعدّة مسبقًا في تطبيق سطح المكتب Dodaios: يرسل المساعد تكليفًا مستندًا إلى المستودع إلى سلسلة برمجة GPT-6.3 Astra على فرعها الخاص لتدقيق أوضاع السرعة عبر عشرة مشغّلات، ويبدأ بالتوازي وكيل Gemini 4 Neon لاقتباسات الرد المضمّنة، ثم يعيد الملخصين إلى المحادثة الرئيسية.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>جولة مُعدّة مسبقًا في تطبيق سطح المكتب Dodaios: يكلّف مساعد واحد وكيلَي برمجة متوازيَين (هنا GPT-6.3 Astra وGemini 4 Neon) بمهمتين منفصلتين، ويفتح سلسلة برمجة مباشرة لمعاينة التكليف المُنشأ وتشغيل الاختبارات، ثم يعيد النتيجتين إلى المحادثة الرئيسية.</sub>
 </p>
 
 ## التثبيت
+
+المصادر الرسمية فقط: github.com/Dodaios/Dodaios وdodaios.ai — رخصة Apache 2.0، مجاني، بلا فئة مدفوعة، وبلا رموز (tokens).
 
 **macOS / Linux**
 
@@ -45,9 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-**مثبّتات مباشرة:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
+**مثبّتات مباشرة:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Linux .deb (Releases)](https://github.com/Dodaios/Dodaios/releases/latest)
 
-[مصدر المثبّت](https://github.com/Dodaios/Dodaios/tree/main/install) · [التثبيت اليدوي](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Linux بلا شاشة](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+[مصدر المثبّت](https://github.com/Dodaios/Dodaios/tree/main/install) · [التثبيت اليدوي](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [التحقق من التنزيل (`SHA256SUMS` و`gh attestation verify`)](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md#verify-a-download) · [Linux بلا شاشة](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 افتح Dodaios من قائمة التطبيقات أو شغّل تطبيق سطح المكتب من الطرفية:
 
@@ -55,7 +63,7 @@ irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 |
 dodaios
 ```
 
-يتطلب نظام 64 بت على [Windows أو macOS (مع Xcode Command Line Tools) أو Linux المبني على glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md)، وPython 3.11–3.14، وGit. مثبّتات Windows غير موقّعة رقميًا بعد ([سياسة توقيع الشيفرة](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
+يدعم أنظمة 64 بت على [Windows أو macOS أو Linux المبني على glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md). تجلب نصوص التثبيت تلقائيًا نسخة معزولة من Python 3.11–3.14 (وكذلك MinGit على Windows) عند غيابها؛ ويتطلب مشغّل سطح المكتب على macOS أدوات Xcode Command Line Tools. مثبّتات Windows غير موقّعة رقميًا بعد ([سياسة توقيع الشيفرة](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
 
 ## لماذا Dodaios
 
@@ -83,7 +91,7 @@ dodaios
 
 1. **شغّل Dodaios** من قائمة التطبيقات أو نفّذ `dodaios` في الطرفية.
 2. **صِل نموذجًا وأداة CLI للبرمجة** في [الإعداد عند التشغيل الأول](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). أضف مفتاح API، أو سجّل الدخول في أداة CLI موجودة (`claude`، `codex`، إلخ)، أو اختر نموذج Ollama محليًا.
-3. **افتح مستودعًا موثوقًا وأعطه مهمة حقيقية.** لتجربة أولى للقراءة فقط، اختر وضع **Plan** واطلب من المساعد تتبّع خطأ أو مراجعة فرع مفتوح دون تعديل أي ملفات.
+3. **افتح مستودعًا موثوقًا وأعطه مهمة حقيقية** — أو انقر على **Try safe playground repo** لتشغيل **Dodaios Playground**، وهو مستودع تجريبي محلي دون اتصال بنقرة واحدة يتضمّن اختبارًا فاشلًا لتجربة أولى خالية من المخاطر دون ربط شيفرتك الخاصة. ولتجربة للقراءة فقط على مستودع قائم، اختر وضع **Plan** واطلب من المساعد تتبّع خطأ أو مراجعة فرع مفتوح دون تعديل أي ملفات.
 
 ## معلومات مفيدة
 
@@ -94,7 +102,7 @@ dodaios
 تبقى المحادثات والذاكرة والمستندات/العروض/الجداول/الألواح البيضاء (العُقد) وسجلات التشغيل والإعدادات كملفات على حاسوبك ([البيانات المحلية والخصوصية](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)). تتلقى النماذج السحابية والنسخ الصوتي البعيد وأدوات CLI المتصلة السياق اللازم لدورها في الطلب فقط. وتستخدم تسجيلات الدخول الاختيارية إلى Google وSlack وFigma خدمة رموز OAuth الخاصة بالمشروع. ويعمل الاستدلال بالكامل دون اتصال مع نموذج Ollama مُنزّل والتعرف المحلي على الكلام.
 
 **ما الذي يمنع المساعد أو أداة CLI من تنفيذ إجراء مدمّر؟**  
-تبدأ المحادثات الجديدة في وضع [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md): تنتظر التعديلات وأوامر الصدفة والإجراءات عالية الخطورة (المال، بيانات الاعتماد، الحذف الدائم، التواصل الأول) موافقتك. في الإصدار 7.4.0 وما قبله كانت تبدأ في وضع **Bypass permissions**، وهو الوضع الذي ما زال يستخدمه الصوت والعمل في الخلفية. في هذا الوضع لا يتوقف شيء تقريبًا: ومما يظل يتطلب موافقتك المدفوعات وإجراءات المسؤول والأوامر التي قد تمحو ملفاتك أو تقرأ كلمات المرور المحفوظة وأول رسالة إلى شخص جديد. وتُرفض الإجراءات المحظورة في كل الأوضاع. أما سلاسل البرمجة التي يفتحها المساعد نيابةً عنك فتعمل بصلاحيات كاملة ولا تطلب الموافقة، ويمكنك تقييدها من داخل السلسلة. وتحتفظ كل أداة CLI بـ[إعدادات الأذونات](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) الخاصة بها.
+تبدأ المحادثات التفاعلية الجديدة في وضع [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) (تنتظر التعديلات وأوامر الصدفة والإجراءات عالية الخطورة مثل المال وبيانات الاعتماد والحذف الدائم والتواصل الأول موافقتك)، كما تبدأ سلاسل البرمجة الجديدة التي تفتحها افتراضيًا في وضع موافقة آمن أو ضمن بيئة معزولة (وتحتفظ أدوات CLI التي لا تملك وضع سؤال بسياستها الخاصة)، مع التبديل بنقرة واحدة إلى **Auto** أو **Bypass permissions**. أما الصوت وأتمتة الخلفية/Society والمحادثات المنشأة في الإصدار 7.4.0 أو ما قبله فتستخدم **Bypass permissions**، حيث لا يتوقف شيء تقريبًا (تظل المدفوعات وإجراءات المسؤول والأوامر التي قد تمحو ملفاتك أو تقرأ كلمات المرور المحفوظة وأول رسالة إلى شخص جديد تطلب الموافقة)؛ كما تُفتح سلاسل البرمجة التي يفوّضها المساعد بصلاحيات كاملة حتى تقوم بتقييدها من داخل السلسلة. وتُرفض الإجراءات المحظورة في كل الأوضاع، وتحتفظ كل أداة CLI بـ[إعدادات الأذونات](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) الخاصة بها.
 
 **ما الذي لا يزال قيد التطوير؟**  
 Dodaios في مرحلة بيتا نشطة. مثبّتات Windows غير موقّعة رقميًا بعد لذا يعرض SmartScreen تحذيرًا عند التشغيل الأول، ولدى macOS وLinux عمليات تحقق حية موثقة أقل من Windows 11، ويعتمد استدعاء المحادثات الطويلة على التلخيص وقد يفوّت صياغات قديمة، ولا تخضع للتحقق من الفروقات إلا التشغيلات التي يفوّضها المساعد.
@@ -108,13 +116,6 @@ Dodaios في مرحلة بيتا نشطة. مثبّتات Windows غير موق�
 | أتفحّص التكليفات والاستدعاء والتحقق | [تكليفات الوكلاء](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [استدعاء المحادثة](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [التحقق](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
 | أستخدم الصوت أو الهاتف أو التسليم عبر SSH | [الصوت](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [رفيق الهاتف](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [تسليم الجلسة](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
 | أراجع أوامر CLI أو الأمان أو الحلول | [مرجع CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [استكشاف الأخطاء وإصلاحها](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [الأمان](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
-
-<details>
-<summary>لغات أخرى</summary>
-
-[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
-
-</details>
 
 ## التطوير
 

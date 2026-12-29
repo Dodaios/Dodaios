@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import logging
-import re
 import types
-from pathlib import Path
 
 from dodaios.brain import factory
 
@@ -34,14 +32,3 @@ def test_unknown_spawn_fallback_warns_once(monkeypatch, caplog) -> None:
             assert factory._build_spawn_fallback(cfg) == (None, None)
     hits = [r for r in caplog.records if "not in REGISTRY" in r.getMessage()]
     assert len(hits) == 1
-
-
-def test_multi_spawn_enum_lists_only_registered_harnesses() -> None:
-    from dodaios.plugins.tool.multi_spawn import MultiSpawnTool
-
-    root = Path(__file__).resolve().parents[3]
-    text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    block = text.split('[project.entry-points."jarvis.harness"]', 1)[1].split("\n[", 1)[0]
-    registered = set(re.findall(r"^([\w-]+)\s*=", block, flags=re.M))
-    advertised = set(MultiSpawnTool.schema["properties"]["harness"]["enum"])
-    assert advertised and advertised <= registered

@@ -90,16 +90,6 @@ CONTEXT_WINDOW_CAPABILITIES: Final[dict[str, dict[str, Any]]] = {
         "breakdown": False,
         "source": "stream",
     },
-    "hermes-cli": {
-        "supported": True,
-        "breakdown": False,
-        "source": "stream",
-    },
-    "openclaw-cli": {
-        "supported": True,
-        "breakdown": False,
-        "source": "stream",
-    },
     "api": {
         "supported": True,
         "breakdown": False,

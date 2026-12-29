@@ -78,13 +78,9 @@ def test_put_clear_resets_to_vendor_default(
     assert recorded_writes == [("ollama", None)]
 
 
-def test_endpoint_change_releases_scoped_clients_and_old_catalog(
-    server, recorded_writes, monkeypatch,
-):
+def test_endpoint_change_releases_scoped_clients_and_old_catalog(server, recorded_writes):
     import time
 
-    from dodaios.agent_runtimes import gateway
-    from dodaios.agent_runtimes.model_limits import ModelLimits
     from dodaios.brain.model_catalog import ModelInfo
     from dodaios.core.config import BrainProviderConfig
     from tests.unit.brain.test_turn_override import _manager
@@ -99,13 +95,6 @@ def test_endpoint_change_releases_scoped_clients_and_old_catalog(
     catalog = server.app.state.model_catalog
     catalog._cache["ollama"] = (time.time(), [ModelInfo("old-model", "Old model")])
     catalog._fetch_failed_at["ollama"] = time.time()
-    local_grant = gateway.Grant("test", "ollama")
-    remote_grant = gateway.Grant("test", "openai")
-    monkeypatch.setattr(gateway, "_CATALOG", object())
-    monkeypatch.setattr(gateway, "_MODEL_LIMITS", {
-        local_grant: {"model": ModelLimits(128_000)},
-        remote_grant: {"model": ModelLimits(200_000)},
-    })
     with TestClient(server.app) as client:
         response = client.put("/api/providers/ollama/base-url", json={"base_url": "http://new:11434"})
     assert response.status_code == 200
@@ -113,8 +102,6 @@ def test_endpoint_change_releases_scoped_clients_and_old_catalog(
     assert not any(key[0].startswith("ollama") for key in brain._brain_cache)
     assert brain._brain_cache[("other@society/test", "model")] is unrelated
     assert "ollama" not in catalog._cache and "ollama" not in catalog._fetch_failed_at
-    assert gateway._CATALOG is None and local_grant not in gateway._MODEL_LIMITS
-    assert gateway._MODEL_LIMITS[remote_grant]["model"].context_window == 200_000
 
 
 def test_put_rejects_non_http_scheme(

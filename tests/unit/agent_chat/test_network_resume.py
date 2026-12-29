@@ -40,8 +40,6 @@ ALL_CODING_AND_ACP_RUNNERS: tuple[tuple[str, str | None], ...] = (
     ("dsh-cli", None),
     ("custom-cli", None),
     ("devin-cli", "devin-sess-1"),
-    ("hermes-cli", "hermes-sess-1"),
-    ("openclaw-cli", "openclaw-sess-1"),
 )
 
 

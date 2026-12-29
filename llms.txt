@@ -1,0 +1,67 @@
+# Dodaios
+
+> Dodaios is an open-source desktop app for Windows, macOS, and Linux. You describe a software task by text or voice; the assistant looks up earlier project decisions, writes repo-grounded briefs for your coding CLIs, runs them in parallel, and brings the results back to one chat. It is in active beta, free under Apache 2.0, and needs no Dodaios account.
+
+- Coding threads: up to four side by side, with diffs, a terminal grid, Git worktrees, and pull request review.
+- Team threads: one prompt goes to 2 to 8 coding agents across model families. They write independent plans, critique each other, agree on a shared plan, implement it, and review the result.
+- Diff checks: for runs the assistant delegates, Dodaios records the commit, CLI version, and diff, scans for weakened or deleted checks, and fetches the GitHub check status. Other runs do not go through this check.
+- Also included: dictation, a mobile web app paired by QR code, session handoff over SSH, and docs, decks, sheets, and whiteboards.
+- Supported coding CLIs (10): Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan (runs Claude Code), Grok Build, Antigravity, DeepSeek Harness, Devin.
+- Supported model provider families (11): OpenAI, Anthropic, Google Gemini, Vertex AI, xAI, DeepSeek, OpenRouter, NVIDIA NIM, LiteLLM, Ollama (local and cloud), local OpenAI-compatible servers.
+- Access: Dodaios sells no model access. It starts each CLI's official binary with the plan, API key, or local model you already have, and you sign in to each CLI yourself. Each provider's terms apply.
+- Stays on your computer: chats, memory, docs, decks, sheets, whiteboards, run records, and settings.
+- Leaves your computer: cloud models, remote transcription, and connected CLIs receive the context needed for their part of a request. Optional Google, Slack, and Figma sign-ins use the project's OAuth token service. Fully offline inference works with a downloaded Ollama model and local speech recognition.
+- Permissions: versions up to 7.4.0 start new chats in Bypass permissions, where almost nothing waits for approval. Later versions start them in Ask before acting. Voice and background work use Bypass permissions by default, and coding threads the assistant opens run with full access until you lower it in the thread.
+- Known limits: the Windows installers are not code-signed, so SmartScreen warns on first launch. macOS and Linux have fewer recorded live checks than Windows 11. Recall over long conversations relies on summaries and can miss older wording.
+
+Install on macOS or Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
+```
+
+Install on Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
+```
+
+The install scripts need a 64-bit system (glibc-based on Linux). They download a private Python 3.11 to 3.14 when none is found, and Git on Windows; on macOS and Linux they offer Git through the system package manager. The macOS desktop launcher also needs the Xcode Command Line Tools. Start the app from the applications menu or with `dodaios`.
+
+## Install
+
+- [Install guide](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md): install scripts, desktop installers, updates, and repair
+- [Latest release](https://github.com/Dodaios/Dodaios/releases/latest): desktop installers for Windows, macOS, and Linux
+- [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md): run on a server without a display
+- [Platform support](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md): system requirements and differences between platforms
+- [First-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md): connect a coding CLI, an API key, or a local model
+
+## Documentation
+
+- [Providers and API keys](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md): connect plans, keys, and cloud models
+- [Local models](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md): Ollama, OpenAI-compatible servers, and local speech
+- [Threads and workspaces](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md): coding threads side by side
+- [Team threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md): several coding agents on one task
+- [Agent briefs](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md): what a coding agent receives from the assistant
+- [Conversation recall](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md): how earlier decisions are found
+- [Coding-run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md): what is checked after a delegated run
+- [Safety and approvals](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md): permission modes and what waits for approval
+- [Privacy and local data](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md): what is stored and what can leave the computer
+- [CLI reference](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md): the `dodaios` command
+- [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md): diagnose common problems
+
+## Official sources
+
+- [Source repository](https://github.com/Dodaios/Dodaios): code, issues, and releases
+- [Website](https://dodaios.ai/): project site
+- [Public claims](https://github.com/Dodaios/Dodaios/blob/main/docs/positioning-claims.md): what the project says about itself, and what it does not claim
+- [Security policy](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md): how to report a vulnerability
+- [Code-signing policy](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md): signing status of the Windows installer
+- [License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE): Apache 2.0
+
+## Optional
+
+- [Feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md): every feature on one page
+- [Documentation index](https://github.com/Dodaios/Dodaios/blob/main/docs/README.md): all pages by subject
+- [Discord](https://discord.gg/x7USduHxbc): community chat
+- [Rename note](https://dodaios.ai/renamed/): the project was formerly named Personal Jarvis

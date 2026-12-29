@@ -160,10 +160,6 @@ class TestPerToolPools:
         assert a in _HARNESS_ACK["de"]
         assert b in _HARNESS_ACK["de"]
 
-    def test_dispatch_with_review_uses_harness_pool(self) -> None:
-        ack = generate_ack("dispatch_with_review", {"task": "audit"}, language="de", picker=_fresh())
-        assert ack in _HARNESS_ACK["de"]
-
     def test_run_shell_never_echoes_the_command(self) -> None:
         # Shell commands are technical noise — never spoken back at the user.
         ack = generate_ack(
@@ -211,19 +207,6 @@ class TestPerToolPools:
             picker=_fresh(),
         )
         assert ack in _HARNESS_ACK["de"]
-
-    def test_multi_spawn_with_count(self) -> None:
-        ack = generate_ack(
-            "multi_spawn",
-            {"tasks": [{"task": "a"}, {"task": "b"}, {"task": "c"}]},
-            language="de",
-            picker=_fresh(),
-        )
-        assert "3" in ack
-
-    def test_multi_spawn_with_one_task_uses_generic(self) -> None:
-        ack = generate_ack("multi_spawn", {"tasks": [{"task": "x"}]}, language="de", picker=_fresh())
-        assert ack in _GENERIC_ACK["de"]
 
     def test_open_app_echoes_app_name(self) -> None:
         ack_de = generate_ack("open_app", {"app": "Notepad"}, language="de", picker=_fresh())
@@ -360,8 +343,8 @@ class TestLanguageCoverage:
         "tool",
         [
             "dispatch_to_harness", "run_shell", "search_web", "spawn_sub_jarvis",
-            "multi_spawn", "open_app", "run_skill", "gmail", "google_calendar",
-            "remember", "verify_via_curl", "start_preview_server",
+            "open_app", "run_skill", "gmail", "google_calendar",
+            "remember",
             "set_config_value", "cli_gh", "unknown_tool",
         ],
     )
@@ -377,8 +360,8 @@ class TestLanguageCoverage:
         "tool",
         [
             "dispatch_to_harness", "run_shell", "search_web", "spawn_sub_jarvis",
-            "multi_spawn", "open_app", "run_skill", "gmail", "google_calendar",
-            "remember", "verify_via_curl", "start_preview_server",
+            "open_app", "run_skill", "gmail", "google_calendar",
+            "remember",
             "set_config_value", "cli_gh", "unknown_tool",
         ],
     )
