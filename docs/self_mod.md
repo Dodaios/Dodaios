@@ -5,48 +5,58 @@ Bootstrap context: [docsplansphase-7-self-mod/PROJEKT_KONTEXT.md](../docsplansph
 
 ## 1. What can I (the user) do, and what not?
 
-Dodaios can, at runtime and on a voice or chat command, change a
-**hardcoded** list of its own settings and create new skills. Both are
-possible ONLY via speech/chat — the web UI is read-only.
+Dodaios can, at runtime and on a voice or chat command, change its own
+settings and create new skills. The same settings pipeline serves
+`dodaios config set` and the Control API (`/api/control/config`). The Settings
+pages of the app change settings too, through their own routes.
 
-**Mutable settings (Plan §7.1 allowlist):**
+**Mutable settings:** which paths are allowed is fixed in code and derived from
+the config schema (section 5). `dodaios config list` prints every path with its
+risk tier and whether it needs a restart. The hand-reviewed ones
+(`dodaios/core/self_mod/overrides.py`):
 
 | Path | Risk tier | Restart? | What it does |
 |---|---|---|---|
-| `tts.provider` | ASK | no | TTS provider (e.g. from ElevenLabs to Gemini Flash) |
+| `tts.provider` | ASK | no | TTS provider (e.g. from Grok Voice to Gemini Flash) |
 | `tts.voice_de` | ASK | no | German TTS voice |
 | `tts.voice_en` | ASK | no | English TTS voice |
-| `tts.speed` | SAFE | no | Speaking speed (0.5..2.0) |
+| `tts.speed` | SAFE | no | Speaking speed |
+| `tts.language_code` | ASK | yes | Text-to-speech output locale |
 | `stt.provider` | ASK | yes | STT provider (speech-to-text) |
-| `brain.primary` | ASK | yes | Primary brain provider |
-| `ui.theme` | SAFE | no | UI theme (light/dark/auto) |
-| `profile.language` | ASK | no | Profile language (DE/EN/auto) |
+| `stt.language` | ASK | yes | Speech-to-text input locale hint |
+| `brain.primary` | ASK | yes | Primary brain provider. Voice and chat cannot change it, only the CLI or the provider switch in the app |
+| `brain.reply_language` | SAFE | no | Reply language (auto/de/en/es/pt/fr) |
+| `brain.proactivity` | SAFE | no | Initiative (off/balanced/high) |
+| `ui.theme` | SAFE | no | UI theme (dark/light/system) |
+| `ui.language` | SAFE | no | Interface language (en/de/es/pt/zh) |
+| `profile.language` | ASK | no | Profile language (legacy; `brain.reply_language` is canonical) |
+| `computer_use.step_budget` | ASK | no | Computer-Use step ceiling per mission |
+
+Every other allowed path is ASK and needs a restart.
 
 **What Dodaios does NOT mutate:**
-- API keys (only via the UI in Phase 7.7+)
-- `security.*`, `mcp_server.*`, `harness.*` paths (privilege protection)
-- Generic tool configuration
+- API keys, tokens and passwords (only via the app's own key fields or the
+  wizard, never by voice or chat)
+- `security.*`, `safety.*`, `mcp_server.*`, `harness.*` and the other privileged
+  paths in `dodaios/core/self_mod/forbidden.py`
 
 ## 2. What it sounds like (example conversation)
 
 ```
 User:    "Wechsle TTS auf Gemini Flash."
-Dodaios:  "Verstanden — TTS-Provider wechselt von elevenlabs zu
-          gemini-flash-tts. Bestätigen?"  <!-- i18n-allow -->
-User:    "Ja."
 Dodaios:  "Erledigt — TTS-Provider ist jetzt gemini-flash-tts."
 ```
 
-The **end-focus pattern** (old value first, new value last) is
-intentional: STT misshears stand out at the end of the sentence, because
-the brain focuses on the last tokens. A faked STT output of "Karen"
-instead of "Charon" would therefore be noticed immediately in the echo —
-the user answers "nein" (no) and no mutation happens.
+A voice or chat change is written at once, whatever its risk tier; there is no
+"Bestätigen?" question before it <!-- i18n-allow -->
+(`auto_apply="all"` in `dodaios/brain/factory.py`). The sentence after the change
+is rendered from the real result (`dodaios/voice/config_readback.py`), so a
+refused or rolled-back change is never announced as done. If a restart is needed,
+the sentence says so.
 
-**SAFE-tier paths** (`tts.speed`, `ui.theme`) skip the echo confirmation
-to protect against confirmation fatigue: "Setze Speed auf 1.3" →
-immediate persistence, a terse confirmation "Geht klar —
-Sprechgeschwindigkeit jetzt 1.3."
+The **new value comes last** on purpose: an STT mishear ("Karen" instead of
+"Charon") stands out at the end of the sentence, and the user can say the change
+again.
 
 ## 3. Audit trail
 
@@ -83,16 +93,18 @@ when `DODAIOS_DATA_DIR` is not set. This keeps backup writes outside the config
 watchdog scope. Backups from older installations remain discoverable and
 restorable from `<jarvis.toml.parent>/.backups/`, but new backups are never
 written there. If, after the write, the reload test
-(`ConfigLoader.load(jarvis.toml)`) crashes — e.g.
+(`ConfigLoader.load()` on the config file) crashes — e.g.
 because a subtle schema error slipped through pre-validate — the backup is
 restored **automatically** and a `ReloadError` is raised. The user hears
-a TTS message "Konnte nicht gespeichert werden, hab den vorherigen <!-- i18n-allow -->
-Zustand wiederhergestellt." (Could not be saved, I restored the previous
-state.) and the audit has `rolled_back=true`.
+"Konnte ich nicht speichern, ich habe den vorherigen Stand <!-- i18n-allow -->
+wiederhergestellt." (I couldn't save it, I restored the previous state.) and
+the audit has `rolled_back=true`.
 
-**Manual restore via the UI:** Backups tab → "Wiederherstellen" (Restore)
-button next to the desired backup file. Requires `admin_password`. The
-restore itself is also audited.
+**Manual restore:** the app has no page for it. `GET /api/self-mod/backups` lists
+the backups and `POST /api/self-mod/restore` with the backup's `filename` and the
+`admin_password` restores one. The password must be set first
+(`python -m dodaios.core.admin_password` prints the hash for
+`security.admin_password_hash`).
 
 **Backup GC:** automatic after every mutation. Keeps at least 10 (floor),
 at most 50 (FIFO cap). Backups older than 30 days are checked, but not
@@ -119,9 +131,9 @@ Adding/refining a setting:
 2. To refine it (a SAFE risk-tier so REST/CLI auto-applies it, a hot-reload
    `needs_restart=False`, a nicer spoken `description`), add a `SpecOverride`
    for its path in `dodaios/core/self_mod/overrides.py`.
-3. For an **undeclared** `extra="allow"` key the schema walk can't see (e.g.
-   `ui.theme`), the override must carry `pydantic_model_name` + `field_name` to
-   force-include it.
+3. For an **undeclared** `extra="allow"` key the schema walk can't see, the
+   override must carry `pydantic_model_name` + `field_name` to force-include it
+   (`ui.theme` still has both, although it is a declared field now).
 4. The parity guard (`tests/unit/self_mod/test_registry.py::TestAllowlistField
    Parity`) checks every emitted spec against the real schema automatically.
 
@@ -175,7 +187,7 @@ Code changes in `dodaios/core/self_mod/`, the config writer and the
 skill-authoring path must keep these:
 
 - **Enforced in code, not in the prompt** (AP-SM1). The mutable set is decided
-  in Python; it can never be widened by editing `jarvis.toml` (AP-SM11), and
+  in Python; it can never be widened by editing the config file (AP-SM11), and
   never includes `security.*`, `auth.*`, keyring entries or API keys (AP-SM9).
 - **Secrets never travel by voice or chat** (AP-SM2).
 - **Write pipeline order:** check the path, read, apply, validate the whole

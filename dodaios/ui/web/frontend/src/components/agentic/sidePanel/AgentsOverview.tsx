@@ -345,6 +345,7 @@ export function AgentsOverview() {
         : doing === "approval" ? ["attention", "status.needs_approval"]
         : doing === "access" ? ["attention", "status.needs_access"]
         : doing === "waiting" ? ["waiting", "status.waiting"]
+        : doing === "resumes" ? ["waiting", "status.resumes"]
         : doing === "running" ? ["working", "status.working"]
         : doing === "plan" ? ["attention", "status.needs_plan"]
         : doing === "failed" ? ["failed", "state.failed"]

@@ -204,9 +204,8 @@ Fast-path behavior is controlled separately from POAV Computer-Use:
 ```toml
 [local_action]
 enabled = true
-direct_timeout_s = 2.0
-harness_timeout_s = 20.0
-max_scripted_steps = 10
+direct_timeout_s = 3.0
+harness_timeout_s = 30.0
 
 [computer_use]
 enabled = true
@@ -232,31 +231,13 @@ need to decide among OS-control primitives for simple local commands.
 - Direct and scripted fast paths still execute through ToolExecutor and the
   existing tool risk tiers.
 - The fast path must not use `run_shell` for implicit desktop actions.
-- Destructive commands are out of scope for the smoke script and for this
-  routing model.
+- Destructive commands are out of scope for this routing model.
 - PyAutoGUI failsafe still applies where pyautogui is used: move the mouse to
   the upper-left corner to abort a running GUI action.
 
-## Smoke Validation
+## Manual Validation
 
-Dry-run validation:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_computer_use_fast_path.ps1 -WhatIf
-```
-
-The smoke script:
-
-- Compiles and imports the local-action, app-resolver, and direct tool modules.
-- Parses representative direct, scripted, and POAV-routing examples where the
-  current gate supports them.
-- Reports whether `claude` or `claude.cmd` is on PATH.
-- In `-WhatIf`, describes the Notepad/type/hotkey checks without launching apps
-  or sending input.
-- Without `-WhatIf`, opens Notepad, types `jarvis-smoke`, selects it, deletes
-  it, and exits non-zero only for these core checks.
-
-Manual validation checklist:
+Checklist:
 
 1. `Mach Spotify auf`
    Expected: direct fast path, no provider call, no vision collection.
@@ -278,5 +259,4 @@ Manual validation checklist:
 | Direct command calls a provider | Local-action gate did not match or `[local_action].enabled` is false | Check local-action logs and gate patterns |
 | Direct command collects vision | Command was classified as visual/ambiguous | Confirm the utterance names a direct app or active-window action |
 | `claude` launch fails | Claude CLI is not on PATH | Install Claude CLI or add `claude.cmd` to PATH |
-| Notepad smoke types into the wrong window | Focus changed after launch | Re-run smoke with no manual focus changes |
 | POAV is slow | Expected for observe/plan/verify path | Use direct/scripted phrasing for deterministic local actions |

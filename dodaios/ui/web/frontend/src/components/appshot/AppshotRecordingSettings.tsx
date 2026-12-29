@@ -19,22 +19,26 @@ export function AppshotRecordingSettings({ settings, recording, disabled, onSave
   const fps = settings.recording_fps ?? 60;
   const bitrate = settings.recording_bitrate_mbps ?? 12;
   const audio = settings.recording_system_audio ?? false;
-  const [draft, setDraft] = useState({ resolution, fps, bitrate: String(bitrate), audio });
+  const microphone = settings.recording_microphone ?? true;
+  const [draft, setDraft] = useState({ resolution, fps, bitrate: String(bitrate), audio, microphone });
   useEffect(() => {
-    setDraft({ resolution, fps, bitrate: String(bitrate), audio });
-  }, [resolution, fps, bitrate, audio]);
+    setDraft({ resolution, fps, bitrate: String(bitrate), audio, microphone });
+  }, [resolution, fps, bitrate, audio, microphone]);
   const dirty = draft.resolution !== resolution || draft.fps !== fps
-    || draft.bitrate !== String(bitrate) || draft.audio !== audio;
+    || draft.bitrate !== String(bitrate) || draft.audio !== audio
+    || draft.microphone !== microphone;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   const validBitrate = /^\d+$/.test(draft.bitrate) && Number(draft.bitrate) >= 1 && Number(draft.bitrate) <= 100;
   const audioCapability = recording?.capability?.system_audio;
+  const microphoneCapability = recording?.capability?.microphone;
 
   return (
     <form className="mt-4 space-y-3 border-t border-border pt-4" onSubmit={(event) => {
       event.preventDefault();
       if (!validBitrate || disabled || !dirty) return;
       void onSave({ recording_resolution: draft.resolution, recording_fps: draft.fps,
-        recording_bitrate_mbps: Number(draft.bitrate), recording_system_audio: draft.audio });
+        recording_bitrate_mbps: Number(draft.bitrate), recording_system_audio: draft.audio,
+        recording_microphone: draft.microphone });
     }}>
       <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-3">
         <legend className="sr-only">{t("appshots.recording_quality")}</legend>
@@ -68,6 +72,14 @@ export function AppshotRecordingSettings({ settings, recording, disabled, onSave
       <p id={`${id}-bitrate-help`} className={`text-xs ${validBitrate ? "text-muted-foreground" : "text-destructive"}`}>
         {t("appshots.recording_bitrate_hint")}
       </p>
+      <label className="flex items-center gap-2 text-sm text-foreground">
+        <input type="checkbox" checked={draft.microphone} className="h-4 w-4 accent-primary"
+          disabled={disabled || (!draft.microphone && !microphoneCapability?.available)}
+          onChange={(event) => setDraft({ ...draft, microphone: event.target.checked })} />
+        {t("appshots.recording_microphone")}
+      </label>
+      <p className="text-xs text-muted-foreground">{t("appshots.recording_microphone_hint")}</p>
+      {microphoneCapability?.detail && <p className="text-xs text-muted-foreground">{microphoneCapability.detail}</p>}
       <label className="flex items-center gap-2 text-sm text-foreground">
         <input type="checkbox" checked={draft.audio} className="h-4 w-4 accent-primary"
           disabled={disabled || (!draft.audio && !audioCapability?.available)}

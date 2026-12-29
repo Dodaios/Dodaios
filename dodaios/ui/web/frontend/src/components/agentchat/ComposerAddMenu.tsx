@@ -9,8 +9,8 @@ import { nodeChipLabel } from "@/components/nodes/NodeRequestChip";
 import { NODE_TYPES, type NodeType } from "@/components/nodes/nodeModel";
 import { nodeHueStyle } from "@/components/nodes/nodeTheme";
 import { NodeTypeIcon } from "@/components/nodes/NodeTypeIcon";
-import { ToolChoiceIcon } from "./ToolChoiceChips";
-import { CATEGORY_ICONS, toolIdentityStyle } from "./toolIdentity";
+import { MenuHeading, MenuLine, ToolMark } from "./ComposerMenu";
+import { CATEGORY_ICONS } from "./toolIdentity";
 import { browseToolRows } from "./browseToolRows";
 import {
   searchTools,
@@ -198,7 +198,7 @@ export function ComposerAddMenu({
             aria-label={t("chat_tools.add")}
             style={position}
             data-testid="composer-add-menu"
-            className="fixed z-[75] flex flex-col overflow-hidden rounded-2xl border border-border-strong bg-popover text-foreground shadow-xl"
+            className="composer-menu fixed z-[75] flex flex-col overflow-hidden shadow-float"
             onKeyDown={(ev) => {
               if (
                 ev.defaultPrevented ||
@@ -302,19 +302,20 @@ export function ComposerAddMenu({
                 )}
               </span>
             </div>
-            <div className="min-h-0 overflow-y-auto p-1.5 scrollbar-jarvis">
+            <div className="composer-menu-list min-h-0 overflow-y-auto overscroll-contain scrollbar-jarvis">
               {!query && !category && (
-                <div className="mb-2 border-b border-border pb-2">
+                <div className="composer-menu-group">
+                  <MenuHeading>{t("chat_tools.add")}</MenuHeading>
                   <button
                     type="button"
                     onClick={() => {
                       close();
                       onAttach();
                     }}
-                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-secondary"
+                    data-tool-row
+                    className="composer-menu-row"
                   >
-                    <Paperclip className="h-5 w-5" />
-                    {t("chat_tools.attach")}
+                    <MenuLine icon={<Paperclip size={19} strokeWidth={1.7} />} name={t("chat_tools.attach")} />
                   </button>
                   <button
                     type="button"
@@ -322,10 +323,10 @@ export function ComposerAddMenu({
                       close();
                       onFolder();
                     }}
-                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-secondary"
+                    data-tool-row
+                    className="composer-menu-row"
                   >
-                    <FolderOpen className="h-5 w-5" />
-                    {t("chat_tools.folder")}
+                    <MenuLine icon={<FolderOpen size={19} strokeWidth={1.7} />} name={t("chat_tools.folder")} />
                   </button>
                 </div>
               )}
@@ -338,10 +339,8 @@ export function ComposerAddMenu({
                 </div>
               )}
               {nodeRows.length > 0 && (
-                <div data-testid="composer-add-nodes">
-                  <div className="px-3 pb-1 pt-1 text-xs font-medium tracking-wide text-muted-foreground">
-                    {t("nodes.title")}
-                  </div>
+                <div className="composer-menu-group" data-testid="composer-add-nodes">
+                  <MenuHeading>{t("nodes.title")}</MenuHeading>
                   {nodeRows.map((type) => {
                     const picked = nodeType === type;
                     return (
@@ -356,24 +355,12 @@ export function ComposerAddMenu({
                           setOpen(false);
                           onNodeType?.(type);
                         }}
-                        className="tool-picker-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
+                        className="composer-menu-row"
+                        title={t(`nodes.new.about.${type}`)}
                       >
-                        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--node-hue)/0.16)] text-[hsl(var(--node-hue))]">
-                          <NodeTypeIcon type={type} className="h-[18px] w-[18px]" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="tool-picker-name block truncate text-sm font-medium">
-                            {nodeChipLabel(t, type)}
-                          </span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {t(`nodes.new.about.${type}`)}
-                          </span>
-                        </span>
-                        {picked ? (
-                          <Check className="h-4 w-4 shrink-0" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        )}
+                        <MenuLine name={nodeChipLabel(t, type)} hint={t(`nodes.new.about.${type}`)}
+                          icon={<NodeTypeIcon type={type} className="h-[19px] w-[19px] text-[hsl(var(--node-hue))]" />} />
+                        {picked && <Check className="ml-auto h-4 w-4 shrink-0" aria-hidden />}
                       </button>
                     );
                   })}
@@ -383,11 +370,11 @@ export function ComposerAddMenu({
                 <p className="p-3 text-sm text-muted-foreground">{t("chat_tools.empty")}</p>
               )}
               {[...groups].map(([key, rows]) => (
-                <div key={key}>
-                  <div className="px-3 pb-1 pt-3 text-xs font-medium tracking-wide text-muted-foreground">
+                <div key={key} className="composer-menu-group">
+                  <MenuHeading>
                     {t(`chat_tools.${rows[0].category}`)}
                     {operationGroups.has(key) ? ` · ${rows[0].group}` : ""}
-                  </div>
+                  </MenuHeading>
                   {rows.map((row) => {
                     const picked = selected.some((s) => s.id === row.id);
                     return (
@@ -396,7 +383,7 @@ export function ComposerAddMenu({
                         type="button"
                         data-tool-row
                         aria-pressed={picked}
-                        style={toolIdentityStyle(row)}
+                        title={row.description || row.label}
                         disabled={row.available && !picked && selected.length >= 24}
                         onClick={() => {
                           if (!row.available) {
@@ -416,32 +403,14 @@ export function ComposerAddMenu({
                             picked ? selected.filter((s) => s.id !== row.id) : [...selected, row],
                           );
                         }}
-                        className={cn(
-                          "tool-identity tool-picker-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current disabled:opacity-50",
-                          !row.available && "opacity-60",
-                        )}
+                        className={cn("composer-menu-row", !row.available && "opacity-60")}
                       >
-                        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-background">
-                          <ToolChoiceIcon row={row} size={20} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="tool-picker-name block truncate text-sm font-medium">
-                            {row.label}
-                          </span>
-                          <span
-                            className="block truncate text-xs text-muted-foreground"
-                            title={row.description}
-                          >
-                            {row.description}
-                          </span>
-                        </span>
+                        <MenuLine icon={<ToolMark row={row} />} name={row.label} hint={row.description} />
                         {picked ? (
-                          <Check className="h-4 w-4 shrink-0" />
+                          <Check className="ml-auto h-4 w-4 shrink-0" aria-hidden />
                         ) : !row.available ? (
-                          <span className="shrink-0 text-xs">{t("chat_tools.connect")}</span>
-                        ) : (
-                          <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        )}
+                          <span className="ml-auto shrink-0 text-xs">{t("chat_tools.connect")}</span>
+                        ) : null}
                       </button>
                     );
                   })}

@@ -35,7 +35,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import (
@@ -123,6 +123,20 @@ class AcpIO(Protocol):
         ...
 
 
+#: Stands for the control key in a hosted turn's record, which can reach the disk
+#: (the turn host's spool); a key in a file is a key in every backup (AP-12).
+_KEY_PLACEHOLDER: Final[str] = "{dodaios-control-key}"
+
+
+def _swap_key(values: Mapping[str, Any], *, stored: bool) -> dict[str, str]:
+    """``values`` with the control key as its placeholder, or back again."""
+    from dodaios.core.control_key import get_control_key
+
+    key = get_control_key() or ""
+    old, new = (key, _KEY_PLACEHOLDER) if stored else (_KEY_PLACEHOLDER, key)
+    return {str(k): str(v).replace(old, new) if old else str(v) for k, v in values.items()}
+
+
 def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
     servers: list[McpServer] = []
     for raw in raw_servers or ():
@@ -132,10 +146,10 @@ def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
             McpServer(
                 name=str(raw.get("name") or ""),
                 url=str(raw.get("url") or ""),
-                headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
+                headers=_swap_key(raw.get("headers") or {}, stored=False),
                 command=str(raw.get("command") or ""),
                 args=[str(a) for a in (raw.get("args") or ())],
-                env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
+                env=_swap_key(raw.get("env") or {}, stored=False),
             )
         )
     return servers
@@ -545,10 +559,10 @@ class AcpTurn:
                 {
                     "name": server.name,
                     "url": server.url,
-                    "headers": dict(server.headers),
+                    "headers": _swap_key(server.headers, stored=True),
                     "command": server.command,
                     "args": list(server.args),
-                    "env": dict(server.env),
+                    "env": _swap_key(server.env, stored=True),
                 }
                 for server in self.mcp_servers
             ],
@@ -614,7 +628,10 @@ class AcpTurn:
 
     def _session_params(self) -> dict[str, Any]:
         servers = self.mcp_servers
-        if self.supported_mcp_only and not self.can_http_mcp:
+        if self.can_http_mcp:
+            # A server with both transports needs no process of its own here.
+            servers = [replace(s, command="") if s.url and s.command else s for s in servers]
+        elif self.supported_mcp_only:
             servers = [server for server in servers if server.command]
         return session_params(self.cwd, servers, self.session_meta)
 

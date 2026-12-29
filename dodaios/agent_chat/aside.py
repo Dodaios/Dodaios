@@ -115,6 +115,7 @@ def suggestion() -> Any:
         hint="Ask a quick side question; the agent keeps working",
         kind="command",
         group=GROUP_CLI,
+        localize_hint=True,
         argument_hint="<question>",
     )
 

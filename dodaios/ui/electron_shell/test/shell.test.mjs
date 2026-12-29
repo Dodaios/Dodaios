@@ -429,3 +429,147 @@ test("only the current idle renderer receives normal scheduling", () => {
   normalizeIdleRenderer(contents, os);
   assert.deepEqual(calls, [[123456, 0]]);
 });
+
+test("focusOrReopenMainWindow unhides, deminiaturizes, and steals focus on macOS", () => {
+  const { focusOrReopenMainWindow } = require("../window_lifecycle.js");
+  const calls = [];
+  let minimized = true;
+  const fakeApp = {
+    show: () => calls.push("app.show"),
+    focus: (opts) => calls.push(["app.focus", opts]),
+  };
+  const fakeWin = {
+    isDestroyed: () => false,
+    isMinimized: () => minimized,
+    restore: () => {
+      minimized = false;
+      calls.push("win.restore");
+    },
+    show: () => calls.push("win.show"),
+    focus: () => calls.push("win.focus"),
+  };
+
+  const res = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => fakeWin,
+    createMainWindow: () => calls.push("createMainWindow"),
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => false,
+    platform: "darwin",
+  });
+
+  assert.deepEqual(res, { ok: true, focused: true });
+  assert.deepEqual(calls, [
+    "app.show",
+    "win.restore",
+    "win.show",
+    ["app.focus", { steal: true }],
+    "win.focus",
+    "layoutMainView",
+  ]);
+});
+
+test("focusOrReopenMainWindow recreates a closed main window and refuses while quitting", () => {
+  const { focusOrReopenMainWindow } = require("../window_lifecycle.js");
+  const calls = [];
+  let currentWin = null;
+  const fakeApp = {
+    show: () => calls.push("app.show"),
+    focus: (opts) => calls.push(["app.focus", opts]),
+  };
+  const createMainWindow = () => {
+    calls.push("createMainWindow");
+    currentWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: () => calls.push("win.show"),
+      focus: () => calls.push("win.focus"),
+    };
+  };
+
+  const reopened = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => currentWin,
+    createMainWindow,
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => false,
+    platform: "darwin",
+  });
+
+  assert.deepEqual(reopened, { ok: true, focused: true, reopened: true });
+  assert.deepEqual(calls, [
+    "createMainWindow",
+    "app.show",
+    "win.show",
+    ["app.focus", { steal: true }],
+    "win.focus",
+    "layoutMainView",
+  ]);
+
+  calls.length = 0;
+  currentWin = null;
+  const quitting = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => currentWin,
+    createMainWindow,
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => true,
+    platform: "darwin",
+  });
+  assert.deepEqual(quitting, { ok: false, focused: false, reason: "quitting" });
+  assert.deepEqual(calls, []);
+
+  // If createMainWindow fails to produce a live window, return no_window honestly.
+  const failed = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => null,
+    createMainWindow: () => {},
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => false,
+    platform: "darwin",
+  });
+  assert.deepEqual(failed, { ok: false, focused: false, reason: "no_window" });
+});
+
+test("focusOrReopenMainWindow skips macOS app.show/steal on non-darwin platforms", () => {
+  const { focusOrReopenMainWindow } = require("../window_lifecycle.js");
+  const calls = [];
+  const fakeApp = {
+    show: () => calls.push("app.show"),
+    focus: (opts) => calls.push(["app.focus", opts]),
+  };
+  const fakeWin = {
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    show: () => calls.push("win.show"),
+    focus: () => calls.push("win.focus"),
+  };
+
+  const res = focusOrReopenMainWindow({
+    app: fakeApp,
+    getMainWindow: () => fakeWin,
+    createMainWindow: () => calls.push("createMainWindow"),
+    layoutMainView: () => calls.push("layoutMainView"),
+    isQuitting: () => false,
+    platform: "win32",
+  });
+
+  assert.deepEqual(res, { ok: true, focused: true });
+  assert.deepEqual(calls, ["win.show", "win.focus", "layoutMainView"]);
+});
+
+test("createControlServer rejects prototype routes", async () => {
+  const srv = createControlServer({
+    token: "secret-token-456",
+    handlers: { "GET /health": () => ({ ok: true }) },
+  });
+  const listening = await srv.listen();
+  try {
+    const res = await fetch(`${listening.url}/toString`, {
+      headers: { "X-Dodaios-Shell-Token": "secret-token-456" },
+    });
+    assert.equal(res.status, 404);
+  } finally {
+    await srv.close();
+  }
+});

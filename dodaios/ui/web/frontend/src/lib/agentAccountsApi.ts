@@ -165,8 +165,8 @@ export async function fetchAgentAccounts(): Promise<AgentAccountsResponse> {
 export function createAgentAccount(
   platform: AccountPlatform,
   label: string,
-): Promise<AgentAccountsResponse> {
-  return send<AgentAccountsResponse>("/api/agent-accounts", {
+): Promise<AgentAccountsResponse & { account: AgentAccount }> {
+  return send<AgentAccountsResponse & { account: AgentAccount }>("/api/agent-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ platform, label }),
@@ -387,6 +387,22 @@ export async function fetchModelFallback(): Promise<ModelFallbackState | null> {
 
 export function updateModelFallback(enabled: boolean): Promise<ModelFallbackState> {
   return send<ModelFallbackState>("/api/agentic-ide/accounts/model-fallback", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Whether a thread a usage limit stopped goes on by itself when the limit resets; null on an older backend. */
+export async function fetchLimitResume(): Promise<{ enabled: boolean } | null> {
+  const res = await fetch("/api/agentic-ide/accounts/limit-resume", { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await detail(res));
+  return (await res.json()) as { enabled: boolean };
+}
+
+export function updateLimitResume(enabled: boolean): Promise<{ enabled: boolean }> {
+  return send<{ enabled: boolean }>("/api/agentic-ide/accounts/limit-resume", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),

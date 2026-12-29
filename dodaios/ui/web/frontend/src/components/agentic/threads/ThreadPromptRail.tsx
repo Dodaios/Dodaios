@@ -24,7 +24,8 @@ const JUMP_MARGIN = 16;
 /** How far down the visible column a message may start and still count as the one being read. */
 const READING_LINE = 0.3;
 
-function isTypedPrompt(item: TimelineItem): item is UserItem {
+/** A message somebody wrote into the thread, not one the app sent on its own. */
+export function isTypedPrompt(item: TimelineItem): item is UserItem {
   return item.type === "user" && !item.origin && !item.teamEvent;
 }
 

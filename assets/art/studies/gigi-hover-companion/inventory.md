@@ -1,7 +1,7 @@
 # Gigi usage and migration audit
 
 Status: reference implementation in progress; no visual-family rollout approved.
-The source inventory is captured separately in `usage-paths.txt`.
+The table records the state at the time of the audit; some paths have moved or gone since.
 
 | Surface | Source and generated uses | Migration boundary |
 | --- | --- | --- |

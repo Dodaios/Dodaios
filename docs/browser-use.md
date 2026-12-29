@@ -7,8 +7,8 @@ semantics and the connector's current verification limits.
 
 Dodaios provisions an isolated Browser-Use Python environment and a managed
 browser automatically during installation and after the server becomes ready.
-Opening an agent subscribes to that agent's actual rendered tab in the right
-Options rail. The browser remains open between tasks. Expand the view and take
+While the assistant runs a browser task its actual rendered tab shows in the
+chat (see "In the chat" below). The browser remains open between tasks. Expand the view and take
 control to navigate or sign in, then return control to the agent.
 
 On Windows the complete window preview includes Chrome-owned profile menus,
@@ -58,7 +58,7 @@ tricky form), then hand back. The browser is the local, real one, so the
 session and profile never leave the machine and sites see the owner's own
 network.
 
-- **Watch.** The agent card's browser panel streams the actual rendered tab and
+- **Watch.** The browser view streams the actual rendered tab and
   is read-only until the owner takes control. The status light lists a running
   browser task as a running row and opens that agent's panel.
 - **In the chat.** While the assistant's own chat runs a browser task, its
@@ -90,7 +90,10 @@ network.
   and its dialog (`commit_gate.py`, labels in English and German), never from
   the wording of the task: "do not book anything" is a read. An agent whose
   mode is Bypass, or whose rules always allow `core:browser:commit`, commits
-  without a card; the result still lists the click under `consequential`.
+  without a card, except where money or the person's account is concerned
+  (buy, pay, delete the account, enter card details): that asks in every mode
+  ([risky actions](risky-actions.md)). The result still lists the click under
+  `consequential`.
   Uploading a file or running script on a page still asks each time.
 - **Never a dead end.** A call whose rules want a person raises that card
   itself and waits for the answer; it used to end in "fresh approval required"
@@ -165,8 +168,9 @@ The pip bootstrap is pinned separately. Windows ARM uses a managed x64 Python
 helper through Windows emulation because the crypto stack lacks ARM wheels.
 
 This Playwright version delivers **Chrome for Testing 151.0.7922.34**, based on
-Chromium. It does not overwrite the user's installed Chrome. Each agent owns
-a separate persistent profile and workspace. Raw CDP ports are local and are
+Chromium. It does not overwrite the user's installed Chrome. Agents use one
+persistent shared profile unless an agent was given its own
+([browser profiles](browser-profiles.md)); each agent has its own workspace. Raw CDP ports are local and are
 never provided to the frontend. The frontend uses the app's authenticated
 WebSocket boundary and short-lived handshake tickets.
 

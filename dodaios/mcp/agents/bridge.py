@@ -20,6 +20,10 @@ machine or a container:
 * ``JARVIS_CONTROL_KEY`` — the master control key. Default: read the same way
   the app does (keyring → env → file), which needs no configuration locally.
 
+The app itself launches the bridge for a coding CLI whose agent protocol takes
+no HTTP server. It then names the threads surface and the calling thread in
+``JARVIS_MCP_SURFACE`` and ``JARVIS_MCP_CHAT_SESSION``.
+
 **A dead Jarvis is not a dead bridge.** When the app is not running, the client
 still connects and gets a tool list with one honest sentence explaining what to
 start, instead of a red "server failed" that says nothing. That matters because
@@ -40,6 +44,11 @@ log = logging.getLogger(__name__)
 
 #: Path of the agent surface under the Control API.
 SURFACE_PATH: Final[str] = "/api/control/mcp/agents"
+
+#: The surface a coding thread opens other agents on, when the app asks for it.
+THREADS_PATH: Final[str] = "/api/control/mcp/threads"
+SURFACE_ENV: Final[str] = "JARVIS_MCP_SURFACE"
+SESSION_ENV: Final[str] = "JARVIS_MCP_CHAT_SESSION"
 
 #: The shipped admin API port, used only when nothing else answers.
 _DEFAULT_PORT: Final[int] = 47821
@@ -124,8 +133,11 @@ async def _upstream() -> AsyncIterator[Any]:
             "No Dodaios credential found. Pair this client from the Dodaios app to "
             "get its own token, or set JARVIS_MCP_TOKEN / JARVIS_CONTROL_KEY."
         )
-    url = f"{api_base_url()}{SURFACE_PATH}"
+    path = THREADS_PATH if os.environ.get(SURFACE_ENV) == "threads" else SURFACE_PATH
+    url = f"{api_base_url()}{path}"
     headers = {"Authorization": f"Bearer {key}"}
+    if session_id := os.environ.get(SESSION_ENV, ""):
+        headers["X-Jarvis-Chat-Session"] = session_id
     async with streamablehttp_client(url, headers=headers) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()

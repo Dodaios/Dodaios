@@ -53,7 +53,7 @@ describe("LanguagesGroup (Languages folded into Settings)", () => {
     }
     fireEvent.click(screen.getByTestId("reply-language"));
     const reply = await waitFor(() => screen.getByTestId("reply-language-panel"));
-    for (const code of ["auto", "en", "de", "es", "pt"]) {
+    for (const code of ["auto", "en", "de", "es", "pt", "fr"]) {
       expect(reply.textContent).toContain(`languages_view.reply_options.${code}`);
     }
   });

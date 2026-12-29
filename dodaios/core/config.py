@@ -1823,6 +1823,8 @@ class AppshotConfig(BaseModel):
     recording_fps: Literal[30, 60, 120] = 60
     recording_bitrate_mbps: int = Field(default=12, ge=1, le=100, strict=True)
     recording_system_audio: bool = False
+    #: The app's own microphone ([audio].input_device), mixed into the recording.
+    recording_microphone: bool = True
 
     #: ``auto``: the running voice call, else the next message; ``message``; ``voice``.
     target: Literal["auto", "message", "voice"] = "auto"
@@ -2650,6 +2652,15 @@ class AgenticIdeConfig(ProviderFailoverConfigMixin, BaseModel):
             "same thread to the next model of its CLI's fallback chain and continue "
             "the conversation (a notice in the thread says so). Off leaves the thread "
             "stopped with the limit error, as before."
+        ),
+    )
+
+    resume_after_limit: bool = Field(
+        default=False,
+        description=(
+            "When a usage limit stops a coding thread that you or Dodaios wrote to, "
+            "and the provider names the reset time, continue that thread by itself at "
+            "the reset. Off leaves it stopped until you press Continue on the failed turn."
         ),
     )
 

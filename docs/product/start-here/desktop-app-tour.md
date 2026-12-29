@@ -1,70 +1,66 @@
 ---
 title: "Tour the Desktop App"
 slug: desktop-app-tour
-summary: "Learn where conversations, agents, tools, history, settings, and help live in the desktop app."
+summary: "Learn where the conversation, coding chats, tools, results, settings, and help live in the desktop app."
 section: "Start here"
 section_order: 1
 order: 4
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [desktop-app, navigation, chats, agents, tools, settings, help]
 related: [start-your-first-chat, chats, find-help-in-the-app]
 ---
 
-The desktop app puts conversations, jobs, tools, knowledge, results, and
-settings in one window. Sidebar rows change the main area while shared status
+The desktop app puts your assistant's conversation, coding chats, tools, results,
+and settings in one window. The sidebar changes the main area while shared status
 stays visible.
 
-Start in **Chats**. Several other rows are hubs, with related features behind
-tabs instead of separate sidebar entries.
+Start with the row **Dodaios**. Pages that have no row of their own open from the
+quick switcher.
 
 ## Read the Shared App Frame
 
-The sidebar is the same on every page. At its top are **New chat** and your
-assistant, with the name you gave it. A dot on its face shows its voice state,
-and the row says so while voice starts, fails, or is in use. Text can work
-while voice warms. The magnifier at the top right searches your coding chats.
-Select the title beside it for **New team thread**, **Dodaios Live**, and
-**Connect project**. The house on the icon rail brings you back to your chats
-from any page, and shows the chat list again if you had hidden it.
+The sidebar has four parts, from top to bottom:
 
-Above the conversation with your assistant, its pet and name stand at the top
-centre. Select them, or the panel button at the right end of the top bar, to
-open the assistant's panel on the right, with the tabs **Activity** and
-**Library**. The panel starts closed.
+1. **Dodaios** opens the conversation with your assistant. A dot on its face shows
+   its voice state, and the row says so while voice starts, fails, or is in use.
+   Text can work while voice warms. The tree button beside it opens Canopy, the
+   3D campus.
+2. **New chat**, **Search**, **Voice**, **Nodes**, **Code Review**, and
+   **Plugins**. **New chat** starts a chat with a coding agent; **Search** finds
+   coding chats by title and message.
+3. Your coding chats: **Pinned** while you have pinned one, and **Projects** with
+   their chats. A spinner or ring marks a chat that is working, and a dot marks one
+   with something new.
+4. Your name, which opens **Settings**, and the update icon beside it.
 
-Below the assistant the sidebar lists your coding chats: **Pinned** while you
-have pinned one, **Projects** with their chats, and the **Terminals** group. Select the assistant to
-open its conversation, or a chat to open that coding session. Only the main
-area changes. A spinner marks a session that is working, and a blue dot marks
-one with something new. Sessions, terminals, and calls keep running when you
-select another row, and text you have not sent stays in its chat.
+Only the main area changes when you select a row. Sessions, terminals, and calls
+keep running, and text you have not sent stays in its chat.
 
-The Agents area, personal instructions file, and Voice hub adapt to your chosen
-name. This guide calls them **Agents**, **Instructions**, and **Voice**.
-
-The bottom card shows the realtime voice provider and model. Select it to open
-**API Keys**; during a call it follows the provider actually serving the
-session.
+The top bar has the sidebar button, **Go back**, **Go forward**, and the switch
+between **Chat** and **Grid**: coding chats, or their terminals side by side. At
+its right end are the panel buttons of what is on screen. Beside your assistant's
+conversation, the panel button shows or hides the assistant's panel with the tabs
+**Activity** and **Library**.
 
 Drag the sidebar divider to resize the list. Dragged shut, or hidden with the
-button at the left of the top bar, only the icon rail remains: hover for
-labels, and press the same button to bring the list back.
+button at the left of the top bar, the sidebar is gone; press the same button to
+bring it back.
 
-Some pages take the whole window, so the sidebar is not there: Agents, Docs,
-Memory, Factory, the Plugins, MCPs and Skills pages, and Settings. On those
-pages the button at the left of the top bar is **Home** and brings you back to
-your chats with the list showing. The arrows beside it are **Go back** and
-**Go forward**. One **Go back** leaves Settings, whichever Settings pages you
-opened.
+Some pages take the whole window, so the sidebar is not there: Docs, Memory,
+Factory, and Settings. On those pages the button at the left of the top bar is
+**Home** and brings you back to your chats with the list showing.
 
-The top bar provides **Restart** and, when available, an update action. Restart
-needs confirmation and warns about active missions. Unlike navigation, it can
-interrupt voice or terminal panes while they reconnect or resume.
+## Open Any Page with the Quick Switcher
+
+Press **Ctrl+Space** (**Option+Space** on a Mac), type a name, and press **Enter**.
+It finds pages, chats, terminals, workspaces, and settings. **Ctrl+K** (**Cmd+K**)
+opens a command palette that also runs actions. Change both under **Settings >
+Keyboard shortcuts**.
 
 ## Understand Health and Attention Cues
 
@@ -73,59 +69,35 @@ interrupt voice or terminal panes while they reconnect or resume.
 | Small spinner on the assistant's face | App or voice is warming | Use text, or wait until the spinner is gone before speaking |
 | Spinner at the end of the assistant's row | The assistant is working on a reply | Wait, or open the conversation to follow it |
 | Dot at the end of the assistant's row | Something arrived in the conversation while you were on another page | Select the row to read it |
-| Red dot on **API Keys** | A configured provider is failing | Open its tab, then test or replace it |
-| Amber dot on **Skills, Plugins & MCPs** | A plugin needs reconnection | Open its **Plugins** tab and notice |
-| Amber dot inside an API Keys tab | The selected capability still needs setup | Connect one suitable provider for that category |
-| Red dot inside an API Keys tab | The capability is configured but not working | Read the card error and run its test |
-| **Coding mode ON/OFF** | A workspace may or may not shape all replies | Select it to return to **Agentic IDE** |
+| Red dot on your name | A configured provider is failing | Open **Settings > API Keys**, then test or replace it |
+| Amber dot on your name | A plugin needs reconnection, or local models need attention | Open **Plugins** and its notice, or **Settings > API Keys** |
+| Red dot in the provider list | That provider is configured but not working | Read the error on its page and run its test |
+| **Coding mode ON/OFF** in the top bar | A workspace may or may not shape all replies | Select it to return to the **Agentic IDE** |
 
 Permission, input-isolation, and voice-warming notices describe host or device
 conditions. Follow the action shown in the notice.
 
 ## Choose an Area by Goal
 
-| Area | Use it for |
-|---|---|
-| **Chats** | Start, speak into, or reopen a conversation and attach context. |
-| **Agents** | Follow delegated goals, questions, tool activity, and results. |
-| **Skills, Plugins & MCPs** | Manage instructions, service connections, and Model Context Protocol servers. |
-| **CLIs & CLI Test Hub** | Manage command-line tools and run capability checks. |
-| **Tasks** | Create and review scheduled or persistent work and its status. |
-| **Transcription** | Read recent voice sessions turn by turn. |
-| **Run Inspector** | Inspect a recorded run's timing, decisions, tools, and errors. |
-| **Board** | See a local activity, task, and tool-use summary. |
-| **Wiki** | Browse your knowledge vault. |
-| **Contacts**, **Profile**, and **Instructions** | Store people, facts, memory, and standing preferences. |
-| **Docs** | Search guides, related pages, and the current contents list. |
-| **API Keys** | Choose providers, the realtime voice provider for calls (**Live calls**), the Control Key, and advanced connections. |
-| **Settings** | Change language, audio, wake behavior, appearance, permissions, and app behavior. |
-| **Voice** | Open Dictation, Dictionary, Language, and speech-input keys. The dictation shortcuts are under **Settings > Keyboard shortcuts**. |
-| **Outputs** | Find reports and files produced by chats, tools, or Agents. |
-| **Feedback** | Send a problem report or suggestion. |
-| **Agentic IDE** | Open coding workspaces with live agent terminals. |
+| Area | How to open it | Use it for |
+|---|---|---|
+| **Dodaios** | Sidebar | Talk to your assistant by typing or by voice, and add files. |
+| Coding chats | **New chat**, or a chat in the sidebar | Work with coding agents on your projects. |
+| **Voice** | Sidebar | **Dictation**, **Dictionary**, **Language**, and the **API Keys** for speech recognition. |
+| **Nodes** | Sidebar | Pages, documents, and files made for you. |
+| **Code Review** | Sidebar | Review pull requests. |
+| **Plugins** | Sidebar | Connected services, with **MCPs** and **Skills** in the same window. |
+| **Settings** | Your name at the bottom | Profile, languages, appearance, voice, shortcuts, API keys, computers, your assistant's character, memory, and permissions. |
+| **Docs** | Quick switcher | Search guides, related pages, and the current contents list. |
+| **Memory** | Quick switcher, or **Settings > Memory** | Read, correct, and forget what the assistant remembers. |
+| **Transcription** | Quick switcher | Read recent voice calls. |
+| **CLIs** and **CLI Test Hub** | Quick switcher | Manage command-line tools and run capability checks. |
+| **Marketplace** | Quick switcher | Install community plugins and skills. |
+| **Board** | Quick switcher | See a local summary of activity and tool use. |
+| **Feedback** | Quick switcher | Send a problem report or suggestion. |
 
-## Use the Consolidated Hubs
-
-Large hubs use a top tab bar:
-
-- **Skills, Plugins & MCPs** has matching **Skills**, **Plugins**, and **MCPs**
-  tabs. Read [Plugins](plugins), or [Connect Home
-  Assistant](connect-home-assistant) for a self-hosted example.
-- **CLIs & CLI Test Hub** manages connections under **CLIs** and checks them
-  under **CLI Test Hub**.
-- **Voice** has **Dictation**, **Dictionary**, **Language**, and
-  speech-input **API Keys**. Full provider setup remains in the main **API
-  Keys** area. See [Dictation](dictation).
-- **API Keys** has two tabs, **Agents** and **Live calls**, and also holds
-  Tool Model, the Control Key, and **Advanced**. See [Use Local AI
-  Providers](local-ai-providers).
-- **Settings** now includes language choices and on-screen overlay controls
-  that previously had separate sidebar entries.
-
-**Wiki** has one mode switch. Normal shows the vault tree, pages, graph, and
-backlinks. Ultra replaces it with **Overview**, **Explore**, **People**, **Ask**,
-**Sources**, **Contents**, and **Settings**. Switching does not delete either
-store. Read [Wiki and Memory](wiki-and-memory).
+Scheduled work is not a page of its own. Your assistant's routines are in its
+panel under **Activity**; see [Tasks and Reminders](tasks-and-reminders).
 
 ## Keep an Agentic IDE Workspace Alive
 
@@ -134,30 +106,29 @@ is **sticky**: navigating elsewhere hides rather than closes it. Returning
 restores its panes without another setup flow. Navigation is not a stop control;
 stop or close work inside the IDE.
 
-**Coding mode ON** makes replies from Chats, voice, and other areas use the
+**Coding mode ON** makes replies from the conversation, voice, and other areas use the
 active workspace. **OFF** can coexist with running terminals. The badge only
 navigates; change the mode inside the IDE. Read [Agentic IDE](agentic-ide).
 
 ## How It Fits Together
 
-1. Start a request in Chats, by voice, or from a feature control.
+1. Start a request in the conversation, by voice, or from a feature control.
 2. The active provider supplies reasoning, while relevant skills, plugins,
    MCPs, CLIs, or app commands supply capabilities.
-3. Short work returns to the conversation. Longer delegated work appears in
-   Agents; scheduled work appears in Tasks.
-4. Voice turns appear in Transcription, diagnostic runs in Run Inspector, and
-   created files in Outputs.
-5. Wiki, Contacts, Profile, and Instructions provide reusable context. API Keys
-   and Settings shape the same request path without becoming part of a chat.
+3. Results return to the conversation, also from longer delegated work.
+   Scheduled work appears as routines in the assistant's panel.
+4. Voice calls appear in Transcription, and created pages and files in Nodes.
+5. Memory, contacts, Profile, and your instructions provide reusable context. API
+   Keys and Settings shape the same request path without becoming part of a chat.
 
 ## Check That It Works
 
-1. Select **Skills, Plugins & MCPs** and switch through its three tabs.
-2. Select **Voice** and confirm that Dictation, Dictionary, Language,
-   and API Keys appear in one hub.
-3. Open **Wiki** and confirm that its current Normal or Ultra mode is named.
-4. Select **Docs**, then return to **Chats**. The assistant name and status
-   should remain visible throughout.
+1. Select **Voice** and confirm that Dictation, Dictionary, Language, and API
+   Keys appear as tabs.
+2. Press **Ctrl+Space** (**Option+Space** on a Mac), type `Docs`, and press
+   **Enter**.
+3. Select **Home** at the left of the top bar. The sidebar should be back.
+4. Select your name at the bottom of the sidebar, then close **Settings**.
 5. If an IDE workspace is already open, switch away and back once. Its panes
    should return without another setup flow.
 
@@ -167,18 +138,17 @@ These checks do not send a provider request or change a setting.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| The chat list disappeared | The sidebar's list was dragged shut and only the icon rail remains | Press the sidebar button at the left of the top bar, or drag the divider right. |
+| The sidebar disappeared | It was dragged shut or hidden | Press the sidebar button at the left of the top bar. |
 | **Voice starting** remains for a long time | The local service is connected, but voice did not finish warming | Keep using text; open Settings for device status, then restart if it never becomes ready. |
-| **Offline** | The window lost its local backend connection | Wait briefly, then use the confirmed **Restart** action or reopen the app. |
-| A feature is missing from the sidebar | It may now be a tab in Voice, Extensions, CLI, API Keys, or Settings | Open the matching consolidated hub and inspect its top tabs. |
-| Wiki says it is checking the mode | The backend has not yet confirmed Normal or Ultra | Wait for the retry; use the shown retry action if the check stalls. |
+| **Offline** | The window lost its local backend connection | Wait briefly, then quit and reopen the app. |
+| A feature is missing from the sidebar | Most pages open from the quick switcher or **Settings** | Press **Ctrl+Space** (**Option+Space** on a Mac) and type its name. |
 | Replies unexpectedly focus on code | Focused coding mode is still on | Select the coding-mode badge, review the workspace, and turn the mode off there. |
 | An IDE terminal is still running after leaving the page | Sticky navigation hid the workspace instead of closing it | Return to Agentic IDE and stop or close the pane deliberately. |
-| Docs or another area stays empty | Its view did not finish loading or the backend is unavailable | Switch once, wait briefly, then use Restart if multiple areas remain empty. |
+| Docs or another area stays empty | Its view did not finish loading or the backend is unavailable | Switch once, wait briefly, then quit and reopen the app if multiple areas remain empty. |
 
 ## Next Steps
 
 - Follow [Start Your First Chat](start-your-first-chat).
-- Read [Chats](chats) for conversation history and attachments.
+- Read [Chats](chats) for files, earlier chats, and the assistant's panel.
 - Use [Find Help in the App](find-help-in-the-app) to search the documentation.
 - Open [Agentic IDE](agentic-ide) before creating a coding workspace.
