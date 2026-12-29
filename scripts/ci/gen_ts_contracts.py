@@ -117,6 +117,7 @@ def collect_contract_models() -> list[tuple[str, type[BaseModel]]]:
         sys.path.insert(0, str(REPO_ROOT))
     from dodaios.channels import ws_schema
     from dodaios.ui.web import ui_command_routes
+    from dodaios.ui.web.agent_chat_routes import groups
 
     return [
         ("WSEventEnvelopeContract", ws_schema.WSEventEnvelope),
@@ -126,6 +127,7 @@ def collect_contract_models() -> list[tuple[str, type[BaseModel]]]:
         ("WSCommandContract", ws_schema.WSCommand),
         ("UiOpenContract", ui_command_routes.UiOpenBody),
         ("UiLayoutContract", ui_command_routes.UiLayoutBody),
+        ("CreateThreadGroupContract", groups.CreateThreadGroupBody),
     ]
 
 

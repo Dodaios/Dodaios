@@ -9,6 +9,7 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadGroupsStore } from "@/store/threadGroups";
 import { ThreadTree } from "./ThreadTree";
 import { foldInSidebar } from "./sidebarFold";
+import { firstEmoji } from "./ThreadGroupLook";
 import { useThreadChatStore } from "./threadModel";
 
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
@@ -29,7 +30,7 @@ const session = (id: string, minutes: number, projectId = "p1", more: Partial<Ag
   session_id: id, title: id, cwd: `/${projectId}`, updated_ms: NOW - minutes * 60_000, provider: "", ...more,
 }) as AgentChatSession;
 const group = (id: string, name: string, sessionIds: string[], projectId = "p1"): ThreadGroup => ({
-  group_id: id, project_id: projectId, name, color: "", position: 0, created_ms: 0, session_ids: sessionIds,
+  group_id: id, project_id: projectId, name, color: "", icon: "", position: 0, created_ms: 0, session_ids: sessionIds,
 });
 
 /** The backend: what it holds, and what it was asked to change. */
@@ -253,7 +254,7 @@ it("names an empty group from the project's menu; Escape makes none", async () =
   expect(screen.getByText("Drag chats here")).toBeTruthy();
 });
 
-it("renames, colours and dissolves a group without losing its chats", async () => {
+it("renames and dissolves a group without losing its chats", async () => {
   await show([group("g1", "Release", ["a"])]);
 
   fireEvent.keyDown(headingButton("g1"), { key: "F2" });
@@ -263,13 +264,36 @@ it("renames, colours and dissolves a group without losing its chats", async () =
   await waitFor(() => expect(stored[0].name).toBe("Release 9"));
 
   fireEvent.contextMenu(screen.getByTestId("thread-group-header-g1"));
-  fireEvent.click(screen.getByTestId("thread-group-color-green"));
-  await waitFor(() => expect(stored[0].color).toBe("green"));
-
-  fireEvent.contextMenu(screen.getByTestId("thread-group-header-g1"));
   fireEvent.click(screen.getByRole("menuitem", { name: /Ungroup/ }));
   await waitFor(() => expect(stored).toEqual([]));
   expect(rowsIn("thread-project-rows-p1")).toEqual(["a", "b", "c"]);
+});
+
+it("draws a group's icon, and tries icons and colours in one go", async () => {
+  await show([group("g1", "Release", ["a"])]);
+  const drawn = () => screen.getByTestId("thread-group-header-g1").querySelector("[data-icon]")!;
+  expect(drawn().getAttribute("data-icon")).toBe("layers");
+
+  fireEvent.contextMenu(screen.getByTestId("thread-group-header-g1"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Icon and color…" }));
+  fireEvent.click(screen.getByTestId("thread-group-icon-rocket"));
+  expect(drawn().getAttribute("data-icon")).toBe("rocket");
+  fireEvent.click(screen.getByTestId("thread-group-color-green"));
+  expect(drawn().getAttribute("class")).toContain("text-success");
+  await waitFor(() => expect(stored[0]).toMatchObject({ icon: "rocket", color: "green" }));
+  expect(screen.getByTestId("thread-group-icon-rocket").getAttribute("aria-checked")).toBe("true");
+
+  const emoji = screen.getByTestId("thread-group-emoji") as HTMLInputElement;
+  fireEvent.change(emoji, { target: { value: "go" } });
+  expect(drawn().getAttribute("data-icon")).toBe("rocket");
+  fireEvent.change(emoji, { target: { value: "go 👩‍🚀🚀" } });
+  expect(drawn().textContent).toBe("👩‍🚀");
+  await waitFor(() => expect(stored[0].icon).toBe("👩‍🚀"));
+  expect(emoji.value).toBe("");
+});
+
+it("takes one emoji out of whatever was pasted", () => {
+  expect(["🇩🇪", "❤️", "👍🏽 ok", "1️⃣", "#", "abc 7", ""].map(firstEmoji)).toEqual(["🇩🇪", "❤️", "👍🏽", "", "", "", ""]);
 });
 
 it("takes a refused change back and says why", async () => {

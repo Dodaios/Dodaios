@@ -12183,7 +12183,11 @@
       "color_red": "Red",
       "color_orange": "Orange",
       "color_green": "Green",
-      "color_blue": "Blue"
+      "color_blue": "Blue",
+      "look": "Icon and color…",
+      "icon": "Icon",
+      "icon_named": "Icon {icon}",
+      "emoji": "Or paste an emoji"
     }
   },
   "plan_review": {

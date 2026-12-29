@@ -359,6 +359,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             self._conn.executescript(schema)
             self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             self._migrate()
+            thread_groups.migrate(self._conn)
             # A voice turn id only has to outlive a redelivery, not the chat.
             self._conn.execute(
                 "DELETE FROM agent_chat_voice_turns WHERE ts_ms < ?",

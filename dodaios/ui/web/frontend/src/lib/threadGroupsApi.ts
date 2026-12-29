@@ -15,6 +15,8 @@ export interface ThreadGroup {
   project_id: string;
   name: string;
   color: ThreadGroupColor;
+  /** An icon's name or one emoji; empty until somebody picks one. */
+  icon: string;
   position: number;
   created_ms: number;
   /** Its chats. One may be archived, pinned or not loaded in this window. */
@@ -52,7 +54,7 @@ export async function fetchThreadGroups(): Promise<ThreadGroup[]> {
 }
 export const createThreadGroup = (input: { project_id: string; name: string; session_ids: string[] }) =>
   call<ThreadGroup>("", "POST", input);
-export const updateThreadGroup = (groupId: string, input: { name?: string; color?: ThreadGroupColor }) =>
+export const updateThreadGroup = (groupId: string, input: { name?: string; color?: ThreadGroupColor; icon?: string }) =>
   call<ThreadGroup>(at(groupId), "PATCH", input);
 export const deleteThreadGroup = (groupId: string) => call<{ removed: boolean }>(at(groupId), "DELETE");
 export const reorderThreadGroups = (projectId: string, groupIds: string[]) =>

@@ -14,6 +14,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from dodaios.agent_chat.thread_groups import (
+    ICONS,
     NAME_MAX,
     GroupColor,
     GroupNameTakenError,
@@ -36,13 +37,27 @@ class CreateThreadGroupBody(BaseModel):
         max_length=64,
         description="The project the group stands in; empty takes the first chat's project.",
     )
-    color: GroupColor = Field(default="", description="Icon colour; empty is the neutral one.")
+    color: GroupColor | None = Field(
+        default=None, description="Icon colour; left out, one the project does not use yet."
+    )
+    icon: str = Field(
+        default="",
+        max_length=40,
+        description="The icon that fits the task best, or one emoji. Empty takes the first.",
+        json_schema_extra={"enum": list(ICONS)},
+    )
     session_ids: list[str] = Field(default_factory=list, max_length=500, description=SESSION_IDS)
 
 
 class UpdateThreadGroupBody(BaseModel):
     name: str | None = Field(default=None, max_length=NAME_MAX, description="The new name.")
     color: GroupColor | None = Field(default=None, description="The new icon colour.")
+    icon: str | None = Field(
+        default=None,
+        max_length=40,
+        description="The new icon, or one emoji.",
+        json_schema_extra={"enum": list(ICONS)},
+    )
 
 
 class ThreadGroupOrderBody(BaseModel):
@@ -115,7 +130,11 @@ def create_thread_group(body: CreateThreadGroupBody, request: Request) -> dict[s
     project_id = _project_for(request, body)
     try:
         group = _groups(request).create(
-            project_id, body.name, color=body.color, session_ids=body.session_ids
+            project_id,
+            body.name,
+            color=body.color,
+            icon=body.icon,
+            session_ids=body.session_ids,
         )
     except (LookupError, ValueError) as exc:
         raise _refusal(exc) from exc
@@ -132,13 +151,19 @@ def reorder_thread_groups(body: ThreadGroupOrderBody, request: Request) -> dict[
     return {"groups": [group.to_dict() for group in groups]}
 
 
-@router.patch("/thread-groups/{group_id}", summary="Rename or recolour a chat group")
+@router.patch(
+    "/thread-groups/{group_id}", summary="Rename a chat group, or change its icon or colour"
+)
 def update_thread_group(
     group_id: str, body: UpdateThreadGroupBody, request: Request
 ) -> dict[str, Any]:
     """A field left out stays as it is."""
     try:
-        return _groups(request).update(group_id, name=body.name, color=body.color).to_dict()
+        return (
+            _groups(request)
+            .update(group_id, name=body.name, color=body.color, icon=body.icon)
+            .to_dict()
+        )
     except (LookupError, ValueError) as exc:
         raise _refusal(exc) from exc
 

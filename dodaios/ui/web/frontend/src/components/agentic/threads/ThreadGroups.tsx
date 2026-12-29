@@ -8,7 +8,8 @@ import { useThreadGroupsStore } from "@/store/threadGroups";
 import { orderAfterMove } from "../projectOrder";
 import { SidebarRename } from "./SidebarRename";
 import { ThreadGroupMenu } from "./ThreadGroupMenu";
-import { THREAD_GROUP_DRAG_MIME, THREAD_GROUP_TINT, foldedRows, groupState, type GroupRows } from "./threadGroupModel";
+import { ThreadGroupIcon } from "./threadGroupIcons";
+import { THREAD_GROUP_DRAG_MIME, foldedRows, groupState, type GroupRows } from "./threadGroupModel";
 import { THREAD_DRAG_MIME, asksPerson, type ThreadRowState } from "./threadModel";
 import { FOCUS_RING, FOLDER_DOT, FOLDER_LABEL, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, StatusDot, StatusMark, dropAbove } from "./threadTreeParts";
 
@@ -124,8 +125,10 @@ export function ThreadGroups({ projectId, sections, draftIn, draftRow, openSessi
         }}
         className={cn(ROW, "flex-1 cursor-grab font-medium active:cursor-grabbing", FOCUS_RING,
           holdsOpenChat ? "text-foreground-strong" : "text-foreground-secondary group-hover:text-foreground")}>
-        <span aria-hidden className={cn("flex h-4 w-4 shrink-0 items-center justify-center", THREAD_GROUP_TINT[group.color])}>
-          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        {/* The icon stands over its chats' logos, the arrow over the line that leads down to them. */}
+        <span aria-hidden className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          <ThreadGroupIcon group={group} />
         </span>
         <span className="min-w-0 truncate">{group.name}</span>
         <span aria-hidden className="flex-1 text-micro font-normal tabular-nums text-muted-foreground">{/* A request needs the room more than the count does. */ asksPerson(state) ? null : rows.length || null}</span>
@@ -159,7 +162,7 @@ export function ThreadGroups({ projectId, sections, draftIn, draftRow, openSessi
         (row) => row.session_id === revealed || asksPerson(stateOf(row)));
       return <div key={id} role="group" aria-label={group.name} data-testid={`thread-group-${id}`}>
         {renaming === id
-          ? <SidebarRename className="pl-[30px] pr-1" value={group.name} maxLength={THREAD_GROUP_NAME_MAX} selectAll
+          ? <SidebarRename className="pl-[38px] pr-1" value={group.name} maxLength={THREAD_GROUP_NAME_MAX} selectAll
             testId={`thread-group-rename-${id}`}
             label={fill(t("ide_projects.rename_named"), { target: group.name })} saveLabel={t("ide_threads.save_name")}
             onCancel={() => setRenaming(null)}
@@ -170,7 +173,7 @@ export function ThreadGroups({ projectId, sections, draftIn, draftRow, openSessi
             }} />
           : heading(group, rows, open, [ids[index - 1], ids[index + 1]])}
         {open && <div data-testid={`thread-group-rows-${id}`}
-          className="relative mb-1 flex flex-col gap-px pl-3.5 pt-px before:absolute before:bottom-1 before:left-[15px] before:top-0.5 before:w-px before:rounded-full before:bg-border">
+          className="relative mb-1 flex flex-col gap-px pl-3.5 pt-px before:absolute before:bottom-1 before:left-[13.5px] before:top-0.5 before:w-px before:rounded-full before:bg-border">
           {draftIn === id && draftRow}
           {shown.map((session, at) => renderRow(session, shown[at - 1], shown[at + 1]))}
           {(rows.length > shown.length || (showAll[id] && rows.length > GROUP_FOLDED)) && <button type="button"

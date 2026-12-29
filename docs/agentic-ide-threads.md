@@ -119,8 +119,9 @@ quiet heading, with no lines between them. Top to bottom:
   chat group") or from a chat's ("Add to group…", which finds a group by typing
   or creates one). Chats are dragged onto a heading or between a group's rows,
   and out again beside a chat in no group. The heading's menu starts a new chat
-  in the group, renames, colours, moves and dissolves it; dissolving keeps the
-  chats. Dragging a heading, or Alt with an arrow key on it, moves the group.
+  in the group, renames, moves and dissolves it; dissolving keeps the chats.
+  "Icon and color…" there offers forty icons and takes any emoji. A new group
+  starts with the stacked layers in a colour its project does not use yet. Dragging a heading, or Alt with an arrow key on it, moves the group.
   A pinned or archived chat keeps its group and returns to it. A fork, a
   handover into a new chat and the same first message for one more model join
   the group of their source.

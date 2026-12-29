@@ -12183,7 +12183,11 @@
       "color_red": "红色",
       "color_orange": "橙色",
       "color_green": "绿色",
-      "color_blue": "蓝色"
+      "color_blue": "蓝色",
+      "look": "图标和颜色…",
+      "icon": "图标",
+      "icon_named": "图标 {icon}",
+      "emoji": "或粘贴一个表情符号"
     }
   },
   "plan_review": {

@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { Command } from "cmdk";
-import { ListTree, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { THREAD_GROUP_NAME_MAX, type ThreadGroup } from "@/lib/threadGroupsApi";
-import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
-import { THREAD_GROUP_TINT } from "./threadGroupModel";
+import { ThreadGroupIcon } from "./threadGroupIcons";
 
 /** One line, as the backend stores a name. */
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -37,7 +36,7 @@ export function ThreadGroupPicker({ groups, current, onPick, onCreate }: {
     <Command.List>
       {matches.map((group) => <Command.Item key={group.group_id} value={group.group_id} className={row}
         data-testid={`thread-group-pick-${group.group_id}`} onSelect={() => onPick(group.group_id)}>
-        <ListTree aria-hidden className={cn("h-3.5 w-3.5 shrink-0", THREAD_GROUP_TINT[group.color])} strokeWidth={1.75} />
+        <ThreadGroupIcon group={group} />
         <span className="min-w-0 flex-1 truncate">{group.name}</span>
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{group.session_ids.length}</span>
       </Command.Item>)}

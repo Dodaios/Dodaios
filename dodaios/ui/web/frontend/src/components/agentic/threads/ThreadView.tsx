@@ -2,7 +2,7 @@ import { ImageEditContext } from "@/components/agentchat/MediaPreview";
 import { useQuestionPreview } from "./useQuestionPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, FolderPlus, ListTree, Loader2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2, X } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
@@ -18,8 +18,7 @@ import { threadPanelWorkspace } from "@/store/panelWorkspace";
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
 import { useThreadGroupsStore } from "@/store/threadGroups";
-import { cn } from "@/lib/utils";
-import { THREAD_GROUP_TINT } from "./threadGroupModel";
+import { ThreadGroupIcon } from "./threadGroupIcons";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
@@ -601,7 +600,7 @@ function DraftGroup({ groupId, projectId }: { groupId: string; projectId: string
   const group = useThreadGroupsStore((state) => state.groups.find((entry) => entry.group_id === groupId));
   if (!group) return null;
   return <p data-testid="thread-draft-group" className="mt-3 flex max-w-full items-center gap-1.5 text-sm text-muted-foreground">
-    <ListTree aria-hidden className={cn("h-3.5 w-3.5 shrink-0", THREAD_GROUP_TINT[group.color])} strokeWidth={1.75} />
+    <ThreadGroupIcon group={group} />
     <span className="truncate">{fill(t("ide_threads.groups.in_group"), { group: group.name })}</span>
     <button type="button" aria-label={t("ide_threads.groups.leave_draft")} title={t("ide_threads.groups.leave_draft")}
       onClick={() => useIdeThreadsStore.getState().newThread(projectId)}

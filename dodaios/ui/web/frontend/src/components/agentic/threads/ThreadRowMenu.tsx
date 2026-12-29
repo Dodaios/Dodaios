@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Columns2, Hash, History, ListTree, Pencil, Pin, PinOff, SquarePlus, Trash2, Ungroup } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Columns2, Hash, History, Layers, Pencil, Pin, PinOff, SquarePlus, Trash2, Ungroup } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import { fill, useT } from "@/i18n";
 import { MAX_THREAD_COLUMNS, useIdeThreadsStore } from "@/store/ideThreads";
@@ -82,7 +82,7 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
         {!isArchived && <ThreadMenuItem icon={isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
           label={t(isPinned ? "sidebar.unpin_chat" : "sidebar.pin_chat")}
           onSelect={() => { store().setPinned(session.session_id, !isPinned); close(); }} />}
-        {!isArchived && <ThreadMenuItem icon={<ListTree className="h-3.5 w-3.5" />} label={t(group ? "ide_threads.groups.move_to" : "ide_threads.groups.add_to")}
+        {!isArchived && <ThreadMenuItem icon={<Layers className="h-3.5 w-3.5" />} label={t(group ? "ide_threads.groups.move_to" : "ide_threads.groups.add_to")}
           onSelect={() => setPickingGroup(true)} />}
         {group && <ThreadMenuItem icon={<Ungroup className="h-3.5 w-3.5" />} label={fill(t("ide_threads.groups.remove_from"), { group: group.name })}
           onSelect={() => { close(); void useThreadGroupsStore.getState().assign(session.session_id, null); }} />}

@@ -57,3 +57,11 @@ export interface UiLayoutContract {
   pages?: "columns-2" | "columns-3" | "grid-4" | "main-stack" | "rows-2" | "single" | "stack-main" | null;
   zoom_percent?: number | null;
 }
+
+export interface CreateThreadGroupContract {
+  name: string;
+  project_id?: string;
+  color?: "" | "blue" | "green" | "orange" | "red" | null;
+  icon?: "book-open" | "bot" | "boxes" | "brain" | "bug" | "calendar" | "cloud" | "code" | "credit-card" | "database" | "file-text" | "flag" | "flame" | "flask-conical" | "git-branch" | "globe" | "hammer" | "heart" | "image" | "key" | "layers" | "lightbulb" | "lock" | "message-circle" | "microscope" | "music" | "package" | "palette" | "puzzle" | "rocket" | "server" | "shield" | "shopping-cart" | "sparkles" | "star" | "target" | "terminal" | "trophy" | "wrench" | "zap";
+  session_ids?: Array<string>;
+}

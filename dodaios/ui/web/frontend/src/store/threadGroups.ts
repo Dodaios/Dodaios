@@ -16,7 +16,7 @@ interface ThreadGroupsState {
   read: () => Promise<void>;
   /** A new group with its first chats; null when it was refused (a toast says why). */
   create: (projectId: string, name: string, sessionIds: string[]) => Promise<ThreadGroup | null>;
-  update: (groupId: string, changes: { name?: string; color?: ThreadGroupColor }) => Promise<void>;
+  update: (groupId: string, changes: { name?: string; color?: ThreadGroupColor; icon?: string }) => Promise<void>;
   /** The group goes, its chats stay in the project. */
   dissolve: (groupId: string) => Promise<void>;
   /** Move a chat into a group, or out of its group with null. */

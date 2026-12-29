@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -165,6 +166,55 @@ def test_names_are_unique_in_a_project_whatever_their_case(rig: Rig):
     path = f"{BASE}/{other['group_id']}"
     assert rig.http.patch(path, json={"name": "release"}).status_code == 409
     assert rig.http.patch(path, json={"name": "docs", "color": "blue"}).json()["color"] == "blue"
+
+
+@pytest.mark.parametrize("icon", ["rocket", "\U0001f680", "\u2764\ufe0f", "\U0001f1e9\U0001f1ea"])
+def test_a_group_carries_an_icon_or_an_emoji(rig: Rig, icon: str):
+    path = f"{BASE}/{rig.create('Release')['group_id']}"
+
+    assert rig.http.patch(path, json={"icon": icon}).json()["icon"] == icon
+    # Another change leaves it, an empty one brings the usual icon back.
+    assert rig.http.patch(path, json={"name": "Next"}).json()["icon"] == icon
+    assert rig.http.patch(path, json={"icon": ""}).json()["icon"] == ""
+
+
+@pytest.mark.parametrize(
+    "icon", ["no-such-icon", "R", "7", "<b>", "\U0001f680 go", "\U0001f680" * 17]
+)
+def test_an_icon_is_never_free_text(rig: Rig, icon: str):
+    body = {"name": "Release", "project_id": "shop", "icon": icon}
+
+    refused = rig.http.post(BASE, json=body)
+
+    assert refused.status_code == 422
+    assert rig.groups() == []
+
+
+def test_new_groups_look_different_by_themselves(rig: Rig):
+    colors = [rig.create(f"Group {n}")["color"] for n in range(5)]
+
+    assert len(set(colors[:4])) == 4
+    assert colors[4] == colors[0]
+    assert rig.create("Elsewhere", project="api")["color"] == colors[0]
+    plain = rig.http.post(BASE, json={"name": "Plain", "project_id": "shop", "color": ""})
+    assert plain.json()["color"] == ""
+
+
+def test_a_database_from_an_earlier_preview_gains_the_icon(tmp_path: Path):
+    path = tmp_path / "chat.sqlite"
+    with sqlite3.connect(path) as old:
+        old.executescript(
+            thread_groups.SCHEMA.replace("    icon        TEXT NOT NULL DEFAULT '',\n", "")
+        )
+        old.execute(
+            "INSERT INTO agent_chat_thread_groups (group_id, project_id, name, created_ms) "
+            "VALUES ('grp_old', 'shop', 'Release', 1)"
+        )
+    old.close()
+
+    store = AgentChatStore(path)
+
+    assert store.groups.update("grp_old", icon="star").icon == "star"
 
 
 def test_groups_take_the_order_given_and_the_rest_follows(rig: Rig):
