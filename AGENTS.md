@@ -66,10 +66,9 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   `scripts/bench/responsiveness.py` green; checklist in docs/performance.md.
 - **Lean changes, no slop.** Smallest diff that fixes the cause; reuse before adding; no
   speculative layers, dead code or comments restating code. Measure before "faster".
-- **A feature that goes, goes whole.** Removing, hiding or retiring something a person could
-  use also removes, in the same change, its backend, routes, start-up work, settings,
-  dependencies, CI jobs, strings, tests and docs. Keep only what other features or stored data
-  still need, and name it in the PR. What has to wait gets an issue.
+- **A feature that goes, goes whole.** Removing or hiding something a person could use also
+  removes, in the same change, its backend, routes, start-up work, settings, dependencies, CI,
+  strings, tests and docs. Name in the PR what stays and why; what has to wait gets an issue.
 - **Never swallow an exception** without logging, re-raising or saying why silence is
   right. Never add a config field nothing reads. Both are gated.
 - **Secrets only through `get_secret`.** Never in code, config or a commit; voice and
