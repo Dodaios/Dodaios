@@ -310,6 +310,20 @@ def test_a_merge_keeps_only_what_passed_on_the_merged_change(tmp_path: Path) -> 
     }
 
 
+def test_a_merge_keeps_every_check_the_merged_change_passed(tmp_path: Path) -> None:
+    """The merged change passed two ``CHECK:`` commands, which two runs named first: the
+    merge keeps both, for its own folder."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "pytest tests/a.py", trigger="src/", origin="r0")
+    store.note_check("k", "pytest tests/b.py", trigger="lib/", origin="r1")
+    both = ["pytest tests/a.py", "pytest tests/b.py"]
+    store.promote_checks("r1", project="k", commands=both, trigger="")
+    assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
+        "pytest tests/a.py": ("active", ""),
+        "pytest tests/b.py": ("active", ""),
+    }
+
+
 def test_a_merge_at_the_root_hands_the_root_to_the_checks_it_keeps(tmp_path: Path) -> None:
     """``""`` is the project's root, a folder like any other; only ``None`` (not written
     down) leaves the noted folder."""

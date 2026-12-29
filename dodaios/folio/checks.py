@@ -320,6 +320,8 @@ def judge_change(
 
 
 def to_json(check: Check) -> dict[str, Any]:
+    """The page's row: ``state`` is ``active`` (it judges every change of its folder),
+    ``candidate`` (it judges nothing until a merged change passed it) or ``archived``."""
     return {
         "id": check.id,
         "project": check.project,
@@ -328,6 +330,6 @@ def to_json(check: Check) -> dict[str, Any]:
         "trigger": check.trigger,
         "passes": check.passes,
         "fails": check.fails,
-        "state": "archived" if check.state == "archived" else "active",
+        "state": check.state if check.state in ("active", "archived") else "candidate",
         "origin": check.origin,
     }

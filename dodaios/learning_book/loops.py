@@ -489,6 +489,8 @@ def folio(found: Mapping[str, Any]) -> LoopRead:
             )
         )
     for row in _rows(found.get("checks")):
+        if row.get("state") == "candidate":
+            continue  # it judges nothing until a merged change passed it: nothing learned yet
         project = text(row.get("project"))
         passes, fails = as_int(row.get("passes")), as_int(row.get("fails"))
         out.entries.append(

@@ -109,6 +109,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     store.set_meta(META_CONFIRMED, "1")
     store.add_lesson("p1", "Run the migration test before a schema change.")
     store.note_check("p1", "pytest tests/db", trigger="db/", origin="run")
+    store.promote_checks("run", project="p1", commands=["pytest tests/db"], trigger="db/")
+    # Passed by a change that was never merged: it judges nothing, so the book leaves it out.
+    store.note_check("p1", "pytest tests/extra", trigger="extra/", origin="closed-run")
     app.state.folio = FakeFolio(store)
 
     yield SimpleNamespace(
@@ -160,8 +163,9 @@ def test_the_route_reads_all_four_loops_in_one_shape(world) -> None:
 
     lesson = next(r for r in found.values() if r["kind"] == "lesson")
     assert lesson["what"] == "Run the migration test before a schema change."
-    check = next(r for r in found.values() if r["kind"] == "check")
+    (check,) = [r for r in found.values() if r["kind"] == "check"]
     assert check["what"] == "pytest tests/db" and check["at_ms"] > 0
+    assert check["state"] == "in_effect" and check["expected"]["trigger"] == "db/"
     assert check["observed"] == {"measured": False, "kind": "runs", "passes": 0, "runs": 0}
 
     build = found[f"self_build:{world.build.id}"]

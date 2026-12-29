@@ -377,6 +377,31 @@ def test_a_stopped_loop_reads_as_stopped_in_its_own_words() -> None:
     assert loops.memory({"running": False, "activity": []}).state == "stopped"
 
 
+def test_a_folio_check_no_merge_kept_yet_is_not_in_the_book() -> None:
+    """A candidate judges no change until a merged change passed it (docs/folio.md), so
+    nothing was learned yet: the book lists the checks a merge kept and those archived."""
+    answer = folio_answer()
+    answer["checks"].append(
+        {
+            "id": "k3",
+            "project": "p1",
+            "title": "",
+            "command": "pytest extra/test_extra.py",
+            "trigger": "extra/",
+            "passes": 1,
+            "fails": 0,
+            "state": "candidate",
+            "created_ms": NOW - DAY,
+        }
+    )
+    states = {row["id"]: row["state"] for row in loops.folio(answer).entries}
+    assert states == {
+        "folio:lesson:7": "in_effect",
+        "folio:check:k1": "in_effect",
+        "folio:check:k2": "archived",
+    }
+
+
 def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:
     rows = by_id(build(readers(), now_ms=NOW))
 

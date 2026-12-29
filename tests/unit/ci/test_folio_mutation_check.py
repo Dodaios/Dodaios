@@ -105,14 +105,162 @@ def test_the_gate_sees_what_the_static_gates_job_installs() -> None:
     """CI runs the gate with the static-gates job's light list (``ci.yml``) and the project
     without its dependencies; the end-to-end tests reach ``dodaios.society``, which imports
     aiosqlite (#2413)."""
-    installed = check.gate_distributions()
+    installed = check.gate_distributions().allowed
     project = check.PACKAGE.partition(".")[0]
     assert {project, "pytest", "hypothesis", "fastapi", "aiosqlite"} <= installed
     assert "send2trash" not in installed
 
 
+#: A lock of the shape ``uv lock`` writes: forks, markers, extras and one unrelated package.
+LOCK = """\
+version = 1
+[[package]]
+name = "Tool"
+version = "1.0"
+dependencies = [
+    { name = "needed" },
+    { name = "windows_only", marker = "sys_platform == 'win32'" },
+    { name = "styled", extra = ["fancy"] },
+    { name = "forked", version = "1.0", marker = "python_full_version < '3.12'" },
+    { name = "forked", version = "2.0", marker = "python_full_version >= '3.12'" },
+]
+[[package]]
+name = "needed"
+version = "3.0"
+[[package]]
+name = "windows-only"
+version = "1.0"
+[[package]]
+name = "styled"
+version = "1.0"
+[package.optional-dependencies]
+fancy = [{ name = "colours" }]
+plain = [{ name = "unasked" }]
+[[package]]
+name = "colours"
+version = "1.0"
+[[package]]
+name = "unasked"
+version = "1.0"
+[[package]]
+name = "forked"
+version = "1.0"
+resolution-markers = ["python_full_version < '3.12'"]
+[[package]]
+name = "forked"
+version = "2.0"
+resolution-markers = ["python_full_version >= '3.12'"]
+[[package]]
+name = "unrelated"
+version = "1.0"
+"""
+LINUX_311 = {"sys_platform": "linux", "python_version": "3.11", "python_full_version": "3.11.9"}
+WINDOWS_313 = {"sys_platform": "win32", "python_version": "3.13", "python_full_version": "3.13.1"}
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        pytest.param(
+            LINUX_311,
+            {"tool": "1.0", "needed": "3.0", "styled": "1.0", "colours": "1.0", "forked": "1.0"},
+            id="linux-3.11",
+        ),
+        pytest.param(
+            WINDOWS_313,
+            {
+                **{"tool": "1.0", "needed": "3.0", "styled": "1.0", "colours": "1.0"},
+                **{"windows-only": "1.0", "forked": "2.0"},
+            },
+            id="windows-3.13",
+        ),
+    ],
+)
+def test_the_gate_reads_what_ci_installs_from_the_lock(
+    environment: dict[str, str], expected: dict[str, str]
+) -> None:
+    """``install_locked.py --tools-only --with tool`` installs the tool and what its locked
+    version needs: a dependency whose marker does not hold is left out, an extra is
+    followed only where a dependency asks for it, and a forked package by its marker."""
+    import tomllib
+
+    lock = tomllib.loads(LOCK)
+    closure = check.locked_closure(lock, ["tool"], environment)
+    assert {name: version for name, (version, _extras) in closure.items()} == expected
+    assert closure["styled"][1] == {"fancy"}
+    # A forked package on the list itself: the entry whose resolution markers hold.
+    alone = check.locked_closure(lock, ["forked"], environment)
+    assert alone == {"forked": (expected["forked"], frozenset())}
+
+
+def gate_root(tmp_path: Path, workflow: str = "") -> Path:
+    """A checkout with a light list of one tool and :data:`LOCK`."""
+    listed = '          tools-only: "true"\n          with: tool\n'
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        workflow
+        or (
+            f"jobs:\n  {check.GATE_JOB}:\n    steps:\n      - uses: actions/checkout\n"
+            f"      - name: {check.GATE_STEP}\n        with:\n{listed}"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "The_App"\n', encoding="utf-8")
+    (tmp_path / "uv.lock").write_text(LOCK, encoding="utf-8")
+    return tmp_path
+
+
+def test_what_the_gate_allows_follows_the_lock_not_what_is_installed(tmp_path: Path) -> None:
+    """The tool is installed at its locked version, whose metadata here asks for more than
+    the lock holds: the lock says what CI installs. ``needed`` is installed at another
+    version than the lock's: what that version needs (no marker, or one that holds) stays
+    allowed and is named, since hiding it would fail a test for a reason CI never meets."""
+    metadata = {
+        "tool": ("1.0", ["otel-api>=1", "needed"]),
+        "needed": (
+            "3.1",
+            ["drift-dep", "for-all; extra == 'all'", "never; sys_platform == 'nonexistent'"],
+        ),
+        "drift-dep": ("1.0", ["drift-dep-dep; python_version >= '3'"]),
+    }
+    gate = check.gate_distributions(
+        gate_root(tmp_path), environment=LINUX_311, installed=metadata.get
+    )
+    locked = {"tool", "needed", "styled", "colours", "forked"}
+    assert gate.allowed == {"the-app", *locked, "drift-dep", "drift-dep-dep"}
+    assert gate.beyond == {"drift-dep", "drift-dep-dep"}
+    assert gate.drift == ("needed 3.1 (uv.lock: 3.0)",)
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        pytest.param(f"jobs:\n  lint:\n    steps:\n      - name: {check.GATE_STEP}\n", id="no-job"),
+        pytest.param(
+            f"jobs:\n  {check.GATE_JOB}:\n    steps:\n      - name: Other\n", id="no-step"
+        ),
+        pytest.param(
+            f"jobs:\n  {check.GATE_JOB}:\n    steps:\n      - name: {check.GATE_STEP}\n"
+            "        with:\n          tools-only: 'true'\n",
+            id="no-list",
+        ),
+        pytest.param(
+            f"jobs:\n  {check.GATE_JOB}:\n    steps:\n      - name: {check.GATE_STEP}\n"
+            f"        with: {{with: tool}}\n      - name: {check.GATE_STEP}\n",
+            id="two-steps",
+        ),
+    ],
+)
+def test_a_workflow_the_gate_cannot_read_stops_it_with_its_own_message(
+    tmp_path: Path, workflow: str
+) -> None:
+    with pytest.raises(SystemExit, match=re.escape(check.GATE_STEP)):
+        check.gate_distributions(gate_root(tmp_path, workflow), installed=lambda name: None)
+
+
 PROBE = """
 import importlib
+import importlib.metadata
 import importlib.util
 
 import pytest
@@ -128,6 +276,8 @@ def test_what_it_does_not_install_is_missing():
     assert importlib.util.find_spec("send2trash") is None
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("send2trash")
+    with pytest.raises(importlib.metadata.PackageNotFoundError):
+        importlib.metadata.version("send2trash")
 """
 
 
@@ -139,3 +289,69 @@ def test_a_test_the_gate_runs_cannot_import_what_ci_does_not_install(tmp_path: P
     probe.write_text(PROBE, encoding="utf-8")
     outcome = check.run_tests(None, [str(probe)])
     assert outcome.code == 0, outcome.tail
+
+
+def install(site: Path, name: str, files: dict[str, str]) -> None:
+    """``files`` in ``site``, recorded as installed by the distribution ``name``."""
+    info = site / f"{name.replace('-', '_')}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
+    record = [*files, f"{info.name}/METADATA", f"{info.name}/RECORD"]
+    (info / "RECORD").write_text("".join(f"{path},,\n" for path in record), encoding="utf-8")
+    for path, text in files.items():
+        (site / path).parent.mkdir(parents=True, exist_ok=True)
+        (site / path).write_text(text, encoding="utf-8")
+
+
+HIDING = """
+import importlib, importlib.metadata as metadata, importlib.util, sys
+root, site, later = sys.argv[1:4]
+sys.path[:0] = [root, site]
+sys.path.append(later)
+from scripts.ci import folio_mutation_check as check
+check.hide(check.gate_job_lacks(frozenset({"ns-kept"}), metadata.distributions(path=[site])))
+import ns.kept
+
+
+def found(name):
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:  # its parent package is not found either
+        return False
+
+
+names = ("ns", "ns.kept", "ns.gone", "gone_alone", "gone_ns", "gone_ns.part", "elsewhere")
+seen = {name: found(name) for name in names}
+assert importlib.import_module("elsewhere").WHERE == "later", "found further along the path"
+listed = {dist.metadata["Name"] for dist in metadata.distributions(path=[site])}
+print(sorted(name for name, found in seen.items() if found), sorted(listed))
+"""
+
+
+def test_the_gate_hides_a_distribution_by_its_own_files(tmp_path: Path) -> None:
+    """Two distributions share the namespace ``ns``: the one CI installs stays importable,
+    the module the other put into ``ns`` does not, nor a namespace only it holds. A module
+    of the same name further along the path, which it did not install, is found."""
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    site, later = tmp_path / "site", tmp_path / "later"
+    install(site, "ns-kept", {"ns/kept/__init__.py": ""})
+    install(site, "ns-gone", {"ns/gone/__init__.py": "", "gone_ns/part/__init__.py": ""})
+    install(site, "gone-alone", {"gone_alone.py": "", "elsewhere/__init__.py": "WHERE = 'site'"})
+    (later / "elsewhere").mkdir(parents=True)
+    (later / "elsewhere" / "__init__.py").write_text("WHERE = 'later'", encoding="utf-8")
+    script = tmp_path / "hiding.py"
+    script.write_text(HIDING, encoding="utf-8")
+    done = subprocess.run(  # noqa: S603 - our own interpreter and script
+        [sys.executable, str(script), str(ROOT), str(site), str(later)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split("\n")[0] == "['elsewhere', 'ns', 'ns.kept'] ['ns-kept']"

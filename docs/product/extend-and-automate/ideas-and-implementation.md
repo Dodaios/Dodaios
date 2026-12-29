@@ -123,7 +123,9 @@ desktop app. To turn the work down, close the pull request on GitHub.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which sources of ideas
-it is resting, and the lessons it gives the next coding agent.
+it is resting, the lessons it gives the next coding agent, and the checks it runs
+on later changes. A check counts from the merge of a change it passed; until then
+its row says **waits for a merge**.
 
 ## Write a Charter
 
@@ -164,8 +166,8 @@ own work.
 2. GitHub, connected under [Plugins](plugins), supplies open issues and holds the
    pull requests. When a rule in your repository asks for a review, that rule
    stays in force.
-3. The **Learning book** lists the lessons and checks these builds leave behind;
-   see [Self-Improvement and the Learning Book](self-improvement).
+3. The **Learning book** lists the lessons these builds leave behind and the
+   checks a merge kept; see [Self-Improvement and the Learning Book](self-improvement).
 4. When no subscription is free, builds wait. They do not switch to a paid key.
    [Safety and Approvals](safety-and-approvals) describes the rules for
    everything else your assistant does.

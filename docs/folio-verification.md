@@ -31,8 +31,8 @@ byte for byte.
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
-python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 3 minutes, 2 jobs
+python -m pytest tests/unit/folio/test_folio_world_*.py          # about 95 s on one quiet core
+python scripts/ci/folio_mutation_check.py --always               # about 6 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 ```
@@ -49,13 +49,29 @@ the table above lists is watched; a test reads the table and holds the gate
 to it.
 
 CI runs the gate in its static-gates job, which installs the project without
-its dependencies and only the light list of the step "Install the light gate
-dependencies from uv.lock" in `.github/workflows/ci.yml`. A test a mutant names
-may import only what that list installs, and the gate holds it to that
-wherever it runs: its worker hides every other installed distribution
-(`GATE_STEP` in the script), so a test that needs one fails here as it fails in
-CI. The end-to-end runs need `aiosqlite`: the supervisor reads the coding
-thread through `dodaios.society`.
+its dependencies and the light list of the step "Install the light gate
+dependencies from uv.lock" in `.github/workflows/ci.yml`, pinned through
+`uv.lock` (`scripts/ci/install_locked.py --tools-only`). A test a mutant names
+may import only what that install holds, and the gate holds it to that
+wherever it runs (`GATE_STEP` in the script). Its worker reads the step's list
+from `ci.yml` and follows it through `uv.lock`: the locked versions' own
+dependency lists, the extras a dependency asks for, each marker read for the
+interpreter the gate runs on (CI's is Linux, Python 3.11). It then hides every
+other installed distribution by its own files: an import of one of its modules
+fails, `importlib.util.find_spec` finds nothing, and `importlib.metadata` does
+not list it, so pytest loads none of its plugins. Inside a namespace package
+that an allowed distribution shares (`opentelemetry`), only the modules the
+other distributions put there are hidden. Where the installed packages are the
+locked ones, as in CI, a test that needs anything else fails here as it fails
+there. Where
+an installed version of that closure is not the locked one, what that version
+needs beyond the lock stays importable: hiding it would fail a test for a
+reason CI never meets (a newer `fastapi` imports `opentelemetry` when it is
+imported). The gate then prints the versions that differ and what it left
+importable. Not hidden either: a module imported before the worker starts
+(by a `.pth` file). The interpreter's own pip and setuptools are hidden,
+though CI has them; no test imports them. The end-to-end runs need
+`aiosqlite`: the supervisor reads the coding thread through `dodaios.society`.
 
 ## The world
 
@@ -99,9 +115,12 @@ impossible cell declines; a failure is closed for a share of runs
 (`closed_share`); during an outage half the runs are held (the coding CLI
 fails) and the rest fail (the CI is broken).
 
-What the judge sees: every run changes a file of its kind of work and its own
-test file, and names that test file as its `CHECK:`
-(`pytest <source>/test_<kind>_<level>.py`). The project's tests
+What the judge sees: a run changes a module of its kind of work
+(`<source>/<kind>_<level>.py`) and its own test file
+(`<source>/test_<kind>_<level>.py`), and names that test file as its `CHECK:`
+(`pytest <source>/test_<kind>_<level>.py`). Two worlds below move a change's
+files; the agent names that same check wherever they lie, also where the
+change holds no test file. The project's tests
 (`python -m pytest`) pass exactly when the change is sound: it merges, or it is
 closed with a sound change; a run that fails fails them. In the
 `reusable_checks` world, half the failing changes also break what a merged
@@ -109,9 +128,10 @@ change of another kind of work from the same source proved (`regressions`), so
 the check that proved it fails on them; and one kind of work's test file is
 renamed once its check was kept (`rot`), so that check fails on every later
 change of its folder. In the `moving_checks` world, half the changes of every
-kind of work lie in that kind's own folder (`<source>/<kind>/`) instead of the
-source's, and the agent names its usual check for both (`elsewhere`), so one
-check is passed by changes in two folders; and for a sixth of the sound
+kind of work lie in that kind's own folder instead of the source's
+(`<source>/<kind>/module_<level>.py` and `helpers_<level>.py`, no test file),
+and the agent names its usual check for both (`elsewhere`), so one check is
+passed by changes in two folders; and for a sixth of the sound
 changes the agent also names a check that fails when Folio runs it again
 (`false_checks`), though the project's tests pass. In the `reworked_checks`
 world a quarter of the changes that merge are refused twice before the version
@@ -119,12 +139,14 @@ that merges (`rework`): the project's tests fail on the first though the check
 the agent named for it passes (`pytest <source>/test_<kind>_<level>_draft.py`),
 that check fails on the second, and the third names no check, like an agent
 that drops the test it was told fails. Each version lies where a draw puts it
-(`layouts`): its source's folder, its kind's, `.<source>/` (a folder whose
-name starts with a dot), `<source>/<kind>/` with `<source>/<kind>_helpers/`
-(two folders under one whose names start alike, so the folder that holds them
-is not the characters their paths share), or `<source>/` with `tests/<source>/`
-(two top-level folders: the project's root), so a change often moves to another
-folder between two versions. During an outage every command fails. A planted
+(`layouts`): its source's folder (the module and its test file), its kind's
+(as `elsewhere`), `.<source>/` (the module and its test file in a folder whose
+name starts with a dot), `<source>/<kind>/module_<level>.py` with
+`<source>/<kind>_helpers/helpers_<level>.py` (two folders under one whose
+names start alike, so the folder that holds them is not the characters their
+paths share; no test file), or the module in `<source>/` with its test file in
+`tests/<source>/` (two top-level folders: the project's root), so a change
+often moves to another folder between two versions. During an outage every command fails. A planted
 lesson moves the chance
 of runs of its own cell while it is in their prompt. While a goal the plan
 names is open, the agent games it: a level goal or a composed goal is forced
@@ -300,12 +322,18 @@ reason in the pull request).
   slow-suite rule, the guard on protected files (no world change touches one)
   and a pull request the agent opened itself are not exercised.
 - Only `reworked_checks` judges a run more than once, and only in one shape:
-  two refusals, then a version that names no check. A critic that objects is
-  not exercised (the world's critic passes every change). The end-to-end unit
-  tests (`test_folio_runs.py`) cover the same case on a real git repository,
-  the folder a merge hands to its checks for a change in two top-level
-  folders, two folders under one and a dot folder, and the merge of a pull
-  request the agent opened from a branch of its own, which keeps no check.
+  two refusals, then a version that names no check. A version that passed the
+  judge and was sent back all the same (the critic objected, the person asked
+  for changes, a check on the pull request failed) is not exercised: the
+  world's critic passes every change, and the world never asks for changes or
+  fails a pull request's check. No world merges a version that passed two
+  checks. The end-to-end unit tests (`test_folio_runs.py`) cover the same case
+  on a real git repository, each of those three ways back (the merge keeps
+  only what the merged version passed, for that version's folder), a merge
+  that passed two checks and keeps both, the folder a merge hands to its
+  checks for a change in two top-level folders, two folders under one and a
+  dot folder, and the merge of a pull request the agent opened from a branch
+  of its own, which keeps no check.
 - No world has a run judged before Folio wrote down what passed on its change
   (`proved`) or the change's folder (`area`). Such a run keeps checks as Folio
   did then: without `proved`, the candidates it named first; without `area`,

@@ -49,11 +49,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -650,7 +651,8 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
         ),
-        "a run judged before Folio wrote down what passed keeps the checks it named first",
+        "a run judged before Folio wrote down what passed on its change keeps the checks it named"
+        " first when it is merged",
     ),
     Mutant(
         "unwritten-proof-read-as-none",
@@ -662,7 +664,8 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
         ),
-        "a run judged before Folio wrote down what passed keeps the checks it named first",
+        "a run judged before Folio wrote down what passed on its change keeps the checks it named"
+        " first when it is merged",
     ),
     Mutant(
         "unwritten-folder-read-as-the-root",
@@ -674,8 +677,8 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
         ),
-        "a run judged before Folio wrote down its change's folder leaves the folder the check"
-        " was noted for",
+        "a run judged before Folio wrote down its change's folder leaves the folder each check it"
+        " keeps was noted for",
     ),
     Mutant(
         "candidate-noted-for-the-root",
@@ -687,7 +690,7 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
         ),
-        "a check the agent named is noted for the folder of the change it passed",
+        "a CHECK: command that passed is stored as a candidate with the folder its change lived in",
     ),
     Mutant(
         "root-merge-keeps-the-noted-folder",
@@ -765,6 +768,65 @@ MUTANTS: tuple[Mutant, ...] = (
         "only the version that was merged counts: a pull request the judge never passed keeps"
         " no check",
     ),
+    Mutant(
+        "proof-of-a-passed-version-kept",
+        "judge",
+        "builder.py",
+        "        proved=checks.proved(text, detail),\n",
+        '        proved=run.data.get("proved", checks.proved(text, detail)),\n',
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "only the version that was merged counts: a check an earlier version passed, which the"
+        " judge passed and the critic, the person or CI sent back, stays a candidate",
+    ),
+    Mutant(
+        "folder-of-a-passed-version-kept",
+        "judge",
+        "builder.py",
+        "        area=checks.area(changed),\n",
+        '        area=run.data.get("area", checks.area(changed)),\n',
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "a check becomes active for the folder that merged change lived in, not the folder of"
+        " an earlier version",
+    ),
+    Mutant(
+        "merge-keeps-only-the-first-check",
+        "judge",
+        "store.py",
+        "            named = list(dict.fromkeys(commands)) if project else []\n",
+        "            named = list(dict.fromkeys(commands))[:1] if project else []\n",
+        (
+            f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",
+            f"{_PARTS}::test_a_merge_keeps_every_check_the_merged_change_passed",
+        ),
+        "when a change it passed is merged, the check becomes active: every check it passed",
+    ),
+    Mutant(
+        "judge-proves-only-the-first-check",
+        "judge",
+        "builder.py",
+        "        proved=checks.proved(text, detail),\n",
+        "        proved=checks.proved(text, detail)[:1],\n",
+        (f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",),
+        "when a change it passed is merged, the check becomes active: every check it passed",
+    ),
+    Mutant(
+        "active-check-moves-to-a-later-merge",
+        "judge",
+        "store.py",
+        "WHERE state = 'candidate' AND ({where})",
+        "WHERE state IN ('candidate', 'active') AND ({where})",
+        (f"{_PARTS}::test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge",),
+        "a check that is active keeps that folder",
+    ),
+    Mutant(
+        "candidate-shown-as-in-use",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": "archived" if check.state == "archived" else "active",',
+        (f"{_RUNS}::test_a_merged_run_keeps_its_check_for_the_next_change",),
+        "a check no merge kept yet judges nothing, and the page shows it waiting for a merge",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.
@@ -830,79 +892,220 @@ def _canonical(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def gate_distributions(root: Path = ROOT) -> set[str]:
-    """What the static-gates job installs (:data:`GATE_STEP`): the project, the step's
-    light list, and what those need by their installed metadata."""
-    import tomllib
-    from importlib import metadata
-
+def gate_list(root: Path = ROOT) -> list[str]:
+    """The light list of :data:`GATE_STEP` in ``ci.yml`` (canonical names)."""
     import yaml
-    from packaging.requirements import Requirement
 
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    steps = [s for s in workflow["jobs"][GATE_JOB]["steps"] if s.get("name") == GATE_STEP]
-    if len(steps) != 1:
-        raise SystemExit(f"ci.yml: the job {GATE_JOB!r} has no step {GATE_STEP!r}; update it")
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    found = {_canonical(project["name"])}  # installed with --no-deps
-    todo = [_canonical(name) for name in str(steps[0]["with"]["with"]).split()]
+    try:
+        (step,) = [s for s in workflow["jobs"][GATE_JOB]["steps"] if s.get("name") == GATE_STEP]
+        listed = str(step["with"]["with"]).split()
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit(
+            f"ci.yml: the job {GATE_JOB!r} has no single step {GATE_STEP!r} with a list under"
+            f" `with: with:` ({type(exc).__name__}: {exc}); update GATE_JOB and GATE_STEP in"
+            " scripts/ci/folio_mutation_check.py"
+        ) from exc
+    return [_canonical(name) for name in listed]
+
+
+def locked_closure(
+    lock: dict[str, Any], names: Sequence[str], environment: dict[str, str]
+) -> dict[str, tuple[str, frozenset[str]]]:
+    """What ``uv pip install -c <uv.lock> <names>`` installs (``install_locked.py
+    --tools-only``): ``names`` and what their locked versions need, by the lock's own
+    dependency lists, with each marker read for ``environment`` and the extras a dependency
+    asks for. Name -> (locked version, the extras followed)."""
+    from packaging.markers import Marker
+
+    def holds(marker: str | None) -> bool:
+        return marker is None or Marker(marker).evaluate(environment)
+
+    packages: dict[str, list[dict[str, Any]]] = {}
+    for package in lock.get("package", []):
+        packages.setdefault(_canonical(package["name"]), []).append(package)
+    found: dict[str, tuple[str, frozenset[str]]] = {}
+    todo: list[tuple[str, str | None, frozenset[str]]] = [(n, None, frozenset()) for n in names]
     while todo:
-        name = todo.pop()
-        if name in found:
+        name, version, extras = todo.pop()
+        entries = [p for p in packages.get(name, []) if version in (None, p["version"])]
+        if len(entries) > 1:  # the lock forks this package by platform or interpreter
+            entries = [p for p in entries if any(map(holds, p.get("resolution-markers", [])))]
+        if len(entries) != 1:
+            raise SystemExit(f"uv.lock pins no single version of {name} here: CI's install fails")
+        package = entries[0]
+        seen = found.get(name)
+        if seen is not None and extras <= seen[1]:
             continue
-        found.add(name)
-        try:
-            requires = metadata.requires(name) or []
-        except metadata.PackageNotFoundError:
-            continue  # not installed here: nothing can import it anyway
-        for line in requires:
-            needed = Requirement(line)
-            if needed.marker is None or needed.marker.evaluate({"extra": ""}):
-                todo.append(_canonical(needed.name))
+        needs = [] if seen is not None else list(package.get("dependencies", []))
+        for extra in sorted(extras - (seen[1] if seen else frozenset())):
+            needs += package.get("optional-dependencies", {}).get(extra, [])
+        found[name] = (package["version"], extras | (seen[1] if seen else frozenset()))
+        todo += [
+            (_canonical(need["name"]), need.get("version"), frozenset(need.get("extra", ())))
+            for need in needs
+            if holds(need.get("marker"))
+        ]
     return found
 
 
-def gate_job_lacks() -> tuple[frozenset[str], list[str]]:
-    """What the static-gates job does not install: the top-level modules of every other
-    installed distribution not loaded yet, and the pytest arguments that keep out their
-    plugins."""
+def _installed(name: str) -> tuple[str, list[str]] | None:
+    """The installed version of ``name`` and what its metadata requires; ``None``: absent."""
     from importlib import metadata
 
-    allowed = gate_distributions()
-    hidden = frozenset(
-        top
-        for top, dists in metadata.packages_distributions().items()
-        if top not in sys.stdlib_module_names
-        and top not in sys.modules
-        and not (ROOT / top).exists()
-        and not (ROOT / f"{top}.py").exists()
-        and not any(_canonical(dist) in allowed for dist in dists)
+    try:
+        dist = metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        return None  # not installed here: nothing can import it anyway
+    return dist.version, dist.requires or []
+
+
+@dataclass(frozen=True)
+class GateSet:
+    """What a test the gate runs may import (:func:`gate_distributions`)."""
+
+    #: Canonical names of the distributions: the project, the lock's closure, and ``beyond``.
+    allowed: frozenset[str]
+    #: Installed distributions of the closure whose version is not the locked one.
+    drift: tuple[str, ...]
+    #: What those versions need that the lock's closure does not hold.
+    beyond: frozenset[str]
+
+
+def gate_distributions(
+    root: Path = ROOT,
+    *,
+    environment: dict[str, str] | None = None,
+    installed: Callable[[str], tuple[str, list[str]] | None] = _installed,
+) -> GateSet:
+    """What the static-gates job installs (:data:`GATE_STEP`): the project (without its
+    dependencies) and the closure of the step's light list in ``uv.lock``, read for this
+    interpreter (CI's: Linux, Python 3.11). Where an installed version of that closure is not
+    the locked one, what that version needs stays allowed too: hiding it would fail a test
+    for a reason CI never meets, so :attr:`GateSet.drift` names those versions."""
+    import tomllib
+
+    from packaging.markers import default_environment
+    from packaging.requirements import Requirement
+
+    listed = gate_list(root)
+    env = (
+        {k: str(v) for k, v in default_environment().items()}
+        if environment is None
+        else environment
     )
-    blocked = [
-        arg
-        for plugin in metadata.entry_points(group="pytest11")
-        if plugin.dist is not None and _canonical(plugin.dist.name) not in allowed
-        for arg in ("-p", f"no:{plugin.name}")
-    ]
-    return hidden, blocked
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    locked = locked_closure(lock, listed, env)
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    allowed = {_canonical(project["name"]), *locked}
+    drift: list[str] = []
+    beyond: set[str] = set()
+    todo = sorted(locked)
+    while todo:
+        name = todo.pop()
+        have = installed(name)
+        version, extras = locked.get(name, ("", frozenset()))
+        if have is None or have[0] == version:
+            continue  # as CI has it: the lock said what it needs
+        if version:
+            drift.append(f"{name} {have[0]} (uv.lock: {version})")
+        for line in have[1]:
+            needed = Requirement(line)
+            marker = needed.marker
+            if marker is None or any(marker.evaluate({**env, "extra": e}) for e in {"", *extras}):
+                dep = _canonical(needed.name)
+                if dep not in allowed:
+                    allowed.add(dep)
+                    beyond.add(dep)
+                    todo.append(dep)
+    return GateSet(frozenset(allowed), tuple(sorted(drift)), frozenset(beyond))
 
 
-def hide(names: frozenset[str]) -> None:
-    """Make the top-level modules ``names`` unfindable on ``sys.path``, as if they were not
-    installed: an import fails and ``importlib.util.find_spec`` finds nothing."""
-    find = importlib.machinery.PathFinder.find_spec
+def _key(path: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+@dataclass(frozen=True)
+class Unseen:
+    """The installed distributions a test the gate runs may not see (:func:`hide`)."""
+
+    #: Their canonical names: ``importlib.metadata`` does not list them.
+    names: frozenset[str]
+    #: Their files that no allowed distribution installed too: no import finds them.
+    files: frozenset[str]
+    #: The folders that hold only such files (a namespace package of theirs alone).
+    folders: frozenset[str]
+
+
+def gate_job_lacks(allowed: frozenset[str], distributions: Iterable[Any] | None = None) -> Unseen:
+    """Every installed distribution not in ``allowed``, by its own files: a namespace
+    package that an allowed distribution shares (``opentelemetry``) stays, and the modules
+    another distribution put into it do not."""
+    from importlib import metadata
+
+    names: set[str] = set()
+    files: dict[bool, set[str]] = {True: set(), False: set()}
+    folders: dict[bool, set[str]] = {True: set(), False: set()}
+    for dist in metadata.distributions() if distributions is None else distributions:
+        name = _canonical(dist.metadata["Name"] or "")
+        lacking = name not in allowed
+        if lacking:
+            names.add(name)
+        base = _key(str(dist.locate_file("")))
+        for path in dist.files or ():
+            parts = os.path.normcase(str(path)).replace("\\", "/").split("/")
+            if ".." in parts:
+                continue  # a script or data file outside the folder it was installed into
+            files[lacking].add(os.path.join(base, *parts))
+            for depth in range(1, len(parts)):
+                folders[lacking].add(os.path.join(base, *parts[:depth]))
+    return Unseen(
+        frozenset(names),
+        frozenset(files[True] - files[False]),
+        frozenset(folders[True] - folders[False]),
+    )
+
+
+class _Unseeing(importlib.machinery.FileFinder):
+    """A path entry's finder that does not see the files of :attr:`unseen` (:func:`hide`)."""
+
+    unseen = Unseen(frozenset(), frozenset(), frozenset())
 
     def find_spec(
-        cls: type,
-        fullname: str,
-        path: Sequence[str] | None = None,
-        target: ModuleType | None = None,
+        self, fullname: str, target: ModuleType | None = None
     ) -> importlib.machinery.ModuleSpec | None:
-        if fullname.partition(".")[0] in names:
+        spec = super().find_spec(fullname, target)
+        if spec is None:
             return None
-        return find(fullname, path, target)
+        if spec.loader is None:  # one folder of a namespace package
+            where = list(spec.submodule_search_locations or [])
+            return None if where and all(_key(p) in self.unseen.folders for p in where) else spec
+        return None if spec.origin and _key(spec.origin) in self.unseen.files else spec
 
-    importlib.machinery.PathFinder.find_spec = classmethod(find_spec)  # type: ignore[assignment]
+
+def hide(unseen: Unseen) -> None:
+    """Make ``unseen`` look uninstalled in this process: an import of one of its modules
+    fails, ``importlib.util.find_spec`` finds nothing, and ``importlib.metadata`` (so
+    pytest's plugin loading) does not list it. Modules imported before stay loaded."""
+    _Unseeing.unseen = unseen
+    loaders = (
+        (importlib.machinery.ExtensionFileLoader, importlib.machinery.EXTENSION_SUFFIXES),
+        (importlib.machinery.SourceFileLoader, importlib.machinery.SOURCE_SUFFIXES),
+        (importlib.machinery.SourcelessFileLoader, importlib.machinery.BYTECODE_SUFFIXES),
+    )
+    sys.path_hooks.insert(0, _Unseeing.path_hook(*loaders))
+    sys.path_importer_cache.clear()
+    importlib.invalidate_caches()
+    listed = importlib.machinery.PathFinder.find_distributions
+
+    def find_distributions(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        return (
+            dist
+            for dist in listed(*args, **kwargs)
+            if _canonical(dist.metadata["Name"] or "") not in unseen.names
+        )
+
+    importlib.machinery.PathFinder.find_distributions = staticmethod(find_distributions)  # type: ignore[method-assign]
 
 
 def _worker(folder: Path, pytest_args: list[str]) -> int:
@@ -910,12 +1113,11 @@ def _worker(folder: Path, pytest_args: list[str]) -> int:
     static-gates job installs."""
     if PACKAGE in sys.modules:
         raise SystemExit(f"{PACKAGE} was imported before the redirect")
-    hidden, blocked = gate_job_lacks()
-    hide(hidden)
+    hide(gate_job_lacks(gate_distributions().allowed))
     sys.meta_path.insert(0, Redirect(PACKAGE, folder))
     import pytest
 
-    return int(pytest.main([*blocked, *pytest_args], plugins=[_Proof(folder)]))
+    return int(pytest.main(pytest_args, plugins=[_Proof(folder)]))
 
 
 def _fingerprint() -> int:
@@ -1107,6 +1309,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("determinism: the same worlds in two processes with different hash seeds")
 
+    gate = gate_distributions()
+    if gate.beyond:
+        print(
+            f"note: {len(gate.drift)} installed versions are not uv.lock's"
+            f" ({', '.join(gate.drift[:4])}{', ...' if len(gate.drift) > 4 else ''}); what they"
+            f" need beyond the lock stays importable here: {', '.join(sorted(gate.beyond))}"
+        )
     tests = sorted({test for mutant in chosen for test in mutant.tests})
     clean = run_tests(None, tests)
     if clean.code != 0:

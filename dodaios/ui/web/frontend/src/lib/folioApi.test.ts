@@ -169,6 +169,14 @@ describe("normalizeOverview", () => {
     expect(normalizeOverview({}).named_runs).toEqual([]);
   });
 
+  it("keeps a check that waits for a merge apart from one in use", () => {
+    const states = normalizeOverview({
+      checks: [{ id: "a", state: "active" }, { id: "c", state: "candidate" }, { id: "x", state: "archived" }, { id: "o" }],
+    }).checks.map((check) => check.state);
+    // An older backend said only "active" or "archived".
+    expect(states).toEqual(["active", "candidate", "archived", "active"]);
+  });
+
   it("gives whole records and goals for a record with holes in it", () => {
     const data = normalizeOverview({
       record: [

@@ -977,6 +977,36 @@ describe("the history, the checks and the lessons", () => {
     expect(archived.dataset.state).toBe("archived");
     expect(archived.textContent).toContain("archived");
   });
+
+  it("shows a check no merge kept yet as waiting, under the checks in use, applying nowhere", async () => {
+    state.checks.push({
+      id: "c-draft",
+      project: "harbor-notes",
+      title: "pytest extra/test_extra.py",
+      command: "pytest extra/test_extra.py",
+      trigger: "extra/",
+      passes: 1,
+      fails: 0,
+      state: "candidate",
+      origin: "run r-draft",
+    });
+    renderView();
+    await screen.findByTestId("folio-project");
+    fireEvent.click(within(screen.getByTestId("folio-group-learned")).getByTestId("folio-view-all"));
+    expect(groupKeys("learned").filter((key) => key?.startsWith("check:"))).toEqual(["check:c-tests", "check:c-draft", "check:c-lock"]);
+    const row = rowOf("check:c-draft");
+    expect(within(row).getByTestId("folio-row-meta").textContent).toBe("waits for a merge · passed 1, failed 0");
+    // Its own shape, quiet: it is not in use.
+    const icon = within(row).getByTestId("folio-row-icon");
+    expect(icon.querySelector("svg.lucide-shield-ellipsis")).not.toBeNull();
+    expect(icon.firstElementChild?.getAttribute("class")).toContain("text-muted-foreground");
+    expect(within(rowOf("check:c-tests")).getByTestId("folio-row-meta").textContent).toBe("passed 6, failed 1");
+    const waiting = within(openRow("check:c-draft")).getByTestId("folio-check");
+    expect(waiting.dataset.state).toBe("candidate");
+    expect(waiting.textContent).toContain("waits for a merge");
+    expect(waiting.textContent).not.toContain("applies:");
+    expect(within(waiting).getByTestId("folio-check-facts").textContent).toBe("from: run r-draft");
+  });
 });
 
 describe("the goals it set itself and what it knows about its work", () => {

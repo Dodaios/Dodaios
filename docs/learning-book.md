@@ -10,7 +10,7 @@ entry of the book links into its own:
 | Loop | Its page | What the book reads | Read path |
 | --- | --- | --- | --- |
 | Memory and notes | the assistant's profile (`agent-instructions`) | the notebooks' entries from the learning ledger, and the vault's learned memories with their current state | `soul_routes._ledger_lines` (the raw lines, folded per entry), `MemoryVault.audit_log` then `MemoryVault.get` |
-| Ideas & Implementation | `folio` | lessons and checks | `FolioStore.lessons`, `FolioStore.checks` |
+| Ideas & Implementation | `folio` | lessons, and the checks a merge kept (in use or archived) | `FolioStore.lessons`, `FolioStore.checks` |
 | Built for you | `self-build` | builds that went live | `BuildLedger.list`, `SelfBuild.status` |
 | Self-improvement | `self-improvement` | changes in effect and taken back | `rsi.overview.build`; for those taken back `ChangeStore.list(states=(REVERTED,), by_move=True)`, each as `rsi.overview._change` words it |
 
@@ -58,8 +58,8 @@ points and the shares stay on the Self-improvement page, one click away.
 ## Two tracks, never mixed
 
 - **Learned** (the fast clock): memories and notes from reviewed
-  conversations, Folio's lessons and checks. They apply from the moment they
-  are written. The book offers no button for them; forgetting a memory stays
+  conversations, Folio's lessons and the checks a merge kept. They apply from
+  the moment they are written, a check from the merge that kept it. The book offers no button for them; forgetting a memory stays
   on the assistant's profile.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
   the self-change registry's learned changes (settings, coding rules, notes the
@@ -74,7 +74,9 @@ Left out because nothing was learned or changed by them: a build that is still
 being made or checked, or that failed, and one that never went on trial (a
 proposal an earlier version left and the app archived at start, a build undone
 while it was still being made: `trial_started_ms` is 0); a candidate that waits
-for its measurement; the person's own changes; memories the vault imported
+for its measurement; a Folio check that waits for a merge (a candidate: it
+judges no change, and Folio's own page shows it as waiting); the person's own
+changes; memories the vault imported
 from another store or a calendar. A build the registry mirrors is listed
 once, as the build. Folio's goals are measurements, not something learned or
 changed, and stay on Folio's page.
@@ -183,7 +185,8 @@ case file in "Built for you"; the other entries open their loop's page.
 
 `tests/unit/learning_book/test_learning_book.py` (the shape with all four loops
 faked, each unreadable in turn, paging, rows from another version, a notebook
-entry folded from its ledger, endings counted since the last look),
+entry folded from its ledger, endings counted since the last look, a Folio
+check that waits for a merge left out),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
 and the loops' buttons, the memory's pause included, through the loops' own
 routes; memories the vault ended, replaced or imported; changes taken back by

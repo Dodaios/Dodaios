@@ -422,7 +422,8 @@
       "when": "applies: {trigger}",
       "tally": "passed {passes}, failed {fails}",
       "origin": "from: {origin}",
-      "archived": "archived"
+      "archived": "archived",
+      "candidate": "waits for a merge"
     },
     "goals": {
       "title": "Goals {name} set itself",

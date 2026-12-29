@@ -189,7 +189,8 @@ export interface FolioCheck {
   trigger: string;
   passes: number;
   fails: number;
-  state: "active" | "archived";
+  /** "active" judges every change of its folder; "candidate" judges nothing until a merged change passed it. */
+  state: "active" | "candidate" | "archived";
   origin: string;
 }
 
@@ -886,7 +887,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       trigger: text(check.trigger),
       passes: count(check.passes),
       fails: count(check.fails),
-      state: check.state === "archived" ? "archived" : "active",
+      state: check.state === "archived" || check.state === "candidate" ? check.state : "active",
       origin: text(check.origin),
     })),
     lessons: list<Partial<FolioLesson>>(data.lessons).map((lesson) => ({

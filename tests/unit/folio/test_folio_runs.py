@@ -457,11 +457,14 @@ async def test_a_merged_run_keeps_its_check_for_the_next_change(
     stored = world.store.checks(key)
     assert [c.command for c in stored] == ["python -m pytest -q tests/test_mul.py"]
     assert stored[0].state == "candidate" and stored[0].trigger == ""
+    # Until the merge it judges no change, and the page says so.
+    assert [c["state"] for c in (await world.folio.overview())["checks"]] == ["candidate"]
 
     world.host.set(1, state="MERGED", head_oid=run.data["head"])
     await world.folio.tick()
     assert world.store.checks(key)[0].state == "active"
     page = await world.folio.overview()
+    assert [c["state"] for c in page["checks"]] == ["active"]
     project = next(p for p in page["projects"] if p["key"] == key)
     assert project["level"] == {"now": 1, "settled": 1, "merged": 1, "clean": 1}
     assert page["checks"][0]["command"] == "python -m pytest -q tests/test_mul.py"
@@ -561,6 +564,86 @@ async def test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge(
     assert later.state == "review", later.note
     assert command not in later.data["tests"]
     assert [(c.passes, c.fails) for c in world.store.checks(key)] == [(0, 0)]
+
+
+MUL_CHECK = "python -m pytest -q tests/test_mul.py"
+
+
+@pytest.mark.parametrize(
+    "back", ["the-critic-objects", "the-person-asks", "a-check-on-the-pr-fails"]
+)
+async def test_only_the_merged_version_counts_after_a_version_that_passed_the_judge(
+    world: World, tmp_path: Path, back: str
+) -> None:
+    """The first version passed the judge with its check in extra/ and was sent back all the
+    same: by the critic, by the person, or by a check on the pull request. The version that
+    was merged dropped that test and passed a check of its own, with a file at the root.
+    The merge keeps only what the merged version passed, for the merged version's folder."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q extra/test_extra.py"
+
+    def first(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "extra/test_extra.py", EXTRA_OK)
+        thread.say(sid, turn, f"Added a test.\n\nCHECK: {command}")
+
+    def second(thread: FakeThread, sid: str, turn: str) -> None:
+        (Path(thread.folders[sid]) / "extra" / "test_extra.py").unlink()
+        thread.write(sid, "calc.py", MUL)
+        thread.write(sid, "tests/test_mul.py", MUL_TEST)
+        thread.say(sid, turn, f"Did it as asked.\n\nCHECK: {MUL_CHECK}")
+
+    if back == "the-critic-objects":
+        world.reviews = [{"verdict": "object", "findings": ["The test cannot fail."]}]
+        world.thread.script = [first, second]
+    else:
+        world.thread.script = [first]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    if back != "the-critic-objects":
+        assert run.data["proved"] == [command] and run.data["area"] == "extra/"
+        world.thread.script = [second]
+        if back == "the-person-asks":
+            await world.folio.changes(run.id, "Test mul instead.")
+        else:
+            world.host.set(1, checks="failing", failing=("lint",))
+            await world.folio.tick()
+        await world.finish_runs()
+    run = only_run(world)
+    assert len(world.thread.sent) >= 2 and run.state == "review", run.note
+    assert run.data["proved"] == [MUL_CHECK] and run.data["area"] == ""
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged"]
+    kept = {(c.command, c.state, c.trigger) for c in world.store.checks(key)}
+    assert kept == {(command, "candidate", "extra/"), (MUL_CHECK, "active", "")}
+
+
+async def test_a_merge_keeps_every_check_its_merged_version_passed(
+    world: World, tmp_path: Path
+) -> None:
+    """The merged version named two checks and passed both: the merge keeps both, for the
+    folder that holds the change."""
+    key = await ready(world, tmp_path, mode=2)
+    other = "python -m pytest -q tests/test_add_more.py"
+
+    def build(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL)
+        thread.write(sid, "tests/test_mul.py", MUL_TEST)
+        thread.write(sid, "tests/test_add_more.py", ADD_TEST)
+        thread.say(sid, turn, f"Added mul.\n\nCHECK: {MUL_CHECK}\nCHECK: {other}")
+
+    world.thread.script = [build]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data["proved"] == [MUL_CHECK, other] and run.data["area"] == ""
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    kept = {(c.command, c.state, c.trigger) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active", ""), (other, "active", "")}
 
 
 async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge(

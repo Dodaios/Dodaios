@@ -27,6 +27,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  ShieldEllipsis,
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
@@ -297,11 +298,20 @@ function useRowLook(locale: string, page: ProjectPage) {
       case "check": {
         const { check } = item;
         const archived = check.state === "archived";
+        const waiting = check.state === "candidate";
         return {
-          icon: archived ? tone(<Shield aria-hidden="true" />, "text-muted-foreground") : tone(<ShieldCheck aria-hidden="true" />, "text-success"),
+          icon: archived
+            ? tone(<Shield aria-hidden="true" />, "text-muted-foreground")
+            : waiting
+              ? tone(<ShieldEllipsis aria-hidden="true" />, "text-muted-foreground")
+              : tone(<ShieldCheck aria-hidden="true" />, "text-success"),
           state: t("folio.row.state.check"),
           title: check.title,
-          meta: joinFacts([archived && t("folio.checks.archived"), fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails })]),
+          meta: joinFacts([
+            archived && t("folio.checks.archived"),
+            waiting && t("folio.checks.candidate"),
+            fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails }),
+          ]),
           when: "",
         };
       }

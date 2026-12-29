@@ -185,6 +185,8 @@ export function timeOf(item: InboxItem): number {
 /** The newest first; rows without a time keep their order, after the others. */
 const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) - timeOf(a));
 
+const CHECK_ORDER: Record<FolioCheck["state"], number> = { active: 0, candidate: 1, archived: 2 };
+
 /**
  * The page's list: what needs the person first (work to review, proposals to
  * approve), then the pull requests in work, the ideas (research and proposals
@@ -224,9 +226,9 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
     ),
     // Where the proposals come from: every source, with what became of its proposals.
     ...(page.record?.sources ?? []).map((source): InboxItem => ({ key: `source:${source.source}`, type: "source", source })),
-    // The checks in use first; an archived one stays readable under them.
+    // The checks in use first, then those that wait for a merge; an archived one stays readable under them.
     ...[...page.checks]
-      .sort((a, b) => Number(a.state === "archived") - Number(b.state === "archived"))
+      .sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state])
       .map((check): InboxItem => ({ key: `check:${check.id}`, type: "check", check })),
     ...[...page.lessons].sort((a, b) => b.ts_ms - a.ts_ms).map((lesson): InboxItem => ({ key: `lesson:${lesson.id}`, type: "lesson", lesson })),
   ];
