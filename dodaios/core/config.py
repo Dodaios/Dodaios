@@ -84,7 +84,6 @@ def log_data_dir_once(log: Any = None) -> bool:
     )
     return True
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
 
 # Guards _resolve_writable_data_dir()'s lazy probe (separate from config_writer's _WRITE_LOCK).
 _data_dir_lock = threading.Lock()

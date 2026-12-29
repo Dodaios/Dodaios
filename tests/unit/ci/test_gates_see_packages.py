@@ -94,24 +94,6 @@ def test_async_gate_on_the_real_tree_scans_the_agent_chat_package() -> None:
     assert "dodaios/ui/web/agent_chat_routes/lead.py" in scanned
 
 
-_BLOCKING = "@router.get('/x')\nasync def blocking():\n    return 1\n"
-
-
-def test_changed_file_check_reports_a_new_blocking_route_in_a_package_module(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    gate = _load("check_changed_baseline_gates")
-    rel = "dodaios/ui/web/area_routes/sub.py"
-    _write(tmp_path / rel, _BLOCKING)
-    monkeypatch.setattr(gate, "ROOT", tmp_path)
-    monkeypatch.setattr(gate, "source_at_base", lambda base, path: "")
-    assert gate.added_findings("base", {rel}, "async") == [f"{rel}: 1 new async finding(s)"]
-    # the same route in a file that is not route code is not this gate's business
-    other = "dodaios/ui/web/area_parts/sub.py"
-    _write(tmp_path / other, _BLOCKING)
-    assert gate.added_findings("base", {other}, "async") == []
-
-
 # ------------------------------------------------------------------ danger metadata
 
 

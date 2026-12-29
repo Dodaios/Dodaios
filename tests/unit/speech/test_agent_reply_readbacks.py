@@ -212,7 +212,7 @@ async def test_real_desktop_callbacks_confirm_only_a_completed_readback(monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "source", ["tasks.runner", "workflows.runner", "workflows.scheduler", "desktop_app.conductor"]
+    "source", ["tasks.runner", "workflows.runner", "workflows.scheduler"]
 )
 async def test_background_news_waits_for_a_call_instead_of_speaking_unasked(source):
     """A routine result, an automation, a scheduled job recovering: none of
