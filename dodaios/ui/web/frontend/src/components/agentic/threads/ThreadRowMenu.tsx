@@ -1,19 +1,22 @@
 import { useState, type RefObject } from "react";
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Columns2, Hash, History, Pencil, Pin, PinOff, SquarePlus, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Columns2, Hash, History, ListTree, Pencil, Pin, PinOff, SquarePlus, Trash2, Ungroup } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
 import { MAX_THREAD_COLUMNS, useIdeThreadsStore } from "@/store/ideThreads";
+import { groupOfThread, useThreadGroupsStore } from "@/store/threadGroups";
+import { ThreadGroupPicker } from "./ThreadGroupPicker";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 import { ThreadFlagMenuItems, ThreadFlagNamesEditor } from "./ThreadFlags";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 
 /**
  * A thread row's own menu, the same from every list that shows the row:
- * rename, pin, side by side, its place in the project, a new thread beside
- * it, its code, the archive, its flag and delete. Delete asks once more in
- * place; the flag names are edited in place of the rows.
+ * rename, pin, its group, side by side, its place in the project, a new
+ * thread beside it, its code, the archive, its flag and delete. Delete asks
+ * once more in place; the group is picked and the flag names are edited in
+ * place of the rows.
  */
-export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, onRename, onMove, onNewThread, onRemove }: {
+export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, onRename, onCreateGroup, onMove, onNewThread, onRemove }: {
   anchor: RefObject<HTMLElement | null>;
   /** The project the row belongs to; "" while no menu is open. */
   projectId: string;
@@ -23,6 +26,7 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
   siblings: readonly AgentChatSession[];
   onClose: () => void;
   onRename: (session: AgentChatSession) => void;
+  onCreateGroup: (projectId: string, name: string, sessionId: string) => void;
   onMove: (projectId: string, sourceId: string, targetId: string, before: boolean) => void;
   onNewThread: (projectId: string) => void;
   onRemove: (sessionId: string) => void;
@@ -37,7 +41,10 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The menu shows the flag names to edit in place of its rows.
   const [editingFlags, setEditingFlags] = useState(false);
-  const close = () => { setConfirmDelete(false); setEditingFlags(false); onClose(); };
+  const groups = useThreadGroupsStore((state) => state.groups);
+  const group = session ? groupOfThread(groups, session.session_id) : undefined;
+  const [pickingGroup, setPickingGroup] = useState(false);
+  const close = () => { setConfirmDelete(false); setEditingFlags(false); setPickingGroup(false); onClose(); };
   const store = useIdeThreadsStore.getState;
 
   const isArchived = session !== null && session.session_id in archived;
@@ -55,6 +62,10 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
   return <ThreadPopover anchor={anchor} open={session !== null} onClose={close} label={t("ide_threads.thread_actions")} width={250}>
     {session && (editingFlags
       ? <ThreadFlagNamesEditor onClose={() => setEditingFlags(false)} />
+      : pickingGroup
+      ? <ThreadGroupPicker groups={groups.filter((entry) => entry.project_id === projectId)} current={group?.group_id ?? null}
+        onPick={(groupId) => { close(); void useThreadGroupsStore.getState().assign(session.session_id, groupId); }}
+        onCreate={(name) => { close(); onCreateGroup(projectId, name, session.session_id); }} />
       : confirmDelete
       ? <div className="p-2">
         <p className="text-sm text-foreground">{t("ide_threads.delete_confirm")}</p>
@@ -71,6 +82,10 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
         {!isArchived && <ThreadMenuItem icon={isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
           label={t(isPinned ? "sidebar.unpin_chat" : "sidebar.pin_chat")}
           onSelect={() => { store().setPinned(session.session_id, !isPinned); close(); }} />}
+        {!isArchived && <ThreadMenuItem icon={<ListTree className="h-3.5 w-3.5" />} label={t(group ? "ide_threads.groups.move_to" : "ide_threads.groups.add_to")}
+          onSelect={() => setPickingGroup(true)} />}
+        {group && <ThreadMenuItem icon={<Ungroup className="h-3.5 w-3.5" />} label={fill(t("ide_threads.groups.remove_from"), { group: group.name })}
+          onSelect={() => { close(); void useThreadGroupsStore.getState().assign(session.session_id, null); }} />}
         <ThreadMenuItem icon={<Columns2 className="h-3.5 w-3.5" />} label={t("ide_threads.open_side_by_side")}
           disabled={inMain || inSide || columnsFull}
           onSelect={() => { store().placeColumn({ sessionId: session.session_id, projectId }, split.length + 1); close(); }} />

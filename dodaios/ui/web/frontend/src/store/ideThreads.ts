@@ -41,6 +41,8 @@ export interface ThreadSelection {
    * so the thread view can lead back to it.
    */
   fromTeam?: string;
+  /** The sidebar group a draft's thread joins once its first message creates it. */
+  groupId?: string;
 }
 
 /** A terminal agent shown in the main column, over the thread that was open there. */
@@ -205,7 +207,7 @@ interface IdeThreadsState {
   /** Open an existing thread. */
   openThread: (sessionId: string, projectId: string) => void;
   /** Open an empty draft in a project; its first message starts the thread. */
-  newThread: (projectId: string) => void;
+  newThread: (projectId: string, groupId?: string) => void;
   /** Open a team thread. */
   openTeam: (teamId: string, projectId: string) => void;
   /** Open the form that starts a team thread in a project. */
@@ -280,8 +282,8 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     // A thread shows in one column only: picked for the main one, it leaves its side column.
     set({ selection, pane: null, ...withoutSplit(get(), sessionId) });
   },
-  newThread: (projectId) => {
-    const selection = { projectId, sessionId: null };
+  newThread: (projectId, groupId) => {
+    const selection = { projectId, sessionId: null, ...(groupId && { groupId }) };
     write(SELECTION_KEY, selection);
     set((state) => ({ selection, pane: null, focusNonce: state.focusNonce + 1 }));
   },

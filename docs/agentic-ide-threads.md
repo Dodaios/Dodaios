@@ -111,6 +111,18 @@ quiet heading, with no lines between them. Top to bottom:
   row menu. A folder ordered by hand shows no day lines, and "Sort project by
   recent activity" in the row menu returns it to newest first. A shut
   project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
+- **Chat groups:** inside a project, chats of one task can stand under a name
+  of their own. A group is not a folder: it creates nothing on disk and changes
+  nothing about where its chats run. Groups stand above the chats in none.
+  Their heading folds them, shows how many chats they hold and, folded, what
+  the most pressing one needs. A group starts from the project's menu ("New
+  chat group") or from a chat's ("Add to group…", which finds a group by typing
+  or creates one). Chats are dragged onto a heading or between a group's rows,
+  and out again beside a chat in no group. The heading's menu starts a new chat
+  in the group, renames, colours, moves and dissolves it; dissolving keeps the
+  chats. Dragging a heading, or Alt with an arrow key on it, moves the group.
+  A pinned or archived chat keeps its group and returns to it. A fork, or the
+  same first message for one more model, joins the group of its source.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
   opens the options of the workspace on screen.
@@ -119,7 +131,12 @@ There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
 Pins, the archive and a folder's manual order are kept in this browser
-profile (`localStorage`), like the flags.
+profile (`localStorage`), like the flags and which folders and groups are
+folded. The groups themselves are stored with the chats
+(`dodaios/agent_chat/thread_groups.py`), so every window and every agent sees
+the same ones: `GET /api/agent-chat/thread-groups` lists them, and a change is
+announced to open windows under the `thread_groups` topic. A group decides
+which project its chats are listed in.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
