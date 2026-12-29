@@ -90,6 +90,8 @@ describe("folio strings", () => {
       // Goals and the record: every number is a count that the page fills in.
       "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
       "declined", "discarded",
+      // The record of bets (#2361): a cell is a source of opportunities with one move.
+      "move",
     ]);
     for (const [key, text] of source) {
       for (const token of placeholders(text)) expect(known.has(token.slice(1, -1)), `${key}: ${token}`).toBe(true);

@@ -12,6 +12,7 @@
  * older or younger than this page never takes the page down.
  */
 
+import { normalizeBetRecord, type FolioBetRecord } from "./folioBets";
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
@@ -71,7 +72,8 @@ export interface FolioProject {
  * Where a proposal came from. `signal` is an idea taken from what the team said
  * in the connected team chat; it always waits for the person's seal.
  */
-export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal";
+/** `bet`: a piece of a feature bet the person decided (its prototype, trial, removal or restore). */
+export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal" | "bet";
 export type ProposalKind = "fix" | "test" | "feature" | "prototype" | "exploration" | "chore";
 export type ProposalSize = "small" | "medium" | "large";
 export type ProposalState =
@@ -281,6 +283,8 @@ export interface FolioRecord {
   project: string;
   cells: FolioCell[];
   sources: FolioSourceRecord[];
+  /** The record of feature bets per cell (#2361). */
+  bets: FolioBetRecord;
 }
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
@@ -899,6 +903,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       project: text(known.project),
       cells: list<Partial<FolioCell>>(known.cells).map(normalizeCell),
       sources: list<Partial<FolioSourceRecord>>(known.sources).map(normalizeSource),
+      bets: normalizeBetRecord(known.bets),
     })),
     // A goal of a kind this page has no sentence for is left out, not shown as a riddle.
     goals: list<Partial<FolioGoal>>(data.goals)

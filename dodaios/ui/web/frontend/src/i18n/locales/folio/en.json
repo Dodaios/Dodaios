@@ -105,7 +105,8 @@
       "reject_confirm": "Reject this work? The pull request is closed and its branch is deleted.",
       "reject_confirm_local": "Reject this work? Its branch is deleted.",
       "reject_yes": "Yes, reject it",
-      "keep": "Keep it"
+      "keep": "Keep it",
+      "never_merged": "A prototype is never merged."
     },
     "critic": {
       "title": "The critic",
@@ -190,7 +191,8 @@
       "scout": "found while reading the code",
       "idea": "an idea of {name}",
       "person": "your own idea",
-      "signal": "from team talk"
+      "signal": "from team talk",
+      "bet": "from a feature bet you decided"
     },
     "size": {
       "small": "small change",
@@ -514,7 +516,38 @@
         "resting": "Resting: {name} starts none of this work by itself for now."
       },
       "last_one": "Its last run",
-      "last": "Its last {n} runs, the newest first"
+      "last": "Its last {n} runs, the newest first",
+      "bets": {
+        "title": "What your decisions on bets teach",
+        "cell": "Bets from {source}: {move}",
+        "source": {
+          "need": "a need you showed",
+          "adjacent": "two capabilities that go together",
+          "outside": "a public source",
+          "transfer": "another field"
+        },
+        "move": {
+          "combine": "combine",
+          "transfer": "transfer",
+          "invert": "invert a principle",
+          "remove": "remove",
+          "automate": "automate",
+          "serve": "serve someone new"
+        },
+        "row": "{n} of {total} taken",
+        "too_few": "Too few cases to say: {n} of {needed} decided",
+        "count": {
+          "shown": "cases: {n}",
+          "taken": "taken: {n}",
+          "turned_down": "turned down: {n}",
+          "further": "taken further: {n}",
+          "kept": "kept: {n}",
+          "removed": "removed: {n}",
+          "fruitful": "built on later: {n}"
+        },
+        "rest": "Resting since {since}: you turned down its last {n} cases. Until {until} no round passes on one of its candidates.",
+        "no_reason": "No reason given."
+      }
     },
     "research": {
       "scope": "Scoping the question",
