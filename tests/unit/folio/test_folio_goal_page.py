@@ -111,6 +111,15 @@ def test_not_this_one_needs_a_reason(tmp_path: Path) -> None:
     assert store.goal(goal.id) is not None and store.goal(goal.id).state == "open"  # type: ignore[union-attr]
 
 
+def test_the_persons_reason_is_kept_on_one_line_and_to_its_length(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    goals.review(store, "k", [], [proposal("p")], 1_000)
+    said = "\n" + "word\t " * 100  # 100 words, 500 characters once folded
+    ended = goals.not_this_one(store, _open(store, "level"), said, [], [proposal("p")], 2_000)
+    assert ended.reason["text"] == " ".join(said.split())[: goals.REASON_CHARS]
+    assert len(ended.reason["text"]) == goals.REASON_CHARS == 300
+
+
 def test_a_refusal_covers_only_its_own_kind_and_subject(tmp_path: Path) -> None:
     store = _store(tmp_path)
     proposals = [proposal("p")]
@@ -344,6 +353,18 @@ def test_a_goal_that_ended_keeps_the_window_it_had(tmp_path: Path) -> None:
     shown = _shown(store, store.goal(goal.id), later, [proposal("p")])  # type: ignore[arg-type]
     assert [slot["id"] for slot in shown["window"]] == ["p-2000", "p-2001"]
     assert shown["progress"] == {"counted": 2, "value": 1}
+
+
+def test_an_end_that_kept_no_count_shows_what_was_in_when_it_ended(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    goals.review(store, "k", [], [proposal("p")], 1_000)
+    goal = _open(store, "level")
+    first = history("p", "cf", start=2_000)
+    # An end whose numbers hold no count (an older record): what ended after it is not its.
+    store.settle_goal(goal, "given_up", {}, 3_000, reason={"code": "project_off"})
+    later = [*first, *history("p", "ccc", start=4_000)]
+    shown = _shown(store, store.goal(goal.id), later, [proposal("p")])  # type: ignore[arg-type]
+    assert [slot["id"] for slot in shown["window"]] == ["p-2000", "p-2001"]
 
 
 def test_a_pinned_goal_stands_first_and_is_never_cut_from_the_page(tmp_path: Path) -> None:

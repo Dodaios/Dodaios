@@ -311,8 +311,9 @@ def test_a_missed_goal_says_so_in_its_reason(tmp_path: Path) -> None:
     goals.review(store, "k", [], [proposal("p")], 1_000)
     goals.review(store, "k", history("p", "cfxrc", start=2_000), [proposal("p")], 3_000)
     (missed,) = store.goals("k", states=("missed",))
-    assert missed.reason == {"code": "target_missed"}
-    assert len(store.lessons("k")) == 1
+    (left,) = store.lessons("k")
+    # The reason names the lesson the miss left, by id.
+    assert missed.reason == {"code": "target_missed", "lesson": left["id"]}
 
 
 def test_a_goal_for_a_source_folio_no_longer_answers_for_is_given_up(

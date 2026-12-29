@@ -420,6 +420,24 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_GOAL_PAGE}::test_a_goal_that_ended_keeps_the_window_it_had",),
         "a goal that ended shows what it counted when it ended",
     ),
+    Mutant(
+        "countless-end-window-grows",
+        "goals",
+        "goals.py",
+        "    return [item for item in window if item.updated_ms <= goal.settled_ms]\n",
+        "    return window\n",
+        (f"{_GOAL_PAGE}::test_an_end_that_kept_no_count_shows_what_was_in_when_it_ended",),
+        "a goal that ended shows what it counted when it ended",
+    ),
+    Mutant(
+        "reason-not-cut",
+        "goals",
+        "goals.py",
+        '    text = " ".join(why.split())[:REASON_CHARS]\n',
+        '    text = " ".join(why.split())\n',
+        (f"{_GOAL_PAGE}::test_the_persons_reason_is_kept_on_one_line_and_to_its_length",),
+        'the reason for "not this one" is kept to 300 characters',
+    ),
     # ------------------------------------------------------------ lessons
     Mutant(
         "miss-teaches-nothing",
