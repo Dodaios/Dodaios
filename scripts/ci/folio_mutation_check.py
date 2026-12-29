@@ -975,6 +975,26 @@ MUTANTS: tuple[Mutant, ...] = (
         "a miss the surroundings caused says nothing about the prediction",
     ),
     Mutant(
+        "source-opens-above-look",
+        "policy",
+        "policy.py",
+        "    if opened > look:\n",
+        "    if False:\n",
+        (f"{_POLICY}::test_a_source_goal_opens_only_on_what_it_looked_at",),
+        "a source goal opens only on what it looked at",
+    ),
+    Mutant(
+        "restale-never",
+        "policy",
+        "policy.py",
+        'if e.status == "restale"} if store else set()\n',
+        'if e.status == "restale" and False} if store else set()\n',
+        (
+            f"{_POLICY}::test_a_value_learned_against_another_default_is_judged_again_without_an_update",
+        ),
+        "a value learned against another default is judged again, the same app or not",
+    ),
+    Mutant(
         "rules-round-never-called",
         "policy",
         "loop.py",
