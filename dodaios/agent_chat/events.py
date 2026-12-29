@@ -154,6 +154,8 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
         "usage_delta",
         "subagent_progress",
         "turn_resumed",
+        # What a voice call in the thread is doing now; nothing once it ended.
+        "voice_call",
     }
 )
 

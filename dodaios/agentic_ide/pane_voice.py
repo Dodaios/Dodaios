@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
 from loguru import logger
 
 from dodaios.workspace import cli_voice
+
+from .activity import record_work_start
 
 if TYPE_CHECKING:
     from .pane_state import Terminal
@@ -32,6 +35,9 @@ TYPED_S: float = 3.0
 #: The part of the screen a CLI's voice state is read from.
 SCREEN_LINES: Final[int] = 30
 PROMPT_SIGNS: Final[tuple[str, ...]] = ("❯", ">", "›")
+#: Seats whose CLI answered that it does not have its first voice mode. Not
+#: asked again until the next start of the app.
+_missing: set[tuple[str, str]] = set()
 
 
 async def start(registry: Registry, wanted: str, *, workspace_id: str | None = None) -> Terminal:
@@ -42,7 +48,7 @@ async def start(registry: Registry, wanted: str, *, workspace_id: str | None = N
     itself refused.
     """
     from . import fleet_actions
-    from .session import AgentBusyError, SessionError
+    from .session import SessionError
 
     owner, term, voice = _voice_pane(registry, wanted, workspace_id)
     # Both looks are needed: Claude Code takes text before its prompt box is
@@ -53,22 +59,85 @@ async def start(registry: Registry, wanted: str, *, workspace_id: str | None = N
     async with term.prompt_lock:
         if term.status != "live" or not term.pty_id:
             raise SessionError(f"{term.name} is not running, so voice was not started.")
-        if _line(term, voice.on_screen):
+        if shown(term, voice) is not None:
             return term
-        earlier = _line(term, voice.refusal)
-        if voice.start_command:
-            # A key works beside a running turn; a typed line needs the prompt.
-            if busy := await _busy(registry, term):
-                raise AgentBusyError(f"{term.name} is busy ({busy}). Start voice when it is done.")
-            await _command(registry, term, voice.start_command)
-        if voice.start_key:
-            await asyncio.sleep(ARM_S if voice.start_command else 0)
-            if not registry._pool(term).write(term.pty_id, voice.start_key):
-                raise SessionError(f"Could not write to {term.name}.")
-        if problem := await _problem(term, voice, earlier):
-            raise SessionError(problem)
+        seat = (term.agent, term.account or "")
+        for option in voice.options():
+            if option.instead is not None and seat in _missing:
+                continue
+            problem = await _press(registry, term, option)
+            if not problem:
+                break
+            if option.instead is None or not re.search(option.missing, problem):
+                raise SessionError(problem)
+            _missing.add(seat)
+            logger.info("Agentic IDE: {} to {}: {}", term.agent, option.start_command, problem)
     logger.info("Agentic IDE: {} voice started in {}", term.agent, term.name)
     return term
+
+
+async def _press(registry: Registry, term: Terminal, voice: cli_voice.CliVoice) -> str:
+    """Start this voice mode; the CLI's own sentence when it refuses, else ""."""
+    from .session import AgentBusyError
+
+    earlier = _line(term, voice.refusal)
+    if voice.start_command:
+        # A key works beside a running turn; a typed line needs the prompt.
+        if busy := await _busy(registry, term):
+            raise AgentBusyError(f"{term.name} is busy ({busy}). Start voice when it is done.")
+        await _command(registry, term, voice.start_command)
+    if voice.start_key:
+        await asyncio.sleep(ARM_S if voice.start_command else 0)
+        _write(registry, term, voice.start_key)
+    return await _problem(term, voice, earlier)
+
+
+def shown(term: Terminal, voice: cli_voice.CliVoice) -> tuple[cli_voice.CliVoice, str] | None:
+    """The voice mode the CLI's screen shows as on, with that line; ``None`` = off."""
+    for option in voice.options():
+        if line := _line(term, option.on_screen):
+            return option, line
+    return None
+
+
+async def mute(registry: Registry, wanted: str, *, workspace_id: str | None = None) -> None:
+    """Mute the microphone of the running call, or turn it on again."""
+    from .session import SessionError
+
+    _owner, term, voice = _voice_pane(registry, wanted, workspace_id)
+    async with term.prompt_lock:
+        on = shown(term, voice) if term.pty_id else None
+        if on is None or not on[0].mute:
+            raise SessionError(f"{term.display_name} has no microphone to mute now.")
+        if on[0].mute.startswith("/"):
+            await _command(registry, term, on[0].mute)
+        else:
+            _write(registry, term, on[0].mute)
+
+
+async def send(registry: Registry, wanted: str, *, workspace_id: str | None = None) -> None:
+    """Send what was dictated, as the CLI's own keys do."""
+    from .session import SessionError
+
+    _owner, term, voice = _voice_pane(registry, wanted, workspace_id)
+    async with term.prompt_lock:
+        on = shown(term, voice) if term.pty_id else None
+        if on is None or not on[0].send_keys:
+            raise SessionError(f"{term.display_name} is not recording.")
+        for index, key in enumerate(on[0].send_keys):
+            await asyncio.sleep(ARM_S if index else 0)
+            _write(registry, term, key)
+        # As after a prompt typed by hand: it reads as working from now on.
+        record_work_start(term, time.time())
+        term.last_submit_at = time.time()
+        term.submit_generation = term.process_generation
+
+
+def _write(registry: Registry, term: Terminal, data: str) -> None:
+    from .session import SessionError
+
+    if not registry._pool(term).write(term.pty_id or "", data):
+        raise SessionError(f"Could not write to {term.name}.")
 
 
 async def stop(registry: Registry, wanted: str, *, workspace_id: str | None = None) -> Terminal:
@@ -81,15 +150,15 @@ async def stop(registry: Registry, wanted: str, *, workspace_id: str | None = No
     async with term.prompt_lock:
         # Pressed only while voice shows as on: off, the key starts it (a
         # toggle) or interrupts the agent (Escape).
-        if term.pty_id and _line(term, voice.on_screen):
-            registry._pool(term).write(term.pty_id, voice.stop_key)
+        if term.pty_id and (on := shown(term, voice)) and on[0].stop_key:
+            _write(registry, term, on[0].stop_key)
     return term
 
 
 async def toggle(registry: Registry, wanted: str, *, workspace_id: str | None = None) -> bool:
     """One press of the button: start voice, or end it while it is on. True = on now."""
     _owner, term, voice = _voice_pane(registry, wanted, workspace_id)
-    on = bool(term.pty_id and voice.stop_key and _line(term, voice.on_screen))
+    on = bool(term.pty_id and voice.stop_key and shown(term, voice))
     await (stop if on else start)(registry, wanted, workspace_id=workspace_id)
     return not on
 

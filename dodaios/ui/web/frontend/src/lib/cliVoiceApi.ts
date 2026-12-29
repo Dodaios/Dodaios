@@ -12,6 +12,15 @@ export interface CliVoice {
   min_version: string;
 }
 
+/** What a thread's voice call does now, as the agent's own terminal shows it. */
+export interface VoiceCall {
+  phase: "starting" | "listening" | "speaking" | "working" | "muted" | "asking" | "off";
+  /** Dictation: the words taken down so far. */
+  heard: string;
+  can_mute: boolean;
+  can_send: boolean;
+}
+
 interface VoicePane { workspace_id: string; name: string; history_id: string }
 
 /** Open the thread's conversation in the CLI's terminal with its voice mode on. */
@@ -21,6 +30,14 @@ export async function startThreadVoice(sessionId: string): Promise<OpenPane> {
     "voice-failed",
   );
   return { workspaceId: pane.workspace_id, name: pane.name, historyId: pane.history_id };
+}
+
+/** Mute the call's microphone or turn it on again; send what was dictated. */
+export async function pressThreadVoice(sessionId: string, button: "mute" | "send"): Promise<void> {
+  await json(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cli-voice/${button}`, { method: "POST" }),
+    "voice-failed",
+  );
 }
 
 /** End it: the terminal closes and what was said joins the thread. */

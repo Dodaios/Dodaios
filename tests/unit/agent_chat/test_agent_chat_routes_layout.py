@@ -115,6 +115,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/{session_id}/handoff"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cli-voice"),
     ("DELETE", "/api/agent-chat/sessions/{session_id}/cli-voice"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/cli-voice/{button}"),
     ("POST", "/api/agent-chat/sessions/{session_id}/open-in-app"),
 ]
 

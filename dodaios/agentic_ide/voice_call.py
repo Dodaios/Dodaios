@@ -1,0 +1,79 @@
+"""What a thread's voice call is doing, read off its CLI's screen for the chat.
+
+The call runs in the CLI's own terminal (:mod:`.thread_voice`). The person
+stays in the thread and sees there what the terminal shows: whether the agent
+listens, speaks or works, and the words it takes down.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any, Final
+
+from dodaios.workspace import cli_voice
+
+from . import pane_voice
+from .activity import visible_rows
+
+if TYPE_CHECKING:
+    from .pane_state import Terminal
+
+#: The CLIs' words for a call's state. Any other word reads as listening.
+_WORDS: Final[tuple[tuple[str, str], ...]] = (
+    ("mute", "muted"),
+    ("speak", "speaking"),
+    ("talk", "speaking"),
+    ("think", "working"),
+    ("heard", "working"),
+    ("connect", "starting"),
+    ("start", "starting"),
+)
+
+#: The cursor at the end of the text; Claude Code draws it as a level meter.
+CURSOR: Final[str] = " ▁▂▃▄▅▆▇█▉▊▋▌▍▎▏"
+
+
+def read(term: Terminal, *, starting: bool = False) -> dict[str, Any] | None:
+    """The call in ``term`` for the chat; ``None`` when it has no live CLI."""
+    voice = cli_voice.for_agent(term.agent)
+    if voice is None or term.status not in ("pending", "live"):
+        return None
+    on = pane_voice.shown(term, voice) if term.pty_id else None
+    mode = on[0] if on is not None else voice.options()[-1]
+    activity = str(term.reading().activity)
+    if activity == "asking":
+        phase = "asking"  # Approvals are answered in the terminal.
+    elif on is not None:
+        phase = _phase(*on)
+    elif starting or not term.pty_id:
+        phase = "starting"
+    else:
+        phase = "working" if activity == "working" else "off"
+    dictating = on is not None and bool(mode.send_keys)
+    return {
+        "phase": phase,
+        "heard": _dictated(term) if dictating else "",
+        "can_mute": on is not None and bool(mode.mute),
+        "can_send": dictating,
+    }
+
+
+def _phase(voice: cli_voice.CliVoice, line: str) -> str:
+    found = re.search(voice.on_screen, line)
+    word = " ".join(filter(None, found.groupdict().values())).lower() if found else ""
+    return next((phase for part, phase in _WORDS if part in word), "listening")
+
+
+def _dictated(term: Terminal) -> str:
+    """The text in the CLI's prompt box, over all the rows it wrapped to."""
+    # The rows as drawn: the transcript's own lines leave out the box around the text.
+    rows = [row.strip(" \xa0│") for row in visible_rows(term)]
+    starts = [i for i, row in enumerate(rows) if row[:1] in pane_voice.PROMPT_SIGNS and row]
+    if not starts:
+        return ""
+    text = [rows[starts[-1]][1:].strip(" \xa0")]
+    for row in rows[starts[-1] + 1 :]:
+        if not row or row[0] in "─╰━":
+            break
+        text.append(row)
+    return " ".join(filter(None, text)).rstrip(CURSOR)

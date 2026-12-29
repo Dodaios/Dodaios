@@ -37,15 +37,28 @@ class CliVoice:
     start_key: str = ""
     #: The key that ends it; empty = the CLI has none.
     stop_key: str = ""
+    #: What mutes the microphone and turns it on again: a key, or a slash command.
+    mute: str = ""
+    #: Dictation only: the keys that send what was said, one after the other.
+    send_keys: tuple[str, ...] = ()
     #: What the CLI's screen shows while voice is on (regular expression). The
     #: start keys are toggles, so this decides whether to press one at all, and
-    #: whether pressing it worked.
+    #: whether pressing it worked. A group named ``state`` is the CLI's own word
+    #: for what it does (listening, speaking, muted).
     on_screen: str = ""
     #: The CLI's own sentences for "voice cannot start" (regular expression).
     #: The person is shown the CLI's line.
     refusal: str = ""
     #: First CLI version that has it; empty = every supported one.
     min_version: str = ""
+    #: The voice mode to use when the CLI answers this one with ``missing``: it
+    #: is not switched on for the person's account, or the CLI is older.
+    instead: CliVoice | None = None
+    missing: str = ""
+
+    def options(self) -> tuple[CliVoice, ...]:
+        """This voice mode, then the one that stands in for it."""
+        return (self, self.instead) if self.instead is not None else (self,)
 
     def to_dict(self) -> dict[str, Any]:
         return {"mode": self.mode, "can_stop": bool(self.stop_key), "min_version": self.min_version}

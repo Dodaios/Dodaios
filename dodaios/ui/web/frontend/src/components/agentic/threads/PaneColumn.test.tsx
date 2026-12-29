@@ -99,6 +99,17 @@ describe("PaneColumn", () => {
     expect(screen.getByTestId("thread-pane-close")).toBeTruthy();
   });
 
+  it("goes back to the thread without ending its call", () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    panes(row({ thread_id: "s1" }));
+    render(<PaneColumn pane={PANE} onScreen />);
+    fireEvent.click(screen.getByTestId("thread-pane-back"));
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    expect(fetched).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("ends a thread's voice terminal when it is closed, so the thread takes messages again", async () => {
     const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ closed: true })));
     vi.stubGlobal("fetch", fetched);

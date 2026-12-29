@@ -105,6 +105,10 @@ class EventsMixin(_HostBase):
                 stored = await asyncio.to_thread(self.store.append_event, session_id, event)
                 self._deliver_event(session_id, stored)
 
+    async def show_voice_call(self, session_id: str, call: dict[str, Any] | None) -> None:
+        """Tell the open thread what its voice call does now; ``None``: it is over."""
+        self._deliver_event(session_id, _s.make_event("voice_call", call or {}))
+
     async def _event_vault_owner(self, session_id: str) -> str | None:
         """Only a cold, non-society chat needs to look up its session on disk."""
         if session_id.startswith("society:"):

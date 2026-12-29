@@ -659,6 +659,7 @@ class Terminal:
             "account_label": account_label(self.account),
             "cli_voice": None if self.computer_id else cli_voice.describe(self.agent),
             "thread_id": self.thread_id,
+            "voice_call": _session().thread_voice.call_of(self),
         }
 
     def reading(self) -> Reading:

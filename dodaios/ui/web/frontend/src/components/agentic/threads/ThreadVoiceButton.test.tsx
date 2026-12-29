@@ -1,8 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 import { AgentChatApiError } from "@/lib/agentChatApi";
-import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import type { CliVoice } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -48,6 +47,7 @@ beforeEach(() => {
   calls.create.mockReset().mockResolvedValue({ session_id: "new" } as AgentChatSession);
   calls.start.mockReset().mockResolvedValue(PANE);
   openSession.mockClear();
+  load.mockClear();
   useWorkspacePanesStore.setState({ panes: [], activeId: null, loaded: true, load });
   useIdeThreadsStore.setState({ pane: null });
   useEventStore.setState({ toasts: [] });
@@ -60,13 +60,15 @@ describe("ThreadVoiceButton", () => {
     expect(screen.queryByTestId("thread-cli-voice")).toBeNull();
   });
 
-  it("opens the thread's conversation in the agent's own terminal", async () => {
+  it("starts the agent's own voice mode and stays in the thread", async () => {
     show(TALK, "s1");
     const button = screen.getByTestId("thread-cli-voice");
     expect(button.getAttribute("aria-label")).toBe("Talk to Codex (its own voice mode)");
     fireEvent.click(button);
-    await waitFor(() => expect(useIdeThreadsStore.getState().pane).toEqual(PANE));
+    // The call's state comes with the terminal list; the message box shows it from there.
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     expect(calls.start).toHaveBeenCalledWith("s1");
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
     expect(calls.create).not.toHaveBeenCalled();
   });
 
@@ -85,11 +87,5 @@ describe("ThreadVoiceButton", () => {
     await waitFor(() => expect(useEventStore.getState().toasts).toHaveLength(1));
     expect(JSON.stringify(useEventStore.getState().toasts)).toContain("needs its subscription, not an API key");
     expect(useIdeThreadsStore.getState().pane).toBeNull();
-  });
-
-  it("shows that voice is on when the thread's terminal is open elsewhere", () => {
-    show(TALK, "s1");
-    act(() => useWorkspacePanesStore.setState({ panes: [{ history_id: "h1", thread_id: "s1", status: "live" } as WorkspacePaneRow] }));
-    expect(screen.getByTestId("thread-cli-voice").getAttribute("aria-pressed")).toBe("true");
   });
 });

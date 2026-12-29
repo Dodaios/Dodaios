@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AudioLines, LayoutGrid, X } from "lucide-react";
+import { AudioLines, LayoutGrid, MessageSquare, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useThemeValue } from "@/hooks/useTheme";
 import { endThreadVoice, togglePaneVoice } from "@/lib/cliVoiceApi";
@@ -98,6 +98,9 @@ export function PaneColumn({ pane, onScreen, appearance }: {
       </Action>}
       {row && <Action label={t("ide_threads.pane.show_in_grid")} testId="thread-pane-grid" onClick={showInGrid}>
         <LayoutGrid className="h-[15px] w-[15px]" />
+      </Action>}
+      {threadId && <Action label={t("ide_threads.voice.call.back")} testId="thread-pane-back" onClick={leave}>
+        <MessageSquare className="h-[15px] w-[15px]" />
       </Action>}
       <Action label={t(threadId ? "ide_threads.voice.end" : "ide_threads.pane.close")} testId="thread-pane-close" onClick={close}>
         <X className="h-4 w-4" />

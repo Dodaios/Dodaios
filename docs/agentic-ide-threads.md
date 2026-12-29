@@ -812,17 +812,24 @@ without a voice mode shows no button. Dictation next to it is Dodaios' own and
 works with every agent.
 
 No CLI offers its voice mode to the headless runs a thread is made of. So the
-button opens the thread's conversation in the CLI's own terminal, over the
-thread, and turns voice on there (`agentic_ide/thread_voice.py`):
+button opens the thread's conversation in the CLI's own terminal and turns
+voice on there (`agentic_ide/thread_voice.py`). The person stays in the thread:
 
 - The terminal continues the thread's conversation by its id, on the thread's
   account, model and access mode. It has a workspace of its own, so the grid
   keeps its layout.
-- While it runs, the thread takes no turn. A message sent there waits in the
-  thread's queue, because two processes must not write one conversation.
-- Closing it brings the thread back. What was said is read from the CLI's own
-  transcript and added to the thread, also when the CLI ended by itself or the
-  app restarted in between.
+- The message box shows the call (`ThreadCallBar.tsx`): who listens, speaks or
+  works, the words a dictation takes down, and the buttons to mute, send and
+  hang up. All of it is read off the terminal's screen
+  (`agentic_ide/voice_call.py`) and pushed to the open thread as `voice_call`,
+  an event that is never stored.
+- What both sides say arrives in the thread while the call runs, read from the
+  CLI's own transcript as it grows. A call that ended by itself, or a restart of
+  the app, brings the rest afterwards.
+- "Show terminal" opens the CLI's screen over the thread. Approvals are answered
+  there, and the box says when one waits.
+- The thread takes no other turn meanwhile. A message sent to it waits in its
+  queue, because two processes must not write one conversation.
 
 What starts it is declared per CLI (`CliVoice` in `workspace/cli_voice.py`,
 values in `workspace/agents.py`) and pressed by `agentic_ide/pane_voice.py`.
@@ -833,7 +840,8 @@ CLI's own sentence.
 
 | CLI | Its voice mode | Started with |
 |---|---|---|
-| Claude Code | Dictation. A tap of the space bar records, a second one sends | `/voice tap`, then space |
+| Claude Code | Spoken call, where Anthropic has switched it on for the account | `/voice call` |
+| Claude Code, otherwise | Dictation. A tap of the space bar records, a second one sends | `/voice tap`, then space |
 | Codex | Spoken conversation, on a ChatGPT login, 0.156 or later | F8 |
 | Antigravity | Spoken conversation, 1.5 or later, not with an API key | `/voice live` |
 | Grok Build | Dictation. Escape ends it and keeps the text | F8 |
@@ -841,8 +849,12 @@ CLI's own sentence.
 | DeepSeek Harness | Dictation in its browser page only | |
 | Hermes, OpenClaw | None over the protocol Dodaios runs them with | |
 
+`/voice call` is not in the vendor's documentation yet. An account without it
+gets "Unknown mode", and Dodaios goes on with dictation. In a spoken call a
+second agent of the vendor's talks for Claude Code and passes requests on; the
+thread shows what reaches the coding session, not every spoken sentence.
 `/voice tap` is saved in the person's own Claude Code settings, as when they
-type it. A thread or pane on another computer has no button: its CLI would
+type it, and listens in the language set there. A thread or pane on another computer has no button: its CLI would
 listen there. A thread that runs on an API key says that voice needs the
 subscription.
 

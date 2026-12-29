@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -44,6 +44,19 @@ async def stop_cli_voice(session_id: str, request: Request) -> dict[str, Any]:
     if closed:
         await _announce(request)
     return {"session_id": session_id, "closed": closed}
+
+
+@router.post(
+    "/sessions/{session_id}/cli-voice/{button}",
+    summary="Mute the running voice call, or send what was dictated",
+    description="Presses the coding CLI's own key for it in the call's terminal.",
+)
+async def press_cli_voice(session_id: str, button: Literal["mute", "send"]) -> dict[str, Any]:
+    try:
+        await thread_voice.press(session_id, button)
+    except thread_voice.VoiceUnavailable as exc:
+        raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
+    return {"session_id": session_id, "pressed": button}
 
 
 async def _announce(request: Request) -> None:

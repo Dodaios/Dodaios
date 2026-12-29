@@ -526,17 +526,34 @@ _DEVIN_PICKS = LaunchPicks(
 _CURSOR_RUNTIME = RuntimePicks(model=f"/model {picks_value}")
 
 #: Function keys, as a terminal sends them.
-_F7, _F8 = "\x1b[18~", "\x1b[19~"
+_F6, _F7, _F8 = "\x1b[17~", "\x1b[18~", "\x1b[19~"
 
 #: Checked against 2.1.358, on a claude.ai login. A first tap of the space bar
 #: records, a second one sends. ``/voice`` alone would switch it off again.
-_CLAUDE_VOICE = CliVoice(
+_CLAUDE_DICTATION = CliVoice(
     mode="dictation",
     start_command="/voice tap",
     start_key=" ",
     stop_key=" ",
+    send_keys=(" ",),
     on_screen=r"● REC\b",
     refusal=r"^\W*(/voice needs|Voice mode needs|Voice stream error)",
+)
+
+#: A spoken two-way call. Anthropic switches it on per account; without it 2.1.358
+#: answers "Unknown mode" and dictation takes over. The footer line is the one
+#: published for 2.1.350; the refusals are read from the 2.1.358 program.
+_CLAUDE_VOICE = CliVoice(
+    mode="conversation",
+    start_command="/voice call",
+    stop_key="\x18h",
+    mute="\x18m",
+    on_screen=r"\bCall · (?P<state>[^·]+?) ·|\bCall (?P<muted>muted)\b",
+    refusal=r"^\W*(Unknown mode: \"call\"|Voice calls? |Voice mode (needs|is |isn't)|"
+    r"Couldn't (start|open|renew|save|add)|Call ended|The call was ended|"
+    r"Claude Code can't use a microphone)",
+    missing=r"Unknown mode|Voice calls aren't available|Voice mode isn't available",
+    instead=_CLAUDE_DICTATION,
 )
 
 #: Checked against 1.6.5. F6 would start a call too, but pressed again it mutes.
@@ -544,7 +561,8 @@ _AGY_VOICE = CliVoice(
     mode="conversation",
     start_command="/voice live",
     stop_key=_F7,
-    on_screen=r"[Ll]ive\s+\d+:\d+\s*·",
+    mute=_F6,
+    on_screen=r"[Ll]ive\s+\d+:\d+\s*·\s*(?P<state>\w+)?",
     refusal=r"Live mode (isn't available|needs)|Not available with a Gemini API key|"
     r"Couldn't open the microphone|No microphone recorder found|This is an SSH session",
     min_version="1.5.0",
@@ -555,7 +573,8 @@ _CODEX_VOICE = CliVoice(
     mode="conversation",
     start_key=_F8,
     stop_key=_F8,
-    on_screen=r"voice [●◌]",
+    mute="/voice mute",
+    on_screen=r"voice [●◌]\s*(?P<state>\w+)?",
     refusal=r"Sign in with ChatGPT to use voice|Voice conversation (failed|ended)|"
     r"voice audio devices could not open|waiting for voice in another terminal",
     min_version="0.156.0",
@@ -566,6 +585,7 @@ _GROK_VOICE = CliVoice(
     mode="dictation",
     start_key=_F8,
     stop_key="\x1b",
+    send_keys=("\x1b", "\r"),
     on_screen=r"Recording\b.*\[stop\]",
     refusal=r"^\W*Voice: ",
     min_version="0.2.89",

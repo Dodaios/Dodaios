@@ -410,10 +410,181 @@ def test_only_turns_the_thread_does_not_have_are_added() -> None:
         *_turn(3000, "spoken", "b", "turn-3"),
     ]
     fresh = thread_voice.missing_turns(theirs, ours, 900)
+    assert fresh[-1]["payload"]["duration_ms"] == 3  # From the question on.
     assert [e["ts_ms"] for e in fresh] == [3000, 3001, 3002, 3003]
     assert {e["payload"]["turn_id"] for e in fresh if "turn_id" in e["payload"]} == {"voice-3000"}
     # A second read finds nothing new.
     assert thread_voice.missing_turns(theirs, [*ours, *fresh], 900) == []
+
+
+def test_a_turn_grows_in_the_thread_while_the_agent_works() -> None:
+    whole = _turn(3000, "spoken", "first", "turn-1")
+    asked, started, answer, end = whole
+    more = {**answer, "ts_ms": 3010, "payload": {**answer["payload"], "text": "second"}}
+    ours: list[dict[str, Any]] = []
+    steps = [[asked], [asked, started, answer], whole, [asked, started, answer, more, end]]
+    texts = []
+    for theirs in steps:
+        fresh = thread_voice.missing_turns(theirs, ours, 900)
+        ours += fresh
+        texts.append([e["payload"].get("text", e["kind"]) for e in fresh])
+        assert thread_voice.missing_turns(theirs, ours, 900) == []
+    # The last step: an idle terminal read as finished, then the agent went on.
+    assert texts == [
+        ["spoken"],
+        ["turn_started", "first"],
+        ["turn_finished"],
+        ["second", "turn_finished"],
+    ]
+
+
+CALL = CliVoice(
+    mode="conversation",
+    start_command="/voice call",
+    stop_key="\x18h",
+    mute="\x18m",
+    on_screen=r"Call · (?P<state>\w+) ·",
+    refusal=r"Unknown mode|Voice calls",
+    missing=r"Unknown mode",
+    instead=replace(TALK, mode="dictation", send_keys=(" ",)),
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "wrote"),
+    [
+        ('⎿ Unknown mode: "call". Use hold, tap, or off.', KEY),
+        ("Call · listening · ctrl+x m to mute", ""),
+    ],
+)
+async def test_the_call_comes_first_and_dictation_stands_in_for_it(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, wrote: str
+) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=CALL))
+    monkeypatch.setattr(pane_voice, "_missing", set())
+    term = await _pane(registry, tmp_path)
+    asked = []
+
+    async def command(_registry: Any, _term: Any, text: str) -> None:
+        asked.append(text)
+        term.transcript.feed(f"{answer}\r\n")
+
+    monkeypatch.setattr(pane_voice, "_command", command)
+    await pane_voice.start(registry, term.name)
+    assert (asked, _typed(registry)) == (["/voice call"], wrote)
+    if wrote:
+        # The account does not have calls: the next start does not ask again.
+        await pane_voice.stop(registry, term.name)
+        await pane_voice.start(registry, term.name)
+        assert asked == ["/voice call"]
+
+
+async def test_a_refusal_the_person_can_act_on_is_not_covered_by_dictation(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=CALL))
+    monkeypatch.setattr(pane_voice, "_missing", set())
+    term = await _pane(registry, tmp_path)
+
+    async def command(*_args: Any) -> None:
+        term.transcript.feed("Voice calls need the ALSA sound library\r\n")
+
+    monkeypatch.setattr(pane_voice, "_command", command)
+    with pytest.raises(SessionError, match="ALSA"):
+        await pane_voice.start(registry, term.name)
+    assert _typed(registry) == ""
+
+
+@pytest.mark.parametrize(
+    ("agent", "screen", "phase", "heard"),
+    [
+        ("claude", "Call · listening · ctrl+x m to mute · ctrl+x h to hang up", "listening", ""),
+        ("claude", "Call · speaking · ctrl+x m to mute · ctrl+x h to hang up", "speaking", ""),
+        ("codex", "  voice ● heard  /voice mute /voice stop", "working", ""),
+        ("codex", "  voice ◌ muted  /voice stop", "muted", ""),
+        ("antigravity", "● Live 00:07 · listening · f6 mute", "listening", ""),
+        (
+            "claude",
+            "❯ Clean up the login page and\r\n  then the footer█\r\n────\r\n  ● REC · tap to send",
+            "listening",
+            "Clean up the login page and then the footer",
+        ),
+        ("claude", "❯ \r\n────", "off", ""),
+    ],
+)
+def test_the_thread_shows_what_the_cli_shows(
+    agent: str, screen: str, phase: str, heard: str
+) -> None:
+    from dodaios.agentic_ide import voice_call
+    from dodaios.agentic_ide.pane_state import Terminal
+
+    term = Terminal("t1", "T1", agent, agent, 0, thread_id="abc")
+    term.status, term.pty_id = "live", "p"
+    term.transcript.feed(screen)
+    call = voice_call.read(term)
+    assert call is not None
+    assert (call["phase"], call["heard"]) == (phase, heard)
+    assert call["can_send"] is bool(heard)
+
+
+async def test_an_open_thread_follows_its_call(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(thread_voice, "TICK_S", 0.01)
+    monkeypatch.setattr(thread_voice, "READ_EVERY_S", 0.01)
+    record: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_transcript, "read_events", lambda *_a, **_k: list(record))
+    monkeypatch.setattr(agent_transcript, "stamp", lambda *_a, **_k: (len(record), 0))
+    sid = _thread(chat, tmp_path)
+    looked: list[str] = []
+    monkeypatch.setattr(
+        registry, "_lookup_after_conversation", lambda _owner, term: looked.append(term.agent)
+    )
+    seen = chat.subscribe(sid)
+    await thread_voice.open_pane(chat, sid)
+    await _until(lambda: _typed(registry))
+    found = thread_voice.pane_of(sid)
+    assert found is not None
+    record += _turn(found[1].thread_since_ms + 100, "spoken", "answer")[:3]
+    # The words are there before the agent is done.
+    await _until(lambda: len(chat.store.list_events(sid)) == 3)
+    await thread_voice.close_pane(sid)
+    await _until(lambda: sid not in thread_voice._following)
+    sent = [seen.get_nowait() for _ in range(seen.qsize())]
+    phases = [e["payload"].get("phase", "over") for e in sent if e["kind"] == "voice_call"]
+    assert phases[0] == "starting"
+    assert "listening" in phases
+    assert phases[-1] == "over"
+    assert looked  # A conversation that began by voice has an id to find.
+
+
+async def test_the_calls_other_buttons_press_the_clis_own_keys(
+    registry: Registry, chat: AgentChatService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = workspace_agents.get_agent("claude")
+    assert entry is not None
+    both = replace(TALK, mute="\x18m", send_keys=(" ", "\r"))
+    monkeypatch.setitem(workspace_agents._AGENTS, "claude", replace(entry, cli_voice=both))
+    sid = _thread(chat, tmp_path)
+    with pytest.raises(thread_voice.VoiceUnavailable, match="ended"):
+        await thread_voice.press(sid, "mute")
+    await thread_voice.open_pane(chat, sid)
+    await _until(lambda: _typed(registry) == KEY and sid not in thread_voice._opening)
+    await thread_voice.press(sid, "mute")
+    await thread_voice.press(sid, "send")
+    assert _typed(registry) == f"{KEY}\x18m \r"
+    # Sent, and nothing on the screen yet: the agent has it.
+    found = thread_voice.pane_of(sid)
+    assert found is not None
+    assert str(found[1].reading().activity) == "working"
 
 
 def test_the_link_to_the_thread_survives_a_restart() -> None:
@@ -438,7 +609,9 @@ def test_every_declared_voice_mode_can_be_read_off_the_screen() -> None:
         re.compile(entry.refusal)
     assert re.search(declared["codex"].on_screen, "  voice ◌ muted  /voice stop")
     assert re.search(declared["grok-build"].on_screen, "◎ Recording 0:03 ▂▃ [stop]")
-    assert re.search(declared["claude"].on_screen, "manual mode on   ● REC · tap to send")
+    call, dictation = declared["claude"].options()
+    assert re.search(call.on_screen, "Call · listening · ctrl+x m to mute · ctrl+x h to hang up")
+    assert re.search(dictation.on_screen, "manual mode on   ● REC · tap to send")
     assert re.search(declared["antigravity"].on_screen, "● Live 00:07 · listening · f6 mute")
 
 

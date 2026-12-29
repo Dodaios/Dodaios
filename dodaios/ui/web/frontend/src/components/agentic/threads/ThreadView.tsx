@@ -21,6 +21,7 @@ import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadHandoff } from "./ThreadHandoff";
+import { ThreadCallBar, useThreadCall } from "./ThreadCallBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { useAlsoModels } from "./AlsoModels";
 import { ThreadHandoverChip } from "./ThreadHandoverChip";
@@ -346,6 +347,7 @@ export function ThreadView({ onScreen, column }: {
   // Before its thread exists it belongs to the draft it was sent from only.
   const outboxId = selection.sessionId ?? activeSessionId;
   const items = useMemo(() => withOutbox(recordedItems, outbox, outboxId), [recordedItems, outbox, outboxId]);
+  const call = useThreadCall(selection.sessionId);
   const voice = <ThreadVoiceButton prepareDraft={prepareDraft} onSessionCreated={rememberCreated} />;
   const draftItems = isDraft && (outboxId || startingIn.current === project?.id) ? items : NO_ITEMS;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
@@ -579,10 +581,11 @@ export function ThreadView({ onScreen, column }: {
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
-            <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
+            {call ? <ThreadCallBar call={call.call} pane={call.pane} strip={strip} />
+            : <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
               handover={<>{voice}{session && project && <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} />}</>}
-              tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
+              tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />}
             </ThreadHandoff>
           </div>
         </div>
