@@ -11,10 +11,6 @@ vi.mock("@/views/SettingsHubView", () => {
   loads.push("settings");
   return { SettingsHubDialog: () => null };
 });
-vi.mock("@/views/society/SocietyView", () => {
-  loads.push("agents");
-  return { SocietyView: () => <div>agents ready</div> };
-});
 vi.mock("@/views/MemoryView", () => {
   loads.push("memory");
   return { MemoryView: () => <div>memory ready</div> };

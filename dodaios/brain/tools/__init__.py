@@ -18,13 +18,11 @@ from .self_mod_tools import (
     SetConfigValueTool,
     build_self_mod_tools,
 )
-from .skill_authoring import SpawnSkillAuthorTool
 
 __all__ = [
     "SELF_MOD_TOOL_NAMES",
     "GetConfigValueTool",
     "ListMutableSettingsTool",
     "SetConfigValueTool",
-    "SpawnSkillAuthorTool",
     "build_self_mod_tools",
 ]

@@ -7,11 +7,11 @@ import pytest
 from dodaios.brain.cost import calculate_cost_usd
 from dodaios.core.live_config import LiveConfig
 from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
+from dodaios.live.config import build_session_config
 from dodaios.live.cost import backend_cost_usd
 from dodaios.live.discovery import discover
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
-from dodaios.live.config import build_session_config
 
 
 def descriptor(name, description, *, size=0):

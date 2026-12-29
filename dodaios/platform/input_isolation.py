@@ -22,8 +22,7 @@ unelevated, accepted both synthetic typing and a Ctrl+V paste.
 
 Nothing about this is Jarvis-specific — which is why the fix belongs here rather
 than in any one feature. The app is *designed* to run unelevated (the autostart
-scheduled task pins ``RunLevel=Limited``, and privileged operations go through
-the separate admin helper in ``dodaios/admin/``), but an app that was ever started
+scheduled task pins ``RunLevel=Limited``), but an app that was ever started
 elevated stays elevated across every in-app restart, so the condition is sticky
 and invisible without a probe.
 

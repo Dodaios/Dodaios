@@ -298,25 +298,6 @@ def test_a_settled_overflow_is_not_probed_again(tmp_path, monkeypatch, path_budg
     assert os.environ["PATH"] == full
 
 
-def test_the_persistent_path_refresh_respects_the_budget(
-    tmp_path, monkeypatch, path_budget
-):
-    (real,) = _real_dirs(tmp_path, 1)
-    monkeypatch.setenv("PATH", real)
-    registered = []
-    for index in range(30):
-        folder = tmp_path / f"r{index}"
-        folder.mkdir()
-        registered.append(str(folder))
-
-    added = path_augment.refresh_from_persistent_path(lambda: [";".join(registered)])
-
-    assert added == registered[: len(added)]
-    assert added != registered
-    assert len(os.environ["PATH"]) <= path_budget
-    assert os.environ["PATH"].split(os.pathsep) == [real, *added]
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows search-path limit")
 def test_a_process_past_the_windows_limit_can_spawn_again():
     """The whole failure, for real: WinError 8 first, a working spawn after."""

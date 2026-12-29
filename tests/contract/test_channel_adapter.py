@@ -31,9 +31,9 @@ def bus() -> EventBus:
 
 
 @pytest.mark.skipif(not CHANNEL_EPS, reason="no jarvis.channel entry points registered")
-def test_web_channel_is_discovered() -> None:
+def test_shipped_channels_are_discovered() -> None:
     names = {ep.name for ep in CHANNEL_EPS}
-    assert "web" in names
+    assert {"telegram", "discord", "slack"} <= names
 
 
 @pytest.mark.parametrize("ep", CHANNEL_EPS, ids=[ep.name for ep in CHANNEL_EPS])

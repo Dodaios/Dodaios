@@ -1,5 +1,9 @@
 # Character Pipeline — the 3D figure standard
 
+> **The built figures no longer ship (2026-12-29).** Nothing in the app drew them after the 3D
+> island left. The build in `scripts/figures/` and its gate stay for new 3D work; the runtime
+> modules this document names under `src/components/society/figures/` are gone.
+
 > Art-production workflow amendment (2026-09-08): follow
 > [Game-art production standard](game-art-pipeline.md) for future asset/design work.
 > It governs reference-scene approval and rollout; this document's current runtime
@@ -8,9 +12,8 @@
 Status: **binding since 2026-09-02 — the maintainer took the three §12 decisions as recommended,
 and the first figure (`biped-medium.glb`, KayKit Rogue base) ships through the gate.** Amended
 the same day with what the build taught (§4.3 bone set, §4.4 budgets, §4.6 cells, §5 rules).
-Subordinate to [`MASTERPLAN.md`](MASTERPLAN.md)
-(§4.2 figure decisions, §4.3 world branding, §8 M3). Where the two disagree, the master plan
-wins — but every figure-related rule that the master plan only names lives HERE in full.
+Every figure-related rule lives here in full. The master plan it cites as `MASTERPLAN` was the
+design of the named agents and is only in the [history](https://github.com/Dodaios/Dodaios/blob/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society/MASTERPLAN.md).
 
 The problem this document solves: the society will need dozens of different characters — humans,
 hobbits and dwarves, animals, fantasy folk (mages, knights, rangers, orcs), stylised likenesses of

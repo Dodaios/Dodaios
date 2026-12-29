@@ -233,7 +233,6 @@ export function loadUiLocale(lang: UiLanguage): Promise<void> {
 export type LocaleChunk =
   | "chat_tools"
   | "marketplace"
-  | "local_models"
   | "society"
   | "computers"
   | "onboarding"
@@ -308,13 +307,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/marketplace/es.json"),
     zh: () => import("./locales/marketplace/zh.json"),
     pt: () => import("./locales/marketplace/pt.json"),
-  },
-  local_models: {
-    en: () => import("./locales/local_models/en.json"),
-    de: () => import("./locales/local_models/de.json"),
-    es: () => import("./locales/local_models/es.json"),
-    zh: () => import("./locales/local_models/zh.json"),
-    pt: () => import("./locales/local_models/pt.json"),
   },
   society: {
     en: () => import("./locales/society/en.json"),

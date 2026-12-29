@@ -77,6 +77,11 @@ and must not change after publication. Use `owner: maintainers`; never put a
 person's name in public frontmatter. Update `last_reviewed` after checking the
 page against the current product.
 
+The page's `authoritative_sources` in the [manifest](public-docs-manifest.yaml) are the
+files that decide what it says. A pull request that changes one of them must update the
+page or say why it stays true
+([how the gate works](../ci-pipeline.md#documentation-follows-the-code)).
+
 ## Required page anatomy
 
 The app renders the frontmatter title as the page heading, so do not add a

@@ -62,7 +62,6 @@ PYTEST_FAST = [
     "tests/unit/speech/test_voice_chunk_latency_budget.py",
     "tests/unit/speech/test_wake_latency.py",
     "tests/unit/speech/test_warmup_timings.py",
-    "tests/unit/runs/test_list_performance.py",
 ]
 PYTEST_FULL = [
     "tests/contract/test_socket_budget.py",

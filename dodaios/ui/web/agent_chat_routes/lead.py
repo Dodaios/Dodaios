@@ -45,6 +45,19 @@ async def get_lead_session(request: Request) -> dict[str, Any]:
     return d
 
 
+@router.get(
+    "/lead/first-seat",
+    summary="Whether a first message to the lead would get an answer, and from where",
+)
+async def first_chat_seat(request: Request) -> dict[str, str]:
+    from dodaios.ui.web.agent_chat_routes.first_seat import seat_state
+    from dodaios.ui.web.provider_routes import _resolve_cfg
+
+    svc = await _r._async_service(request)
+    state, label = await seat_state(svc, _resolve_cfg(request))
+    return {"state": state, "label": label}
+
+
 @router.post(
     "/lead/first-seat",
     summary="Put a still unused lead conversation on a provider that works here (end of setup)",
