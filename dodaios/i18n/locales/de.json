@@ -559,12 +559,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "Der geplante Job {name} schlägt gerade fehl.",
-        "recovered": "Der geplante Job {name} läuft wieder."
-      }
-    },
     "bar": {
       "mic_mute": "Mikrofon stumm",
       "mic_unmute": "Mikrofon an",

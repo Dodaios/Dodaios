@@ -878,19 +878,10 @@ def _is_static_request(path: str, method: str) -> bool:
     return not any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_prefixes)
 
 
-def _is_conductor_hook(path: str, method: str) -> bool:
-    prefix = "/api/conductor/hooks/"
-    if method != "POST" or not path.startswith(prefix):
-        return False
-    token = path[len(prefix) :]
-    return bool(token) and "/" not in token
-
-
 def _external_http_auth(path: str, method: str) -> bool:
     return (
         (path == "/api/telephony/voice" and method == "POST")
         or (path == "/api/marketplace/oauth/callback" and method == "GET")
-        or _is_conductor_hook(path, method)
         or (
             method == "POST"
             and re.fullmatch(

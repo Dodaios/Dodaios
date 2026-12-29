@@ -886,7 +886,7 @@ contact-lookup = "dodaios.plugins.tool.contact_lookup:ContactLookupTool"
 contact-upsert = "dodaios.plugins.tool.contact_upsert:ContactUpsertTool"
 call-contact = "dodaios.plugins.tool.call_contact:CallContactTool"
 
-# The package list (dodaios, conductor and the legacy ``jarvis`` alias built
+# The package list (dodaios, ui and the legacy ``jarvis`` alias built
 # from dodaios/_legacy_alias) is in setup.py: a ``packages`` table here would
 # override it, and ``packages.find`` cannot publish a folder under another name.
 
@@ -895,7 +895,6 @@ call-contact = "dodaios.plugins.tool.call_contact:CallContactTool"
 "*" = ["*.pyc", "*.pyo", "**/__pycache__/*"]
 
 [tool.setuptools.package-data]
-# Read via Path(__file__) by conductor.core.store / conductor.core.seed.
 dodaios = [
     "ui/web/dist/**/*",
     "ui/web/dist/*",
@@ -926,9 +925,6 @@ dodaios = [
     "society/starters/*.json",
     # Translated system phrases, one file per language (dodaios/i18n/catalog.py).
     "i18n/locales/*.json",
-    # The researched settings of every game in Settings -> Game settings
-    # (dodaios/games/catalog.py reads it via Path(__file__)).
-    "games/catalog.json",
     # The seed suite of the assistant's own benchmark (dodaios/rsi/bench/seedsuite.py).
     "rsi/bench/seed/*.json",
     # The lexicon of fields of work and their terms (dodaios/briefs/field_terms.py
