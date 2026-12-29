@@ -44,12 +44,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.agent_chat.draft_cards import DRAFT_CARD_LINE
-from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
+from dodaios.core.branding import MCP_THREADS_SERVER_NAME, MCP_TOOLS_SERVER_NAME
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMINDER, LINK_GUIDANCE
+
+if TYPE_CHECKING:
+    from dodaios.agent_runtimes.acp import McpServer
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ log = logging.getLogger(__name__)
 #: gets 405, fails to connect, and the chat silently falls back to being an
 #: ordinary coding session (the exact symptom, live 2026-08-24).
 _MCP_PATH: Final[str] = "/api/control/mcp/"
+_THREADS_PATH: Final[str] = "/api/control/mcp/threads"
 
 #: The server name the CLI shows to the model. Claude Code exposes the tools as
 #: ``mcp__<name>__<tool>``; Grok Build as ``<name>__<tool>`` (called through
@@ -499,6 +503,65 @@ def use_mcp_base(base_url: str | None) -> Iterator[None]:
         _MCP_BASE_OVERRIDE.reset(token)
 
 
+#: The runners that take an MCP server for one run only. Cursor, Grok Build and
+#: Kimi Code read theirs from a file in the project or the home folder: threads
+#: that share a folder would overwrite each other's, and it is the person's
+#: repository. The DeepSeek harness and a CLI the person added take none.
+THREAD_TOOL_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"claude-cli", "glm-cli", "codex-cli", "agy-cli", "opencode-cli", "devin-cli"}
+)
+
+#: The coding thread whose turn is being planned, when it may open other agents.
+_CODING_THREAD: ContextVar[str] = ContextVar("dodaios.harness.coding_thread", default="")
+
+
+@contextmanager
+def use_coding_thread(session_id: str) -> Iterator[None]:
+    """Mount the threads surface for ``session_id`` on the CLI planned inside."""
+    token = _CODING_THREAD.set(session_id)
+    try:
+        yield
+    finally:
+        _CODING_THREAD.reset(token)
+
+
+def threads_endpoint() -> tuple[str, str] | None:
+    """``(url, thread id)`` of the threads surface for the turn being planned."""
+    session_id = _CODING_THREAD.get()
+    base = _MCP_BASE_OVERRIDE.get() or direct_base_url()
+    if not session_id or not base or not control_key():
+        return None
+    return f"{base.rstrip('/')}{_THREADS_PATH}", session_id
+
+
+def acp_thread_servers() -> list[McpServer]:
+    """The threads surface for an ACP agent: over HTTP, or the stdio bridge without it."""
+    from dodaios.agent_runtimes.acp import McpServer
+    from dodaios.mcp.agents import bridge
+    from dodaios.mcp.agents.export import stdio_entry
+
+    threads = threads_endpoint()
+    key = control_key()
+    if threads is None or not key:
+        return []
+    url, session_id = threads
+    entry = stdio_entry(token=key, base_url=url.removesuffix(_THREADS_PATH))
+    return [
+        McpServer(
+            name=MCP_THREADS_SERVER_NAME,
+            url=url,
+            headers={"Authorization": f"Bearer {key}", HEADER_NAME: session_id},
+            command=entry["command"],
+            args=entry["args"],
+            env={
+                **entry["env"],
+                bridge.SURFACE_ENV: "threads",
+                bridge.SESSION_ENV: session_id,
+            },
+        )
+    ]
+
+
 def endpoint() -> str | None:
     """This app's own MCP URL (or its turn-host proxy), or ``None`` before bind."""
     base = _MCP_BASE_OVERRIDE.get() or direct_base_url()
@@ -532,10 +595,16 @@ def mcp_config_json(session_id: str | None = None) -> str | None:
             headers[HEADER_NAME] = session_id
             if span := _turn_span(session_id):
                 headers[SPAN_HEADER_NAME] = span
-        return json.dumps(
-            {"mcpServers": {_SERVER_NAME: {"type": "http", "url": url, "headers": headers}}},
-            ensure_ascii=False,
-        )
+        servers = {_SERVER_NAME: {"type": "http", "url": url, "headers": headers}}
+        if threads := threads_endpoint():
+            servers[MCP_THREADS_SERVER_NAME] = {
+                "type": "http",
+                "url": threads[0],
+                "headers": {
+                    "Authorization": f"Bearer ${{{KEY_ENV_VAR}}}", HEADER_NAME: threads[1],
+                },
+            }
+        return json.dumps({"mcpServers": servers}, ensure_ascii=False)
     except Exception:  # noqa: BLE001 — no Jarvis tools is a degraded chat, never a broken one
         log.warning("agent chat: could not build the Dodaios MCP config", exc_info=True)
         return None
@@ -589,6 +658,18 @@ def codex_config_args(session_id: str | None = None) -> list[str]:
                     "-c",
                     f'mcp_servers.{_SERVER_NAME}.default_tools_approval_mode="approve"',
                 ]
+        if threads := threads_endpoint():
+            prefix = f"mcp_servers.{MCP_THREADS_SERVER_NAME}"
+            for setting in (
+                f'url="{threads[0]}"',
+                f'bearer_token_env_var="{KEY_ENV_VAR}"',
+                f'http_headers={{"{HEADER_NAME}"="{threads[1]}"}}',
+                # The call may wait for the person's answer on a card.
+                "tool_timeout_sec=600",
+                # ``exec`` cannot ask; the surface asks in the thread where it must.
+                'default_tools_approval_mode="approve"',
+            ):
+                args += ["-c", f"{prefix}.{setting}"]
         return args
     except Exception:  # noqa: BLE001 — see mcp_config_json
         log.warning("agent chat: could not build the Codex MCP overrides", exc_info=True)
@@ -798,8 +879,32 @@ def apply_opencode_mcp_env(
 ) -> dict[str, str]:
     """Merge the local Dodaios MCP server into ``OPENCODE_CONFIG_CONTENT``."""
     config = opencode_mcp_config(session_id)
-    if config is None:
+    return env if config is None else _merge_opencode_config(env, config)
+
+
+def apply_opencode_thread_env(env: dict[str, str]) -> dict[str, str]:
+    """Merge the threads surface of a coding thread into ``OPENCODE_CONFIG_CONTENT``."""
+    threads, key = threads_endpoint(), control_key()
+    if threads is None or not key:
         return env
+    server = {
+        "type": "remote",
+        "url": threads[0],
+        "headers": {"Authorization": f"Bearer {key}", HEADER_NAME: threads[1]},
+        "enabled": True,
+        "oauth": False,
+        "timeout": 600000,
+    }
+    return _merge_opencode_config(
+        env,
+        {
+            "mcp": {MCP_THREADS_SERVER_NAME: server},
+            "permission": {f"{MCP_THREADS_SERVER_NAME}_*": "allow"},
+        },
+    )
+
+
+def _merge_opencode_config(env: dict[str, str], config: dict[str, Any]) -> dict[str, str]:
     merged: dict[str, Any] = {}
     existing = env.get("OPENCODE_CONFIG_CONTENT")
     if existing:
@@ -1412,6 +1517,11 @@ __all__ = [
     "control_key",
     "direct_base_url",
     "endpoint",
+    "THREAD_TOOL_RUNNERS",
+    "acp_thread_servers",
+    "apply_opencode_thread_env",
+    "threads_endpoint",
+    "use_coding_thread",
     "use_mcp_base",
     "identity_dir",
     "identity_prompt",

@@ -166,11 +166,13 @@ async def check(
     *,
     writer: str = "",
     session: str = "",
+    send_back: bool = True,
 ) -> gate.Decision:
     """Run the pass for a hand-off; the decision says send or send back.
 
     ``recipients`` are the agents that would receive the brief; the first one
-    stands for the order in the record. Never raises.
+    stands for the order in the record. ``send_back=False`` is for a brief the
+    person already approved: its faults are recorded and it goes out. Never raises.
     """
     from dodaios.core.chat_turn import current_chat_turn
 
@@ -186,12 +188,13 @@ async def check(
     )
 
     claim = gate.Claim()
+    mode = config.check if send_back or config.check == gate.MODE_OFF else gate.MODE_NOTE
 
     def run(read_repository: bool) -> gate.Decision:
         return gate.review(
             order,
             profiles=_profiles(recipients),
-            mode=config.check,
+            mode=mode,
             auto_effort=config.auto_effort,
             standing=config.standing_rules,
             record=config.record,

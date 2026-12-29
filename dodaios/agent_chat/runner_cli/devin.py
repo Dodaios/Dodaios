@@ -37,9 +37,14 @@ def devin_argv_prefix() -> list[str]:
 
 
 def _dodaios_tools(identity: dodaios_harness.Identity | None) -> list[McpServer]:
-    """Dodaios' own tools for a turn that runs as Dodaios; a plain thread gets none."""
+    """Dodaios' own tools for a turn that runs as Dodaios.
+
+    A plain thread gets none of them, only the surface it opens other agents on.
+    """
+    if identity is None:
+        return dodaios_harness.acp_thread_servers()
     url, key = dodaios_harness.endpoint(), dodaios_harness.control_key()
-    if identity is None or not url or not key:
+    if not url or not key:
         return []
     from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 
