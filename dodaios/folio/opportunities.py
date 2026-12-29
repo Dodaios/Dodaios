@@ -303,6 +303,12 @@ def candidates(
     return [_row(row) for row in rows]
 
 
+def _earlier(store: FolioStore, project: str) -> list[Candidate]:
+    """The earlier candidates a round is shown and measures novelty against: all but
+    those no judgement could judge (``unjudged``), which may come again."""
+    return [row for row in candidates(store, project) if row.reason.get("code") != "unjudged"]
+
+
 def chosen(store: FolioStore, project: str) -> list[dict[str, Any]]:
     """What the newest round passed on: at most :data:`PASS_ON`, best first. The
     feature bets read this (``id``, ``title``, ``text``, ``source``, ``move``)."""
@@ -931,10 +937,7 @@ class Opportunities:
         need = await self._need(project, threads)
         work.subject = _subject(store, project.key)
         readings = await self._readings(work.subject)
-        # A candidate no judgement could judge is no earlier idea: it may come again.
-        earlier = [
-            row for row in candidates(store, project.key) if row.reason.get("code") != "unjudged"
-        ]
+        earlier = _earlier(store, project.key)
         principles = list(lines.get("principles") or [])
         limits = list(lines.get("limits") or [])
         raw = await self.ask(
