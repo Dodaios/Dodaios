@@ -33,11 +33,11 @@ from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from starlette.responses import Response
-from starlette.types import Message, Receive
 
 from dodaios.core.config import normalize_pet_id
 from dodaios.core.pet_defaults import DEFAULT_PET_ID
 from dodaios.ui.pets.states import PET_STATES
+from dodaios.ui.web.upload_intake import limited_receive
 
 log = logging.getLogger(__name__)
 
@@ -53,22 +53,6 @@ _SINGLE_PET_DELETE_MSG = (
 )
 
 
-def _limited_receive(receive: Receive, limit: int) -> Receive:
-    """Wrap ``receive`` so a body without ``Content-Length`` stops at ``limit``."""
-    seen = 0
-
-    async def counting() -> Message:
-        nonlocal seen
-        message = await receive()
-        if message.get("type") == "http.request":
-            seen += len(message.get("body", b""))
-            if seen > limit:
-                raise HTTPException(status_code=413, detail=_TOO_LARGE)
-        return message
-
-    return counting
-
-
 class _BodyLimitRoute(APIRoute):
     """An ``APIRoute`` that refuses an oversized body before parsing it."""
 
@@ -80,7 +64,8 @@ class _BodyLimitRoute(APIRoute):
                 declared = request.headers.get("content-length")
                 if declared is None:
                     request = Request(
-                        request.scope, _limited_receive(request.receive, MAX_REQUEST_BYTES)
+                        request.scope,
+                        limited_receive(request.receive, MAX_REQUEST_BYTES, _TOO_LARGE),
                     )
                 else:
                     try:

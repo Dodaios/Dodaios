@@ -105,6 +105,15 @@ describe("PluginUploadDialog", () => {
     expect(screen.getByText("Install").closest("button")?.disabled).toBe(false);
   });
 
+  it("names the plugin whose place the upload would take", async () => {
+    stubFetch({ "/upload/inspect": { ...READY_REPORT, replaces: "Acme" } });
+    render(withClient(<PluginUploadDialog open onClose={() => {}} />));
+
+    pickFolder([manifestFile("todo-fox/plugin.json")]);
+
+    await waitFor(() => expect(screen.getByText(/replaces “Acme”/)).toBeTruthy());
+  });
+
   it("refuses to offer an install the server has blocked", async () => {
     stubFetch({
       "/upload/inspect": {

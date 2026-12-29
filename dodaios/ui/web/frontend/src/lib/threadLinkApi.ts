@@ -20,6 +20,8 @@ export interface ThreadLinkInfo {
   running?: boolean;
   /** Current thread state when reported by the backend. */
   state?: ThreadLinkState;
+  /** The name of the access mode it runs in, as its permission pill shows it. */
+  access?: string;
   needs?: AgentChatSession["needs"];
   outcome?: string;
   pending_approvals?: string[];

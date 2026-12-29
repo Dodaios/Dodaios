@@ -12,10 +12,11 @@ What the caller does not say comes from its own thread or from the opened CLI:
   project.
 * **Agent and model:** the caller's own when neither is named; else the named
   CLI on its default model.
-* **Access:** the mode that CLI starts in on this computer (its own settings
-  file, else the app's default). A caller in Plan opens agents in Plan. When
-  the new agent could do more unasked than the caller, or works in a folder the
-  person did not connect, the person is asked once.
+* **Access:** the coding agent's own default mode, as for every coding agent an
+  agent opens (``dodaios.agent_own_mode``); the caller cannot pick one. A caller
+  in Plan opens agents in Plan. When the new agent could do more unasked than
+  the caller, or works in a folder the person did not connect, the person is
+  asked once, unless the caller stands in Bypass.
 * **Effort:** the named level, folded onto the levels the model really has.
   Without one, the size of the task decides (``dodaios.briefs.effort``). A CLI
   whose model carries its effort gets none.
@@ -39,9 +40,10 @@ from dodaios.agent_chat.effort import ORDER, effort_for_model, effort_levels
 from dodaios.agent_chat.permissions import (
     PLAN_MODES,
     allows_more,
-    configured_default,
-    normalize_permission,
-    permission_modes,
+    asking_mode,
+    is_bypass,
+    is_permission_mode,
+    mode_label,
 )
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.mcp_names import OPEN_AGENTS_TOOL
@@ -54,10 +56,6 @@ TOOL_NAME: Final[str] = OPEN_AGENTS_TOOL
 MAX_AGENTS_PER_CALL: Final[int] = 8
 #: How many receipts are kept for a repeated call.
 _RECEIPTS_KEPT: Final[int] = 64
-#: The runners and modes whose CLI already showed the person a card for the call itself.
-_CALL_WAS_ASKED: Final[frozenset[tuple[str, str]]] = frozenset(
-    {("claude-cli", "default"), ("glm-cli", "default"), ("glm-cli", "acceptEdits")}
-)
 
 SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -134,7 +132,11 @@ class _Launch:
     effort: str
     effort_source: str
     folder: str
-    mode: str
+    #: The call names a folder that holds the settings of a coding agent, or lies above one.
+    at_settings: bool
+    plans: bool
+    #: As it was read for the card (``agent_own_mode.Access``).
+    access: Any
     title: str
     prompt: str
     brief: Any
@@ -192,11 +194,21 @@ async def _open(
 ) -> dict[str, Any]:
     from dodaios.agentic_ide.chat_threads import thread_ref
 
+    # What the person just approved on a card of the caller's own CLI needs no second one.
+    asked = service.asked_by_cli(caller.session_id, TOOL_NAME, {"agents": agents})
     # Everything is checked first: a mistake in one entry opens nothing.
-    launches = [await _prepare(service, caller, entry) for entry in agents]
-    await _ask_when_wider(service, caller, launches)
+    launches = [await _prepare(service, caller, entry, asked=asked) for entry in agents]
+    if not asked:
+        await _ask_when_wider(service, caller, launches)
     if service.running_turn_id(caller.session_id) != turn_id:
         raise ValueError("The turn that asked has ended. Nothing was opened.")
+    for launch in launches:  # a yes was to what the card said
+        now = await asyncio.to_thread(_access, launch.row, launch.runner, launch.plans)
+        if now != launch.access:
+            raise ValueError(
+                f"The default access mode of {ct._label_of(launch.row.id)} has just changed. "
+                "Nothing was opened. Call the tool again."
+            )
     author = {"agent_id": thread_ref(caller.session_id), "name": ct._label_of(caller.provider)}
     opened = []
     for launch in launches:
@@ -207,7 +219,8 @@ async def _open(
             model=launch.model,
             effort=launch.effort or None,
             cwd=launch.folder,
-            permission_mode=launch.mode,
+            permission_mode="plan" if launch.plans else "",
+            by_agent=True,
             title=launch.title,
             surface=ct.THREAD_SURFACE,
         )
@@ -239,7 +252,8 @@ def _receipt(session: Any, launch: _Launch, error: str) -> dict[str, Any]:
         "model": launch.model or "the agent's default",
         "effort": launch.effort or "the agent's default",
         "effort_chosen_by": launch.effort_source,
-        "access": _mode_label(launch),
+        "access": ct.access_label(session),
+        "access_note": ct.access_note(session),
         **({"error": error} if error else {}),
     }
 
@@ -247,8 +261,9 @@ def _receipt(session: Any, launch: _Launch, error: str) -> dict[str, Any]:
 # ------------------------------------------------------------ one agent's launch
 
 
-async def _prepare(service: Any, caller: Any, entry: Any) -> _Launch:
+async def _prepare(service: Any, caller: Any, entry: Any, *, asked: bool) -> _Launch:
     from dodaios.agent_chat.launch_models import check_launch_login, coding_runner
+    from dodaios.safety.action_policy import tool_call_risk
 
     if not isinstance(entry, dict):
         raise ValueError("Each entry of agents is an object with a prompt.")
@@ -260,19 +275,23 @@ async def _prepare(service: Any, caller: Any, entry: Any) -> _Launch:
     row, model = await _agent_and_model(service, caller, entry, folder)
     runner = coding_runner(row)
     await asyncio.to_thread(check_launch_login, row)
-    mode = await asyncio.to_thread(_access, caller, row, runner)
+    plans = _plans(caller)
+    access = await asyncio.to_thread(_access, row, runner, plans)
     ladder = await asyncio.to_thread(_model_ladder, row, model, folder)
     named = _named_effort(str(entry.get("effort") or ""), row, ladder)
     brief = await ct._checked_brief(
         prompt, caller.session_id, cli=str(row.agent or ""), model=model or row.default_model,
         effort=named, folder=folder, provider=str(row.id),
         # The person just approved this very text on a card; a revision would ask them again.
-        send_back=not _call_was_asked(caller),
+        send_back=not asked,
     )
     effort, source = _effort(named, brief, row, ladder)
+    at = {"agents": [{"folder": named_folder}]}
     return _Launch(
         row=row, runner=runner, model=model, effort=effort, effort_source=source,
-        folder=folder, mode=mode, title=ct._clip(str(entry.get("title") or ""), 80),
+        folder=folder,
+        at_settings=await asyncio.to_thread(tool_call_risk, TOOL_NAME, at) is not None,
+        plans=plans, access=access, title=ct._clip(str(entry.get("title") or ""), 80),
         prompt=prompt, brief=brief,
     )
 
@@ -341,62 +360,73 @@ def _effort(named: str, brief: Any, row: Any, ladder: list[str] | None) -> tuple
     return level, "you" if named else "the size of the task"
 
 
-def _access(caller: Any, row: Any, runner: str) -> str:
-    if caller.permission_mode not in PLAN_MODES:
-        return configured_default(runner, str(row.agent or ""))
-    mode = normalize_permission(runner, "plan")
-    if mode not in PLAN_MODES:
+def _plans(caller: Any) -> bool:
+    """Whether the caller's turn only plans or reads."""
+    from dodaios.core.tool_read_only import chat_is_read_only
+
+    return caller.permission_mode in PLAN_MODES or chat_is_read_only(caller.session_id)
+
+
+def _access(row: Any, runner: str, plans: bool) -> Any:
+    """The access the new thread gets, for the card; ``ValueError`` when it cannot be opened.
+    Blocking: reads the coding agent's settings."""
+    from dodaios.agent_chat.service import opened_access
+
+    if plans and not is_permission_mode(runner, "plan"):
         raise ValueError(f"You are in Plan and {row.label} has no plan mode. Nothing was opened.")
-    return mode
+    try:
+        return opened_access(row.id, runner, plan=plans)
+    except ValueError as exc:  # a mode a thread of that CLI cannot keep
+        raise ValueError(f"{ct._label_of(row.id)} was not opened as a thread. {exc}") from exc
 
 
-def _call_was_asked(caller: Any) -> bool:
-    """Whether the caller's CLI showed the person a card for this call."""
-    from dodaios.agent_chat.service import session_runner
+def _unasked(caller: Any) -> tuple[str, str]:
+    """The ladder and the mode that say what the caller's turn does without asking: those the
+    person picked for its thread, or less where work that asks ordered the turn."""
+    from dodaios.agent_chat.service import mode_ladder
+    from dodaios.safety.bypass import ORDER, OUTSIDE, asks_kind
 
-    return (session_runner(caller), caller.permission_mode) in _CALL_WAS_ASKED
+    if _plans(caller):
+        return "society", "plan"
+    ladder, mode = mode_ladder(caller), caller.permission_mode
+    if caller.permission_picked:  # a change of coding agent gave the thread more than that
+        ladder, mode, plan = caller.permission_picked.split(" ")
+        mode = plan or mode
+    return ladder, asking_mode(ladder, mode) if asks_kind() in (ORDER, OUTSIDE) else mode
 
 
 async def _ask_when_wider(service: Any, caller: Any, launches: list[_Launch]) -> None:
     """One card in the calling thread before an agent goes beyond what that thread may do.
 
-    An agent does when its mode allows more unasked, or when its folder is not
-    one the person connected.
+    An agent does when its mode allows more unasked, when its folder is not one
+    the person connected, or when the call puts it where the settings of a
+    coding agent lie (docs/risky-actions.md).
     """
-    from dodaios.agent_chat.service import session_runner
     from dodaios.agentic_ide.thread_folders import allowed_thread_folder
 
-    if _call_was_asked(caller):
+    own, stance = _unasked(caller)
+    if is_bypass(own, stance):
         return
-    own, stance = session_runner(caller), caller.permission_mode
-    if not allows_more("claude-cli", "bypassPermissions", own, stance):
-        return  # The caller may do everything already.
     wider = [
         launch for launch in launches
-        if allows_more(launch.runner, launch.mode, own, stance)
+        if launch.at_settings
+        or allows_more(launch.runner, launch.access.permission_mode, own, stance)
         or await asyncio.to_thread(allowed_thread_folder, launch.folder) is None
     ]
     if not wider:
         return
     # The card names what makes the difference: the access and the folder.
-    asked = [
+    rows = [
         {
-            "agent": f"{ct._label_of(launch.row.id)} [{_mode_label(launch)}]",
+            "agent": f"{ct._label_of(launch.row.id)} "
+            f"[{mode_label(launch.runner, launch.access.permission_mode)}]",
             "title": launch.title or launch.prompt,
             "folder": launch.folder,
         }
         for launch in wider
     ]
-    decision = await service.ask_in_turn(caller.session_id, TOOL_NAME, {"agents": asked}, "")
-    if decision not in {"allow", "allow_always"}:
-        raise ValueError("The person declined this. Nothing was opened.")
-
-
-def _mode_label(launch: _Launch) -> str:
-    return next(
-        (mode.label for mode in permission_modes(launch.runner) if mode.id == launch.mode),
-        launch.mode,
-    )
+    if why := await service.ask_in_turn(caller.session_id, TOOL_NAME, {"agents": rows}):
+        raise ValueError(f"{why} Nothing was opened.")
 
 
 __all__ = ["MAX_AGENTS_PER_CALL", "SCHEMA", "TOOL_NAME", "description", "open_threads"]

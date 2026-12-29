@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -100,6 +101,18 @@ def test_handles_parse_and_are_found_in_text() -> None:
 # ----------------------------------------------------------- approval flow
 
 
+async def test_a_public_user_name_is_named_and_an_email_address_is_not(tmp_path: Path) -> None:
+    """As a placeholder, every address of the site that contains it would be out of reach."""
+    yes, _ = asker(True)
+    for username, named in (("admin", True), ("owner@example.com", False)):
+        broker, _ = make_broker(tmp_path / username, FakeBackend(Secrets(username, CANARY)))
+        lease = await broker.prepare_browser("ada", "cred:github.com/owner", yes)
+        assert (username in lease.task) is named and CANARY not in lease.task
+        [typed] = lease.sensitive_data.values()
+        assert ("cred_github_com_owner_username" in typed) is not named
+        lease.release()
+
+
 async def test_first_login_on_a_site_asks_then_the_rule_answers(tmp_path: Path) -> None:
     broker, _ = make_broker(tmp_path)
     authorize, asked = asker(True)
@@ -116,6 +129,79 @@ async def test_first_login_on_a_site_asks_then_the_rule_answers(tmp_path: Path) 
     third = await broker.prepare_browser("ada", "cred:github.com/owner", authorize)
     assert len(asked) == 2  # revoked: asks again
     third.release()
+
+
+async def test_a_login_in_bypass_asks_nothing_and_writes_no_rule(tmp_path: Path) -> None:
+    broker, audit = make_broker(tmp_path)
+    authorize, asked = asker(False)
+    lease = await broker.prepare_browser(
+        "ada", "sign in with cred:github.com/owner", authorize, in_bypass=True
+    )
+    assert asked == [] and lease.used == ["cred:github.com/owner"]
+    lease.release()
+    assert broker.rules.find("ada", "github.com") is None, "no yes for the time after Bypass"
+    assert "stance" in str(audit.query(limit=10)["entries"])
+    refused = await broker.prepare_browser("ada", "cred:github.com/owner", authorize)
+    assert asked == [HANDLE] and refused.used == []
+    refused.release()
+
+
+@pytest.mark.parametrize("switch_manager", [False, True])
+async def test_a_rule_stays_on_the_item_and_the_manager_the_owner_saw(
+    tmp_path: Path, switch_manager: bool
+) -> None:
+    def item(ident: str, password: str) -> dict[str, Any]:
+        return {"id": ident, "type": 1, "name": "GitHub", "login": {
+            "username": ident, "password": password, "uris": [{"uri": "https://github.com"}]}}
+
+    items = [item("admin", "PW-ADMIN-123")] if switch_manager else [item("test", "PW-TEST-123")]
+    manager = BitwardenBackend(bw_runner("unlocked", items, []), which=lambda _n: "bw")
+    broker, _ = make_broker(tmp_path)
+    broker = CredentialBroker(
+        {"local": FakeBackend(), "bitwarden": manager}, broker.rules, audit=broker._audit
+    )
+    if not switch_manager:
+        broker.set_backend("bitwarden")
+    task, (yes, asked) = "use cred:github.com/github", asker(True)
+    for _ in range(2):
+        (await broker.prepare_browser("ada", task, yes)).release()
+    assert len(asked) == 1
+    if switch_manager:
+        broker.set_backend("bitwarden")
+    else:
+        items.insert(0, item("admin", "PW-ADMIN-123"))  # It takes the name by its place.
+    no, asked = asker(False)
+    lease = await broker.prepare_browser("ada", task, no)
+    assert len(asked) == 1 and lease.sensitive_data == {}
+    assert lease.declined == {"github.com"}
+
+
+async def test_a_rule_from_before_the_item_was_kept_goes_on_and_is_bound(tmp_path: Path) -> None:
+    broker, _ = make_broker(tmp_path)
+    rule = broker.rules.add("ada", HANDLE)
+    assert rule["backend"] == rule["item"] == ""
+    no, asked = asker(False)
+    (await broker.prepare_browser("ada", "use cred:github.com/owner", no)).release()
+    assert asked == [] and broker.rules.items()[0]["backend"] == "local"
+
+
+async def test_a_login_held_to_one_host_says_so_and_keeps_its_permission(tmp_path: Path) -> None:
+    """A manager's entry often has only the front page; the form is then on another host."""
+    broker, _ = make_broker(tmp_path)
+    authorize, asked = asker(True)
+    broker.rules.add("ada", Handle("salesforce.com", "work"))  # saved before hosts were told apart
+    lease = await broker.prepare_browser("ada", "use cred:www.salesforce.com/work", authorize)
+    assert asked == [] and list(lease.sensitive_data) == ["*.www.salesforce.com"]
+    [rule] = broker.rules.items()  # bound to what it opened, so that one revoke ends it
+    assert (rule["domain"], rule["backend"]) == ("salesforce.com", "local")
+    assert "add the address of the sign-in page" in lease.task
+    lease.release()
+    for handle in ("cred:www.salesforce.com/other", "cred:notsalesforce.com/work"):
+        (await broker.prepare_browser("ada", f"use {handle}", authorize)).release()
+    assert len(asked) == 2  # another account and another site still ask
+    plain = await broker.prepare_browser("ada", "use cred:github.com/owner", authorize)
+    assert "sign-in page" not in plain.task
+    plain.release()
 
 
 async def test_a_declined_login_releases_nothing(tmp_path: Path) -> None:
@@ -405,3 +491,60 @@ def test_a_look_alike_host_never_matches_the_credential(tmp_path: Path) -> None:
     broker.rules.add("ada", HANDLE)
     assert broker.rules.find("ada", "github.com.evil.example") is None
     assert broker.rules.find("ada", "evilgithub.com") is None
+
+
+async def test_two_accounts_of_one_site_keep_their_own_login_and_mail_rule(tmp_path: Path) -> None:
+    """``github`` is also the start of ``github-2``, the name a second item gets."""
+    broker, _ = make_broker(tmp_path, FakeBackend(Secrets("owner@example.com", CANARY)))
+    rule = broker.rules.add("ada", Handle("github.com", "github"))
+    broker.rules.set_otp_from_mail(rule["id"], True)
+    lease = await broker.prepare_browser(
+        "ada", "sign in with cred:github.com/github, then with cred:github.com/github-2",
+        asker(True)[0],
+    )
+    first, second = lease.task.split(", then with ")
+    lease.release()
+    assert "cred_github_com_github_password" in first and "owner allowed reading it" in first
+    assert "cred_github_com_github_2_password" in second
+    assert "never read one-time codes from mail" in second
+
+
+async def test_a_login_with_a_code_seed_forbids_the_mail_as_well(tmp_path: Path) -> None:
+    broker, _ = make_broker(tmp_path)
+    lease = await broker.prepare_browser("ada", f"use {HANDLE}", asker(True)[0])
+    lease.release()
+    assert "never read one-time codes from mail" in lease.task
+
+
+@pytest.mark.parametrize(
+    "login",
+    [
+        # U+FF1F and U+2100: urlsplit refuses both and quotes the address it was given.
+        {"totp": f"otpauth://totp\uff1fsecret={CANARY}", "uris": [{"uri": "https://github.com"}]},
+        {"uris": [{"uri": f"https://owner:{CANARY}@ex\u2100mple.com/"}]},
+    ],
+    ids=["totp", "address"],
+)
+async def test_an_entry_that_cannot_be_read_is_not_quoted_in_the_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, login: dict[str, Any]
+) -> None:
+    items = [{"type": 1, "name": "gh", "login": {"username": "u", "password": "p", **login}}]
+    backend = BitwardenBackend(bw_runner("unlocked", items, []), which=lambda _n: "bw")
+    broker, _ = make_broker(tmp_path, backend)
+    with caplog.at_level("DEBUG"):
+        lease = await broker.prepare_browser("ada", "use cred:github.com/gh", asker(True)[0])
+    assert lease.unavailable
+    assert CANARY not in caplog.text
+
+
+def test_a_managers_answer_is_read_as_utf8_or_refused_without_its_text() -> None:
+    from dodaios.credential_broker import backends
+
+    def answer(raw: bytes) -> tuple[int, str]:
+        code = f"import sys; sys.stdout.buffer.write({raw!r})"
+        return backends._run_cli([sys.executable, "-c", code], {})
+
+    assert answer("Z\u00fcrich\u20ac1".encode()) == (0, "Z\u00fcrich\u20ac1")
+    with pytest.raises(BackendError) as refused:
+        answer(b"\xffCANARY")
+    assert "CANARY" not in str(refused.value) and refused.value.__cause__ is None

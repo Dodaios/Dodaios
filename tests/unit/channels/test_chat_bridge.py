@@ -199,7 +199,7 @@ async def test_owner_private_chat_continues_the_lead_conversation(monkeypatch) -
 
     bus.subscribe(MessageSent, _capture)
     bridge.start()
-    owner = {"telegram_chat_id": 12345, "friend_id": None}
+    owner = {"telegram_chat_id": 12345, "telegram_owner": True, "friend_id": None}
     await channel.queue.put(
         ChannelMessage(
             session_id=uuid4(), kind="text", content="Where is the wedding?", metadata=owner
@@ -212,7 +212,7 @@ async def test_owner_private_chat_continues_the_lead_conversation(monkeypatch) -
     assert published == []
 
     # A friend never reaches the owner's conversation.
-    friend = {"telegram_chat_id": 777, "friend_id": "f-1"}
+    friend = {"telegram_chat_id": 777, "telegram_owner": True, "friend_id": "f-1"}
     await channel.queue.put(
         ChannelMessage(session_id=uuid4(), kind="text", content="hi from a friend", metadata=friend)
     )
@@ -240,9 +240,9 @@ def test_only_discord_direct_messages_of_the_owner_reach_the_lead() -> None:
     def msg(meta: dict) -> ChannelMessage:
         return ChannelMessage(session_id=uuid4(), kind="text", content="x", metadata=meta)
 
-    assert bridge._lead_service("discord", msg({"discord_dm": True, "friend_id": None})) == "svc"  # noqa: SLF001
-    assert bridge._lead_service("discord", msg({"discord_dm": False})) is None  # noqa: SLF001
-    assert bridge._lead_service("discord", msg({"discord_dm": True, "friend_id": "f"})) is None  # noqa: SLF001
+    assert bridge._lead_service("discord", msg({"discord_owner": True, "friend_id": None})) == "svc"  # noqa: SLF001
+    assert bridge._lead_service("discord", msg({"discord_owner": False})) is None  # noqa: SLF001
+    assert bridge._lead_service("discord", msg({"discord_owner": True, "friend_id": "f"})) is None  # noqa: SLF001
     assert bridge._lead_service("discord", msg({})) is None  # noqa: SLF001
 
 
@@ -286,7 +286,7 @@ async def _run_owner_message(monkeypatch, svc, text: str, answer_fn=None):
         bus=EventBus(), manager=_Manager(channel), get_chat_service=lambda: svc
     )
     bridge.start()
-    owner = {"telegram_chat_id": 12345, "friend_id": None}
+    owner = {"telegram_chat_id": 12345, "telegram_owner": True, "friend_id": None}
     await channel.queue.put(
         ChannelMessage(session_id=uuid4(), kind="text", content=text, metadata=owner)
     )
@@ -318,6 +318,20 @@ async def test_the_owner_always_gets_an_answer(monkeypatch, status, text, needle
 
 
 @pytest.mark.asyncio
+async def test_what_was_answered_before_an_error_comes_with_the_failure_line(monkeypatch) -> None:
+    async def fake_answer(svc, text, *, source, report=None, on_card=None, **_kw):
+        report.status = "error"
+        return "Your flight is LH123."
+
+    svc = _CardSvc(approvals=[], questions=[])
+    bridge, channel = await _run_owner_message(monkeypatch, svc, "which flight?", fake_answer)
+    await asyncio.wait_for(channel.got.wait(), timeout=2.0)
+    await bridge.stop()
+    (sent,) = channel.sent
+    assert sent.content.startswith("Your flight is LH123.") and "hit an error" in sent.content
+
+
+@pytest.mark.asyncio
 async def test_a_crashing_turn_still_answers(monkeypatch) -> None:
     async def boom(svc, text, **_kw):
         raise RuntimeError("provider said something private")
@@ -329,6 +343,16 @@ async def test_a_crashing_turn_still_answers(monkeypatch) -> None:
     await bridge.stop()
     assert "private" not in channel.sent[0].content
     assert "couldn't finish" in channel.sent[0].content
+
+
+def test_a_failed_brain_names_its_error_in_the_app_only() -> None:
+    from dodaios.channels.chat_bridge import outside_failure
+
+    detail = "Brain error: RuntimeError: 401 from llm.example: org acct-7731"
+    in_app = outside_failure("ui.web", "hello there", detail)
+    assert in_app == {"text": detail, "language": "en"}
+    outside = outside_failure("channel.telegram", "hello there", detail)
+    assert "acct-7731" not in outside["text"] and "hit an error" in outside["text"]
 
 
 @pytest.mark.asyncio
@@ -402,3 +426,69 @@ async def test_without_an_open_card_yes_is_an_ordinary_message(monkeypatch) -> N
     await asyncio.wait_for(channel.got.wait(), timeout=2.0)
     await bridge.stop()
     assert asked == ["yes"] and svc.resolved == []
+
+
+def _second_user(name: str):
+    """The real channel with two allowed ids, and a way to write to it as one of them."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from dodaios.channels.slack import SlackChannel
+    from dodaios.channels.telegram import TelegramChannel
+    from dodaios.core.config import DiscordConfig, SlackChannelConfig, TelegramConfig
+    from tests.unit.channels.test_discord_channel import _make_channel, _make_message
+    from tests.unit.channels.test_telegram_channel import _make_update
+
+    if name == "telegram":
+        telegram = TelegramChannel(
+            EventBus(), TelegramConfig(enabled=True, allowed_user_ids=[100, 200])
+        )
+        return telegram, lambda uid, text: telegram._on_telegram_msg(  # noqa: SLF001
+            _make_update(user_id=uid, text=text), None
+        )
+    if name == "discord":
+        discord = _make_channel(DiscordConfig(enabled=True, allowed_user_ids=[100, 200]))
+        return discord, lambda uid, text: discord._on_discord_message(  # noqa: SLF001
+            _make_message(user_id=uid, channel_id=uid, text=text)
+        )
+    slack = SlackChannel(
+        EventBus(),
+        SlackChannelConfig(enabled=True, allowed_user_ids=["U100", "U200"]),
+        api=SimpleNamespace(call=AsyncMock(return_value={})),  # type: ignore[arg-type]
+    )
+    return slack, lambda uid, text: slack._handle_event(  # noqa: SLF001
+        {"type": "message", "channel_type": "im", "channel": f"D{uid}", "user": f"U{uid}",
+         "text": text, "ts": f"{uid}.{len(text)}"}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["telegram", "discord", "slack"])
+async def test_only_the_first_allowed_user_talks_in_the_lead_conversation(name) -> None:
+    channel, say = _second_user(name)
+    bridge = ChannelChatBridge(
+        bus=EventBus(), manager=_Manager(_QueueChannel()), get_chat_service=lambda: "svc"  # type: ignore[arg-type]
+    )
+    await say(100, "hello from the owner")
+    await say(200, "what did the owner tell you today?")
+    messages = channel.messages()
+    owner, second = await anext(messages), await anext(messages)
+    assert bridge._lead_service(name, owner) == "svc"  # noqa: SLF001
+    assert bridge._lead_service(name, second) is None  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("text", "decision"),
+    [
+        ("yes", "allow"), ("Ok.", "allow"), ("JA!", "allow"), ("si\u0301", "allow"),
+        ("\u00a1S\u00ed!", "allow"), ("Yes\u2026", "allow"),
+        ("no", "deny"), ("No?", "deny"),
+        ("ok \U0001f44e", ""), ("\u274c ok", ""), ("ok?", ""), ("go -> 404", ""), ("yes but", ""),
+        ("\u00a1ok\u2026?", ""),
+        ("好的。", "allow"), ("允許", "allow"), ("不要", "deny"), ("好吗？", ""), ("不好说", ""),
+    ],
+)  # fmt: skip
+def test_only_a_bare_yes_is_a_yes(text: str, decision: str) -> None:
+    from dodaios.channels.chat_bridge import _decision_of
+
+    assert _decision_of(text) == decision

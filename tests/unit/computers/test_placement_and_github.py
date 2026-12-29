@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from dodaios.computers.models import Computer, ComputerHealth
 from dodaios.computers.service import ComputerError, ComputerService
 from dodaios.computers.store import ComputerStore
 from dodaios.ui.web import computers_routes
+from dodaios.ui.web.surface_security import caller_gate
 from tests.fakes.fake_ssh_server import FakeSshServer
 
 # -- placement ---------------------------------------------------------------------
@@ -187,7 +189,23 @@ async def test_sharing_writes_an_owner_only_env_file_and_the_helper(
     assert f"export GH_TOKEN={TOKEN}\n" in text and f"export GITHUB_TOKEN={TOKEN}\n" in text
     if sys.platform != "win32":
         assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+        # Shared again over a file that others could read and one of them has open.
+        saved.write_text("old\n", encoding="utf-8")
+        saved.chmod(0o644)
+        with saved.open(encoding="utf-8") as other_account:
+            await github_access.share(box.id)
+            assert other_account.read() == "old\n"
+        assert TOKEN in saved.read_text(encoding="utf-8")
+        assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+        assert [p.name for p in saved.parent.iterdir()] == ["github.env"]
     assert shared.github_shared_at is not None
+    # An earlier login leaves tmux while its file still says which one it was.
+    scripts = ssh_server.state.commands
+    cleared, configured = (
+        next(i for i, command in enumerate(scripts) if text in command)
+        for text in ("tmux set-environment -gu", github_access.HELPER)
+    )
+    assert cleared < configured
     # The token travelled only in the file, never on a command line or in a script.
     assert not any(TOKEN in command for command in ssh_server.state.commands)
     assert any(github_access.HELPER in command for command in ssh_server.state.commands)
@@ -195,6 +213,31 @@ async def test_sharing_writes_an_owner_only_env_file_and_the_helper(
     removed = await github_access.unshare(box.id)
     assert removed.github_shared_at is None
     assert any(remote_os.GITHUB_ENV_FILE in command for command in ssh_server.state.commands)
+
+
+async def test_a_login_that_could_not_be_removed_stays_marked_as_shared(
+    box,  # noqa: ANN001
+    computers: ComputerService,
+    ssh_server: FakeSshServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _token(monkeypatch, TOKEN)
+    await github_access.share(box.id)
+
+    async def cannot_remove(command, process) -> bool:  # noqa: ANN001
+        if "rm -f" not in command:
+            return False
+        process.stderr.write("rm: cannot remove 'github.env': Permission denied\n")
+        process.exit(1)
+        return True
+
+    ssh_server.state.handler = cannot_remove
+    with pytest.raises(ComputerError) as caught:
+        await github_access.unshare(box.id)
+
+    assert caught.value.kind == "unshare_failed"
+    kept = computers.get(box.id)
+    assert kept is not None and kept.github_shared_at is not None
 
 
 async def test_sharing_without_a_github_login_says_how_to_connect(
@@ -240,6 +283,7 @@ def test_the_helper_hands_git_the_token_and_is_removed_cleanly(tmp_path: Path) -
         "GH_TOKEN": "",
     }
     env.pop("XDG_CONFIG_HOME", None)
+    env.pop("GIT_CONFIG_GLOBAL", None)  # it would beat HOME: the tests write there
 
     def bash_run(script: str, **extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # noqa: S603 — a fixed local bash in a temp HOME
@@ -265,7 +309,21 @@ def test_the_helper_hands_git_the_token_and_is_removed_cleanly(tmp_path: Path) -
     assert not (home / ".config" / "jarvis" / "github.env").exists()
 
 
-def test_unsharing_keeps_a_helper_the_user_set_themselves(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("steps", "kept"),
+    [
+        (["off"], ["store"]),
+        (["on", "on", "off"], ["store"]),  # sharing twice must not lose it either
+        (["on", "cache", "off"], ["store", "cache"]),
+        (["on", "cache", "on", "off"], ["store", "cache"]),
+        (["on", "cache", "on", "off", "on", "off"], ["store", "cache"]),
+    ],
+    ids=lambda value: "-".join(value),
+)
+def test_unsharing_keeps_a_helper_the_user_set_themselves(
+    tmp_path: Path, steps: list[str], kept: list[str]
+) -> None:
+    """Also one they added while the login was shared; ours never comes back as theirs."""
     bash = _real_bash()
     if bash is None:
         pytest.skip("needs bash and git")
@@ -273,24 +331,24 @@ def test_unsharing_keeps_a_helper_the_user_set_themselves(tmp_path: Path) -> Non
     home.mkdir()
     env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"}
     env.pop("XDG_CONFIG_HOME", None)
+    env.pop("GIT_CONFIG_GLOBAL", None)  # it would beat HOME: the tests write there
     key = "credential.https://github.com.helper"
-    subprocess.run(  # noqa: S603
-        [bash, "-c", f"git config --global {key} store"], env=env, check=True, timeout=60
-    )
 
-    subprocess.run(  # noqa: S603
-        [bash, "-c", github_access.helper_script(False)], env=env, check=True, timeout=60
-    )
+    def run(script: str) -> str:
+        done = subprocess.run(  # noqa: S603
+            [bash, "-c", script], env=env, check=True, timeout=60, capture_output=True, text=True
+        )
+        return done.stdout
 
-    kept = subprocess.run(  # noqa: S603
-        [bash, "-c", f"git config --global --get {key}"],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert kept.stdout.strip() == "store"
+    run(f"git config --global {key} store")
+    for step in steps:
+        if step in ("on", "off"):
+            run(github_access.helper_script(step == "on"))
+        else:
+            run(f"git config --global --add {key} {step}")
+
+    assert run(f"git config --global --get-all {key}").splitlines() == kept
+    assert "replacedhelper" not in run("git config --global --list").lower()
 
 
 async def test_live_pick_checks_capacity_freshness_and_runner_readiness(monkeypatch):
@@ -349,3 +407,70 @@ async def test_live_pick_with_no_computer_to_rank_answers_this_pc_without_measur
 
     assert await placement.pick_live(settings, service, {"runner": "agent"}) is None
     assert measured == []
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="needs a real tmux")
+@pytest.mark.parametrize("shared_again", [False, True])
+def test_unsharing_takes_the_login_out_of_a_running_tmux_server(
+    tmp_path: Path, shared_again: bool
+) -> None:
+    """A tmux server started by an older launcher holds the login for every later pane."""
+    env_file = tmp_path / remote_os.GITHUB_ENV_FILE
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text(github_access.env_file_body(TOKEN), encoding="utf-8")
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm",
+        "TMUX_TMPDIR": tempfile.mkdtemp(dir="/tmp"),  # noqa: S108 - a socket path must be short
+    }
+
+    def run(*argv: str, **more: str) -> str:
+        done = subprocess.run(  # noqa: S603 — a private tmux in a temp folder
+            argv, env={**env, **more}, capture_output=True, text=True, check=False, timeout=30
+        )
+        return done.stdout
+
+    try:
+        tokens = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": "the person's own"}
+        run("tmux", "new-session", "-d", "-s", "jv-x", "sleep 30", **tokens)
+        assert TOKEN in run("tmux", "show-environment", "-g")
+        if shared_again:  # with a newer login, in the order ``share`` does it
+            run("sh", "-c", github_access.tmux_script())
+            env_file.write_text(github_access.env_file_body("gho_newer"), encoding="utf-8")
+        run("sh", "-c", github_access.helper_script(False))
+        left = run("tmux", "show-environment", "-g")
+        assert TOKEN not in left and "GITHUB_TOKEN=the person's own" in left
+        assert not env_file.exists()
+    finally:
+        run("tmux", "kill-server")
+        shutil.rmtree(env["TMUX_TMPDIR"], ignore_errors=True)
+
+
+@pytest.mark.parametrize("what", ["github", "copy-login", "claude-token"])
+def test_a_login_leaves_for_another_computer_on_the_persons_click_only(
+    monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    moved: list[str] = []
+
+    async def move(computer_id: str, *_args: object) -> None:
+        moved.append(computer_id)
+        raise ComputerError("stop here", status=418)
+
+    monkeypatch.setattr(github_access, "share", move)
+    monkeypatch.setattr(computers_routes.toolbox, "copy_login", move)
+    monkeypatch.setattr(computers_routes.toolbox, "save_claude_token", move)
+    app = FastAPI()
+    app.include_router(computers_routes.router)
+    app.add_middleware(caller_gate)
+    client = TestClient(app)
+    person = dict(client.cookies)
+    client.cookies.clear()  # the suite signs every TestClient in as the person
+    url, body = f"/api/computers/c1/{what}", {"agent": "codex", "token": "made-up " * 8}
+    assert client.post(url, json=body).status_code == 403
+    assert client.post(url, json=body, headers={"Authorization": "Bearer k"}).status_code == 403
+    assert moved == []
+    assert client.post(url, json=body, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 418
+    client.cookies.update(person)
+    assert client.post(url, json=body).status_code == 418
+    assert moved == ["c1", "c1"]

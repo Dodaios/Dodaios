@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+from dodaios.core.chat_turn import client_origin, current_chat_turn
 
 from .bus import SocietyBus
 from .events import MsgType, SocietyEnvelope, now_ms
@@ -77,6 +80,8 @@ class SocietyStore:
         self._db_path = db_path
         self._bus = bus or SocietyBus()
         self._conn: aiosqlite.Connection | None = None
+        #: How often the kill switch was pressed since the start.
+        self.stops = 0
 
     @property
     def bus(self) -> SocietyBus:
@@ -98,6 +103,8 @@ class SocietyStore:
             await conn.execute("PRAGMA synchronous=NORMAL")
             await conn.execute("PRAGMA busy_timeout=5000")
             await conn.execute("PRAGMA foreign_keys=ON")
+            # Not every SQLite build overwrites what is deleted on its own.
+            await conn.execute("PRAGMA secure_delete=ON")
             await conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
             self._conn = conn
             await self._apply_migrations()
@@ -261,7 +268,12 @@ class SocietyStore:
     async def kill_switch(self) -> bool:
         return (await self.get_meta(_KEY_KILL_SWITCH, "0")) == "1"
 
+    async def stopped_since(self, stops: int) -> bool:
+        """The switch is on, or was pressed and released again since :attr:`stops` was read."""
+        return self.stops != stops or await self.kill_switch()
+
     async def set_kill_switch(self, engaged: bool) -> None:
+        self.stops += engaged
         await self.set_meta(_KEY_KILL_SWITCH, "1" if engaged else "0")
 
     # -------------------------------------------------------------- events
@@ -270,6 +282,11 @@ class SocietyStore:
         """Persist, then publish. Returns the envelope with its ``seq``."""
         if envelope.seq is not None:
             raise ValueError("append_and_publish: envelope.seq must be None (server-assigned)")
+        outside = client_origin.get()
+        if outside and current_chat_turn.get() is None:
+            # Stamped here, on the way every event takes, so no argument can leave it out.
+            payload = {**envelope.payload, **outside}
+            envelope = envelope.model_copy(update={"payload": payload})
         cur = await self.conn.execute(
             """
             INSERT INTO society_events
@@ -614,13 +631,17 @@ class SocietyStore:
             tuple(row.values()),
         )
 
-    async def update_approval(self, approval_id: str, fields: dict[str, Any]) -> bool:
+    async def update_approval(
+        self, approval_id: str, fields: dict[str, Any], *, still: Sequence[str] = ()
+    ) -> bool:
+        """Change one row; with ``still`` only while it is in one of these states."""
         if not fields:
             return False
+        only = f" AND state IN ({', '.join('?' * len(still))})" if still else ""
         assignments = ", ".join(f"{k} = ?" for k in fields)
         cur = await self.conn.execute(
-            f"UPDATE approvals SET {assignments} WHERE id = ?",  # noqa: S608 — identifiers from a fixed allowlist
-            (*fields.values(), approval_id),
+            f"UPDATE approvals SET {assignments} WHERE id = ?{only}",  # noqa: S608 — identifiers from a fixed allowlist
+            (*fields.values(), approval_id, *map(str, still)),
         )
         changed = cur.rowcount > 0
         await cur.close()

@@ -68,5 +68,8 @@ class AgentMailProducer:
                 )[:300],
                 ids=(message_id,), received_at=stamp,
                 raw_ref=f"agentmail:{address}:{message_id}", labels=tuple(labels),
+                # The provider keeps mail that failed SPF, DKIM and DMARC out of this list
+                # and labels it.
+                sender_verified="unauthenticated" not in labels,
             ))
         return Poll(events, {"address": address, "since": newest, "seen": seen[-_SEEN_REMEMBERED:]})

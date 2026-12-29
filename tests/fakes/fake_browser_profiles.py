@@ -17,7 +17,7 @@ class ProfileRoster:
             for aid in ("lead", "scout")
         ]
 
-    async def list(self):
+    async def list(self, include_archived=False):
         return self.rows
 
     async def resolve(self, aid):

@@ -37,6 +37,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from dodaios.core.redact import redact_bytes, redact_secrets
 from dodaios.google_cli.auth_service import _oauth_login_present
 from dodaios.google_cli.isolated_home import (
     ensure_isolated_home,
@@ -409,9 +410,11 @@ class GoogleCliWorker:
         wall_ms = int((time.perf_counter() - t0) * 1000)
 
         with suppress(OSError):
-            (log_dir / "stream.jsonl").write_text(result.text, encoding="utf-8")
+            stream = redact_bytes(result.text.encode("utf-8", "replace"), labels=False)
+            (log_dir / "stream.jsonl").write_bytes(stream)
         with suppress(OSError):
-            (log_dir / "stderr.log").write_text(result.raw[:20000], encoding="utf-8")
+            stderr = redact_secrets(result.raw)[:20000]
+            (log_dir / "stderr.log").write_text(stderr, encoding="utf-8")
 
         is_error = bool(result.error) or result.timed_out or result.exit_status not in (0, None)
         text = result.text or (result.error or "")

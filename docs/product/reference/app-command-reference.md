@@ -116,8 +116,8 @@ the request wording.
 
 The `dangerous` field is a default, not the complete safety decision. A value
 of `true` gives the conversational tool the `ask` tier; `false` gives it
-`monitor`. The runtime blacklist can block a call, a whitelist can approve it,
-and the voice plausibility check can require confirmation for a `monitor` call.
+`monitor`. The runtime blacklist can block a call, and a whitelist can approve it.
+In Bypass permissions nothing asks, whatever the tier.
 CLI danger checks are separate and come from the executing CLI command, route
 path, and OpenAPI metadata.
 
@@ -172,7 +172,7 @@ App Command, or changing settings.
 | `Unknown command id` or `404` | The ID is misspelled or not present in this installed version | Run `dodaios commands list`, then copy the exact `id` |
 | The public catalog and live catalog differ | GitHub `main` and the installed release contain different registry versions | Use the live entry for current behavior and update Dodaios only through the supported release path |
 | Dodaios answers in prose but no action runs | The Brain could not use the conversational tool path or did not select a command | Check the exact command with the CLI, then retry a concrete request or use the matching desktop control |
-| Dodaios asks for confirmation | The command's default tier or the current safety and plausibility checks require review | Review the exact action and inputs, then approve or deny the pending request |
+| Dodaios asks for confirmation | The command's default tier or the current safety checks require review | Review the exact action and inputs, then approve or deny the pending request |
 | A listed command returns an error | Its inputs or feature dependency are not valid on the current host | Read the returned detail, fix the provider, permission, device, item, or host requirement, then retry a read-only check first |
 
 ## Next Steps

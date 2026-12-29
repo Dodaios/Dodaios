@@ -23,6 +23,8 @@ log = logging.getLogger("dodaios.voice_engine.client")
 # Same flag as dodaios.core.process_utils.NO_WINDOW_CREATIONFLAGS (AP-1).
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 EXITED = "_exited"
+#: A worker reads its pipe all the time; a full pipe this long means it hangs.
+WRITE_TIMEOUT_S = 10.0
 
 
 def worker_env(*, package_root: Path | None = None, home: Path | None = None,
@@ -124,7 +126,15 @@ class EngineClient:
             raise RuntimeError("the voice engine is not running")
         async with self._write_lock:
             self._process.stdin.write(data)
-            await self._process.stdin.drain()
+            try:
+                async with asyncio.timeout(WRITE_TIMEOUT_S):
+                    await self._process.stdin.drain()
+            except TimeoutError as exc:
+                # A worker that stopped reading would hold every later write and the
+                # close as well; ending it lets the caller see an exit.
+                if self._process.returncode is None:
+                    self._process.kill()
+                raise RuntimeError("the voice engine stopped reading") from exc
 
     async def wait_for(self, predicate: Callable[[dict[str, Any]], bool],
                        timeout_s: float) -> dict[str, Any]:

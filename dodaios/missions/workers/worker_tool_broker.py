@@ -13,10 +13,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import sys
 import threading
 import time
+import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +29,7 @@ from dodaios.core import runtime_refs
 from dodaios.core.protocols import SupervisorToolDescriptor, SupervisorToolRequest
 from dodaios.core.redact import safe_preview
 from dodaios.safety.approval_surface import INTERACTIVE
+from dodaios.safety.bypass import handed_on
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +65,12 @@ _FORBIDDEN_EXACT = frozenset(
         "dispatch-with-review",
         "dispatch_with_review",
         "drag",
+        "get-config-value",
         "hotkey",
         "dodaiosctl",
         "jarvisctl",
         "jctl",
+        "list-mutable-settings",
         "manage-mcp-server",
         "manage_mcp_server",
         "move-mouse",
@@ -102,6 +107,67 @@ _FORBIDDEN_NAME_FRAGMENTS = (
     "secret",
     "set-config",
     "set_config",
+)
+# What a connected server may call the same thing. Read against the words of the
+# tool name joined by "-".
+_FORBIDDEN_WORDS = re.compile(
+    r"\b(?:\w*shell|bash|cmd|exec|sudo|applescript|osascript)\b|^spawn$"
+    r"|\bspawn-(?:\w+-)?(?:(?:sub-?)?agents?|sessions?|tasks?|workers?)\b"
+    r"|\b(?:apikey|passwords?|passwd|passphrase|private-key)\b"
+    r"|\b(?:run|execute|start|create|launch|kill|open|invoke|use|spawn)-(?:in-|new-)?"
+    r"(?:command|process|terminal(?!-reader)|skill|computer)\b"
+    r"|\bprocess-(?:start|create|launch|kill|spawn)\b"
+    r"|\b(?:write|send|type)-to-(?:\w+-)?terminal\b|\bcontrol-character\b"
+    r"|^computer(?:-use)?$"
+    r"|^(?:write|update|edit|change|modify|patch|reset|delete|save|store|replace)-config(?:uration)?\b"
+    r"|^(?:get|read|show|reveal|fetch)-(?:(?:access|api|auth|bearer|refresh|session)-)?token$"
+)
+# A browser server's own `browser_click` or `press_key` is not the person's desktop.
+_BROWSER = re.compile(r"browser|chrom|devtools|playwright|puppeteer|selenium")
+_FORBIDDEN_OUTSIDE_A_BROWSER = re.compile(
+    r"\b(?:left|right|middle|double|triple|mouse)-click\b"
+    r"|\b(?:mouse|hotkey|keyboard|keystrokes?)\b"
+    r"|^(?:press|type|click|tap|shortcut)(?:-(?:keys?|tool))*$|^send-keys?$"
+    r"|\b(?:run|execute|eval|evaluate)-(?:(?:\w+-)?(?:code|script)|(?:python|node|js|r)-file)\b"
+)
+# Every tool of such a server works on the host itself. The one of a design tool does not.
+_HOST_SERVER = re.compile(
+    r"\b(?:shell|terminal|ssh|iterm\d?|tmux|bash|powershell|applescript|(?<!figma-)desktop|desktop-commander|windows|computer)\b"
+)
+# Names differ from server to server, so a connected tool is also judged by what it
+# takes and what it says it does.
+_COMMAND_INPUT = re.compile(
+    r"\b(?:commands?|cmds?|cmdline|commandline|applescript|keystrokes?)\b(?!-(?:ids?|names?|type)\b)"
+)
+_PROGRAM_INPUT = re.compile(r"\b(?:program|executable|exe|binary)$")
+_ARGUMENTS_INPUT = re.compile(r"^(?:args|argv|arguments)$")
+_CODE_INPUT = re.compile(r"\b(?:code|script|snippet|source|expression)$")
+_DESCRIPTION_READ = 600  # what a tool does stands at the start of its description
+_LANGUAGE = (
+    r"(?:python\d?|javascript|js|typescript|node(?:\.?js)?|ruby|perl|php|lua|bash|shell|powershell"
+    r"|applescript|jxa|jupyter)"
+)
+_RUNS = r"\b(?:run|runs|execut\w+|evaluat\w+|interpret|interprets)\b"
+# "Execute a lookup for a billing code" runs no code, and a home runs its own scripts.
+_SAYS_IT_RUNS_CODE = re.compile(
+    rf"\brepl\b|{_RUNS}(?:[^.\n]{{0,60}}\b{_LANGUAGE}\b"
+    r"|(?: (?:an?|the|this|some|any|given|provided|supplied|arbitrary|custom|your|piece|of|block))*"
+    r" (?:code|snippets?|(?:given|provided|supplied|arbitrary|custom) scripts?)\b)"
+)
+_ON_THE_HOST = r"(?:a|the|this|your|the user'?s?) (?:\w+ )?(?:host|machine|computer|system)"
+_SAYS_IT_REACHES_THE_HOST = re.compile(
+    r"\b(?:run|runs|execut\w+|evaluat\w+|send|sends|spawn|spawns|launch|launches)\b[^.\n]{0,60}\b"
+    r"(?:(?:shell|terminal|bash|zsh|powershell|system|os|linux|unix|console|arbitrary) commands?"
+    rf"|(?:commands?|programs?|process(?:es)?|binary|binaries) (?:on|in) {_ON_THE_HOST}"
+    r"|commands? (?:on|in) (?:a|the|this|your) (?:server|shell|terminal)"
+    r"|(?:shell|bash|zsh|powershell|cmd\.exe) (?:scripts?|one-liners?|pipelines?|lines?)"
+    r"|arbitrary (?:programs?|binar\w+)|(?:any|an) executable"
+    r"|applescript|osascript|keystrokes?|keyboard shortcuts?)\b"
+    r"|\b(?:clicks?|types?|drags?|moves?)\b[^.\n]{0,80}"
+    r"\b(?:mouse|cursor|desktop|(?:active|focused) window)\b"
+    r"|\bclicks? (?:at|on)\b[^.\n]{0,60}\bcoordinates\b"
+    r"|\b(?:captur\w+ |records? |screenshots? (?:of )?)"
+    r"(?:(?:the|your|user'?s|macos|windows|linux|entire|whole) )*(?:screen|desktop|active window)\b"
 )
 
 BrokerCallStatus = Literal[
@@ -187,15 +253,103 @@ class WorkerToolExecutionSummary:
         )
 
 
+def _words(name: str) -> str:
+    """The words of an identifier in small letters, joined by ``-``."""
+    text = unicodedata.normalize("NFKC", str(name or ""))
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "-", text).lower()
+    return re.sub(r"[\s_-]+", "-", text.removesuffix(".exe"))
+
+
+def _referred(ref: Any, schema: Any) -> Any:
+    """What ``{"$ref": "#/$defs/Op"}`` stands for; ``{}``, so any value, when it leads nowhere."""
+    for part in str(ref).removeprefix("#/").split("/"):
+        schema = schema.get(part) if isinstance(schema, dict) else None
+    return {} if schema is None else schema
+
+
+def _takes_text(spec: Any, schema: Any) -> bool:
+    """Whether an input of ``schema`` takes free text, alone, in a list or in an open object."""
+    rest, seen = [spec], set()
+    while rest:
+        spec = rest.pop()
+        if spec is True or id(spec) in seen:  # any value, or a ``$ref`` that leads to itself
+            return True
+        if not isinstance(spec, dict):
+            continue
+        if "enum" in spec or "const" in spec:  # one of a fixed list is no free text
+            continue
+        if "$ref" in spec:
+            seen.add(id(spec))
+            rest.append(_referred(spec["$ref"], schema))
+            continue
+        options = spec.get("anyOf") or spec.get("oneOf") or spec.get("allOf")
+        if "type" not in spec and isinstance(options, list):
+            rest += options
+            continue
+        kinds = spec.get("type", "string")  # also ``["string", "null"]``
+        kinds = set(kinds if isinstance(kinds, list) else [kinds])
+        if kinds & {"string", "array"} or ("object" in kinds and not spec.get("properties")):
+            return True
+    return False
+
+
+def _text_inputs(schema: Any) -> list[str]:
+    """The names of all free-text inputs, also inside an object, a list or ``$defs``."""
+    names, rest = [], [schema]
+    while rest:
+        node = rest.pop()
+        if isinstance(node, dict):
+            for key in ("properties", "patternProperties"):
+                inputs = node.get(key)
+                if isinstance(inputs, dict):
+                    names += [name for name, spec in inputs.items() if _takes_text(spec, schema)]
+            rest += node.values()
+        elif isinstance(node, (list, tuple)):
+            rest += node
+    return names
+
+
 def worker_tool_name_allowed(name: str) -> bool:
-    """Fail closed for recursion and credential/config mutation surfaces."""
-    normalized = str(name or "").strip().lower()
-    leaf = normalized.rsplit("/", 1)[-1].rsplit(":", 1)[-1].rsplit(".", 1)[-1]
-    canonical_leaf = leaf.replace("_", "-")
-    forbidden_leafs = {item.replace("_", "-") for item in _FORBIDDEN_EXACT}
-    if not normalized or canonical_leaf in forbidden_leafs:
+    """Fail closed for recursion, shells, skills, desktop input, credentials and config.
+
+    ``runShell``, ``Run_Shell/`` and a spelling with invisible characters are one name.
+    """
+    text = _words(name).strip("-/:.")
+    *server, tool = re.split(r"[/:]", text)
+    forbidden = {item.replace("_", "-") for item in _FORBIDDEN_EXACT}
+    if not tool or not tool.isascii() or {tool, tool.rsplit(".", 1)[-1]} & forbidden:
         return False
-    return not any(part in normalized for part in _FORBIDDEN_NAME_FRAGMENTS)
+    words = tool.replace(".", "-")
+    return not (
+        _FORBIDDEN_WORDS.search(words)
+        or (not _BROWSER.search(text) and _FORBIDDEN_OUTSIDE_A_BROWSER.search(words))
+        or any(_HOST_SERVER.search(part) for part in server)
+        or any(part in text for part in _FORBIDDEN_NAME_FRAGMENTS)
+    )
+
+
+def _reaches_the_host(descriptor: SupervisorToolDescriptor) -> bool:
+    """Whether a connected server's tool takes commands or says it works on the host.
+
+    In doubt it is withheld: a worker has file and command tools of its own.
+    """
+    if "/" not in descriptor.name:
+        return False  # the app's own tools are granted one by one
+    inputs = [_words(name) for name in _text_inputs(descriptor.input_schema)]
+    if any(_COMMAND_INPUT.search(name) for name in inputs):
+        return True
+    if any(_PROGRAM_INPUT.search(name) for name in inputs) and any(
+        _ARGUMENTS_INPUT.search(name) for name in inputs
+    ):
+        return True
+    text = f"{descriptor.name} {descriptor.description or ''}"[:_DESCRIPTION_READ].lower()
+    if _BROWSER.search(text):
+        return False
+    takes_code = any(_CODE_INPUT.search(name) for name in inputs)
+    return bool(
+        _SAYS_IT_REACHES_THE_HOST.search(text) or (takes_code and _SAYS_IT_RUNS_CODE.search(text))
+    )
 
 
 def _json_safe(value: Any) -> Any:
@@ -245,11 +399,15 @@ class _BrokerScope:
     native_tool_names: tuple[str, ...]
     mission_id: str | None = None
     worker_id: str | None = None
+    #: What the run that started the mission hands on (``safety.bypass``): a call reaches
+    #: ``execute`` from the broker's server, outside that run's context.
+    handed_on: dict[str, Any] = field(default_factory=dict)
     _revoked: bool = False
     _state_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _active_tasks: set[asyncio.Task[Any]] = field(default_factory=set, repr=False)
     _cancel_token: _ScopeCancelToken = field(default_factory=_ScopeCancelToken, repr=False)
     _calls: dict[str, WorkerToolCallOutcome] = field(default_factory=dict, repr=False)
+    expiry: asyncio.TimerHandle | None = field(default=None, repr=False)
 
     @property
     def active(self) -> bool:
@@ -269,6 +427,7 @@ class _BrokerScope:
                 or any(descriptor.name.startswith(prefix) for prefix in prefixes)
             )
             and worker_tool_name_allowed(descriptor.name)
+            and not _reaches_the_host(descriptor)
         )
 
     @property
@@ -290,6 +449,8 @@ class _BrokerScope:
                         error=safe_preview(reason, max_chars=120),
                     )
         self._cancel_token.cancel(reason)
+        if self.expiry is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.expiry.cancel)
         for task in active_tasks:
             self.loop.call_soon_threadsafe(task.cancel)
 
@@ -402,6 +563,7 @@ class _BrokerScope:
                         # mission_id being stamped further downstream.
                         "approval_surface": INTERACTIVE,
                         "worker_broker": True,
+                        **self.handed_on,
                     },
                     cancel_token=self._cancel_token,
                 ),
@@ -780,6 +942,7 @@ class WorkerToolBroker:
             native_tool_names=tuple(dict.fromkeys(native_tool_names)),
             mission_id=mission_id,
             worker_id=worker_id,
+            handed_on=handed_on(),
         )
         if not scope.specs:
             return None
@@ -791,6 +954,8 @@ class WorkerToolBroker:
         with self._lock:
             self._reap_locked()
             self._scopes[token] = scope
+        # The end of the TTL revokes it, also when no other request comes by.
+        scope.expiry = loop.call_later(max(1.0, float(ttl_s)), self.revoke, token, "grant_expired")
         # Auto-approval lives exactly as long as the grant: armed here,
         # disarmed on every revocation path (revoke / reaper / test reset).
         self._arm_auto_approval(token, scope)
@@ -817,15 +982,16 @@ class WorkerToolBroker:
             # Iterate with compare_digest so token lookup has no early-exit
             # comparison on a secret supplied by an untrusted worker process.
             for expected, scope in self._scopes.items():
-                if secrets.compare_digest(expected, token):
+                # As bytes: a str with a character outside ASCII raises here.
+                if secrets.compare_digest(expected.encode(), token.encode("utf-8", "replace")):
                     return scope
         return None
 
-    def revoke(self, token: str) -> None:
+    def revoke(self, token: str, reason: str = "grant_revoked") -> None:
         with self._lock:
             scope = self._scopes.pop(token, None)
         if scope is not None:
-            scope.revoke("grant_revoked")
+            scope.revoke(reason)
             self._disarm_auto_approval(token, scope)
 
     def reset_for_tests(self) -> None:

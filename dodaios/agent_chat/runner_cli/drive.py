@@ -14,7 +14,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import app_tools, dodaios_harness, speed_access
 from dodaios.agent_chat import runner_cli as _rc
-from dodaios.agent_chat.approval_bridge import approval_ref
+from dodaios.agent_chat.approval_bridge import approval_ref, off_the_loop
 from dodaios.agent_chat.effort import (
     effort_for_model,
     effort_note,
@@ -24,11 +24,7 @@ from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.model_fallback import (
     LimitSignal,
 )
-from dodaios.agent_chat.permissions import (
-    PLAN_MODES,
-    ladder_key,
-    mode_after_plan,
-)
+from dodaios.agent_chat.permissions import PLAN_MODES
 from dodaios.agent_chat.questions import (
     CANCELLED,
     DEFAULTED,
@@ -63,12 +59,12 @@ from dodaios.agent_chat.runner_cli.base import (
     run_tag,
 )
 from dodaios.agent_chat.runner_cli.claude import (
+    ClaudeAlways,
     allow_bypass_after_plan,
     claude_bypass_chosen,
     claude_question_rows,
     claude_reported_commands,
-    claude_rules_cover,
-    claude_session_rules,
+    claude_started_in,
     claude_stream_input,
     dodaios_read_free,
     opens_with_command,
@@ -108,6 +104,7 @@ from dodaios.agent_chat.runner_cli.titles import (
     _sync_cli_title,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.trust.hooks import refusal_without_card
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
 
@@ -338,8 +335,12 @@ def _opens_agents(handle: TurnHandle, runner: str, *, elsewhere: tuple[Any, ...]
     """The thread's id when its CLI may open other coding agents (``society/thread_spawn``).
 
     ``elsewhere`` names what takes the turn away from that: an assistant's
-    identity, another computer, a provider's cloud.
+    identity, another computer, a provider's cloud. A team agent's thread does
+    not (``mcp_server_routes._open_agents``). Reads the chat store.
     """
+    from dodaios.society.inherit import session_agent_id
+    from dodaios.society.roster import LEAD_AGENT_ID
+
     session = handle.session
     able = (
         not any(elsewhere)
@@ -347,6 +348,7 @@ def _opens_agents(handle: TurnHandle, runner: str, *, elsewhere: tuple[Any, ...]
         and runner in dodaios_harness.THREAD_TOOL_RUNNERS
         and not getattr(handle, "tools_disabled", False)
         and not getattr(handle, "gateway_only", False)
+        and session_agent_id(dodaios_harness.agents_chat(handle)) in (None, LEAD_AGENT_ID)
     )
     return str(session.session_id) if able else ""
 
@@ -420,8 +422,11 @@ async def _run_cli_once(
     try:
         with (
             dodaios_harness.use_mcp_base(mcp_proxy_base),
+            dodaios_harness.for_thread(session.session_id, identity),
             dodaios_harness.use_coding_thread(
-                _opens_agents(handle, runner, elsewhere=(identity, placement, cloud_mode))
+                await asyncio.to_thread(
+                    _opens_agents, handle, runner, elsewhere=(identity, placement, cloud_mode)
+                )
             ),
             cli_catalog_scope(
                 cwd=cwd,
@@ -497,7 +502,7 @@ async def _run_cli_once(
 
                 # A coding thread draws pictures and outbound draft cards; its agent is told so.
                 tell_claude_code(plan.argv, session)
-                tell_drafts(plan.argv)
+                tell_drafts(plan.argv, session)
                 tell_next(plan, session)
                 from dodaios.briefs import standing
 
@@ -506,6 +511,7 @@ async def _run_cli_once(
             await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
             app_tools.tell_child(plan.env, runner)
             apply_child_env_drops(session.session_id, plan.env)
+            await asyncio.to_thread(dodaios_harness.name_chat, plan.env, handle)
             if root:
                 from dodaios.agent_chat.ollama_coding import bind_plan
 
@@ -809,6 +815,20 @@ async def _cancel_acp_prompt(
         await asyncio.gather(reply, exited, return_exceptions=True)
 
 
+def _plan_summary(in_bypass: bool) -> str:
+    """A finished plan's row. In Bypass nothing asks: the chat approves it itself (``_ask``)."""
+    return "Plan ready" if in_bypass else "Plan ready — approve to start building"
+
+
+async def _answer_without_card(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+    """Allow, unless the call sends a secret: that never runs, in Bypass neither."""
+    if refusal := await off_the_loop(
+        tool_input, lambda: refusal_without_card(tool_name, tool_input)
+    ):
+        return {"behavior": "deny", "message": refusal}
+    return {"behavior": "allow", "updatedInput": tool_input}
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -834,10 +854,6 @@ async def _drive_cli(
     """
     session = handle.session
     chat_ref = approval_ref(session.session_id)
-    #: The session rules "Always allow" gave this chat (Claude Code), kept
-    #: across turns by the service like a terminal session keeps its own.
-    rules_of = getattr(handle.control_service, "cli_session_rules", None)
-    always_rules: list[dict[str, Any]] = rules_of(session.session_id) if callable(rules_of) else []
     status = "done"
     error_text: str | None = None
     vendor_session = plan.vendor_session
@@ -926,6 +942,11 @@ async def _drive_cli(
         _close_stdin()
         if grace_kill is None:
             grace_kill = asyncio.get_running_loop().call_later(_rc._ACP_EXIT_GRACE_S, _kill, proc)
+
+    async def _first_line(obj: dict[str, Any]) -> None:
+        nonlocal session
+        _remember_cli_commands(handle, runner, obj)
+        session = await claude_started_in(handle, runner, session, obj)
 
     async def _pump_stdout() -> None:
         nonlocal grace_kill, status, error_text
@@ -1019,7 +1040,7 @@ async def _drive_cli(
                     )
                     continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
-                _remember_cli_commands(handle, runner, obj)
+                await _first_line(obj)
             for ev in translate(obj, state):
                 await handle.emit(ev)
             _keep_conversation()
@@ -1076,32 +1097,38 @@ async def _drive_cli(
             return False
         return True
 
+    #: The session rules "Always allow" gave this chat (Claude Code), kept
+    #: across turns by the service like a terminal session keeps its own.
+    rules_of = getattr(handle.control_service, "cli_session_rules", None)
+    always = ClaudeAlways(
+        rules_of(session.session_id) if callable(rules_of) else [], _write_stdin
+    )
+
     async def _answer_control_request(obj: dict[str, Any]) -> None:
         """A Claude Code ``control_request`` — a permission prompt — answered
-        from the chat's approval card. Anything that is not ``can_use_tool``
-        is declined (the CLI asks nothing else of a stdio prompt tool today)."""
+        from the chat's approval card, and its look at a call before that.
+        Anything else is declined (the CLI asks nothing else of a stdio prompt
+        tool today)."""
         request_id = str(obj.get("request_id") or "")
-        req = obj.get("request") if isinstance(obj.get("request"), dict) else {}
+        raw = obj.get("request")
+        req: dict[str, Any] = raw if isinstance(raw, dict) else {}
         subtype = str(req.get("subtype") or "")
+        if subtype == "hook_callback":
+            await _respond(request_id, await always.look(req.get("input")))
+            return
         decision = "deny"
         message = "Not supported by this chat."
         tool_name = ""
         if subtype == "can_use_tool":
             tool_name = str(req.get("tool_name") or req.get("display_name") or "tool")
-            tool_input = req.get("input") if isinstance(req.get("input"), dict) else {}
+            tool_input: dict[str, Any] = req["input"] if isinstance(req.get("input"), dict) else {}
             call_id = str(req.get("tool_use_id") or uuid.uuid4().hex)
             if tool_name == "AskUserQuestion":
                 await _respond(request_id, await _claude_question(tool_input))
                 return
             if tool_name != "ExitPlanMode" and (
                 claude_bypass_chosen(runner, session)
-                or claude_rules_cover(
-                    always_rules,
-                    tool_name,
-                    tool_input,
-                    permission_mode=getattr(session, "permission_mode", ""),
-                    cwd=getattr(session, "cwd", None),
-                )
+                or await always.covers(tool_name, tool_input, session)
                 or await dodaios_read_free(session, tool_name, tool_input)
             ):
                 # The person picked "Bypass permissions" (the CLI still asks
@@ -1109,7 +1136,7 @@ async def _drive_cli(
                 # take the mode an approved plan returned to), covered by this
                 # process's own "Always allow", or a read of Dodaios' own
                 # tools that Ask never puts in front of the person.
-                await _respond(request_id, {"behavior": "allow", "updatedInput": tool_input})
+                await _respond(request_id, await _answer_without_card(tool_name, tool_input))
                 return
             summary = str(req.get("description") or "") or _claude_request_summary(
                 tool_name, tool_input
@@ -1117,6 +1144,7 @@ async def _drive_cli(
             # The card sits on the tool row the assistant line announced; a
             # plan's ExitPlanMode has no row yet, so it gets one here.
             announced: set[str] = getattr(state, "emitted_tool_ids", set())
+            plan_summary = _plan_summary(claude_bypass_chosen(runner, session))
             if tool_name == "ExitPlanMode" and call_id not in announced:
                 announced.add(call_id)
                 await handle.emit(
@@ -1127,11 +1155,11 @@ async def _drive_cli(
                             "call_id": call_id,
                             "name": tool_name,
                             "input": tool_input,
-                            "summary": "Plan ready — approve to start building",
+                            "summary": plan_summary,
                         },
                     )
                 )
-                summary = "Plan ready — approve to start building"
+                summary = plan_summary
             approval_pending[0] += 1
             try:
                 decision = await handle.request_approval(call_id, tool_name, tool_input, summary)
@@ -1145,24 +1173,19 @@ async def _drive_cli(
                 message = said or "The person declined this action."
         if decision in {"allow", "allow_always"}:
             body: dict[str, Any] = {"behavior": "allow", "updatedInput": req.get("input") or {}}
-            if (
-                decision == "allow_always"
-                and subtype == "can_use_tool"
-                and tool_name != "ExitPlanMode"
-            ):
+            if decision == "allow_always" and tool_name != "ExitPlanMode":
                 # Without a rule the CLI asked again at the very next call of
                 # this turn: the session's new access mode only reaches the
                 # next process. Not for a plan: its suggestions switch the
                 # whole session's mode, and where an approved plan goes on
                 # is the permission pill's to say (``_leave_plan_mode``).
-                body["updatedPermissions"] = claude_session_rules(
-                    tool_name, req.get("permission_suggestions")
+                body |= await always.add(
+                    tool_name, req.get("permission_suggestions"), tool_input
                 )
-                always_rules.extend(body["updatedPermissions"])
             if bridge is not None and subtype == "can_use_tool":
                 # A Jarvis tool the CLI just asked about will hit the executor's
                 # own gate over MCP in a moment; the person has answered once.
-                bridge.note_cli_approval(chat_ref, tool_name, req.get("input"))
+                bridge.note_cli_approval(chat_ref, tool_name, body["updatedInput"])
             if tool_name == "ExitPlanMode":
                 build = await _leave_plan_mode()
                 if build:
@@ -1248,9 +1271,11 @@ async def _drive_cli(
         (``mode_after_plan``). The session and the composer follow, and so
         does this turn: from here on ``session`` is the thread as it is now,
         so the checks below it answer for the new mode, and the Dodaios tools
-        are no longer held read-only.
+        are no longer held read-only. A turn that may do less than its thread
+        keeps that (``service.turn_access``).
         """
         nonlocal session
+        from dodaios.agent_chat.service import modes_after_plan
         from dodaios.agent_chat.surface_kits import kit_for
         from dodaios.core.tool_read_only import set_chat_read_only
 
@@ -1260,14 +1285,10 @@ async def _drive_cli(
         read = getattr(store, "get_session", None)
         # The pill may have moved while the plan was written.
         now = (read(session.session_id) if callable(read) else None) or session
-        build = mode_after_plan(
-            ladder_key(session.surface, runner),
-            str(now.permission_mode or ""),
-            str(getattr(now, "build_mode", "") or ""),
-        )
-        if store is not None and build != now.permission_mode:
-            now = store.update_session(session.session_id, permission_mode=build) or now
-            await handle.emit(make_event("session_updated", {"permission_mode": build}))
+        mode, build = modes_after_plan(handle, runner, now)
+        if store is not None and mode != now.permission_mode:
+            now = store.update_session(session.session_id, permission_mode=mode) or now
+            await handle.emit(make_event("session_updated", {"permission_mode": mode}))
         if getattr(now, "permission_mode", "") != build:
             try:
                 now = _rc.replace(now, permission_mode=build)
@@ -1621,7 +1642,7 @@ async def _drive_cli(
         local=placement is None,
         tracker=title_tracker,
     )
-    await _emit_fallback_text(handle, state, plain, plain_id)
+    await _emit_fallback_text(handle, state, plain, plain_id, failed=status == "error")
 
     if plan.shape == "codex" and vendor_session:
         if (
@@ -1695,11 +1716,12 @@ async def _finalize_cli_proc(
 
 
 async def _emit_fallback_text(
-    handle: TurnHandle, state: Any, plain: list[str], plain_id: str
+    handle: TurnHandle, state: Any, plain: list[str], plain_id: str, *, failed: bool
 ) -> None:
     """Emit final result or captured plain text when no stream chunks arrived."""
     if state.emitted_text:
         return
+    mark = {"from_error": True} if failed else {}
     result_text = str(getattr(state, "result_text", "") or "")
     if result_text.strip():
         await handle.emit(
@@ -1709,6 +1731,7 @@ async def _emit_fallback_text(
                     "turn_id": handle.turn_id,
                     "message_id": f"result-{handle.turn_id}",
                     "text": result_text,
+                    **mark,
                 },
             )
         )
@@ -1718,7 +1741,7 @@ async def _emit_fallback_text(
         await handle.emit(
             make_event(
                 "assistant_text",
-                {"turn_id": handle.turn_id, "message_id": plain_id, "text": plain_tail},
+                {"turn_id": handle.turn_id, "message_id": plain_id, "text": plain_tail, **mark},
             )
         )
 

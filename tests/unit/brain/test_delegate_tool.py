@@ -266,6 +266,22 @@ async def test_team_thread_target_starts_a_thread_and_asks_first() -> None:
     assert tool.risk_tier_for_args({"target": "agent:Scout"}) == "monitor"
 
 
+@pytest.mark.parametrize(("args", "asks"), [
+    ({"target": "agent:Scout"}, False),
+    ({"target": "skill:brief"}, False),
+    ({"target": "pane:p1"}, True),
+    ({"target": "coding_agent"}, True),
+    ({"target": "mission"}, True),
+    ({"target": "routine"}, True),
+    ({"target": "agent:Scout", "tasks": []}, True),
+    ({"target": "no such kind"}, True),
+])
+def test_without_the_owner_a_hand_off_is_judged_like_the_tool_behind_it(args, asks) -> None:
+    from dodaios.safety.reversibility import reversibility_of
+
+    assert (reversibility_of(DelegateTool(dict), args, tier="monitor") != "reversible") is asks
+
+
 async def test_mission_target_routes_to_spawn_worker_and_reads_the_job_from_artifacts() -> None:
     worker = Fake(
         "spawn_worker",
@@ -610,3 +626,66 @@ async def test_image_selection_required_surfaces_available_ids_and_retry_hint() 
     assert result.output["state"] == "image_selection_required"
     assert "img_123" in (result.error or "")
     assert "image_refs=[]" in result.output["next_step"]
+
+
+@pytest.mark.parametrize(("tier", "runs"), [("monitor", 1), ("ask", 0), ("block", 0)])
+async def test_the_target_keeps_its_own_gate(tier: str, runs: int) -> None:
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+    from dodaios.trust.audit import audit_log
+
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")), ApprovalWorkflow(bus)
+    )
+    routine = Fake("society-create-routine", ToolResult(True, {"ok": True}))
+    routine.risk_tier = tier  # what the person chose for this action
+    args = {
+        "target": "routine", "task": "send the report daily",
+        "options": {"agent": "a1", "schedule": {"kind": "daily", "time": "08:00"}},
+    }
+    await executor.execute(_tool(routine), args, config_snapshot={"approval_surface": "unattended"})
+    assert len(routine.calls) == runs
+    assert "society-create-routine" in {r["tool"] for r in audit_log().query()["entries"]}
+
+
+@pytest.mark.parametrize(
+    ("target", "options", "asks"),
+    [
+        ("team_thread", {}, ["delegate"]),
+        ("team_thread", {"cwd": "~"}, ["delegate"]),
+        ("coding_agent", {"folder": "~"}, ["delegate"]),
+        ("coding_agent", {"folder": "~/projects/a"}, []),
+    ],
+)
+async def test_what_the_person_approved_on_the_hand_off_is_not_asked_twice(
+    own_settings: Any, target: str, options: dict[str, Any], asks: list[str]
+) -> None:
+    """Also where the folder holds the settings coding agents take their access mode from."""
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.core.events import ActionApprovalRequired, ActionApproved
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+
+    bus, asked = EventBus(), []
+
+    async def click(event: ActionApprovalRequired) -> None:
+        asked.append(event.tool_name)
+        await bus.publish(
+            ActionApproved(trace_id=event.trace_id, tool_name=event.tool_name, approved_by="user")
+        )
+
+    bus.subscribe(ActionApprovalRequired, click)
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")), ApprovalWorkflow(bus)
+    )
+    own_settings(".claude/settings.json", "{}")
+    team = Fake("team_thread", ToolResult(True, {"job_id": "job_1"}))
+    team.risk_tier = "ask"
+    coding = Fake("workspace-orchestrate", ToolResult(True, {"status": "created"}))
+    await executor.execute(
+        _tool(team, coding), {"target": target, "task": "build it", "options": options},
+        config_snapshot={"approval_surface": "interactive"},
+    )
+    assert asked == asks and len(team.calls + coding.calls) == 1

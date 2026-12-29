@@ -31,9 +31,11 @@ from typing import Any, Final
 
 from dodaios.agent_chat import tools as folder
 from dodaios.core.protocols import ExecutionContext, RiskTier, Tool, ToolResult
+from dodaios.safety.bypass import bypass_counts
 
 #: The stance ids of the Jarvis ladder this module reads (permissions.py).
 PLAN_STANCE: Final[str] = "plan"
+BYPASS_STANCE: Final[str] = "bypass"
 
 FOLDER_RISK_TIERS: Final[dict[str, RiskTier]] = {
     "Read": "safe",
@@ -49,20 +51,32 @@ FOLDER_RISK_TIERS: Final[dict[str, RiskTier]] = {
 class FolderTool:
     """One folder tool as a Jarvis ``Tool``: the spec from ``tools.py``, a cwd, a tier."""
 
-    def __init__(self, spec: dict[str, Any], cwd: Path, risk_tier: RiskTier) -> None:
+    def __init__(
+        self, spec: dict[str, Any], cwd: Path, risk_tier: RiskTier, *, in_bypass: bool = False
+    ) -> None:
         self.name: str = str(spec["name"])
         self.description: str = str(spec.get("description") or self.name)
         self.schema: dict[str, Any] = dict(spec.get("input_schema") or {"type": "object"})
         self.risk_tier: RiskTier = risk_tier
         self.read_only = self.name in folder.READ_ONLY_TOOLS
+        if self.name == "RunCommand":
+            # A whitelist entry is matched against the command alone and never
+            # covers a chained line, as for ``run_shell`` (safety/risk_tier.py).
+            self.whitelist_command_arg = "command"
         self._cwd = cwd
+        self._in_bypass = in_bypass
 
     @property
     def cwd(self) -> Path:
         return self._cwd
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
-        output, is_error = await folder.execute_tool(self.name, dict(args or {}), cwd=self._cwd)
+        output, is_error = await folder.execute_tool(
+            self.name,
+            dict(args or {}),
+            cwd=self._cwd,
+            in_bypass=self._in_bypass and bypass_counts(getattr(ctx, "config", None)),
+        )
         return ToolResult(
             success=not is_error,
             output=output,
@@ -90,7 +104,9 @@ def folder_tools(cwd: Path, *, stance: str = "ask") -> dict[str, Tool]:
         name = str(spec["name"])
         if read_only and name not in folder.READ_ONLY_TOOLS:
             continue
-        out[name] = FolderTool(spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"))
+        out[name] = FolderTool(
+            spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"), in_bypass=stance == BYPASS_STANCE
+        )
     return out
 
 

@@ -88,6 +88,7 @@ import { CANVAS_OFFSETS, LiveBuild, freshAssistantIds } from "./canvas/liveBuild
 import { applyStyle, sendEditorKey, type StylePatch } from "./canvas/styleOps";
 import { SmoothViewport } from "./canvas/viewport";
 import { ToolOverlay, type OverlayTool } from "./canvas/ToolOverlay";
+import { WEB_TOOLS, dropWebFrames, withoutWebFrames } from "./webFrames";
 import { fillTarget, lassoPick, recognizeStroke, strokePoints, type Point, type ToolElement } from "./canvas/boardTools";
 
 /** The editor's language for each UI language of the app. */
@@ -98,9 +99,6 @@ const EDITOR_LANGUAGE: Record<UiLanguage, string> = {
   pt: "pt-PT",
   zh: "zh-CN",
 };
-
-/** Element types a board does not keep: they frame the web (see the plan's scene). */
-const WEB_TOOLS = new Set(["embeddable", "iframe", "magicframe"]);
 
 export interface WhiteboardEditorProps {
   /** The whiteboard node's id. */
@@ -520,11 +518,12 @@ function BoardCanvas({
 
   const onChange = useCallback(
     (elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
-      // Belt and braces for the hidden web embed tool (a keyboard path, a
-      // file opened from disk): the board keeps no element that frames the web.
+      // Belt and braces for the hidden web embed tool (a keyboard path) and for a
+      // file or paste that brings one: the board keeps no element that frames the web.
       if (WEB_TOOLS.has(appState.activeTool.type)) {
         api.current?.setActiveTool({ type: "selection" });
       }
+      if (dropWebFrames(api.current, elements)) return;
       const tools = toolState.current;
       if (tools.autoShape && appState.activeTool.type !== "freedraw") setAutoShape(false);
       if (tools.mode && appState.activeTool.type !== "selection") setMode(null);
@@ -885,7 +884,7 @@ function BoardCanvas({
     try {
       const data = await loadFromBlob(file, null, null);
       if (data.files) editor.addFiles(Object.values(data.files));
-      editor.updateScene({ elements: data.elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+      editor.updateScene({ elements: withoutWebFrames(data.elements), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
       requestAnimationFrame(fit);
     } catch {
       editor.setToast({ message: t("nodes.whiteboard.menu.open_failed"), closable: true, duration: 4000 });

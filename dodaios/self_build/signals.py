@@ -8,8 +8,9 @@ specs the decide step wrote; and which artefact belongs to which build, so a
 skill run or a routine run can be counted for the right trial.
 
 Kept apart from ``self_build.db`` (the build ledger) on purpose: the ledger
-is the shared contract, this is the miner's private working memory. Turns
-older than :data:`RETAIN_DAYS` are dropped.
+is the shared contract, this is the miner's private working memory. Turns,
+and whatever else may quote one, are dropped after :data:`RETAIN_DAYS`, also
+while the loop is paused.
 
 Plain ``sqlite3`` behind one lock, like the ledger; async callers wrap calls
 in ``asyncio.to_thread``.
@@ -329,6 +330,10 @@ class SignalStore:
                 "DELETE FROM clusters WHERE last_ms < ? AND id NOT IN (SELECT cluster FROM turns)",
                 (cutoff,),
             )
+            # That a need failed or was turned down still counts; the words go.
+            self._conn.execute("DELETE FROM specs WHERE ts_ms < ?", (cutoff,))
+            self._conn.execute("UPDATE lessons SET reason = '' WHERE ts_ms < ?", (cutoff,))
+            self._conn.execute("UPDATE decisions SET note = '' WHERE ts_ms < ?", (cutoff,))
             self._conn.commit()
             return int(cursor.rowcount or 0)
 

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 
 import pytest
 
-from dodaios.core.events import CUControlEnded, CUControlStarted
-from dodaios.cu import direct
+from dodaios.control import get_kill_switch
+from dodaios.core.bus import EventBus
+from dodaios.core.events import CUControlEnded, CUControlStarted, KillRequested
+from dodaios.cu import direct, system_dialogs
 from dodaios.cu.direct import DirectComputer, StepError, parse_steps, readiness
 from dodaios.harness.computer_use_context import cancel_active_cu, register_active_cu_token
 from tests.fakes.fake_computer import (
@@ -25,6 +28,8 @@ from tests.fakes.fake_computer import (
 def _isolated(monkeypatch):
     # Real monitor geometry would make landing checks depend on this host.
     monkeypatch.setattr("dodaios.cu.geometry.list_monitors", lambda: [])
+    # So would a real macOS permission prompt in front of the test run.
+    monkeypatch.setattr(system_dialogs, "_quartz_on_screen_windows", lambda: [])
     register_active_cu_token(None)
     yield
     register_active_cu_token(None)
@@ -303,6 +308,30 @@ async def test_a_foreground_that_became_unreadable_counts_as_changed():
 
 
 @pytest.mark.asyncio
+async def test_a_window_nobody_could_read_at_the_screenshot_is_not_the_one_in_front_now():
+    computer, actuator, _, foreground = _computer()
+    readable, foreground.signature = foreground.signature, ("none",)
+    shot = await _shoot(computer)
+    foreground.signature = readable
+    assert (await _click(computer, shot))["success"] is False
+    assert actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_came_up_during_the_grab_is_not_the_pictured_one():
+    foreground, grab = FakeForeground(), FakeScreen(FakeFrame(shade=0), FakeFrame(shade=90))
+
+    def capture(*args):
+        foreground.signature = ("handle", 7, (0, 0, 800, 600))
+        return grab(*args)
+
+    computer, actuator, _, _ = _computer(screen=capture, foreground=foreground)
+    shot = await _shoot(computer)
+    assert (await _click(computer, shot))["success"] is False
+    assert actuator.events == []
+
+
+@pytest.mark.asyncio
 async def test_a_failed_capture_after_input_invalidates_the_old_frame():
     class Failing:
         def __init__(self):
@@ -482,3 +511,158 @@ def test_direct_macos_access_uses_the_just_in_time_service(monkeypatch, granted)
     assert bool(missing) is not granted
     if not granted:
         assert "permission_needed" in missing[0][1]
+
+
+# -- stops, the window in front and system dialogs ----------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_emergency_stop_ends_the_running_call_and_the_request():
+    bus = EventBus()
+    get_kill_switch().bind(bus)
+    waiting = asyncio.Event()
+
+    async def _sleep(seconds: float) -> None:
+        if seconds == 0.5:
+            waiting.set()
+            await asyncio.sleep(0.05)
+        await _no_wait(seconds)
+
+    computer, actuator, _, _ = _computer(sleep=_sleep)
+    await _shoot(computer, revision=1)
+    steps = [
+        {"action": "key", "keys": "a"},
+        {"action": "wait", "seconds": 0.5},
+        {"action": "key", "keys": "b"},
+    ]
+    call = asyncio.create_task(computer.run("s1", {"steps": steps}, revision=1))
+    await waiting.wait()
+    await bus.publish(KillRequested(source="tray"))
+
+    stopped = await call
+    assert stopped["stopped"] is True
+    assert stopped["executed"][0] == "pressed a", "what did run is still told"
+    again = await computer.run("s1", {"steps": [{"action": "key", "keys": "c"}]}, revision=1)
+    assert again["stopped"] is True
+    assert actuator.events == [("key", ("a",))]
+    fresh = await computer.run("s1", {"steps": [{"action": "key", "keys": "d"}]}, revision=2)
+    assert fresh["success"] is True, "the person's next request works again"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_between_two_requests_does_not_wait_for_the_first_input():
+    bus = EventBus()
+    get_kill_switch().bind(bus)
+    computer, actuator, _, _ = _computer()
+    await _shoot(computer, revision=1)
+    await bus.publish(KillRequested(source="tray"))
+    result = await computer.run("s1", {"steps": [{"action": "key", "keys": "a"}]}, revision=1)
+    assert result["stopped"] is True and actuator.events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("moment", "steps", "events"),
+    [
+        ("move", [{"action": "click", "x": 5, "y": 5}], []),
+        ("type_text", [{"action": "type", "text": "x" * 100}], [("type", "x" * 40)]),
+    ],
+)
+async def test_escape_holds_before_the_button_and_inside_a_long_text(moment, steps, events):
+    class Stopped(FakeActuator):
+        pass
+
+    def then_escape(self, *args, **kwargs):
+        getattr(FakeActuator, moment)(self, *args, **kwargs)
+        cancel_active_cu("user_escape", suppress_new=False)
+
+    setattr(Stopped, moment, then_escape)
+    computer, actuator, _, _ = _computer(actuator=Stopped())
+    shot = await _shoot(computer)
+    args = {"frame_id": shot["frame"]["frame_id"], "steps": steps}
+    assert (await computer.run("s1", args))["stopped"] is True
+    assert actuator.events == events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"action": "type", "text": "secret plan"},
+        {"action": "key", "keys": "enter"},
+        {"action": "scroll", "direction": "down"},
+    ],
+)
+async def test_a_wait_in_front_does_not_skip_the_front_window_check(step):
+    computer, actuator, _, foreground = _computer()
+    shot = await _shoot(computer)
+    foreground.signature = ("handle", 3, (0, 0, 800, 600))
+    steps = [{"action": "wait", "seconds": 0.5}, step]
+    result = await computer.run("s1", {"frame_id": shot["frame"]["frame_id"], "steps": steps})
+    assert actuator.events == []
+    assert "window in front changed" in result["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner", ["SecurityAgent", "UserNotificationCenter"])
+@pytest.mark.parametrize(
+    "step", [{"action": "click", "x": 5, "y": 5}, {"action": "key", "keys": "enter"}]
+)
+async def test_nothing_is_sent_while_a_macos_system_dialog_is_in_front(monkeypatch, owner, step):
+    dialog = {"kCGWindowOwnerName": owner, "kCGWindowOwnerPID": 4242, "kCGWindowLayer": 1000}
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(system_dialogs, "_quartz_on_screen_windows", lambda: [dialog])
+    computer, actuator, _, _ = _computer(probes=probes(platform="darwin"))
+    shot = await _shoot(computer)
+    result = await computer.run("s1", {"frame_id": shot["frame"]["frame_id"], "steps": [step]})
+    assert actuator.events == []
+    assert result["blocked"] == "system_dialog" and result["success"] is False
+
+
+_KEYS = [
+    {"action": "key", "keys": "enter"},
+    {"action": "type", "text": "hi"},
+    {"action": "scroll", "direction": "down"},
+]
+_POINTS = [
+    {"action": "scroll", "direction": "down", "x": 5, "y": 5},
+    {"action": "move", "x": 5, "y": 5},
+    {"action": "click", "x": 5, "y": 5},
+    {"action": "drag", "x": 5, "y": 5, "to_x": 9, "to_y": 9},
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("gap", "step"),
+    [(gap, step) for gap in ("backend", "dialog", "window 1") for step in _KEYS + _POINTS]
+    + [("window 2", step) for step in _POINTS],
+)
+async def test_a_stop_while_a_step_is_checked_holds_the_step(monkeypatch, gap, step):
+    """The checks before an input take time; a stop that lands in one of them counts."""
+    moves, reads = [], []
+
+    def escape() -> None:
+        cancel_active_cu("user_escape", suppress_new=False)
+
+    class Moves(FakeActuator):
+        def move(self, x: int, y: int) -> None:
+            moves.append((x, y))
+            super().move(x, y)
+
+    computer, actuator, _, foreground = _computer(actuator=Moves())
+    shot = await _shoot(computer)
+
+    def look():
+        reads.append(1)
+        if gap == f"window {len(reads)}":
+            escape()
+        return foreground()
+
+    computer._foreground = look
+    monkeypatch.setattr(direct, "_system_dialog_open", lambda: gap == "dialog" and escape())
+    if gap == "backend":
+        computer._actuator = lambda: escape() or actuator
+    result = await computer.run("s1", {"frame_id": shot["frame"]["frame_id"], "steps": [step]})
+    assert result["stopped"] is True and result["executed"] == []
+    assert (actuator.events, moves) == ([], [])

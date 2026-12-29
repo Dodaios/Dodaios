@@ -141,6 +141,23 @@ def test_verifier_removes_mcp_secrets_and_all_execution_tools(runner: str) -> No
         assert "--strict-mcp-config" in plan.argv
 
 
+def test_a_verifier_runs_on_opencode_only_as_its_read_only_agent(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    from dodaios.agent_chat import runner_cli as rc
+
+    monkeypatch.setattr(rc, "opencode_argv_prefix", lambda: ["opencode"])
+    planned = {
+        mode: rc.plan_opencode(
+            prompt="hi", cwd=tmp_path, model="", effort="", permission_mode=mode, resume=None
+        )
+        for mode in ("plan", "auto")
+    }
+    disable_cli_tools(planned["plan"], "opencode-cli")
+    with pytest.raises(ValueError, match="read-only"):
+        disable_cli_tools(planned["auto"], "opencode-cli")
+
+
 def test_claude_native_goal_owns_the_loop_and_clears_native_state(monkeypatch: Any) -> None:
     from dodaios.agent_chat.control import ChatControls
     from dodaios.agent_chat.control_types import CommandRequest, GoalVerdict

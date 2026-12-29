@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _PLAN_PREAMBLE,
     _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
@@ -25,6 +27,7 @@ from dodaios.agent_chat.runner_cli.base import (
     _catalog_cwd,
     _cli_tool_summary,
     _identity_message,
+    _resolved_cwd,
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
@@ -126,6 +129,19 @@ def _split_opencode_command(prompt: str, cwd: Path) -> tuple[str, str] | None:
     return name, (parts[1].strip() if len(parts) > 1 else "")
 
 
+def _opencode_file_tools(cwd: Path) -> list[str]:
+    """The names of the tools the folder and the person added as files (``tools/deploy.ts``)."""
+    home = Path.home()
+    roots = [folder / ".opencode" for folder in (cwd, *cwd.parents, home)]
+    roots.append(home / ".config" / "opencode")
+    if config_home := os.environ.get("XDG_CONFIG_HOME"):
+        roots.append(Path(config_home) / "opencode")
+    if config_dir := os.environ.get("OPENCODE_CONFIG_DIR"):
+        roots.append(Path(config_dir))
+    folders = [root / kind for root in roots for kind in ("tool", "tools")]
+    return sorted({file.stem for folder in folders for file in folder.glob("*.[jt]s")})
+
+
 def plan_opencode(
     *,
     prompt: str,
@@ -137,18 +153,23 @@ def plan_opencode(
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
     mode = normalize_permission("opencode-cli", permission_mode)
-    command_call = _split_opencode_command(prompt, cwd) if identity is None else None
+    # A command may run programs before the model answers, and as an agent of its
+    # own: in Plan it is only the words the person typed.
+    command_call = (
+        _split_opencode_command(prompt, cwd) if identity is None and mode != "plan" else None
+    )
     # The prompt is a positional of ``run`` (no stdin mode), behind ``--`` so
     # a sentence that starts with a dash is a sentence and not a flag; the
     # identity rides in front of it on a fresh conversation.
     if command_call is None:
-        prompt = _identity_message("opencode-cli", prompt, identity, resume)
+        text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+        prompt = _identity_message("opencode-cli", text, identity, resume)
     argv = [*_rc.opencode_argv_prefix(), "run", "--format", "json", "--thinking"]
     if mode == "auto":
         argv += ["--auto"]
     elif mode == "plan":
-        # OpenCode's own plan agent: read-only by its definition.
-        argv += ["--agent", "plan"]
+        # Not OpenCode's own plan agent: that one refuses edits and keeps its shell.
+        argv += ["--agent", dodaios_harness.OPENCODE_READ_ONLY_AGENT]
     if model:
         argv += ["--model", model]
     if effort:
@@ -163,10 +184,16 @@ def plan_opencode(
     else:
         argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("opencode", _rc._account_env("opencode"))
+    # OpenCode takes its folder from PWD, which still names the app's own.
+    env = {**env, "PWD": str(_resolved_cwd(cwd))}
     if (chat := app_tools.session_for(identity)) and not _REMOTE_PLANNING.get():
-        env = dodaios_harness.apply_env(env)
+        if identity is not None:  # a coding thread's config holds the key of its turn
+            env = dodaios_harness.apply_env(env)
         env = dodaios_harness.apply_opencode_mcp_env(env, chat)
     env = dodaios_harness.apply_opencode_thread_env(env)
+    if mode == "plan":
+        denied = (*dodaios_harness.OPENCODE_ACTING_TOOLS, *_opencode_file_tools(cwd))
+        env = dodaios_harness.apply_opencode_read_only_env(env, denied)
     return CliPlan(argv, env, None, "opencode", resume)
 
 

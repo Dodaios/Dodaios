@@ -824,3 +824,17 @@ def test_codex_marks_commentary_phase_and_content_text_skips_reasoning_blocks():
     assert _content_text([{"type": "think", "think": "Private reasoning"}]) == ""
     mixed = [{"type": "thinking", "text": "Private"}, {"type": "text", "text": "Ok"}]
     assert _content_text(mixed) == "Ok"
+
+
+def test_the_clis_own_error_report_is_marked_as_no_answer():
+    """Claude Code writes a refused request as a message of the model "<synthetic>"."""
+
+    def said(model: str, **extra: str) -> dict:
+        message = {"id": "m1", "model": model, "content": [{"type": "text", "text": "x acct-7731"}]}
+        line = {"type": "assistant", "message": message, **extra}
+        events = translate_claude_line(line, _ClaudeState("t1"))
+        (event,) = [e for e in events if e["kind"] == "assistant_text"]
+        return event["payload"]
+
+    assert said("<synthetic>", error="authentication_failed")["from_error"] is True
+    assert "from_error" not in said("claude-opus-5")

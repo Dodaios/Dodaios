@@ -160,6 +160,10 @@ def qualifies(event: UrgentEvent, urgent: UrgentCallSettings, now_ms: int) -> bo
     return False
 
 
+#: Written over an unreadable ledger: above any cap a person can set.
+_UNKNOWN_COUNT: Final[int] = 1_000_000
+
+
 class CallLedger:
     """How many calls rang today (local date); survives a restart when given a path."""
 
@@ -167,28 +171,38 @@ class CallLedger:
         self._path = path
         self._memory: dict[str, int] = {}
 
-    def count(self, day: str) -> int:
+    def count(self, day: str) -> int | None:
+        """The calls of ``day``; ``None`` when nobody can tell (the cap then holds)."""
         if self._path is None:
             return self._memory.get(day, 0)
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
+            return int(data.get(day, 0))
         except FileNotFoundError:  # nothing rang yet
             return 0
-        except (OSError, ValueError):
-            log.warning("urgent call: ledger unreadable, counting from zero", exc_info=True)
-            return 0
-        return int(data.get(day, 0)) if isinstance(data, dict) else 0
+        except OSError:  # perhaps only held open by another program: the count still stands
+            log.warning("urgent call: ledger not readable now; this call is held", exc_info=True)
+            return None
+        except (ValueError, TypeError, AttributeError):
+            log.warning("urgent call: ledger unreadable; no call today", exc_info=True)
+            # Start over tomorrow: only this day is unknown.
+            self.set(day, _UNKNOWN_COUNT)
+            return None
 
-    def add(self, day: str) -> None:
-        total = self.count(day) + 1
+    def set(self, day: str, total: int) -> bool:
+        """Write the count of ``day``; ``False`` when it could not be saved."""
         if self._path is None:
             self._memory = {day: total}
-            return
+            return True
+        draft = self._path.with_name(self._path.name + ".tmp")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps({day: total}), encoding="utf-8")
+            draft.write_text(json.dumps({day: total}), encoding="utf-8")
+            draft.replace(self._path)
         except OSError:
             log.warning("urgent call: ledger not saved", exc_info=True)
+            return False
+        return True
 
 
 RingFn = Callable[[UrgentEvent, str], Awaitable[bool]]
@@ -217,6 +231,9 @@ class UrgentCaller:
         self._clock = clock
         self._sleep = sleep
         self._ledger = ledger or CallLedger()
+        # One decision at a time from the last check to the count: several that
+        # arrive together must not all see the same free slot.
+        self._ringing = asyncio.Lock()
         self._seen: set[str] = set()
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self.last: dict[str, str] = {}
@@ -237,7 +254,8 @@ class UrgentCaller:
                 return RESOLVED
             if settings.quiet_hours.covers(now):
                 return QUIET
-            if self._ledger.count(now.date().isoformat()) >= urgent.max_per_day:
+            rang = self._ledger.count(now.date().isoformat())
+            if rang is None or rang >= urgent.max_per_day:
                 return CAPPED
         return None
 
@@ -258,22 +276,36 @@ class UrgentCaller:
         grace = self._settings().urgent_call.escalate_after_min
         if grace > 0:
             await self._sleep(grace * 60.0)
+        async with self._ringing:
+            return await self._ring_once(event)
+
+    async def _ring_once(self, event: UrgentEvent) -> str:
         # Everything is read again: the owner may have answered, switched it off or gone quiet.
         held = self._held(event, settle=True)
         if held is not None:
             return held
         urgent = self._settings().urgent_call
-        if urgent.route == "phone":
-            if not urgent.phone_number:
-                return NO_NUMBER
-            if not self._phone_allowed():
-                return TEXT_ONLY
-            ok = await self._ring_phone(event, urgent.phone_number)
-        else:
-            ok = await self._ring_desktop(event, "")
+        phone = urgent.route == "phone"
+        if phone and not urgent.phone_number:
+            return NO_NUMBER
+        if phone and not self._phone_allowed():
+            return TEXT_ONLY
+        # Counted before it rings: a call the ledger cannot hold is not placed.
+        day = self._clock().date().isoformat()
+        rang = self._ledger.count(day)
+        if rang is None or not self._ledger.set(day, rang + 1):
+            return CAPPED
+        try:
+            if phone:
+                ok = await self._ring_phone(event, urgent.phone_number)
+            else:
+                ok = await self._ring_desktop(event, "")
+        except Exception:  # broad-except: re-raised; a cancelled dial may ring all the same
+            self._ledger.set(day, rang)
+            raise
         if not ok:
+            self._ledger.set(day, rang)
             return FAILED
-        self._ledger.add(self._clock().date().isoformat())
         return RANG
 
     # --------------------------------------------------------- chat events

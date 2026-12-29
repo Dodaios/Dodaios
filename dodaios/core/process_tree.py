@@ -323,6 +323,26 @@ def make_process_tree(name: str) -> ProcessTree:
     return _NoContainment(name)
 
 
+def descendants(pid: int) -> list[Any]:
+    """Every process below ``pid``, also one that left its session. Never raises."""
+    try:
+        import psutil
+
+        return list(psutil.Process(pid).children(recursive=True))
+    except Exception as exc:  # noqa: BLE001 - the caller still ends the process itself
+        logger.debug("Listing the descendants of pid {} failed: {}", pid, exc)
+        return []
+
+
+def kill_each(children: Sequence[Any]) -> None:
+    """Kill these ``psutil`` processes, the last one first."""
+    for child in reversed(children):
+        try:
+            child.kill()
+        except Exception as exc:  # noqa: BLE001 - already gone or not ours
+            logger.debug("Killing descendant pid {} failed: {}", getattr(child, "pid", "?"), exc)
+
+
 def kill_with_descendants(proc: Any) -> None:
     """Kill ``proc`` and every process it started, children first.
 
@@ -336,23 +356,47 @@ def kill_with_descendants(proc: Any) -> None:
     if getattr(proc, "returncode", None) is not None:
         return
     pid = getattr(proc, "pid", None)
-    children: list[Any] = []
-    if isinstance(pid, int) and pid > 0:
-        try:
-            import psutil
-
-            children = psutil.Process(pid).children(recursive=True)
-        except Exception as exc:  # noqa: BLE001 - the parent kill below still runs
-            logger.debug("Listing the descendants of pid {} failed: {}", pid, exc)
-    for child in reversed(children):
-        try:
-            child.kill()
-        except Exception as exc:  # noqa: BLE001 - already gone or not ours
-            logger.debug("Killing descendant pid {} failed: {}", getattr(child, "pid", "?"), exc)
+    kill_each(descendants(pid) if isinstance(pid, int) and pid > 0 else [])
     try:
         proc.kill()
     except (ProcessLookupError, OSError) as exc:
         logger.debug("Killing pid {} failed: {}", pid, exc)
+
+
+def session_groups(session_id: int) -> set[int]:
+    """The process groups of a POSIX session, its leader's own included.
+
+    ``timeout`` and shell job control move into a group of their own but stay in
+    the session, so signalling the leader's group alone leaves them running.
+    """
+    import psutil
+
+    groups = {session_id}
+    if sys.platform == "win32":  # no sessions there; a Job Object holds the tree
+        return groups
+    for pid in psutil.pids():
+        try:
+            if os.getsid(pid) == session_id:
+                groups.add(os.getpgid(pid))
+        except OSError:  # it ended while the list was read
+            continue
+    return groups
+
+
+def kill_session(proc: Any) -> None:
+    """Kill ``proc``, started with ``start_new_session``, and all it left running.
+
+    Its own group and session outlive it, so a job it put in the background is
+    still found once it has exited. Windows has no sessions: there the
+    descendants of a live ``proc`` are killed.
+    """
+    kill_with_descendants(proc)
+    if _killpg is not None:
+        for group in session_groups(proc.pid):
+            try:
+                _killpg(group, _SIGKILL)
+            except (ProcessLookupError, PermissionError):  # it ended by itself
+                continue
 
 
 def end_trees(roots: Sequence[Any], *, grace_s: float = 1.5) -> int:

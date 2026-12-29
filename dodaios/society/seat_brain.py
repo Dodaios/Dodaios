@@ -55,6 +55,7 @@ import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Final
 
 log = logging.getLogger(__name__)
@@ -167,7 +168,7 @@ def jarvis_seat(config: Any) -> Seat:
     Blocking (the Claude login probe, the credential probes): call it in a
     thread.
     """
-    seat = _lead_session_seat()
+    seat = _lead_session_seat(config)
     if seat is not None:
         return seat
     from dodaios.brain.task_seats import subscription_seat
@@ -186,18 +187,35 @@ def jarvis_seat(config: Any) -> Seat:
     return Seat(tier.provider, tier.model or "", resolve_runner(tier.provider, surface="jarvis"))
 
 
-def _lead_session_seat() -> Seat | None:
-    """The lead conversation's own seat, ``None`` while there is none."""
-    try:
-        from dodaios.agent_chat.lead import lead_seat
-        from dodaios.society.runtime import current_runtime
+def _lead_session_seat(config: Any) -> Seat | None:
+    """The lead conversation's own seat, ``None`` while there is none.
 
+    Before the society runs its chat store is read directly. A conversation that cannot
+    be read has a seat nobody knows: it waits, and never goes to another provider.
+    """
+    from dodaios.agent_chat.lead import lead_seat
+    from dodaios.core.config import memory_data_dir
+    from dodaios.society.runtime import current_runtime
+
+    store = None
+    try:
         runtime = current_runtime()
         svc = runtime.chat_service() if runtime is not None else None
-        found = lead_seat(svc) if svc is not None else None
-    except Exception:  # noqa: BLE001 - no chat service yet: the configured tier answers
-        log.debug("seat brain: the lead seat could not be read", exc_info=True)
-        return None
+        if svc is None:
+            path = memory_data_dir(config) / "agent_chat.db"
+            if not path.is_file():
+                return None
+            from dodaios.agent_chat.store import AgentChatStore
+
+            store = AgentChatStore(path)
+            svc = SimpleNamespace(store=store)
+        found = lead_seat(svc)
+    except Exception as exc:
+        log.warning("seat brain: the lead seat could not be read", exc_info=True)
+        raise SeatUnavailable("the Dodaios conversation could not be read") from exc
+    finally:
+        if store is not None:
+            store.close()
     if found is None:
         return None
     return Seat(found["provider"], found["model"], found["runner"], effort=found["effort"])
@@ -415,4 +433,7 @@ class SeatBrain:
         finally:
             close = getattr(iterator, "aclose", None)
             if close is not None:
-                await close()
+                try:
+                    await close()
+                except Exception as exc:  # broad-except: its text may quote the conversation
+                    log.warning("seat stream did not close cleanly (%s)", type(exc).__name__)

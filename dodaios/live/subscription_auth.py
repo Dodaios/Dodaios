@@ -123,8 +123,12 @@ def _read_auth(path: Path) -> dict[str, Any]:
     return data
 
 
-def _save_auth(path: Path, data: dict[str, Any]) -> None:
-    """Replace only after a compare-and-swap check made by the caller."""
+def _save_auth(path: Path, data: dict[str, Any], *, expected: dict[str, Any]) -> dict[str, Any]:
+    """Replace the login only while it still is ``expected``; returns what is in force.
+
+    Compared last, after the slow write and fsync: a sign-out, account switch
+    or token rotation meanwhile is never overwritten.
+    """
     descriptor, temporary = tempfile.mkstemp(
         prefix=".jarvis-oauth-", suffix=".tmp", dir=path.parent
     )
@@ -133,7 +137,11 @@ def _save_auth(path: Path, data: dict[str, Any]) -> None:
             json.dump(data, handle, ensure_ascii=False, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
+        latest = _read_auth(path)
+        if latest != expected:
+            return latest
         os.replace(temporary, path)
+        return data
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -380,11 +388,9 @@ class SubscriptionAuth:
             identity = _string(claims.get("chatgpt_account_id")) if isinstance(claims, dict) else ""
             if identity and identity != credentials.account_id:
                 raise SubscriptionAuthError("ChatGPT refreshed a different account. Sign in again.")
-        # Never overwrite a concurrent sign-out, account switch or token rotation.
-        latest = _read_auth(path)
-        if latest != data:
+        latest = _save_auth(path, merged, expected=data)
+        if latest is not merged:
             return _credentials(latest)
-        _save_auth(path, merged)
         self._failed_refresh = ""
         self._refreshed_at = time.monotonic()
         return credentials

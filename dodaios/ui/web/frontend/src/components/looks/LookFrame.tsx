@@ -9,7 +9,8 @@
  *
  * The frame takes no pointer input: clicks go to whatever holds the slot (the
  * orb button, the call window). A look that does not say `look:ready` within
- * `READY_TIMEOUT_MS` is reported through `onFail`, and the orb comes back.
+ * `READY_TIMEOUT_MS` is reported through `onFail`, and the orb comes back. So is
+ * one that leaves its own page: what stands in the frame then is no look.
  */
 import { type CSSProperties, useEffect, useRef } from "react";
 import { useUiLanguage } from "@/i18n";
@@ -44,6 +45,7 @@ export function LookFrame({
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
+  const pagesRef = useRef(0);
   const stateRef = useRef<VoiceState>(state);
   const onFailRef = useRef(onFail);
   onFailRef.current = onFail;
@@ -64,11 +66,12 @@ export function LookFrame({
   // Handshake: wait for look:ready, then send look:init. Give up after the timeout.
   useEffect(() => {
     readyRef.current = false;
+    pagesRef.current = 0;
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return;
       const data = event.data as { type?: unknown } | null;
       if (!data || typeof data !== "object" || data.type !== "look:ready") return;
-      if (readyRef.current) return;
+      if (readyRef.current || pagesRef.current > 1) return;
       readyRef.current = true;
       post({
         type: "look:init",
@@ -121,6 +124,12 @@ export function LookFrame({
     <iframe
       ref={frameRef}
       src={look.frame_url}
+      onLoad={() => {
+        pagesRef.current += 1;
+        if (pagesRef.current === 1) return;
+        readyRef.current = false;
+        onFailRef.current();
+      }}
       title={look.name}
       data-testid="look-frame"
       data-look-id={look.id}

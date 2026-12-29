@@ -14,11 +14,13 @@ Covers two surfaces (the opening spoken first is ``tests/unit/telephony/test_cal
 from __future__ import annotations
 
 import sys
+import traceback
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
 import pytest
 
+from dodaios.telephony import provisioning
 from dodaios.telephony.provisioning import TelephonyProvisionError
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +91,26 @@ def test_place_call_sdk_error_is_classified_not_echoed(monkeypatch):
     assert exc.value.status == "bad_key"
     assert "body-with-details" not in str(exc.value)
     assert str(exc.value).startswith("Outbound call failed")
+    # A caller that logs the traceback prints no chained original either.
+    assert "body-with-details" not in "".join(traceback.format_exception(exc.value))
+
+
+@pytest.mark.parametrize("call", [
+    lambda: provisioning.verify_credentials("AC1", "t"),
+    lambda: provisioning.list_available_numbers("AC1", "t", country="DE"),
+    lambda: provisioning.buy_number("AC1", "t", phone_number="+491", voice_webhook_url="https://x"),
+    lambda: provisioning.set_voice_webhook("AC1", "t", phone_number="+491", voice_webhook_url="https://x"),
+    lambda: provisioning.inspect_number("AC1", "t", phone_number="+491"),
+])
+def test_a_logged_traceback_never_holds_twilios_answer(monkeypatch, call):
+    class _Client:
+        def __getattr__(self, _name):
+            raise RuntimeError("HTTP 400 error: body-with-details")
+
+    monkeypatch.setattr(provisioning, "_client", lambda *_a: _Client())
+    with pytest.raises(TelephonyProvisionError) as exc:
+        call()
+    assert "body-with-details" not in "".join(traceback.format_exception(exc.value))
 
 
 # --------------------------------------------------------------------------- #

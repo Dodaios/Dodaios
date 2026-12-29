@@ -43,7 +43,12 @@ from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.factory_disk import DiskChanges, GitLines
-from dodaios.ui.web.artifact_view import ARTIFACT_PAGE_CSP, VIEW_HEADER_CSP
+from dodaios.ui.web.artifact_view import (
+    ARTIFACT_PAGE_CSP,
+    PAGE_LINKS_SCRIPT,
+    STAYS_HERE,
+    VIEW_HEADER_CSP,
+)
 
 router = APIRouter()
 
@@ -479,7 +484,8 @@ def get_factory_artifact(session_id: str, artifact_id: str, request: Request) ->
         except OSError as exc:
             _r.log.info("factory: page %s could not be read: %s", artifact.file.name, exc)
             raise HTTPException(status_code=404, detail="artifact not found") from exc
-        return HTMLResponse(page, headers={**headers, "Content-Security-Policy": ARTIFACT_PAGE_CSP})
+        headers |= {"Content-Security-Policy": ARTIFACT_PAGE_CSP, **STAYS_HERE}
+        return HTMLResponse(page + PAGE_LINKS_SCRIPT, headers=headers)
     if suffix == ".svg":
         # An SVG can carry script: it is shown, never run.
         headers["Content-Security-Policy"] = VIEW_HEADER_CSP

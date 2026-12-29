@@ -287,7 +287,19 @@
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
       ]
     },
+    "pypi:pyside6-addons@6.9.3": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
     "pypi:pyside6-essentials@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:pyside6-essentials@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
@@ -377,6 +389,12 @@
       ]
     },
     "pypi:shiboken6@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:shiboken6@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"

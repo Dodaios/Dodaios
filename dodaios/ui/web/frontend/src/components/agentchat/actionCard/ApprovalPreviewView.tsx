@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pencil, Undo2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import type { ApprovalEdits, ApprovalPreview, PreviewField } from "./approvalInfo";
+import { receiverText, type ApprovalEdits, type ApprovalPreview, type PreviewField } from "./approvalInfo";
 
 type T = (key: string) => string;
 
@@ -58,7 +58,7 @@ function PreviewRow({ field, draft, editable, disabled, onDraft, t }: {
       {field.kind === "people"
         ? <ul className="approval-preview-people">
           {field.items.map((item) => <li key={item.text} data-new={item.new || undefined}>
-            <span>{item.text}</span>
+            <span>{receiverText(item.text, t)}</span>
             {item.new ? <span className="approval-preview-new" data-testid="approval-preview-new">{t("action_card.preview.new_recipient")}</span> : null}
           </li>)}
         </ul>

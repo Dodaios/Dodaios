@@ -32,13 +32,21 @@ def bootstrap_sessions(
         db_path: Path to sessions.db (default: ``data/sessions.db``).
         enabled: If False, returns a ``None`` recorder (feature off).
         retention_days: Sessions older than N days are removed at
-            bootstrap. ``0`` disables pruning.
+            bootstrap, recorder on or off. ``0`` disables pruning.
 
     Returns:
         ``{"store": SessionStore | None, "recorder": SessionRecorder | None}``.
     """
     if not enabled:
         log.info("Voice-Session-Recorder disabled via config")
+        if db_path.exists():  # recorded before it was switched off
+            try:
+                old = SessionStore(db_path=db_path)
+                old.open()
+                old.prune_older_than(retention_days)
+                old.close()
+            except Exception as exc:  # broad-except: a cleanup must not break the boot
+                log.warning("Voice sessions past the retention were not removed: %s", exc)
         return {"store": None, "recorder": None}
 
     store = SessionStore(db_path=db_path)

@@ -149,6 +149,19 @@ async def test_a_worktree_fork_runs_in_a_new_worktree_on_its_own_branch(
 
 
 @needs_git
+@pytest.mark.parametrize("by_agent", [False, True])
+async def test_only_the_persons_copy_runs_the_setup_of_the_repository(
+    registry: ide.Registry, tmp_path: Path, by_agent: bool
+) -> None:
+    repo = _git_repo(tmp_path / "repo")
+    (repo / "dodaios.json").write_text('{"setup": ["echo x> setup-ran"]}', encoding="utf-8")
+    await registry.start(str(repo), [{"agent": "claude", "name": "T1"}])
+
+    forked = await registry.fork_terminal("T1", worktree=True, name="copy", by_agent=by_agent)
+    assert (Path(forked.folder) / "setup-ran").exists() is not by_agent
+
+
+@needs_git
 async def test_a_taken_branch_name_is_refused_before_any_pane_opens(
     registry: ide.Registry, tmp_path: Path
 ) -> None:
@@ -157,6 +170,16 @@ async def test_a_taken_branch_name_is_refused_before_any_pane_opens(
     with pytest.raises(ide.SessionError, match="already exists"):
         await registry.fork_terminal("T1", worktree=True, name="main")
     assert len(registry.session.terminals) == 1
+
+
+@needs_git
+async def test_a_name_that_reads_like_an_option_is_no_branch_name(
+    registry: ide.Registry, tmp_path: Path
+) -> None:
+    repo = _git_repo(tmp_path / "repo")
+    await registry.start(str(repo), [{"agent": "claude", "name": "T1"}])
+    with pytest.raises(ide.SessionError, match="not a valid git branch name"):
+        await registry.fork_terminal("T1", worktree=True, name="-x")
 
 
 async def test_a_worktree_fork_outside_git_says_why(registry: ide.Registry, tmp_path: Path) -> None:

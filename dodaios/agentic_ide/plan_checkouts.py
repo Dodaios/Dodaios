@@ -3,17 +3,38 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 
 from dodaios.core.coding_plan import Assignment
+from dodaios.core.git_safe import not_checked, passive_git
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.orchestrator.verification.workdir import MIN_FREE_BYTES, WorkDir
 
 from . import git_ops
 
 
 def _git(root: Path, *args: str) -> str:
-    return git_ops._ok(list(args), root).rstrip("\n")
+    try:
+        argv, env = passive_git(root, args)
+        done = subprocess.run(
+            argv,
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=git_ops._GIT_TIMEOUT_S,
+            check=False,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise git_ops.GitError(f"Git did not answer: {exc}") from exc
+    if done.returncode:
+        raise git_ops.GitError("Git: " + git_ops._reason(done))
+    return done.stdout.rstrip("\n")
 
 
 def base_commit(root: Path) -> str:
@@ -65,8 +86,19 @@ def _head(made: WorkDir) -> str:
     folder = Path(made.folder)
     if _git(folder, "symbolic-ref", "HEAD") != f"refs/heads/{made.branch}":
         raise ValueError(f"Expected branch {made.branch}.")
-    if _git(folder, "status", "--porcelain", "--untracked-files=normal"):
+    status = _git(
+        folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=normal"
+    )
+    rows = {row for row in status.split("\0") if row}
+    # Git lists each file behind a skipped filter that was written, also in a new checkout.
+    hidden = git_ops.unchecked(folder)
+    if rows - {f" M {name}" for name in hidden}:
         raise ValueError(f"Uncommitted files remain on {made.branch}.")
+    if edits := git_ops.unchecked_edits(folder, hidden):
+        raise ValueError(
+            f"Uncommitted edits may remain on {made.branch}. {not_checked(edits)}. "
+            f"A plain `git status` in {folder} in a terminal checks them."
+        )
     return _git(folder, "rev-parse", "--verify", "HEAD^{commit}")
 
 

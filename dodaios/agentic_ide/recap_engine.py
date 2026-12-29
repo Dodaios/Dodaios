@@ -72,6 +72,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from dodaios.core.redact import redact_error
+
 from . import cli_title, opening, recap
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -241,9 +243,10 @@ WHY_UNAVAILABLE = "unavailable"  # nothing could summarize it — no key, no pro
 #: install must survive, and the deterministic recap is the working answer.
 NO_PROVIDER_NOTE = "No model is reachable to summarize this pane."
 
-#: Anything in a provider's error text that looks like a credential. Some
-#: providers put the API key in the request URL, and this string is rendered in
-#: the recap card — where a screenshot would carry it straight out of the app.
+#: A ``key=value`` of any length in a provider's error text, on top of what every
+#: log masks (``core.redact``). Some providers put the API key in the request URL, and
+#: this string is rendered in the recap card — where a screenshot would carry it
+#: straight out of the app.
 _SECRET_RE = re.compile(r"(?i)(key|token|secret|password|authorization)=[^\s&\"']+")
 
 #: Failure shapes worth a plain sentence. The raw provider error is a wall of
@@ -441,7 +444,7 @@ def describe_failure(exc: BaseException) -> str:
     anything credential-shaped removed: this string ends up on screen, and some
     providers put the API key in the URL they echo back (AP-2/AP-12).
     """
-    text = _SECRET_RE.sub(r"\1=…", str(exc or "").strip())
+    text = redact_error(_SECRET_RE.sub(r"\1=…", str(exc or "").strip()))
     kind = type(exc).__name__
     raw = f"{kind}: {text}" if text else kind
     for pattern, sentence in _FAILURE_HINTS:

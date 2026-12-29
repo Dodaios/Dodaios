@@ -8,6 +8,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 
 export type CliStatus =
   | "connected"
@@ -332,7 +333,7 @@ export function useDisconnectCli() {
     mutationFn: (name: string) =>
       postJson<{ ok: boolean; error?: string }>(
         `/api/clis/${name}/disconnect`,
-      ),
+      ).then(warnUnreadableCopy),
     onSuccess: (_res, name) => {
       qc.invalidateQueries({ queryKey: ["clis"] });
       qc.invalidateQueries({ queryKey: ["cli", name] });

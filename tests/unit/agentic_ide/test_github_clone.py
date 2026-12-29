@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -272,6 +273,8 @@ def test_public_clone_reserves_folder_and_cleans_failed_attempt(
     results = iter([1, 0])
 
     def run(args: list[str], cwd: Path, **kwargs: object) -> SimpleNamespace:
+        if args == ["version"]:
+            return SimpleNamespace(returncode=0, stdout="git version 2.43.0")
         assert target.is_dir()
         assert cwd == target.parent
         assert args[-4:] == ["clone", "--", url, str(target)]
@@ -297,3 +300,42 @@ def test_project_source_route_returns_folder_or_validation_error() -> None:
         routes.start_project(routes.ProjectSourceRequest(source="url", value="file:///demo"))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "bad_url"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in git is a shell script")
+def test_a_git_that_cannot_pin_the_address_never_clones_a_project_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # http.curloptResolve exists since git 2.37; an older git ignores it silently.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cloned = tmp_path / "cloned"
+    git = bin_dir / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        f'  [ "$a" = clone ] && : > "{cloned}"\n'
+        '  case "$a" in version|--version) echo "git version 2.34.1"; exit 0;; esac\n'
+        "done\nexit 1\n",
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(github_clone, "clone_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(
+        github_clone.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("8.8.8.8", 443))]
+    )
+    with pytest.raises(GitError):
+        github_clone.start_project("https://example.org/a/b.git", remote=True)
+    assert not cloned.exists(), "git below 2.37 was asked to clone without a pinned address"
+
+
+@pytest.mark.parametrize("address", ["fec0::1", "64:ff9b::7f00:1", "::7f00:1", "10.0.0.5"])
+def test_a_host_that_answers_with_a_local_address_is_refused(
+    monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    monkeypatch.setattr(
+        github_clone.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", (address, 443))]
+    )
+    with pytest.raises(GitError):
+        github_clone._public_remote("https://example.org/a/b.git")

@@ -56,7 +56,7 @@ from dodaios.platform import detect_platform, user_dirs
 # Reuse the proven collision-avoidance helper from the sessions save path
 # instead of duplicating it (the two save flows share the same ~/Downloads
 # semantics). Importing the module only defines a router; no side effects.
-from dodaios.ui.web.sessions_routes import _avoid_collision
+from dodaios.ui.web.sessions_routes import save_new
 
 log = logging.getLogger(__name__)
 
@@ -142,9 +142,7 @@ async def save_to_downloads(
     filename = _safe_basename(body.filename)
     downloads = user_dirs.downloads_dir()
     downloads.mkdir(parents=True, exist_ok=True)
-    target = _avoid_collision(contained_path(downloads, filename))
-
-    target.write_bytes(data)
+    target = save_new(contained_path(downloads, filename), data)
     log.info("DownloadSave: %s (%d bytes)", target, len(data))
     return SaveFileResponse(
         saved_path=str(target),
@@ -177,7 +175,8 @@ async def _require_local_canopy_action(request: Request, *, installer: bool = Fa
     if platform not in (("win32",) if installer else ("win32", "linux", "darwin")):
         raise HTTPException(status_code=404, detail="canopy-unsupported-platform")
 
-    from dodaios.ui.web import peer_owner, surface_security
+    from dodaios.core import peer_owner
+    from dodaios.ui.web import surface_security
 
     # Keep the global browser lock policy. Even an authenticated relay, control
     # client or separately trusted development origin cannot request a copy.

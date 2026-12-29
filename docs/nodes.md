@@ -108,7 +108,15 @@ The id is twelve hex characters. Because a node is an ordinary run, the parts
 of the app that know runs also know nodes: the stage that shows a page, the
 Downloads mirror, the cleanup of old runs. The page is served by the outputs
 route `/api/outputs/{slug}/files/{path}/page`, in a sandbox that allows
-scripts and blocks the network.
+scripts and loads nothing from the network. Its script reaches no other server
+unless the reader has just clicked in the page. Only a link leads out: a web
+link opens outside the page, and in a tab of its own a mail address or phone
+number opens the reader's own program. A button whose script changes the address
+leads nowhere: the browser shows its own message in place of the page.
+In a browser that does not know the `Connection-Allowlist` header (Chromium 156
+and the app's own window do), a script that means to can still look up a host
+name or open a WebRTC connection, and a page in a tab of its own can leave for
+another address.
 
 The page file is always written again from the spec. Nothing edits it in
 place. A rename keeps the file name, so links to the page stay valid.

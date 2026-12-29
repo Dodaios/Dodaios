@@ -8,8 +8,10 @@ import pytest
 
 from dodaios.core.bus import EventBus
 from dodaios.core.config import SafetyConfig
+from dodaios.core.trigger_context import from_outside
 from dodaios.plugins.tool.run_shell import RunShellTool
 from dodaios.safety.approval import ApprovalWorkflow
+from dodaios.safety.bypass import asks_first
 from dodaios.safety.explicit_intent import command_confirms_destruction
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
@@ -29,6 +31,7 @@ from dodaios.safety.tool_executor import ToolExecutor
         "delete /tmp/something-else",
         "delete keep-me",
         "delete /tmp/keep-me and keep /tmp/other",
+        "不要删除 /tmp/keep-me", "删除 /tmp/keep-me 吗？", "删除/tmp/keep-me以外的文件",
         "",
     ],
 )
@@ -58,6 +61,7 @@ def test_compound_or_ambiguous_shell_keeps_confirmation(command):
         "delete /tmp/keep-me",
         "please remove the file /tmp/keep-me",
         "Bitte lösche die Datei /tmp/keep-me",
+        "请删除文件 /tmp/keep-me", "刪除/tmp/keep-me",
         "borra el archivo /tmp/keep-me",
         "apaga o ficheiro /tmp/keep-me",  # i18n-allow: pt voice input
         "por favor elimina a pasta /tmp/keep-me",  # i18n-allow: pt voice input
@@ -118,3 +122,41 @@ async def test_real_executor_leaves_protected_file_and_deletes_authorized_target
     assert target.exists() is not authorized
     if not authorized:
         assert "approval" in result.error.lower()
+
+
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+@pytest.mark.parametrize("whose", ["a channel", "an event", "a chat that asks"])
+async def test_only_the_persons_own_words_answer_for_a_deletion(tmp_path, mode, whose):
+    """Somebody else names the exact target just as well."""
+    target = tmp_path / "keep-me"
+    target.write_text("fixture", encoding="utf-8")
+    operand = target.as_posix()
+    command = (
+        f"Remove-Item -LiteralPath '{operand}'" if sys.platform == "win32" else f"rm -- '{operand}'"
+    )
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)), ApprovalWorkflow(bus)
+    )
+    snapshot = {"approval_surface": "unattended"}
+    if whose == "an event":
+        snapshot["autonomy_origin"] = "trigger"
+    # As ``BrainManager.generate`` marks a message of a group, a server or a friend.
+    with from_outside(whose == "a channel"), asks_first(whose != "an event"):
+        result = await executor.execute(
+            RunShellTool(), {"command": command},
+            user_utterance=f"delete '{operand}'", config_snapshot=snapshot,
+        )
+    assert target.exists() is not result.success
+    assert result.success is (whose == "a chat that asks"), result.error
+
+
+def test_powershell_spelling_is_no_single_deletion_on_posix():
+    # BSD rm (macOS) stops reading options at the first operand: "-Recurse" is a second file.
+    assert not command_confirms_destruction("rm /t/keep -Recurse", "delete /t/keep", windows=False)
+    assert command_confirms_destruction("rm -r /t/keep", "delete /t/keep", windows=False)
+    assert command_confirms_destruction(
+        "Remove-Item -LiteralPath 'C:/t/old' -Recurse", "delete 'C:/t/old'", windows=True
+    )
+    # Windows drops a dot or a blank at the end of a name: this is the whole drive.
+    assert not command_confirms_destruction("rm 'C:/. '", "delete 'C:/. '", windows=True)

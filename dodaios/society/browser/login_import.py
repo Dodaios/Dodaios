@@ -329,6 +329,10 @@ def _chromium_sources(spec: BrowserSpec, root: Path, host: HostEnv) -> list[Logi
     return sources
 
 
+def _folder_id(path: str) -> str:
+    return hashlib.sha256(path.encode()).hexdigest()[:16]
+
+
 def _firefox_sources(spec: BrowserSpec, root: Path) -> list[LoginSource]:
     ini = configparser.ConfigParser(interpolation=None)
     try:
@@ -355,8 +359,9 @@ def _firefox_sources(spec: BrowserSpec, root: Path) -> list[LoginSource]:
         sources.append(
             LoginSource(
                 spec=spec,
-                profile=rel,
-                name=ini.get(section, "Name", fallback=rel)[:120],
+                # A folder the person chose stays private; its hash still finds it again.
+                profile=rel if relative else _folder_id(rel),
+                name=ini.get(section, "Name", fallback=folder.name)[:120],
                 email="",
                 user_data=root,
                 cookie_db=db,
@@ -402,7 +407,9 @@ def find_source(browser: str, profile: str, host: HostEnv | None = None) -> Logi
     if spec is None or not isinstance(profile, str):
         return None
     host = host or HostEnv.current()
-    return next((s for s in _sources_for(spec, host) if s.profile == profile), None)
+    # An import remembered by an older version names the folder itself.
+    known = {profile, _folder_id(profile)}
+    return next((s for s in _sources_for(spec, host) if s.profile in known), None)
 
 
 # --------------------------------------------------------------- decryption
@@ -738,10 +745,11 @@ def read_source_cookies(
             if source.spec.family == "firefox":
                 return _read_firefox(copy, current)
             return _read_chromium(copy, key, current)
-        except sqlite3.Error as exc:
+        except sqlite3.Error:
+            # Not chained: SQLite quotes the cookie value it could not decode.
             raise LoginImportError(
                 "source_unreadable", "The browser's login file could not be read."
-            ) from exc
+            ) from None
 
 
 def site_of(cookie: Mapping[str, Any]) -> str:

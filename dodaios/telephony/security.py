@@ -64,7 +64,8 @@ def generate_call_secret() -> str:
 
 def constant_time_equals(a: str, b: str) -> bool:
     """Timing-safe string compare for the per-call WS secret."""
-    return hmac.compare_digest(a or "", b or "")
+    left, right = (str(v or "").encode("utf-8", "surrogatepass") for v in (a, b))
+    return hmac.compare_digest(left, right)
 
 
 def validate_twilio_signature(

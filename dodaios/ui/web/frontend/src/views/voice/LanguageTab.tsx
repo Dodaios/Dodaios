@@ -303,7 +303,11 @@ export function LanguageTab() {
         <Notice testId="voice-language-same-language">{t("voiceui.language.same_language")}</Notice>
       )}
 
-      {noModel && <Notice testId="voice-language-no-model">{t("voiceui.language.no_model")}</Notice>}
+      {noModel && (
+        <Notice testId="voice-language-no-model">
+          {t(wordingProvider.stays_here ? "voiceui.language.stays_here" : "voiceui.language.no_model")}
+        </Notice>
+      )}
 
       {modelInUse && (
         <Group title={t("voiceui.language.model")} testId="voice-language-model-group">

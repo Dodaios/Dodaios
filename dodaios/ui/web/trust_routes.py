@@ -43,15 +43,17 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from dodaios.core.config import unreadable_credential_file
 from dodaios.trust.audit import audit_log
 from dodaios.trust.hard_limits import HARD_LIMITS
 from dodaios.trust.recipients import known_recipients
 from dodaios.trust.rules import trust_rules
 from dodaios.trust.undo import undo_ledger
+from dodaios.ui.web.private_validation import PrivateValidationRoute
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/trust", tags=["trust"])
+router = APIRouter(prefix="/api/trust", tags=["trust"], route_class=PrivateValidationRoute)
 
 
 # ------------------------------------------------------------ rules
@@ -102,20 +104,27 @@ async def list_rules() -> dict[str, Any]:
     }
 
 
-def _chat_service(request: Request) -> Any | None:
-    svc = getattr(request.app.state, "agent_chat", None)
-    return svc if svc is not None and hasattr(svc, "forget_standing_rule") else None
+async def _chat_service(request: Request) -> Any | None:
+    """The chat service, built if no chat was opened yet: chats keep their rules on disk."""
+    from dodaios.ui.web.agent_chat_routes.helpers import _async_service
+
+    try:
+        svc = await _async_service(request)
+    except HTTPException as exc:  # no chat service in this app: no chat to tell
+        log.debug("trust rules: no chat service (%s)", exc.detail)
+        return None
+    return svc if hasattr(svc, "forget_standing_rule") else None
 
 
 @router.delete("/rules/{rule_id}", summary="Take back an always-allow rule")
-def revoke_rule(rule_id: str, request: Request) -> dict[str, Any]:
-    rule = trust_rules().revoke(rule_id)
+async def revoke_rule(rule_id: str, request: Request) -> dict[str, Any]:
+    rule = await asyncio.to_thread(trust_rules().revoke, rule_id)
     if rule is None:
         raise HTTPException(status_code=404, detail="no such rule")
-    svc = _chat_service(request)
+    svc = await _chat_service(request)
     if svc is not None:
         try:
-            svc.forget_standing_rule(rule)
+            await asyncio.to_thread(svc.forget_standing_rule, rule)
         except Exception:  # noqa: BLE001 — the stored rule is gone either way
             log.warning("trust rules: the chat could not forget %s", rule_id, exc_info=True)
     return {"ok": True, "rule": rule}
@@ -310,6 +319,7 @@ async def stop_all(request: Request, reason: str = Query("", max_length=300)) ->
     return {"ok": not report.errors, "report": report.to_dict(), "message": report.message()}
 
 
+# No tool of the assistant reaches the next two (``route_classes.LIFTS_A_STOP``).
 @router.post("/resume-everything")
 async def resume_all(request: Request) -> dict[str, Any]:
     from dodaios.safety.stop_everything import resume_everything
@@ -350,8 +360,8 @@ def _lead_service_from(state: Any) -> Any:
 # ------------------------------------------------------------ credentials
 #
 # The Credentials section (dodaios/credential_broker): handles never values, the
-# backend's state, the per-site always-rules. Owner-only: every write carries
-# ``x-jarvis-dangerous`` so an agent driving the app's CLI cannot reach it.
+# backend's state, the per-site always-rules. Every write is the owner's, at the app's
+# window (``route_classes.AT_THE_WINDOW``): an agent with the control key gets no answer.
 
 
 class BackendBody(BaseModel):
@@ -410,6 +420,9 @@ async def credentials_overview() -> dict[str, Any]:
     }
 
 
+_NOT_SAVED = "The change could not be saved and does not apply. Try again."
+
+
 @router.put("/credentials/backend", openapi_extra={"x-jarvis-dangerous": True})
 def credentials_set_backend(body: BackendBody) -> dict[str, Any]:
     broker, _ = _broker()
@@ -417,6 +430,8 @@ def credentials_set_backend(body: BackendBody) -> dict[str, Any]:
         broker.set_backend(body.name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=_NOT_SAVED) from exc
     return {"ok": True, "backend": broker.active_name()}
 
 
@@ -431,7 +446,10 @@ def credentials_set_session(body: SessionBody) -> dict[str, Any]:
 @router.delete("/credentials/rules/{rule_id}", openapi_extra={"x-jarvis-dangerous": True})
 def credentials_revoke_rule(rule_id: str) -> dict[str, Any]:
     broker, _ = _broker()
-    rule = broker.rules.revoke(rule_id)
+    try:
+        rule = broker.rules.revoke(rule_id)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=_NOT_SAVED) from exc
     if rule is None:
         raise HTTPException(status_code=404, detail="no such rule")
     return {"ok": True, "rule": rule}
@@ -440,7 +458,11 @@ def credentials_revoke_rule(rule_id: str) -> dict[str, Any]:
 @router.put("/credentials/rules/{rule_id}/otp-mail", openapi_extra={"x-jarvis-dangerous": True})
 def credentials_otp_mail(rule_id: str, body: OtpMailBody) -> dict[str, Any]:
     broker, _ = _broker()
-    if not broker.rules.set_otp_from_mail(rule_id, body.on):
+    try:
+        known = broker.rules.set_otp_from_mail(rule_id, body.on)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=_NOT_SAVED) from exc
+    if not known:
         raise HTTPException(status_code=404, detail="no such rule")
     return {"ok": True}
 
@@ -453,8 +475,7 @@ def credentials_otp_mail(rule_id: str, body: OtpMailBody) -> dict[str, Any]:
 # logins. It is the lead's vault (dodaios/society/credentials.py): the secure
 # field in the lead's chat stores into it, and the lead uses a secret by its
 # name inside run_shell. Names, kinds and notes come back here; a value never
-# does, to the page or anyone else. Every write is owner-only
-# (``x-jarvis-dangerous``).
+# does, to the page or anyone else. Every write is the owner's, as above.
 
 
 class VaultSecretBody(BaseModel):
@@ -493,7 +514,7 @@ def _vault_refusal(exc: Exception) -> HTTPException:
 
 @router.get("/vault")
 async def vault_overview() -> dict[str, Any]:
-    from dodaios.society.credentials import SECRET_KINDS
+    from dodaios.society.credentials import SECRET_KINDS, only_front_page
 
     vault, owner = _owner_vault()
     secrets = await asyncio.to_thread(vault.list, owner)
@@ -501,7 +522,14 @@ async def vault_overview() -> dict[str, Any]:
     stored = await asyncio.to_thread(vault.values, owner)
     return {
         "secrets": [{**row.to_dict(), "present": row.env in stored} for row in secrets],
-        "logins": [row.to_dict() for row in logins],
+        "logins": [
+            {
+                **row.to_dict(),
+                "present": vault.has_login(owner, row.key),
+                "front_page_only": only_front_page(row.url),
+            }
+            for row in logins
+        ],
         "kinds": list(SECRET_KINDS),
     }
 
@@ -533,15 +561,16 @@ async def vault_delete_secret(env: str) -> dict[str, Any]:
         raise _vault_refusal(exc) from None
     if not deleted:
         raise HTTPException(status_code=404, detail="no such secret")
-    return {"ok": True}
+    return {"ok": True, "unreadable_copy": unreadable_credential_file()}
 
 
 @router.put("/vault/logins", openapi_extra={"x-jarvis-dangerous": True})
 async def vault_store_login(body: VaultLoginBody) -> dict[str, Any]:
-    from dodaios.society.credentials import CredentialError, login_key
+    from dodaios.society.credentials import CredentialError, login_key, sign_in_page
 
     vault, owner = _owner_vault()
     try:
+        sign_in_page(body.url)
         info = await asyncio.to_thread(
             vault.store_login, owner, login_key(body.label), body.username, body.password,
             url=body.url, label=body.label,
@@ -562,7 +591,7 @@ async def vault_delete_login(key: str) -> dict[str, Any]:
         raise _vault_refusal(exc) from None
     if not deleted:
         raise HTTPException(status_code=404, detail="no such login")
-    return {"ok": True}
+    return {"ok": True, "unreadable_copy": unreadable_credential_file()}
 
 
 __all__ = ["router"]

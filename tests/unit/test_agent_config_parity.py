@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -495,6 +496,25 @@ def test_it_never_raises_on_a_host_that_refuses_everything(
     report = ensure_parity("claude", account.id)
     assert report.redirected is True
     assert report.skipped  # honestly reported, not silently empty
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+@pytest.mark.parametrize("carry", [ensure_parity, agent_accounts.inherit_default_mode])
+def test_an_accounts_files_stay_as_private_as_they_were(native: Path, carry: Any) -> None:
+    """The CLIs' own files can hold tokens; carrying a setting over opens none of them."""
+    (native / "settings.json").write_text(
+        json.dumps({"permissions": {"defaultMode": "plan"}}), encoding="utf-8"
+    )
+    account = _account()
+    own = account.config_dir / "settings.json"
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text(json.dumps({"model": "haiku"}), encoding="utf-8")
+    own.chmod(0o600)
+    carry("claude", account.id)
+    assert "permissions" in json.loads(own.read_text(encoding="utf-8"))
+    written = [own, *account.config_dir.glob("*jarvis*")]  # and the record kept beside it
+    assert len(written) == 2
+    assert {path.stat().st_mode & 0o777 for path in written} == {0o600}
 
 
 # ------------------------------------------------------- the first-run markers

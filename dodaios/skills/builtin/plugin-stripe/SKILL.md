@@ -23,4 +23,4 @@ Use the connected Stripe tools to look up customers, payments, invoices, and bal
 
 - Always look up the customer by email or id before acting on their data.
 - Summarize amount, currency, date, and status; omit raw ids unless asked.
-- The hosted Stripe MCP is read-focused; treat refunds/mutations as consequential and confirm first.
+- The hosted Stripe MCP is read-focused; make a refund or a change only as the person asked. The app asks first where the chat asks.
