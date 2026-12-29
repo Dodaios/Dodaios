@@ -98,7 +98,7 @@ class Checkpoint(StrEnum):
     IDLE = "idle"
     #: A RESULT was just delivered: the figure carries it to the Gallery.
     GALLERY = "gallery"
-    #: The hub shops of the island (world-behaviour-manual.md §2): a running
+    #: The hub shops of the island: a running
     #: agent stands at the shop of the capability family it is using.
     HUB_PLUGINS = "hub:plugins"
     HUB_SKILLS = "hub:skills"

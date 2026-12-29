@@ -3,7 +3,7 @@
  * app and never wears Ink & Paper. Every colour rendered inside the viewport
  * comes from here; the surrounding chrome keeps the app's theme tokens.
  *
- * Direction (maintainer, 2026-09-01/02, docs/agent-society/world-art-direction.md):
+ * Direction (maintainer, 2026-09-01/02):
  * a bright island in the warm light of a late afternoon — saturated, friendly
  * greens and blues, warm sand and stone — composed of biomes at different
  * heights (beach, meadows, forest, alpine, rock, snow) with a SOLARPUNK

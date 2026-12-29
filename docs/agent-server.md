@@ -47,8 +47,8 @@ Dodaios, Hermes and OpenClaw use those same services. External runtimes live on
 the server and reach its local model and MCP endpoints; a remote UI does not
 need either runtime installed.
 
-Agent services start after the HTTP surface is available, even if no client
-opens the Society page. Startup itself makes no model warm-up request.
+Agent services start after the HTTP surface is available, even if no client is
+connected. Startup itself makes no model warm-up request.
 Runtime preparation and provider calls retain their existing account and
 background billing policies.
 

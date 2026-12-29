@@ -1,7 +1,7 @@
 version: 1
 language: en
 content_root: docs/product
-page_count: 48
+page_count: 53
 navigation_principle: reader-journey
 authoring_contract:
   audience: People using Dodaios, including readers with no software background.
@@ -466,6 +466,26 @@ pages:
     reader_level: beginner
     maturity: stable
 
+  - section: Personalize and connect
+    section_order: 3
+    order: 8
+    slug: designs
+    file: docs/product/personalize-and-connect/designs.md
+    title: Designs
+    diataxis: howto
+    summary: Change the colours of the whole app and add a moving background by describing the look you want, or pick a ready design.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/DesignsView.tsx
+      - dodaios/ui/web/designs_routes.py
+      - dodaios/ui/designs/presets.py
+      - dodaios/ui/designs/store.py
+    related:
+      - settings-and-appearance
+      - chats
+      - app-command-reference
+    reader_level: beginner
+    maturity: stable
+
   - section: Knowledge and sharing
     section_order: 4
     order: 1
@@ -710,21 +730,23 @@ pages:
     file: docs/product/extend-and-automate/agentic-ide.md
     title: Agentic IDE
     diataxis: howto
-    summary: Open a project workspace, coordinate coding agents in live terminal panes, and keep every instruction and result visible.
+    summary: Give coding agents work in your own projects, follow every step in a chat, and review the changes before you merge them.
     authoritative_sources:
-      - dodaios/ui/web/frontend/src/views/AgenticIdeView.tsx
-      - dodaios/ui/web/frontend/src/components/agentic/FolderPicker.tsx
-      - dodaios/ui/web/agentic_ide_routes.py
-      - dodaios/agentic_ide/session.py
-      - dodaios/agentic_ide/github_clone.py
-      - dodaios/agentic_ide/resume_store.py
-      - dodaios/agentic_ide/notifications.py
-      - dodaios/workspace/trust.py
+      - dodaios/ui/web/frontend/src/components/agentic/ProjectConnectDialog.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadMachineChip.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHeader.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ProjectMenu.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadRowMenu.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/sidePanel/sidePanelTabs.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/sidePanel/pullRequest/PullRequestActions.tsx
+      - dodaios/agent_chat/permissions.py
+      - dodaios/agent_chat/provider_failover.py
+      - dodaios/society/thread_spawn.py
     related:
-      - cli-connections
-      - jarvis-agents
-      - cli-reference
+      - terminal-grid
+      - providers-and-api-keys
       - safety-and-approvals
+      - jarvis-agents
     reader_level: intermediate
     maturity: stable
 
@@ -773,6 +795,100 @@ pages:
       - credentials-and-secrets
     reader_level: beginner
     maturity: stable
+
+  - section: Extend and automate
+    section_order: 5
+    order: 11
+    slug: terminal-grid
+    file: docs/product/extend-and-automate/terminal-grid.md
+    title: Terminal Grid
+    diataxis: howto
+    summary: Run several coding programs side by side as live terminals, arrange and address them by name, and find them again after a restart.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/AgenticIdeView.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/ideHotkeys.ts
+      - dodaios/ui/web/frontend/src/components/agentic/IdeProjectTree.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/WorkspaceTerminalHeader.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/CustomCliDialog.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/PromptReceipt.tsx
+      - dodaios/agentic_ide/names.py
+      - dodaios/agentic_ide/drops.py
+    related:
+      - agentic-ide
+      - cli-connections
+      - safety-and-approvals
+    reader_level: intermediate
+    maturity: stable
+
+  - section: Extend and automate
+    section_order: 5
+    order: 12
+    slug: ideas-and-implementation
+    file: docs/product/extend-and-automate/ideas-and-implementation.md
+    title: "Ideas & Implementation"
+    diataxis: howto
+    summary: "Let your assistant propose work in your coding projects, build what you allow, and hand you a checked result to merge."
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/FolioView.tsx
+      - dodaios/ui/web/frontend/src/views/folio/ProjectHead.tsx
+      - dodaios/ui/web/frontend/src/views/folio/ReviewActions.tsx
+      - dodaios/ui/web/frontend/src/i18n/locales/folio/en.json
+      - dodaios/ui/web/folio_routes.py
+      - dodaios/folio/loop.py
+      - dodaios/folio/review.py
+      - dodaios/self_build/code/seat.py
+    related:
+      - agentic-ide
+      - self-improvement
+      - safety-and-approvals
+      - plugins
+    reader_level: intermediate
+    maturity: experimental
+
+  - section: Extend and automate
+    section_order: 5
+    order: 13
+    slug: self-improvement
+    file: docs/product/extend-and-automate/self-improvement.md
+    title: Self-Improvement and the Learning Book
+    diataxis: explanation
+    summary: "See what your assistant learned, built, and changed in itself, how each change was proven, and how to take it back or stop it."
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/LearningBookView.tsx
+      - dodaios/ui/web/frontend/src/views/SelfBuildView.tsx
+      - dodaios/ui/web/frontend/src/views/SelfImprovementView.tsx
+      - dodaios/ui/web/frontend/src/i18n/locales/self_improvement/en.json
+      - dodaios/learning_book/loops.py
+      - dodaios/self_build/policy.py
+      - dodaios/rsi/night.py
+      - dodaios/rsi/budget.py
+    related:
+      - wiki-and-memory
+      - ideas-and-implementation
+      - skills
+      - privacy-and-local-data
+    reader_level: intermediate
+    maturity: experimental
+
+  - section: Extend and automate
+    section_order: 5
+    order: 14
+    slug: factory
+    file: docs/product/extend-and-automate/factory.md
+    title: Factory
+    diataxis: explanation
+    summary: Watch your coding chats as a 3D scene, answer waiting agents, and start new orders from this early, experimental view.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/FactoryView.tsx
+      - dodaios/ui/web/frontend/src/components/factory/hud/Handheld.tsx
+      - dodaios/ui/web/frontend/src/components/alpine/AlpineBase.tsx
+      - dodaios/ui/web/agent_chat_routes/factory_stream.py
+    related:
+      - agentic-ide
+      - ideas-and-implementation
+      - desktop-app-tour
+    reader_level: intermediate
+    maturity: experimental
 
   - section: Privacy, safety, and support
     section_order: 6
