@@ -11,6 +11,44 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.4.1] — 2026-12-29
+
+### Added
+
+- Documentation changes with the feature, and the user guide matches the app again (#2782)
+- A coding agent opens other coding agents as threads of their own (#2775)
+- Record the microphone in screen recordings (#2774)
+- Add redacted run summary export for threads and teams (#2765)
+- Add WinGet and Homebrew manifest generators and update install docs (#2755)
+- Add a subscription from the IDE side panel (#2754)
+- Add one-click offline playground repository (#2757)
+- Streamline first run under 60s and detect all 10 coding CLIs (#2759)
+- Default new chats and coding threads to safe approval modes (#2758)
+
+### Changed
+
+- Remove the retired agents page, teams, meetings and the 3D island (#2790)
+- Remove backend features and screens nothing can reach (#2787)
+- Remove the unused Hermes and OpenClaw agent runtimes (#2780)
+
+### Fixed
+
+- Only a confirmed login is "Ready", and the first message gets an answer (#2794)
+- The first message gets an answer or a clear reason (#2779)
+- Keep openai below 3, whose client refuses our timeouts (#2783)
+- Keep the merge train's pull request listing under GitHub's time limit (#2763)
+- Repair macOS signing trigger and pin SignPath action to v3.3 (#2756)
+- Show verified review screenshots in new and existing coding threads (#2761)
+- Remove the bar that counts commands under a turn (#2712)
+- Star newly released models so the favorites filter shows them (#2753)
+- Open browser immediately on Connect across all plugins (#2730)
+- Keep Dock responsive and reopen main window on Dock click (#2729)
+- Harden macOS CoreAudio probe, detector bounds, CI lane, and corpus script (#2728)
+- Require patched pypdf and lock 7.4.2 for PDF extraction (#2727)
+- Reduce macOS and room-reverb false wake triggers (#2726)
+
+---
+
 ## [7.4.0] — 2026-12-27
 
 ### Added
