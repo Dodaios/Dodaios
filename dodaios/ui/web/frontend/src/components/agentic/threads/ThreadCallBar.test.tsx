@@ -78,6 +78,7 @@ describe("ThreadCallBar", () => {
     const { rerender } = bar({ can_mute: false, can_send: true, heard: "Clean up the login page" });
     expect(screen.getByTestId("thread-call-heard").textContent).toBe("Clean up the login page");
     const button = screen.getByTestId("thread-call-talk");
+    button.focus();
     fireEvent.click(button);
     expect(calls.press).toHaveBeenCalledWith("s1", "send");
     rerender(element({ can_mute: false, phase: "working" }));
@@ -85,6 +86,9 @@ describe("ThreadCallBar", () => {
     expect(calls.start).not.toHaveBeenCalled();
     rerender(element({ can_mute: false, phase: "off" }));
     expect(screen.getByTestId("thread-call-talk")).toBe(button);
+    // The box to type in is back and leaves the focus where it was.
+    expect(screen.getByTestId("thread-call-input")).toBeTruthy();
+    expect(document.activeElement).toBe(button);
     fireEvent.click(button);
     expect(calls.start).toHaveBeenCalledWith("s1");
   });
@@ -100,6 +104,7 @@ describe("ThreadCallBar", () => {
   it("sends what is typed beside the talking, and gives it back when that fails", async () => {
     bar({});
     const box = screen.getByTestId("thread-call-input") as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: "And the footer" } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(calls.say).toHaveBeenCalledWith("s1", "And the footer");

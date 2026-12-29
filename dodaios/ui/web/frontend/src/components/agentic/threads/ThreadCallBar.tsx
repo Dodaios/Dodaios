@@ -60,6 +60,9 @@ function LiveWords({ text, waiting, className }: { text: string; waiting: string
     className={cn("m-0 overflow-hidden whitespace-pre", text ? "italic text-muted-foreground" : "text-faint-foreground", className)}>{text || waiting}</p>;
 }
 
+/** The box is ready to type in, but never takes the focus from the talk button: the space bar goes on talking. */
+const takeFreeFocus = (box: HTMLTextAreaElement | null) => { if (box && document.activeElement === document.body) box.focus(); };
+
 /** Words that were just sent stay in the box until they stand in the chat, so they are never gone. */
 function useSentWords(threadId: string, call: VoiceCall): string {
   const chat = useThreadChat();
@@ -127,7 +130,7 @@ export function ThreadCallBar({ call, agent, pane, threadId, title = "", draftKe
 
   const field = recording || sent
     ? <LiveWords text={call.heard || sent} waiting={says} className={words} />
-    : <textarea value={text} rows={1} autoFocus placeholder={phase === "asking" ? "" : says} aria-label={t("ide_threads.message_agent")} data-testid="thread-call-input"
+    : <textarea value={text} rows={1} ref={takeFreeFocus} placeholder={phase === "asking" ? "" : says} aria-label={t("ide_threads.message_agent")} data-testid="thread-call-input"
       onChange={(event) => write(event.target.value)}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
