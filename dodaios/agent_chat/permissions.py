@@ -318,20 +318,20 @@ JARVIS_LADDER: Final[str] = "jarvis"
 
 # runner (or JARVIS_LADDER) -> (ladder, default)
 _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
-    "claude-cli": (_CLAUDE, "bypassPermissions"),
-    "codex-cli": (_CODEX, "full-access"),
-    "agy-cli": (_AGY, "skip-permissions"),
-    "grok-cli": (_GROK, "bypassPermissions"),
-    "opencode-cli": (_OPENCODE, "auto"),
+    "claude-cli": (_CLAUDE, "default"),
+    "codex-cli": (_CODEX, "auto"),
+    "agy-cli": (_AGY, "accept-edits"),
+    "grok-cli": (_GROK, "default"),
+    "opencode-cli": (_OPENCODE, "default"),
     "kimi-cli": (_KIMI, "auto"),
-    "glm-cli": (_GLM, "bypassPermissions"),
+    "glm-cli": (_GLM, "default"),
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
-    "cursor-cli": (_CURSOR, "auto"),
-    "devin-cli": (_DEVIN, "bypass"),
-    "devin-cloud-cli": (_DEVIN, "bypass"),
-    "api": (_API, "auto"),
-    JARVIS_LADDER: (_JARVIS, "bypass"),
+    "cursor-cli": (_CURSOR, "ask"),
+    "devin-cli": (_DEVIN, "accept-edits"),
+    "devin-cloud-cli": (_DEVIN, "accept-edits"),
+    "api": (_API, "ask"),
+    JARVIS_LADDER: (_JARVIS, "ask"),
     "society": (_SOCIETY, "bypass"),
 }
 
@@ -428,9 +428,10 @@ def safest_mode(ladder: str) -> str:
     """The lowest-stance mode of ``ladder`` that is not Plan: its "ask" rung.
 
     Where an approved plan goes on when the session recorded no mode to go
-    back to. Never the ladder's default, which is its top rung on most
-    coding ladders: a thread nobody set to "Bypass permissions" must not end
-    up there because a field was empty.
+    back to. Never assumes the ladder's default is its lowest rung (Codex
+    defaults to its ``auto`` workspace-write sandbox and Society defaults to
+    ``bypass``): a thread nobody set to a wider mode must not widen because a
+    field was empty.
     """
     ids = [m for m in permission_ids(ladder) if m not in PLAN_MODES]
     if not ids:

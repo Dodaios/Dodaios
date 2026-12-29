@@ -67,6 +67,7 @@ import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, outboxPatienceMs, settleOutbox, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
 import { passDevinGates } from "@/store/devinGate";
+import { noteCatalogModels, noteOfferedModels } from "@/lib/modelPreferences";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
 import { runningForTimeline, withRunning } from "./agentChatRunning";
@@ -725,6 +726,7 @@ export function createAgentChatStore(
           };
           set({ catalog, connections, catalogStale: false, catalogError: null, backendOutdated });
           rereads.loaded(Boolean(raw.models_loading));
+          noteCatalogModels(catalog);
           if (!backendOutdated) writeCatalogSnapshot(surface, { catalog, connections });
           // Deliberately not awaited: the sweep reads CLI logins and can take
           // a moment. It never sends a request to a provider — the dots show
@@ -897,6 +899,7 @@ export function createAgentChatStore(
             ...(m.use_case !== undefined ? { use_case: m.use_case } : {}),
           }));
           set((s) => ({ liveModels: { ...s.liveModels, [providerId]: rows } }));
+          noteOfferedModels(providerId, "live", rows);
         } catch {
           /* the curated list stays */
         }

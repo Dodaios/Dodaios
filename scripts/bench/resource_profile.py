@@ -3,7 +3,7 @@
 
 Measures CPU time, wall latency (p50/p95), memory allocations (tracemalloc),
 thread spawns, and idle wakeup/poll counts across desktop shell, WebSocket
-fan-out, event-bus observers, wake silence gating, society delivery, and
+fan-out, event-bus observers, society delivery, and
 realtime audio/transcript hot paths.
 
 Usage:
@@ -23,8 +23,6 @@ import time
 import tracemalloc
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -371,72 +369,6 @@ async def bench_society_idle_delivery(duration_s: float = 2.2) -> dict[str, Any]
     }
 
 
-async def bench_rolling_whisper_silence(polls: int = 80) -> dict[str, Any]:
-    import re
-
-    from dodaios.core.protocols import AudioChunk
-    from dodaios.speech.rolling_whisper_wake import RollingWhisperWake
-
-    class _NoopSTT:
-        is_warm = True
-
-        def transcribe_pcm(self, *args: Any, **kwargs: Any) -> str:
-            raise AssertionError("Silence should never reach STT")
-
-    det = RollingWhisperWake(
-        stt=_NoopSTT(),  # type: ignore[arg-type]
-        pattern=re.compile(r"hey\s+jarvis", re.IGNORECASE),
-        poll_interval_s=0.005,
-        window_s=1.8,
-        min_rms=0.003,
-        min_peak=0.008,
-    )
-
-    silent_pcm = np.zeros(512, dtype=np.int16).tobytes()
-
-    async def _stream() -> Any:
-        # Feed 60 chunks immediately to fill the 1.8s rolling window, then feed
-        # new quiet chunks so every poll sees a fresh revision.
-        for i in range(60):
-            yield AudioChunk(pcm=silent_pcm, sample_rate=16000, timestamp_ns=i)
-        for i in range(60, 60 + polls * 2 + 20):
-            yield AudioChunk(pcm=silent_pcm, sample_rate=16000, timestamp_ns=i)
-            await asyncio.sleep(0.005)
-
-    tracemalloc.start()
-    t0_wall = time.perf_counter()
-    t0_cpu = time.process_time()
-
-    async def _run() -> None:
-        async for _ in det.detect(_stream()):
-            break
-
-    task = asyncio.create_task(_run())
-    try:
-        deadline = time.perf_counter() + 5.0
-        for _ in range(1000):
-            if det._stat_windows_polled >= polls or time.perf_counter() >= deadline:
-                break
-            await asyncio.sleep(0.005)
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-    cpu_ms = (time.process_time() - t0_cpu) * 1000.0
-    wall_ms = (time.perf_counter() - t0_wall) * 1000.0
-    _, peak_b = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    return {
-        "windows_polled": det._stat_windows_polled,
-        "gated_rms": det._stat_gated_rms,
-        "wall_ms": round(wall_ms, 2),
-        "cpu_ms": round(cpu_ms, 2),
-        "peak_alloc_kb": round(peak_b / 1024.0, 1),
-    }
-
-
-
-
 def bench_windows_pipe_idle(duration_s: float = 0.5) -> dict[str, Any]:
     """Measure idle poll wakeup rate of _windows_pipe_reader on a quiet pipe."""
     import os
@@ -499,7 +431,6 @@ async def run_all() -> dict[str, Any]:
         "session_recorder_idle_bus": await bench_session_recorder_idle(),
         "flight_recorder_serialize": bench_flight_recorder_serialize(),
         "society_idle_delivery": await bench_society_idle_delivery(),
-        "rolling_whisper_silence_gate": await bench_rolling_whisper_silence(),
         "windows_pipe_reader_idle": bench_windows_pipe_idle(),
     }
 

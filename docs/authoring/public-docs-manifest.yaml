@@ -67,6 +67,8 @@ pages:
     diataxis: tutorial
     summary: Your pet explains the app, then you add one key, connect a subscription, pick a wake word and try ten first steps.
     authoritative_sources:
+      - dodaios/ui/web/frontend/src/components/onboarding/setup/ConnectStep.tsx
+      - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupWizard.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupTour.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/setupSteps.ts
       - dodaios/ui/web/frontend/src/components/onboarding/tour/tourSteps.ts
@@ -86,7 +88,7 @@ pages:
     file: docs/product/start-here/desktop-app-tour.md
     title: Tour the Desktop App
     diataxis: explanation
-    summary: Learn where conversations, agents, tools, history, settings, and help live in the desktop app.
+    summary: "Learn where the conversation, coding chats, tools, results, settings, and help live in the desktop app."
     authoritative_sources:
       - dodaios/ui/web/frontend/src/App.tsx
       - dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
@@ -106,7 +108,7 @@ pages:
     file: docs/product/start-here/start-your-first-chat.md
     title: Start Your First Chat
     diataxis: tutorial
-    summary: Send a first message, dictate a draft, add bounded context, and reopen what the app saved.
+    summary: "Send a first message, dictate a draft, add a file, and find earlier conversations again."
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/ChatsView.tsx
       - dodaios/ui/web/chats_routes.py
@@ -147,7 +149,7 @@ pages:
     file: docs/product/everyday-use/chats.md
     title: Chats
     diataxis: howto
-    summary: Organize conversations, continue earlier work, add files, and understand how chats relate to sessions and outputs.
+    summary: "Talk to your assistant in one lasting conversation, add files, dictate, and find earlier chats again."
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/ChatsView.tsx
       - dodaios/ui/web/chats_routes.py
@@ -189,7 +191,7 @@ pages:
     file: docs/product/everyday-use/tasks-and-reminders.md
     title: Tasks and Reminders
     diataxis: howto
-    summary: Schedule recurring and one-off work as routines on your agents, then review, pause or stop each run.
+    summary: "Set reminders and schedule recurring or one-off work as routines, then review, pause or delete them."
     authoritative_sources:
       - dodaios/ui/web/frontend/src/components/society/card/AgentRoutinesList.tsx
       - dodaios/society/routines.py
@@ -209,9 +211,9 @@ pages:
     order: 4
     slug: sessions-and-run-inspector
     file: docs/product/everyday-use/sessions-and-run-inspector.md
-    title: Sessions and Run Inspector
-    diataxis: explanation
-    summary: See the difference between conversation history and a detailed run trace, then use both to understand an answer.
+    title: "Transcription"
+    diataxis: howto
+    summary: "Find what was said in a voice conversation, search it, and copy or export the transcript."
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/SessionsView.tsx
       - dodaios/ui/web/frontend/src/components/agentchat/WorkTrace.tsx
@@ -231,7 +233,7 @@ pages:
     order: 5
     slug: outputs-and-files
     file: docs/product/everyday-use/outputs-and-files.md
-    title: Outputs and Files
+    title: "Nodes and Files"
     diataxis: howto
     summary: Find generated files, preview them safely, open them in another app, and recover unfinished work when available.
     authoritative_sources:

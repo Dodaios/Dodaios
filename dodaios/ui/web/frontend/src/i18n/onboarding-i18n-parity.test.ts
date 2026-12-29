@@ -11,6 +11,7 @@ import en from "./locales/onboarding/en.json";
 import de from "./locales/onboarding/de.json";
 import es from "./locales/onboarding/es.json";
 import pt from "./locales/onboarding/pt.json";
+import zh from "./locales/onboarding/zh.json";
 import mainEn from "./locales/en.json";
 
 function flatten(obj: Record<string, unknown>, prefix = ""): string[] {
@@ -24,6 +25,22 @@ function flatten(obj: Record<string, unknown>, prefix = ""): string[] {
     }
   }
   return out;
+}
+
+function collectValues(obj: Record<string, unknown>, prefix = "", out: Map<string, string> = new Map()): Map<string, string> {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      collectValues(v as Record<string, unknown>, key, out);
+    } else if (typeof v === "string") {
+      out.set(key, v);
+    }
+  }
+  return out;
+}
+
+function placeholdersOf(text: string): string[] {
+  return [...new Set(Array.from(text.matchAll(/\{(\w+)\}/g), (m) => m[1]))].sort();
 }
 
 const keysOf = (loc: unknown) => new Set(flatten(loc as Record<string, unknown>));
@@ -42,13 +59,20 @@ function sources(dir: string): string[] {
 
 describe("onboarding locale chunk", () => {
   const enKeys = keysOf(en);
+  const enValues = collectValues(en as Record<string, unknown>);
 
-  for (const [lang, loc] of [["de", de], ["es", es], ["pt", pt]] as const) {
-    it(`${lang} has exactly the keys en has`, () => {
+  for (const [lang, loc] of [["de", de], ["es", es], ["pt", pt], ["zh", zh]] as const) {
+    it(`${lang} has exactly the keys and placeholders en has`, () => {
       const langKeys = keysOf(loc);
       const missing = [...enKeys].filter((k) => !langKeys.has(k));
       const extra = [...langKeys].filter((k) => !enKeys.has(k));
       expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+
+      const langValues = collectValues(loc as Record<string, unknown>);
+      for (const [key, enText] of enValues) {
+        const translated = langValues.get(key) ?? "";
+        expect(placeholdersOf(translated), `${lang}:${key}`).toEqual(placeholdersOf(enText));
+      }
     });
   }
 
@@ -80,7 +104,8 @@ describe("onboarding locale chunk", () => {
   });
 
   it("never names the assistant with a trademark — only the {name} token", () => {
-    const text = JSON.stringify(en) + JSON.stringify(de) + JSON.stringify(es) + JSON.stringify(pt);
+    const text =
+      JSON.stringify(en) + JSON.stringify(de) + JSON.stringify(es) + JSON.stringify(pt) + JSON.stringify(zh);
     expect(text).not.toMatch(/\bJarvis\b/);
   });
 });

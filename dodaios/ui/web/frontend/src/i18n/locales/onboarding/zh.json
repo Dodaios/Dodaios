@@ -17,8 +17,8 @@
     },
     "connect": {
       "pill": "连接",
-      "title": "连接你的 AI",
-      "lede": "连接订阅或添加 API 密钥，即可与{name}聊天。",
+      "title": "开始使用 {name} 编程",
+      "lede": "你的助手默认名为 Dodaios（随时可在设置中修改）。直接使用本机已安装的编程 CLI，连接订阅或 API 密钥，或运行免费的本地模型。",
       "sign_in": "使用订阅登录",
       "api_key": "添加 API 密钥",
       "manage_key": "管理 API 密钥",
@@ -39,10 +39,21 @@
       "key_connected": "已连接：{provider}。",
       "key_partial": "部分功能未能开启（{parts}）。你可以稍后在“API 密钥”页面修复。",
       "live_ready": "实时语音已开启：开口说话，{name} 会立即回答。",
-      "live_missing": "在语音步骤中选择通话服务商。",
+      "live_missing": "可在可选语音设置中选择通话服务商。",
       "key_security": "订阅按固定月费计费。密钥保存在你系统的钥匙串中，只会发送给你选择的服务商。",
-      "nothing_yet": "还没有连接任何服务。没有订阅或密钥时，对话和语音都无法使用。你可以稍后在“API 密钥”页面连接。",
-      "later": "暂时跳过"
+      "nothing_yet": "还没有连接任何服务。请连接编程 CLI、API 密钥或本地 Ollama 模型，或暂时跳过，稍后在“API 密钥”页面设置。",
+      "later": "暂时跳过",
+      "detected_banner": "在本机检测到：{items}",
+      "detected_sub": "已准备就绪，可以立即开始编程，或在下方连接更多服务商。",
+      "group_installed_signin": "已安装 — 一键登录",
+      "cli_detected": "已在本机检测到",
+      "cli_custom": "检测到自定义 CLI",
+      "cli_not_installed": "尚未安装",
+      "install_helper": "安装命令",
+      "start_coding": "开始编程",
+      "configure_voice": "配置语音和唤醒词",
+      "take_tour": "30 秒快速导览",
+      "more_with_local": "更多服务商与本地模型（Ollama）"
     },
     "voice": {
       "pill": "语音",
@@ -65,8 +76,9 @@
       "login_title": "登录时启动",
       "login_detail": "电脑启动时自动打开 {name}，随时准备听你说话。",
       "preview_note": "这是重新演示，不会重启任何内容。",
-      "restart_note": "接下来会带你简单逛一逛这款应用。最后应用会重启一次（约十秒），以开启所有功能。",
-      "start": "带我看看"
+      "restart_note": "应用将重启一次（约十秒），以应用你的语音或语言更改。",
+      "start": "开始编程",
+      "no_restart_note": "无需重启，将直接进入你的工作区。"
     },
     "tour": {
       "title": "{name} 漫游",
@@ -148,12 +160,13 @@
       "model_later": "稍后，我会在设置中连接提供商",
       "done": "一切就绪。随便问我：在下方输入，或开始通话。",
       "done_named": "一切就绪，{user}。随便问我：在下方输入，或开始通话。",
-      "start": "开始"
+      "start": "开始",
+      "open_ide": "打开智能体 IDE"
     }
   },
   "app_tour": {
     "replay_title": "重新进行新手引导",
-    "replay_body": "重新打开设置窗口（名字、AI 连接、语音），然后再逛一遍应用。不会重启任何内容。",
+    "replay_body": "重新打开设置窗口（AI 连接、可选语音、可选导览）。不会重启任何内容。",
     "replay": "重新演示"
   }
 }

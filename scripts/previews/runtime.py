@@ -16,17 +16,13 @@ from pathlib import Path
 
 import psutil
 
+from dodaios.core.preview_screens import preview_cache_root as cache_root
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from scripts import dev_preview
 from scripts.previews.repository import Repository, command
 
 BUILD_LOCK = threading.Lock()
 HOST = "127.0.0.1"
-
-
-def cache_root(repo: Path) -> Path:
-    key = hashlib.sha256(os.fsencode(repo.resolve())).hexdigest()[:12]
-    return Path.home() / ".cache" / "dodaios" / key
 
 
 def environment(profile: Path, slot: int) -> dict[str, str]:

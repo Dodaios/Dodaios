@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentRailPreferences } from "@/components/agentchat/agentRailPreferences";
 import type { CuratedModel } from "@/lib/agentChatApi";
 import { modelAccessFamily } from "@/lib/modelAccess";
+import { noteOfferedModels } from "@/lib/modelPreferences";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { AgentModelPicker } from "./ThreadPickers";
 
@@ -105,6 +106,19 @@ describe("IDE model list", () => {
     fireEvent.change(screen.getByTestId("thread-model-picker-search"), { target: { value: "" } });
     fireEvent.click(rail("favorites"));
     expect(names()).toHaveLength(4);
+  });
+
+  it("shows a newly released model while the star filter is on", () => {
+    noteOfferedModels("antigravity", "agy-cli", [NEON, HYDROGEN]);
+    open([NEON, HYDROGEN]);
+    star("Neon");
+    fireEvent.click(rail("favorites"));
+    expect(names()).toEqual(["Gemini 4 Neon"]);
+    cleanup();
+    const released = [CARBON, NEON, HYDROGEN];
+    noteOfferedModels("antigravity", "agy-cli", released);
+    open(released);
+    expect(names()).toEqual(["Gemini 4 Carbon", "Gemini 4 Neon"]);
   });
 
   it("shows all models of a starred agent that has no starred model", () => {

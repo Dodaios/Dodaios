@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [voice, microphone, wake-word, speech-recognition, realtime, language]
@@ -27,11 +27,11 @@ reason, act, or speak a reply.
 ## Before You Start
 
 - Wait for **Voice starting…** to become **Ready**.
-- Choose a working microphone and speaker under **Settings > Audio devices**.
+- Choose a working microphone and speaker under **Settings > Voice & wake word**.
 - On macOS, allow **Microphone** access. The Call shortcut also needs
   Input Monitoring access, which macOS asks for when you save a shortcut. Other systems use their own audio
   and shortcut permissions.
-- Open **API Keys & Providers > Live calls** and pick one realtime voice
+- Open **Settings > API Keys > Live calls** and pick one realtime voice
   provider, such as **OpenAI GPT-Live**, GPT-Live on your ChatGPT
   subscription, **Gemini Live**, **Vertex AI Live**, or **xAI Grok Live**.
   Every call runs on the provider you pick there. Without a ready realtime
@@ -55,8 +55,9 @@ contain several turns.
    detection opens the microphone; it does not answer or transcribe the
    request itself.
 2. **Speak while the app shows Listening.** Dodaios waits for a pause long
-   enough to mark the end of your request — the **Thinking pause** setting
-   says how long; **Automatic** keeps the provider's own turn detection. If
+   enough to mark the end of your request. By default the provider's own turn
+   detection decides; a longer fixed pause can be set, see
+   [Settings and Appearance](settings-and-appearance). If
    you keep talking inside that pause, the new words are added to the same
    request instead of being sent as a second one; a clearly finished sentence
    is answered as soon as the pause has passed.
@@ -87,7 +88,7 @@ separate speech-to-text, Brain, and text-to-speech chain for calls.
 | Provider | What it needs | Notes |
 |---|---|---|
 | **OpenAI GPT-Live** | An OpenAI API key | Has its own voice, thinking model, and instructions settings on the same tab |
-| **OpenAI GPT-Live (ChatGPT subscription)** | A ChatGPT sign-in | Experimental; uses the subscription's access and limits and never switches to an API key on its own |
+| **OpenAI GPT-Live** with **Access** set to **Subscription** | A ChatGPT sign-in | Experimental; uses the subscription's access and limits and never switches to an API key on its own |
 | **Gemini Live** | A Gemini API key or a personal Google AI subscription | Choose API key or subscription on the card. With an API key it uses `gemini-4-live` by default (`gemini-3.8-live` is also available). The subscription runs the call in Google's own client on this computer: the client must be installed and signed in, the call works only at this computer, and it never switches to an API key or another provider on its own. There Google's client picks the live model, and the card offers the voice, interruptions, the speaking speed, the thinking model and your own instructions |
 | **Vertex AI Live** | A Vertex AI key | |
 | **xAI Grok Live** | The xAI API key, the same key as the xAI Grok Brain and xAI Text to Speech | Models `grok-voice-latest` (default) and `grok-voice-3.0`; voices such as Eve (default), Ara, Leo, Rex, and Sal; billed per minute on your xAI account |
@@ -97,11 +98,11 @@ separate speech-to-text, Brain, and text-to-speech chain for calls.
 |---|---|
 | How do actions work? | Ordinary conversation stays live; supported action requests use the regular planner and Tool Model |
 | How does interruption work? | Browser audio uses echo cancellation; desktop interruption is checked locally to avoid reacting to speaker echo |
-| What happens on failure? | Another ready realtime provider can take the call, and the app says so because billing may differ. When no realtime provider is ready, the call does not start: it ends and says why |
+| What happens on failure? | A provider without a usable key is skipped for another one that is ready. A provider that refuses the call ends it with the reason, and your next call opens on another ready provider for a while; billing may differ. A call on a subscription never switches to another provider. When no realtime provider is ready, the call ends and says why |
 
 Pick the provider in the **Realtime model** list under **API Keys & Providers >
-Live calls**; its settings appear below the list. The call status at the top
-of that tab says what the current call actually uses.
+Live calls**; its settings appear below the list. During a call, the status at
+the top of that tab says what the call actually uses.
 Changing the provider during an active desktop call reconnects that call with
 the new choice; otherwise the change applies to the next call.
 
@@ -126,7 +127,8 @@ offline.
 
 The recognition language controls how speech becomes text. The reply language
 controls how the assistant answers. **Voice > Language** belongs to Dictation;
-use **Languages** for voice-conversation recognition and reply settings.
+use **Settings > Language & app** for voice-conversation recognition and reply
+settings.
 
 Dodaios resolves the reply language once for each turn. A language you pin wins.
 In **Auto**, a one- or two-word interjection keeps the conversation's current
@@ -144,16 +146,16 @@ the new language.
 - **Interrupt a reply:** speak clearly over it. Desktop voice waits for
   sustained speech so the assistant's own speaker output is less likely to
   trigger a false interruption. A whisper may not interrupt reliably; use
-  **Hangup** when you need an immediate stop.
+  the shortcut for **End the call** when you need an immediate stop.
 - **Reject an approval:** answer with a clear no. Changing the subject is not
   a reliable denial; say no or end the call.
-- **End the session:** say a clear end-call command, press the configured
-  **Hangup** shortcut, or use the active voice control. Hangup stops listening
+- **End the session:** say a clear end-call command, press the shortcut for **End
+  the call**, or use the active voice control. Hanging up stops listening
   and playback and cancels the active assistant or Computer Use turn.
 - **Check delegated work:** a background agent mission that already started
   can continue after hangup. Its visible name follows your assistant name, such
-  as **Nova-Agent**, with **Assistant-Agent** as the neutral fallback. Review
-  its own view and Outputs for the result.
+  as **Nova-Agent**, with **Assistant-Agent** as the neutral fallback. Its result
+  arrives in the conversation and under **Nodes**.
 
 ### Give Several Orders in One Call
 
@@ -198,8 +200,7 @@ The spoken lines themselves are not shown as chat messages. A link, list or
 code the assistant sent you during the call, and a coding agent's report that
 arrived after you hung up, appear as messages.
 
-**Run Inspector** adds captured routing, tool, timing, approval, and error
-details. Dictation uses the separate history on its own tab and can retain
+Dictation uses the separate history on its own tab and can retain
 recovery audio only for incomplete results when that option is enabled.
 
 ## How It Fits Together
@@ -214,8 +215,8 @@ recovery audio only for incomplete results when that option is enabled.
 4. The planner keeps ordinary conversation on the simplest path and sends
    supported actions through the Tool Model, connected tools, permissions, and
    any required safety confirmation.
-5. The reply returns as speech. Transcription and Run Inspector record the
-   available text and events without controlling the live turn.
+5. The reply returns as speech. Transcription records the available text
+   without controlling the live turn.
 6. [Dictation](dictation) uses the same microphone with its own Voice Input
    provider, and its result goes to a text field instead of a spoken reply.
 
@@ -230,7 +231,7 @@ Keys. Chats stays usable.
 2. Ask one harmless question and watch **Listening** change to **Thinking** or
    **Speaking**.
 3. Confirm that you hear a relevant answer and the app returns to **Listening**.
-4. Use **Hangup**, confirm **Ready**, then open **Transcription** and find the
+4. Hang up, then open **Transcription** and find the
    completed turn.
 
 During the call, also check the call status at the top of **API Keys &
@@ -240,13 +241,13 @@ Providers > Live calls**. It should name the provider the call actually uses.
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| Wake or Call does not reach **Listening** | Voice is still warming, the microphone is unavailable, or activation is not ready | Wait for **Ready**, check **Audio devices**, and run **Test wake word**; use an in-app control meanwhile |
-| The transcript is empty, wrong, or misses a name | The input device, recognition language, provider, or vocabulary is wrong | Try one short sentence, review **Languages**, and add repeated term mistakes under **Voice > Dictionary** |
+| Wake or Call does not reach **Listening** | Voice is still warming, the microphone is unavailable, or activation is not ready | Wait for **Ready**, check **Audio devices**, and run **Check model and microphone** under **Settings > Voice & wake word**; use an in-app control meanwhile |
+| The transcript is empty, wrong, or misses a name | The input device, recognition language, provider, or vocabulary is wrong | Try one short sentence, review the languages under **Settings > Language & app**, and add repeated term mistakes under **Voice > Dictionary** |
 | The call ends at once and says no realtime voice provider is ready | The selected provider has no usable key or sign-in, and no other realtime provider is ready | Open **API Keys & Providers > Live calls**, test the selected provider, or set up another one |
 | **Speaking** appears but you hear nothing | The output device, volume, or live connection is unavailable | Check the selected speaker and system volume, then test the realtime provider |
 | Browser voice is unavailable or cannot hear you | The page is not localhost/HTTPS, microphone access is denied, or the browser lacks required audio support | Use a secure address, allow microphone access, and retry; continue in Chats if audio remains unavailable |
 
-If a call ends after an error, check Transcription and Run Inspector
+If a call ends after an error, check the call's transcript
 before repeating an action. The safe recovery may be a new call rather than an
 automatic replay.
 
@@ -258,5 +259,4 @@ automatic replay.
   without an assistant reply.
 - Read [Local AI Providers](local-ai-providers) to see which voice parts can
   run on your computer.
-- Open [Sessions and Run Inspector](sessions-and-run-inspector) to review saved
-  turns, effective providers, actions, and failures.
+- Open [Transcription](sessions-and-run-inspector) to review what was said.

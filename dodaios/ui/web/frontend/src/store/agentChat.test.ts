@@ -115,6 +115,30 @@ describe("agent-chat store surfaces", () => {
     store.getState().disconnect();
   });
 
+  it("stars a model that a later catalog or live list brings", async () => {
+    window.localStorage.setItem("jarvis.chat.favoriteModels", JSON.stringify(["claude-api\u0001claude-opus-5-5", "openai\u0001gpt-6.1-sol"]));
+    let released = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const claude = [...(released ? [{ id: "claude-opus-5-6", label: "Claude Opus 5.6" }] : []), { id: "claude-opus-5-5", label: "Claude Opus 5.5" }];
+      const openai = [...(released ? [{ id: "gpt-6.2-sol" }] : []), { id: "gpt-6.1-sol" }];
+      const row = { effort_levels: [], permission_modes: [], default_model: "" };
+      if (url.startsWith("/api/providers/openai/models")) return new Response(JSON.stringify({ models: openai }));
+      if (url.startsWith("/api/agent-chat/catalog")) return new Response(JSON.stringify({ default_cwd: "", shell: "", providers: [
+        { ...row, id: "claude-api", runner: "claude-cli", cli_installed: true, models_source: "curated", curated_models: claude },
+        { ...row, id: "openai", runner: "api", cli_installed: null, models_source: "live", curated_models: [] },
+      ] }));
+      return new Response("{}", { status: 404 });
+    }));
+    for (released of [false, true]) {
+      const store = createAgentChatStore("agent");
+      await store.getState().loadCatalog();
+      await store.getState().loadModels("openai");
+      store.getState().disconnect();
+    }
+    expect(JSON.parse(window.localStorage.getItem("jarvis.chat.favoriteModels")!).slice(2))
+      .toEqual(["claude-api\u0001claude-opus-5-6", "openai\u0001gpt-6.2-sol"]);
+  });
+
   it("reconciles a Society permission draft from a clamped PATCH response", async () => {
     const active = { ...session("society:reader", "society"), permission_mode: "plan" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(active), { status: 200 })));

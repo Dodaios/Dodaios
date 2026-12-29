@@ -1,4 +1,3 @@
-import { ActivitySession } from "@/components/agentchat/TurnActivities";
 import { visibleChatItems } from "@/store/chatHistory";
 import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
@@ -390,7 +389,6 @@ function ChatStageContent() {
             isJarvis ? "pt-4" : "pt-4",
           )}
         >
-          <ActivitySession.Provider value={activeSessionId}>
           {/* The chat's folder resolves the file links its answers write. */}
           <ChatLinkCwd.Provider value={cwd}>
           <ChatPathOpener.Provider value={openChatPath}>
@@ -422,7 +420,6 @@ function ChatStageContent() {
           )}
           </ChatPathOpener.Provider>
           </ChatLinkCwd.Provider>
-          </ActivitySession.Provider>
           {isJarvis && <Suspense fallback={null}><FirstConversation /></Suspense>}
         </div>
       </ScrollArea>

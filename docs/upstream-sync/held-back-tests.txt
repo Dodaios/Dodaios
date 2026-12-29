@@ -63,3 +63,5 @@ test tests.unit.live.test_audio_reply_boundaries::test_stop_cancels_blocked_capt
 test tests.integration.test_tts_read_aloud_route::test_grok_read_aloud_uses_the_selected_voice_family[grok-voice]
 test tests.integration.test_tts_read_aloud_route::test_grok_read_aloud_uses_the_selected_voice_family[xai-tts]
 test tests.unit.speech.test_bcp47_map::test_a_fixed_english_phrase_in_a_french_conversation_keeps_the_english_voice
+# Fork keeps its own README.md and docs/i18n/README.*.md until the maintainer asks to update them.
+test tests.unit.ci.test_check_readme_i18n_sync::test_real_repository_passes_readme_i18n_sync_gate

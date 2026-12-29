@@ -237,6 +237,8 @@ async def test_execute_executable_launches_directly_shell_false(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _force_platform(monkeypatch, "linux")
+    # An open browser on the host would focus its window instead of launching.
+    monkeypatch.setattr(open_app.window_state, "is_app_running", lambda _name: None)
     calls: list[tuple[list[str], dict]] = []
     monkeypatch.setattr(
         subprocess, "Popen", lambda argv, **kw: calls.append((argv, kw))

@@ -170,6 +170,20 @@ describe("ThreadView", () => {
     expect(screen.queryByTestId("thread-composer-input")).toBeNull();
     act(() => useIdeProjectsStore.getState().publish([], null));
     expect(screen.getByTestId("thread-view-empty")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try safe playground repo" }));
+    expect(useIdeProjectsStore.getState().action?.kind).toBe("open-playground");
+  });
+
+  it("pre-fills the composer with a starter prompt without auto-sending", async () => {
+    const { prefillThreadDraft, threadDrafts } = await import("./threadDraftText");
+    const starter = "Find why `test_pricing.py` fails, fix the bug in `pricing.py`, re-run `python -m unittest`, and summarize the diff.";
+    prefillThreadDraft("draft:p1", starter);
+    render(<ThreadView onScreen />);
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    expect(box.value).toBe(starter);
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+    expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    threadDrafts.delete("draft:p1");
   });
 
   it("starts a new thread in the project's folder with its first message", async () => {

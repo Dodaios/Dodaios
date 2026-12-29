@@ -15,6 +15,12 @@ tags: [home-assistant, plugins, smart-home, access-token, safety, self-hosting]
 related: [plugins, skills, workflows-and-commands, credentials-and-secrets]
 ---
 
+> [!warning] The Home Assistant plugin is no longer in the built-in catalog.
+> Version 7.0 removed it, so the steps below apply only to version 6 and
+> earlier. On version 7, check whether your Home Assistant offers a Model
+> Context Protocol (MCP) address and add it with **Custom connector (URL)** as
+> described in [Plugins](plugins).
+
 The Home Assistant plugin reads device states and requests smart-home
 changes. It needs your server address and one long-lived access token; it does
 not install or reconfigure Home Assistant.

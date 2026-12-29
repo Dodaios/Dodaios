@@ -156,6 +156,39 @@ Nine upstream commits, all taken.
 - **Wake docs:** `docs/local-wakeword/RESEARCH-AND-DESIGN.md` is upstream's page about the
   detector. The fork's older research moved to `LIGHTWEIGHT-WAKE-HISTORY.md`.
 
+## Merge of upstream `d75cd1c527` (post-v7.4.0, base `c21a2dac52`)
+
+Fourteen upstream commits after v7.4.0 (through `#2767`), merged with a real two-parent
+merge commit preserving the fork's policy boundaries.
+
+- **Adopted:** unified composer menus for `/`, `@`, and actions (`#2752`), redacted run
+  summary export for threads and teams (`#2765`), one-click offline playground repo
+  (`#2757`), adding a subscription from the IDE side panel (`#2754`), safe default
+  approval modes across chats and coding threads (`#2758`, including `devin-cloud-cli`),
+  streamlined onboarding detecting all 10 coding CLIs (`#2759`), opening the browser
+  immediately on plugin Connect (`#2730`), verified review screenshot restoration in
+  coding threads (`#2761`, combined with the fork's `allow_worktrees` and `before_seq`
+  pagination), removing the command-count bar under turns (`#2712`), starring newly
+  released models (`#2753`), WinGet/Homebrew manifest generators (`#2755`), macOS
+  Dock/signing fixes (`#2729`, `#2756`), and 2026-12-28 documentation cleanup (`#2760`,
+  `#2767`).
+- **Held back:** `readme-i18n-sync` gate entry in `scripts/ci/run_gates.py` (script kept
+  in tree for future syncs) and its live-repo parity test in `held-back-tests.txt`,
+  because the fork keeps its own `README.md` and `docs/i18n/README.*.md` until the
+  maintainer asks to update them.
+- **Kept as the fork's:** `README.md` + `docs/i18n/README.*.md`, `docs/pets.md`
+  (multi-pet + `jarvis-motion/1`), `docs/mobile-companion.md` (HttpOnly cookie +
+  `mobile_decisions_v1` + PR #162), custom wake-word docs (`USER-GUIDE-WAKE-WORD.md`,
+  `CUSTOM-WAKE-WORD-DESIGN.md`, `wake-vosk-kws-confirm.md`), `audio-and-wake-word.md`,
+  `first-run-setup.md`, `docs/os-parity.md` `DODAIOS_DATA_DIR` row, `AGENTS.md`
+  `docs/backlog/AGENTS.md` pointer, `pyproject.toml` `jarvis-review-gc`/
+  `jarvis-review-eval` scripts, `ChatStage.tsx` providers/topics/turn actions (dropping
+  removed `<ActivitySession.Provider>`), `threads.py` title and pagination rules (no
+  `_decorate_session_title`), `agentChat.ts` `passDevinGates` alongside
+  `noteCatalogModels`/`noteOfferedModels`, `DodaiosComposer.tsx` kept deleted
+  (`not-imported.txt`), and all 10 locale JSONs + `external-licenses/inventory.json`
+  3-way merged by key (preserving `sentinel-ring` and fork mobile/voice/subtitle keys).
+
 ## What is not imported
 
 `docs/upstream-sync/not-imported.txt` lists every file upstream added that this fork does

@@ -36,8 +36,8 @@ gets a unique key.
   process is never allowed to perform or claim that repair.
 - **Never exported into `os.environ`** during normal operation (a spawned worker
   would inherit it and leak it via `/proc/<pid>/environ`).
-- **Where the user finds it:** desktop app → **API Keys → Access &
-  Integrations → Control Key** (masked by default, Show/Hide, one-click Copy,
+- **Where the user finds it:** desktop app → **Settings → API Keys**, tab
+  **Agents**, card **Control Key** (masked by default, Show/Hide, one-click Copy,
   Regenerate behind a confirm dialog, or replace it with a user-chosen key —
   min 12 chars, `[A-Za-z0-9._~-]`). The browser lock screen (AuthGate) points
   to this section. Headless: `GET /api/control/api-key` from the loopback

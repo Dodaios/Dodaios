@@ -1,14 +1,14 @@
 /**
- * The setup window: one centred dialog over the dimmed app with three steps
- * — the assistant's name, connecting an AI, and how the user talks to it.
+ * The setup window: one compact centred dialog over the dimmed app.
  *
- * A row of numbered step pills sits under the header; finished steps can be
- * clicked to go back. Each step is a large title, one plain sentence and the
- * step's own rows, with the way forward at the bottom right. Nothing in the
- * window blocks: every step past the name can be left for later.
+ * Opens directly on the detected coding CLIs & providers screen (merging the
+ * old empty Name splash; the assistant defaults to "Dodaios" and stays editable
+ * in Settings) with the top-right language switcher, an immediate primary
+ * "Start coding" CTA whenever any CLI/key/Ollama is ready, and optional links
+ * for Voice & Wake Word or the 30-second tour.
  */
-import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -24,7 +24,7 @@ import { GuidePetFigure } from "../pet/GuidePet";
 import { TOUR_LAYER_ATTR } from "../tourEvents";
 import { QuietAction } from "../ui";
 import { ConnectStep } from "./ConnectStep";
-import { WIZARD_STEP_IDS, type WizardStepId } from "./setupSteps";
+import type { WizardStepId } from "./setupSteps";
 
 const OnboardingVoiceProviders = lazy(() => import("@/views/apikeys/VoiceProviderSetup"));
 
@@ -43,25 +43,28 @@ const LANG_SWITCH_LABEL: Record<UiLanguage, string> = {
 export function SetupWizard({
   step,
   preview,
+  restartRequired,
   onStep,
-  onSkip,
-  onFinish,
+  onTakeTour,
+  onComplete,
+  onWakeRestartChange,
 }: {
   step: WizardStepId;
   /** A replay from Settings: nothing restarts at the end. */
   preview: boolean;
-  /** Move to another step of the window (Back, a finished pill, Continue). */
+  /** True when a restart-requiring setting (wake word or UI language) changed. */
+  restartRequired: boolean;
+  /** Navigate between setup screens (optional Voice, Back to Connect). */
   onStep: (target: WizardStepId) => void;
-  /** Continue with nothing done on this step — recorded as skipped. */
-  onSkip: (target: WizardStepId) => void;
-  /** The last step's button: on to the walk through the app. */
-  onFinish: () => void;
+  /** Start the optional 30-second guided tour. */
+  onTakeTour: () => void;
+  /** Finish setup directly into the workspace (`connected` = anything ready). */
+  onComplete: (connected: boolean) => void;
+  /** Notify whether wake-word activation changed during this setup session. */
+  onWakeRestartChange: (required: boolean) => void;
 }) {
   const t = useT();
   const titleId = useId();
-  const index = WIZARD_STEP_IDS.indexOf(step);
-  const next = WIZARD_STEP_IDS[index + 1];
-  const prev = index > 0 ? WIZARD_STEP_IDS[index - 1] : null;
 
   return createPortal(
     <div
@@ -77,7 +80,7 @@ export function SetupWizard({
         data-step={step}
         className="relative flex max-h-[calc(100vh-32px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-float"
       >
-        <header className="shrink-0 space-y-4 px-6 pb-4 pt-5">
+        <header className="shrink-0 px-6 pb-4 pt-5">
           <div className="flex items-center gap-2.5">
             <GuidePetFigure state="success" px={34} />
             <h1 id={titleId} className="text-lg font-semibold tracking-tight text-foreground">
@@ -85,17 +88,25 @@ export function SetupWizard({
             </h1>
             <LanguageSwitch className="ml-auto" />
           </div>
-          <StepPills current={index} onPick={(i) => onStep(WIZARD_STEP_IDS[i])} />
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto border-t border-border bg-background/60 px-6 py-6">
-          {step === "name" && <NameStep onContinue={() => onStep("connect")} />}
           {step === "connect" && (
             <ConnectStepFrame
-              onBack={() => prev && onStep(prev)}
-              onContinue={(anything) => (anything ? onStep(next ?? "voice") : onSkip(next ?? "voice"))}
+              onOpenVoice={() => onStep("voice")}
+              onTakeTour={onTakeTour}
+              onComplete={onComplete}
             />
           )}
-          {step === "voice" && <VoiceStep preview={preview} onBack={() => prev && onStep(prev)} onFinish={onFinish} />}
+          {step === "voice" && (
+            <VoiceStep
+              preview={preview}
+              restartRequired={restartRequired}
+              onBack={() => onStep("connect")}
+              onTakeTour={onTakeTour}
+              onFinish={() => onComplete(true)}
+              onWakeRestartChange={onWakeRestartChange}
+            />
+          )}
         </div>
       </div>
     </div>,
@@ -104,61 +115,6 @@ export function SetupWizard({
 }
 
 /* ---------------------------------------------------------------- framing */
-
-function StepPills({ current, onPick }: { current: number; onPick: (index: number) => void }) {
-  const t = useT();
-  return (
-    <ol
-      className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-secondary p-1 ring-1 ring-border"
-      aria-label={t("first_run.window.progress")}
-      data-testid="setup-steps"
-    >
-      {WIZARD_STEP_IDS.map((id, i) => {
-        const done = i < current;
-        const here = i === current;
-        return (
-          <li key={id} className="min-w-0">
-            <button
-              type="button"
-              disabled={!done}
-              onClick={() => onPick(i)}
-              aria-current={here ? "step" : undefined}
-              data-testid={`setup-pill-${id}`}
-              className={cn(
-                "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:justify-center",
-                done && "cursor-pointer hover:bg-popover",
-                !done && "cursor-default",
-                here && "bg-popover shadow-sm ring-1 ring-border",
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "grid h-5 w-5 shrink-0 place-items-center rounded-full text-xs font-medium ring-1",
-                  done
-                    ? "bg-accent text-accent-foreground ring-accent"
-                    : here
-                      ? "bg-accent-soft text-accent ring-accent"
-                      : "bg-popover text-muted-foreground ring-border",
-                )}
-              >
-                {done ? <Check className="h-3.5 w-3.5" /> : i + 1}
-              </span>
-              <span
-                className={cn(
-                  "min-w-0 truncate text-sm font-medium max-sm:hidden",
-                  here ? "text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {t(`first_run.${id}.pill`)}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
 
 function LanguageSwitch({ className }: { className?: string }) {
   const t = useT();
@@ -195,7 +151,7 @@ function StepHead({ title, lede }: { title: string; lede: string }) {
       <h2 className="text-2xl font-semibold tracking-tight text-foreground" data-testid="setup-step-title">
         {title}
       </h2>
-      <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{lede}</p>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{lede}</p>
     </>
   );
 }
@@ -221,43 +177,52 @@ function BackAction({ onClick }: { onClick: () => void }) {
 
 /* ------------------------------------------------------------------ steps */
 
-function NameStep({ onContinue }: { onContinue: () => void }) {
-  const t = useT();
-  return (
-    <>
-      <StepHead title={t("first_run.name.title")} lede={t("first_run.name.lede")} />
-      <StepFooter>
-        <Button onClick={onContinue} data-testid="onboarding-primary">
-          {t("first_run.continue")}
-          <ArrowRight aria-hidden />
-        </Button>
-      </StepFooter>
-    </>
-  );
-}
-
-function ConnectStepFrame({ onBack, onContinue }: { onBack: () => void; onContinue: (anything: boolean) => void }) {
+function ConnectStepFrame({
+  onOpenVoice,
+  onTakeTour,
+  onComplete,
+}: {
+  onOpenVoice: () => void;
+  onTakeTour: () => void;
+  onComplete: (anything: boolean) => void;
+}) {
   const t = useT();
   const [anything, setAnything] = useState(false);
-  const onConnectedChange = useCallback((any: boolean) => setAnything(any), []);
+  const [checking, setChecking] = useState(true);
+  const onConnectedChange = useCallback((any: boolean, isChecking?: boolean) => {
+    setAnything(any);
+    setChecking(Boolean(isChecking));
+  }, []);
+
   return (
     <>
       <StepHead title={t("first_run.connect.title")} lede={t("first_run.connect.lede")} />
       <div className="mt-5">
         <ConnectStep onConnectedChange={onConnectedChange} />
       </div>
-      {!anything && (
+      {!checking && !anything && (
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground" data-testid="setup-connect-nothing">
           {t("first_run.connect.nothing_yet")}
         </p>
       )}
-      <StepFooter left={<BackAction onClick={onBack} />}>
+      <StepFooter
+        left={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <QuietAction onClick={onOpenVoice} className="text-sm" testId="setup-open-voice">
+              {t("first_run.connect.configure_voice")}
+            </QuietAction>
+            <QuietAction onClick={onTakeTour} className="text-sm" testId="setup-take-tour">
+              {t("first_run.connect.take_tour")}
+            </QuietAction>
+          </div>
+        }
+      >
         <Button
           variant={anything ? "default" : "outline"}
-          onClick={() => onContinue(anything)}
+          onClick={() => onComplete(anything)}
           data-testid="onboarding-primary"
         >
-          {anything ? t("first_run.continue") : t("first_run.connect.later")}
+          {anything ? t("first_run.connect.start_coding") : t("first_run.connect.later")}
           <ArrowRight aria-hidden />
         </Button>
       </StepFooter>
@@ -406,22 +371,40 @@ function CallShortcutRow() {
 }
 
 /**
- * How the user talks to the assistant: the wake word heard all the time (or
- * the Call shortcut), and the app starting at login so it is there to hear.
+ * Optional voice & wake-word configuration: voice provider, wake-word
+ * activation, Call shortcut, and start at login.
  */
-function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: () => void; onFinish: () => void }) {
+function VoiceStep({
+  preview,
+  restartRequired,
+  onBack,
+  onTakeTour,
+  onFinish,
+  onWakeRestartChange,
+}: {
+  preview: boolean;
+  restartRequired: boolean;
+  onBack: () => void;
+  onTakeTour: () => void;
+  onFinish: () => void;
+  onWakeRestartChange: (required: boolean) => void;
+}) {
   const t = useT();
   const { config, setWakeActivation } = useWakeWord();
   const autostart = useAutostart();
   const [listening, setListening] = useState<boolean | null>(null);
   const [wakeNote, setWakeNote] = useState<string | null>(null);
   const [startAtLogin, setStartAtLogin] = useState<boolean | null>(null);
+  const initialWakeRef = useRef<boolean | null>(null);
   const phrase = config?.phrase.trim() ?? "";
   const on = listening ?? Boolean(config?.enabled && phrase);
   const loginOn = startAtLogin ?? Boolean(autostart.config?.enabled);
 
   useEffect(() => {
-    if (config) setListening(null);
+    if (config) {
+      if (initialWakeRef.current === null) initialWakeRef.current = Boolean(config.enabled);
+      setListening(null);
+    }
   }, [config]);
 
   async function toggleListening(next: boolean) {
@@ -429,6 +412,8 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
     setWakeNote(null);
     try {
       const result = await setWakeActivation(next);
+      const changed = initialWakeRef.current !== null ? next !== initialWakeRef.current : true;
+      onWakeRestartChange(Boolean(result.restart_required) || changed);
       if (!result.persisted && result.message) {
         setWakeNote(
           backendMessage(
@@ -439,8 +424,9 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
             result.message,
           ),
         );
+      } else if (result.restart_required) {
+        setWakeNote(t("first_run.voice.after_restart"));
       }
-      else if (result.restart_required) setWakeNote(t("first_run.voice.after_restart"));
     } catch (e) {
       setListening(!next);
       setWakeNote((e as Error).message);
@@ -496,9 +482,22 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
       </div>
       {wakeNote && <p className="mt-2 px-1 text-xs text-muted-foreground">{wakeNote}</p>}
       <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-        {preview ? t("first_run.voice.preview_note") : t("first_run.voice.restart_note")}
+        {preview
+          ? t("first_run.voice.preview_note")
+          : restartRequired
+            ? t("first_run.voice.restart_note")
+            : t("first_run.voice.no_restart_note")}
       </p>
-      <StepFooter left={<BackAction onClick={onBack} />}>
+      <StepFooter
+        left={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <BackAction onClick={onBack} />
+            <QuietAction onClick={onTakeTour} className="text-sm" testId="setup-take-tour">
+              {t("first_run.connect.take_tour")}
+            </QuietAction>
+          </div>
+        }
+      >
         <Button onClick={onFinish} data-testid="onboarding-start">
           {t("first_run.voice.start")}
           <ArrowRight aria-hidden />

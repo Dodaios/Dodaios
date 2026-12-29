@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import json
 import os
 import re
@@ -393,6 +394,34 @@ class MediaNormalizer:
         self.archived.add(url)
         return url
 
+    def preview_images(self, text: str) -> str:
+        """Import only explicit, content-addressed review PNGs for this checkout."""
+        from dodaios.core.preview_screens import preview_cache_root, read
+
+        root = preview_cache_root(self.cwd) / "screens"
+
+        def replace(match: re.Match[str]) -> str:
+            if not match[1].startswith("!"):
+                return match[0]
+            file = Path(match[2].removeprefix("<").removesuffix(">"))
+            if file.parent.parent != root or file.suffix != ".png":
+                return match[0]
+            try:
+                if file.resolve(strict=True) != file:
+                    return match[0]
+                data = read(root.parent, file.parent.name, file.stem)
+                url = self._archive(io.BytesIO(data), ".png")
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                # Leave the reference intact for the ordinary delivery error.
+                self.errors.append(str(exc))
+                return match[0]
+            return f"{match[1]}<{url}>)"
+
+        parts = re.split(r"(```[\s\S]*?```)", text)
+        for i in range(0, len(parts), 2):
+            parts[i] = _LINK.sub(replace, parts[i])
+        return "".join(parts)
+
     def _inside(self, file: Path) -> bool:
         if any(file.is_relative_to(root) for root in self.roots):
             return True
@@ -423,8 +452,6 @@ class MediaNormalizer:
                     MAX_INLINE_BYTES * 4 // 3 + 4
                 ):
                     raise ValueError("Unsupported or oversized inline media")
-                import io
-
                 data = base64.b64decode(encoded, validate=True)
                 if len(data) > MAX_INLINE_BYTES:
                     raise ValueError("Inline media exceeds the import limit")
@@ -658,6 +685,29 @@ def _tool_media_mode(
     return looked, capture, activity
 
 
+def has_preview_image(event: dict[str, Any]) -> bool:
+    payload = event.get("payload")
+    if event.get("kind") != "assistant_text" or not isinstance(payload, dict):
+        return False
+    text = payload.get("text")
+    return isinstance(text, str) and ".cache" in text and "screens" in text and "![" in text
+
+
+def restore_preview_images(session: Any, events: list[dict[str, Any]]) -> None:
+    """Repair old local review links in the outgoing snapshot only."""
+    for event in events:
+        if not has_preview_image(event):
+            continue
+        payload = event["payload"]
+        text = payload["text"]
+        from dodaios.core.paths import repo_root, resolve_outputs_root
+
+        media = MediaNormalizer(
+            Path(session.cwd), resolve_outputs_root(repo_root()), session.session_id
+        )
+        payload["text"] = media.preview_images(text)
+
+
 def normalize_media_event(
     event: dict[str, Any],
     *,
@@ -667,6 +717,8 @@ def normalize_media_event(
     tool_name: str = "",
     extra_roots: Sequence[Path] = (),
     allow_worktrees: bool = False,
+    prose_images: bool = True,
+    preview_images: bool = False,
 ) -> list[dict[str, Any]]:
     kind = event.get("kind")
     payload = event.get("payload") or {}
@@ -682,7 +734,7 @@ def normalize_media_event(
         cwd,
         outputs_root,
         scope,
-        prose=kind != "tool_result",
+        prose=prose_images and kind != "tool_result",
         binary_only=capture,
         extra_roots=extra_roots,
         allow_worktrees=allow_worktrees,
@@ -722,6 +774,8 @@ def normalize_media_event(
         return result
     field = "text" if kind == "assistant_text" else "output"
     value = payload.get(field, "")
+    if preview_images and kind == "assistant_text" and isinstance(value, str) and ".cache" in value:
+        value = normalizer.preview_images(value)
     if isinstance(value, str):
         try:
             parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
