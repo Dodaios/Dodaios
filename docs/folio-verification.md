@@ -134,9 +134,14 @@ and the choice is among what `Folio._free` admits (mode, level, size, rests,
 the daily cap). Only the choice itself differs. Since #2346 that includes the
 rest of a kind of work that never merged in its newest six runs
 (`record.CELL_REST_AFTER`): it is admission, like the rest of a source, so the
-baselines and the reference rule get it too. The lot gains the most from it,
-since it no longer spends runs on work that can never merge, and every rule's
-lead over it narrowed.
+baselines and the reference rule get it too. On `mixed`, seeds 1 to 4, against
+the same worlds with the rest switched off (where the baselines run exactly as
+on `main`), the frozen rule gains the most, 1.3 to 2.6 points of competence,
+and passes the lot on seeds 1 and 4. The lot loses 0.2 and 0.5 points on seeds
+1 and 4 and gains 0.5 and 0.9 on seeds 2 and 3; the reference rule gains 0.1
+to 0.5. The leads of Folio's rule and the reference rule over the lot widen on
+seeds 1 and 4 and narrow on seed 3; on seed 2 Folio's narrows by 0.4 points
+and the reference rule's widens by 0.01.
 
 | Constant | Value | Why |
 | --- | --- | --- |
