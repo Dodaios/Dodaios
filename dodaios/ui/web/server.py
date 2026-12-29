@@ -561,6 +561,7 @@ class WebServer(
         # skills_routes). Other routes will use it too going forward.
         app.state.config = self.cfg
         app.state.bus = self.bus
+        app.state.ws_clients = self._clients
 
         # Voice boot-readiness mirror. WS events are one-shot, so a tab that
         # connects after warm-up finished would never see VoiceBootStatus.

@@ -181,7 +181,11 @@ async def thread_loop(session_id: str, request: Request) -> dict[str, Any]:
     }}
 
 
-@router.post("/sessions/{session_id}/loop", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/sessions/{session_id}/loop",
+    summary="Repeat a prompt in a chat every few minutes, or stop that",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def change_loop(session_id: str, body: LoopChange, request: Request) -> dict[str, Any]:
     from sqlite3 import IntegrityError
 

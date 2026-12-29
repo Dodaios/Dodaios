@@ -41,7 +41,13 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import blob_offload, handoff_store, session_reader
+from dodaios.agent_chat import (
+    blob_offload,
+    handoff_store,
+    session_reader,
+    thread_groups,
+    thread_marks,
+)
 from dodaios.agent_chat.activity_recovery import ActivityRecovery, clean_preview
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
@@ -69,7 +75,6 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     preview          TEXT NOT NULL DEFAULT '',
     surface          TEXT NOT NULL DEFAULT 'agent',
     account_id       TEXT NOT NULL DEFAULT '',
-    runtime          TEXT NOT NULL DEFAULT '',
     computer_id      TEXT NOT NULL DEFAULT '',
     last_message_ms  INTEGER NOT NULL DEFAULT 0,
     speed            TEXT NOT NULL DEFAULT '',
@@ -247,9 +252,6 @@ class AgentChatSession:
     #: The subscription seat (``dodaios.agent_accounts`` id) a CLI turn runs on;
     #: empty = the platform's active account.
     account_id: str = ""
-    #: A society agent's external runtime (``hermes`` / ``openclaw``,
-    #: ``docs/agent-runtimes.md``); empty = the provider picks the runner.
-    runtime: str = ""
     #: A coding thread's placement: the connected computer its turns run on
     #: (``dodaios.computers``); empty = this computer.
     computer_id: str = ""
@@ -346,10 +348,14 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            schema = _SCHEMA + handoff_store.SCHEMA + blob_offload.REFS_SCHEMA + ";"
+            schema = (
+                _SCHEMA + handoff_store.SCHEMA + thread_groups.SCHEMA + thread_marks.SCHEMA
+                + blob_offload.REFS_SCHEMA + ";"
+            )
             self._conn.executescript(schema)
             self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             self._migrate()
+            thread_groups.migrate(self._conn)
             # A voice turn id only has to outlive a redelivery, not the chat.
             self._conn.execute(
                 "DELETE FROM agent_chat_voice_turns WHERE ts_ms < ?",
@@ -357,6 +363,8 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self.groups = thread_groups.ThreadGroupStore(self._conn, self._lock, self._sessions)
+        self.marks = thread_marks.ThreadMarkStore(self._conn, self._lock, self._sessions)
         self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history.hydrate_json = lambda raw: blob_offload.hydrate_json(raw, self.blobs)
@@ -385,13 +393,13 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN account_id TEXT NOT NULL DEFAULT ''"
             )
-        if "runtime" not in have:
-            # The society agent's external runtime (hermes / openclaw); empty =
-            # the provider decides the runner (the pre-column behaviour).
+        if "runtime" in have:
+            # A chat of a removed external agent runtime (Hermes, OpenClaw) goes on
+            # with its provider; the conversation id names that runtime's own store.
             self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN runtime TEXT NOT NULL DEFAULT ''"
+                "UPDATE agent_chat_sessions SET runtime = '', vendor_session = '' "
+                "WHERE runtime != ''"
             )
-
         if "computer_id" not in have:
             # A coding thread's placement; empty = this computer.
             self._conn.execute(
@@ -515,7 +523,6 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         session_id: str | None = None,
         surface: str = DEFAULT_SURFACE,
         account_id: str = "",
-        runtime: str = "",
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
@@ -534,12 +541,12 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             self._conn.execute(
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
-                "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
+                "preview, surface, account_id, computer_id, last_message_ms, speed, "
                 "build_mode, cloud_repo, cloud_branch, forked_from) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     sid, title, provider, model, effort, cwd, mode, now, now, surface,
-                    account_id, runtime, computer_id, now, speed,
+                    account_id, computer_id, now, speed,
                     build_mode if mode in _PLAN_MODES else "", cloud_repo, cloud_branch,
                     forked_from,
                 ),
@@ -719,7 +726,6 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             "build_mode",
             "vendor_session",
             "account_id",
-            "runtime",
             "computer_id",
             "cloud_repo",
             "cloud_branch",
@@ -840,10 +846,10 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, conversation_on = '', "
                 "updated_ms = ? "
-                "WHERE session_id = ? AND provider = ? AND runtime = ? "
+                "WHERE session_id = ? AND provider = ? "
                 "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
-                    vendor, now_ms(), session.session_id, session.provider, session.runtime,
+                    vendor, now_ms(), session.session_id, session.provider,
                     session.cwd, session.computer_id, session.cloud_repo, session.cloud_branch,
                 ),
             )
@@ -911,7 +917,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 "agent_chat_thread_owners", "agent_chat_approval_memory",
                 "agent_chat_parked_work", "agent_chat_queued_messages",
                 "agent_chat_side_threads", "agent_chat_thread_prs", "agent_chat_remote_turns",
-                "agent_chat_handoffs",
+                "agent_chat_handoffs", "agent_chat_thread_group_members", "agent_chat_thread_marks",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))  # noqa: S608
             self._conn.commit()
@@ -1926,7 +1932,6 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             preview=row["preview"],
             surface=str(row["surface"] or DEFAULT_SURFACE),
             account_id=s("account_id"),
-            runtime=s("runtime"),
             computer_id=s("computer_id"),
             last_message_ms=i("last_message_ms"),
             speed=s("speed"),

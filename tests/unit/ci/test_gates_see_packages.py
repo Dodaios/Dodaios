@@ -94,24 +94,6 @@ def test_async_gate_on_the_real_tree_scans_the_agent_chat_package() -> None:
     assert "dodaios/ui/web/agent_chat_routes/lead.py" in scanned
 
 
-_BLOCKING = "@router.get('/x')\nasync def blocking():\n    return 1\n"
-
-
-def test_changed_file_check_reports_a_new_blocking_route_in_a_package_module(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    gate = _load("check_changed_baseline_gates")
-    rel = "dodaios/ui/web/area_routes/sub.py"
-    _write(tmp_path / rel, _BLOCKING)
-    monkeypatch.setattr(gate, "ROOT", tmp_path)
-    monkeypatch.setattr(gate, "source_at_base", lambda base, path: "")
-    assert gate.added_findings("base", {rel}, "async") == [f"{rel}: 1 new async finding(s)"]
-    # the same route in a file that is not route code is not this gate's business
-    other = "dodaios/ui/web/area_parts/sub.py"
-    _write(tmp_path / other, _BLOCKING)
-    assert gate.added_findings("base", {other}, "async") == []
-
-
 # ------------------------------------------------------------------ danger metadata
 
 
@@ -350,12 +332,6 @@ def test_every_listed_path_of_the_lane_classifier_still_exists() -> None:
     assert not gone, f"listed paths that no longer exist: {gone}"
 
 
-def test_every_listed_path_of_the_runtime_suite_still_exists() -> None:
-    suite = _load("agent_runtime_suite")
-    gone = _route_sources.missing_paths(ROOT, suite.FILES, suite.PREFIXES)
-    assert not gone, f"listed paths that no longer exist: {gone}"
-
-
 def test_missing_paths_names_a_vanished_entry(tmp_path: Path) -> None:
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "kept.py").write_text("", encoding="utf-8")
@@ -369,8 +345,7 @@ def test_missing_paths_names_a_vanished_entry(tmp_path: Path) -> None:
 def test_every_file_split_into_a_package_triggers_at_least_its_lanes() -> None:
     """Each package module of a listed file must light every lane the file itself lights."""
     classify, files, _prefixes = _listed()
-    suite = _load("agent_runtime_suite")
-    entries = sorted({e for group in files.values() for e in group} | set(suite.FILES))
+    entries = sorted({e for group in files.values() for e in group})
     checked = 0
     for entry in entries:
         for sibling in _route_sources.split_siblings(entry):

@@ -7,7 +7,7 @@ checks the result and ends with a pull request or a merge. The person decides
 per project how far it goes.
 
 Code: `dodaios/folio/`. Routes: `dodaios/ui/web/folio_routes.py`
-(`/api/folio`). The page is the sidebar section `folio`.
+(`/api/folio`). The page is the section `folio`, opened from the quick switcher.
 
 This guide says "seal" for the person's go-ahead on a proposal, as the code and
 the route do (`POST /api/folio/proposals/{id}/seal`). On the page the button
@@ -74,7 +74,8 @@ approval. This also holds for a pull request the coding agent opened by itself
 because the repository's own instructions told it to land its work: Folio
 finds it by its branch, also while the agent is still working, adopts it and
 holds it; a draft the agent opened is marked ready for review once the work is
-checked. The person's approval on the page merges it once its checks pass.
+checked. The person merges it in the IDE's Pull request tab, which its row opens;
+an approval through `POST /api/folio/runs/{id}/approve` merges it once its checks pass.
 A repository rule that merges every open pull request by itself (a bot that
 enqueues all of them, for example) is outside this hold: switch such a
 project to a local review or exclude Folio's `dodaios/` branches from the rule.
@@ -372,8 +373,10 @@ the list. Work that waits for review shows approving, asking for changes and
 rejecting there; work in hand shows its "Stop" there. Neither action, nor the
 link to the coding thread, sits in a row: the link to the thread stands in
 the detail, under the title. A run of the history opens its entry too, with
-Folio's note, the agent's reason when it declined, the pull request and the
-thread link; no row leaves the page by itself. Wherever a run's thread opens,
+Folio's note, the agent's reason when it declined and the thread link. Only a run
+with a pull request on GitHub leaves the page: its row opens that pull request in
+the IDE's Pull request tab (`openRunPr` in `views/folio/Runs.tsx`), so the actions
+in the detail are for local branches. Wherever a run's thread opens,
 in the desktop app its pull request opens beside it, in the side panel's
 browser tab (`openRunThread` in `views/folio/Runs.tsx`). Outside the desktop
 app there is no side browser, so only the thread opens.

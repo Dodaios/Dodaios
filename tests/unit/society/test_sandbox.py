@@ -36,7 +36,6 @@ async def test_environment_round_trip_and_refused_runners(rt):
     assert (await rt.roster.get(agent.agent_id)).to_dict()["execution_environment"] == "sandbox"
     for fields in (
         {"provider": "codex"},
-        {"runtime": "hermes"},
         {"execution_environment": "unknown"},
     ):
         with pytest.raises(RosterError):

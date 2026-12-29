@@ -101,6 +101,33 @@ def test_remote_commands_ask_and_the_brain_switch_is_never_offered() -> None:
     assert ("POST", "/api/brain/switch") not in by_route
 
 
+def test_what_stands_for_the_persons_own_click_or_words_is_kept_back() -> None:
+    """A sent draft goes out as approved by the person, and a posted message arrives
+    as theirs and starts a turn. The control-plane call ran the project scripts that
+    are left out under their own path."""
+    from dodaios.ui.web.agent_chat_routes import router as chat_router
+    from dodaios.ui.web.agentic_ide_git_routes import router as git_router
+    from dodaios.ui.web.control_plane_mcp_routes import router as control_plane_router
+
+    application = FastAPI()
+    for router in (chat_router, control_plane_router, git_router):
+        application.include_router(router)
+    routes = {(m.upper(), p) for p, item in application.openapi()["paths"].items() for m in item}
+    offered = {(e.method, e.path): e for e in build_catalog(application.openapi()).values()}
+    chat = "/api/agent-chat/sessions/{session_id}"
+    for route in (
+        ("POST", chat + "/drafts/{draft_id}"),
+        ("POST", "/api/agentic-ide/control-plane/call"),
+        ("POST", "/api/agentic-ide/git/project-scripts/run"),
+    ):
+        assert route in routes and route not in offered, route
+    for route in (("POST", chat + "/messages"), ("PATCH", chat + "/queue/{queue_id}")):
+        assert default_tier(offered[route]) == "ask", route
+    # Neighbours keep what they had.
+    assert default_tier(offered[("GET", chat + "/queue")]) == "safe"
+    assert ("POST", "/api/agentic-ide/control-plane/verify-visual") in offered
+
+
 def test_coding_panes_are_reached_only_through_the_addressed_workspace_tool() -> None:
     """The pane prompt and fan-out routes pick a pane by call-sign in the front
     workspace, with no delivery receipt; voice removed the tools wrapping them

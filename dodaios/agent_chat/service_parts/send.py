@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
 from dodaios.agent_chat.runner_api import TurnHandle
+from dodaios.agent_chat.runner_cli.turn import app_actions_bound
 from dodaios.agent_chat.store import (
     AgentChatSession,
 )
@@ -1144,7 +1145,10 @@ class SendMixin(_HostBase):
             run_handle = _s.replace(run_handle, emit=_emit_with_fast_ack)
 
         async def run_attempt(active_handle: TurnHandle, run_prompt: str) -> None:
-            await self._send_attempt(st, active_handle, run_prompt)
+            bridge = self._bridge_for(st.bus) if st.kit.app_actions else None
+            always = self.always_allowed(session_id)
+            with app_actions_bound(active_handle, st.runner, bridge, always):
+                await self._send_attempt(st, active_handle, run_prompt)
 
         try:
             await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
@@ -1479,7 +1483,7 @@ class SendMixin(_HostBase):
             + (f"\n\n{background}" if background else ""),
             st.runner,
             identity=as_jarvis,
-            bridge=self._bridge_for(st.bus) if as_jarvis else None,
+            bridge=self._bridge_for(st.bus) if as_jarvis or st.kit.app_actions else None,
             always_allowed=self.always_allowed(st.session_id),
             recall_text=st.text,
         )

@@ -206,7 +206,7 @@
       "decide_body": "Un cambio solo entra cuando demuestra su valor en tareas con las que nunca practicó.",
       "check_title": "Seguir comprobando",
       "check_body": "Las rondas siguientes comprueban cada cambio de nuevo con otras tareas y deshacen lo que ya no ayuda.",
-      "limits": "Una ronda de aprendizaje empieza cuando llevas {minutes} minutos sin usar el ordenador, como mucho una vez cada {hours} horas y a cualquier hora del día. También funciona con la ventana de la app cerrada, siempre que \"Mantener los agentes activos al cerrar\" esté activado en Ajustes.",
+      "limits": "Una ronda de aprendizaje empieza cuando llevas {minutes} minutos sin usar el ordenador, como mucho una vez cada {hours} horas y a cualquier hora del día. También funciona después de cerrar la ventana de la app, hasta que elijas \"Detener\" en esta página.",
       "models": "Para crear tareas de prueba consulta un modelo solo mientras a las mediciones les falten tareas: hasta que haya suficientes para decidir o no quede nada nuevo con qué crearlas.",
       "measure_no_model": "La medición en sí no consulta ningún modelo.",
       "measure_first_move": "Para medir el primer paso y los encargos repite tus peticiones anteriores con la suscripción del propio asistente, hasta terminar las comparaciones de la ronda.",

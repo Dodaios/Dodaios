@@ -12,7 +12,7 @@ runs once and its errors are grouped by package:
 
 A package is the first folder below ``dodaios/`` (``dodaios.core``); modules that
 sit directly in ``dodaios/`` count as ``dodaios``. Folders next to ``dodaios/``
-that mypy follows into (``ui``, ``conductor``) are keyed by their own name.
+that mypy follows into (``ui``) are keyed by their own name.
 
 Usage::
 

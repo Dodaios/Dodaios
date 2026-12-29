@@ -8,7 +8,7 @@ order: 1
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [privacy, local-data, retention, deletion, providers, backups]
@@ -20,12 +20,12 @@ AI, speech, tools, calls, or sharing. A local installation also contacts the
 project's OAuth service for some plugin sign-ins, and GitHub for updates, the
 Feedback page's issue lists, and the community marketplace.
 
-This page explains those boundaries and their current limits. It is a product
-map, not a promise about a provider's own storage, training, or deletion rules.
+This page explains those boundaries. It makes no promise about a provider's own
+storage, training, or deletion rules.
 
 > [!info] **Local** means the Dodaios host. If Dodaios runs on a remote server,
-> its local databases and files are on that server, not automatically on the
-> laptop or phone used to open the app.
+> its local files are on that server, not on the laptop or phone that opens the
+> app.
 
 ## Follow One Request
 
@@ -38,9 +38,9 @@ A normal request can cross several boundaries:
    matching memories.
 3. **The selected capability processes it.** Local providers work on the host.
    Remote providers receive the input and context needed for their part.
-4. **Tools use their own boundary.** A local command can stay on the host, but
-   a plugin or Model Context Protocol (MCP) connection can contact a service.
-   Safety approval does not make that request local.
+4. **Tools use their own boundary.** A local command can stay on the host; a
+   plugin or Model Context Protocol (MCP) connection can contact a service, also
+   when you approved it.
 5. **Dodaios stores the result.** Replies, transcripts, tasks, missions,
    memories, output files, and Board totals can use different local stores.
 
@@ -60,6 +60,7 @@ and privacy > What it knows**.
 | Profile and contacts | Profile fields and observations, an optional avatar, contact details, aliases, relationships, and notes | You can clear Profile fields and remove the avatar in the app, and delete contacts with `dodaios contacts delete`. Clearing a field does not automatically remove earlier observations that mention it. |
 | Memory | One file, `data/memory/vault.db`, with short sentences about you, their earlier versions, and where each came from | A memory persists until it ends or you forget it. **Forget** erases it with every earlier version. An older Wiki folder is no longer read or written and stays on disk until you remove it. |
 | Appshots and screen recordings | The pictures and videos you took yourself, with your voice while **Include microphone** is on | They stay in the Appshots history or recording folder until you delete them. |
+| Typed screen looks | The filtered picture behind a typed request such as "summarize this" | Saved in that chat's folder. Copies older than seven days go when the next file is saved there. |
 | Dodaios-Agents and Nodes | Mission work areas, logs, reviews, diffs, and approved deliverables | Mission output folders older than 14 days are removed during the normal startup cleanup. Files copied to Downloads or another destination are separate and remain there. |
 | Dodaios Board | Daily totals, tool categories, streaks, achievements, and generated biography text | These derived summaries are local and have no current clear-all control. Older summaries can remain after their source voice sessions are pruned. |
 | Activity log | Every tool action with who started it, how it was approved, and how it ended | Read-only in **Settings > Trust and privacy**; it can be exported, not cleared. |
@@ -67,14 +68,13 @@ and privacy > What it knows**.
 
 The embedded app also keeps small interface preferences, such as panel sizes,
 theme and language choices, sound choices, recent-document entries, and an
-optional Board share handle, in browser-style local storage. Clearing that
-storage resets the preferences but does not remove the databases and files
-listed above.
+optional Board share handle, in browser-style local storage. Clearing it does not
+remove the databases and files listed above.
 
 Dodaios does not automatically sync these local stores between separate
 installations. Devices connected to one server see that server's data, but
-browser preferences stay in each browser profile. Another Dodaios installation
-has separate data unless you copy it or sync its files through another service.
+browser preferences stay in each browser. Another installation has separate data
+unless you copy or sync it yourself.
 
 ### Understand What Is Not Saved Together
 

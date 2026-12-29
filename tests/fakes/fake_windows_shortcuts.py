@@ -50,8 +50,8 @@ class FakeShortcuts:
         return True
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from dodaios.setup import desktop_integration
         from dodaios.desktop_shell import icon_utils
+        from dodaios.setup import desktop_integration
 
         def ensure_start_menu_shortcut(*, programs_dir: Path | None = None, **_kw: object) -> bool:
             return self._write(programs_dir)

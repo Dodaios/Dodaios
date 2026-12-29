@@ -127,6 +127,7 @@ async def test_native_upgrade_waits_for_the_active_browser_task(tmp_path):
     import asyncio
     import os
     from types import SimpleNamespace
+
     from dodaios.society.browser.live import LiveSessions
 
     if os.name != "nt":

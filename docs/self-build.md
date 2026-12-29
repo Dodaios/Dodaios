@@ -330,8 +330,8 @@ detail.
 - `GET /digest` counts what was built, kept, archived or undone in the last
   24 hours. Nothing is announced: no toast, no sound, no voice, no count on the
   nav row.
-- **Pause building** is the loop's kill switch. **Stop all agents** sits in
-  the page footer and engages the society kill switch after a confirmation
+- **Pause building** is the loop's kill switch. **Stop all agents** sits beside it in
+  the status menu at the top and engages the society kill switch after a confirmation
   (which pauses building too); while it is engaged the top says so and offers
   Release.
 - The limits in `[self_build]`, including the repositories whose loop pull

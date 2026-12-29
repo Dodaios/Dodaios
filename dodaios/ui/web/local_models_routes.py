@@ -664,13 +664,10 @@ def delete_model_options(
 
 def _refresh_option_consumers(request: Request) -> None:
     """The next turn must budget with the saved context before assembling tools."""
-    from dodaios.agent_runtimes.gateway import invalidate_provider_metadata
-
     brain = getattr(request.app.state, "brain", None)
     reactivate = getattr(brain, "reactivate_provider", None)
     if callable(reactivate):
         reactivate("ollama")
-    invalidate_provider_metadata("ollama")
 
 
 @router.get("/models/{name:path}/suggested-options", response_model=SuggestedOptionsResponse)

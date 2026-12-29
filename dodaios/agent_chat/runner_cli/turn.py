@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import copy
 import time
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.events import make_event
@@ -50,11 +50,9 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
 
 
 def _resume_was_lost(error: str | None, runner: str = "", *, computer_id: str = "") -> bool:
-    from dodaios.agent_chat.runner_acp import supports_runner
-
     if is_cloud_target(computer_id):
         return False  # A local recovery must never submit a second cloud task.
-    if supports_runner(runner) or runner == "devin-cli":
+    if runner == "devin-cli":
         # An ACP agent says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
         from dodaios.agent_runtimes.acp import RESUME_LOST_ERROR
@@ -62,75 +60,6 @@ def _resume_was_lost(error: str | None, runner: str = "", *, computer_id: str = 
         return (error or "").startswith(RESUME_LOST_ERROR)
     low = (error or "").lower()
     return any(m in low for m in _RESUME_LOST_MARKERS)
-
-
-#: How long a turn keeps sending its message again while an agent runtime is
-#: still starting (or repairing its data) before the refusal stands.
-_RUNTIME_READY_WAIT_S: Final[float] = 180.0
-
-#: First pause between two sends, doubled up to the cap.
-_RUNTIME_READY_FIRST_DELAY_S: Final[float] = 1.0
-
-_RUNTIME_READY_MAX_DELAY_S: Final[float] = 10.0
-
-
-async def _send_again_when_runtime_ready(
-    handle: TurnHandle,
-    outcome: _Outcome,
-    runner: str,
-    send: Callable[[], Awaitable[_Outcome]],
-    started_work: Callable[[], bool],
-) -> _Outcome:
-    """Send the message again while an agent runtime refuses it as not ready yet.
-
-    OpenClaw answers a message that arrives while its Gateway finishes its
-    start-up inspection with UNAVAILABLE before any model call, and one whose
-    stored data needs a migration until its restart ran it. The person's
-    message is never dropped for that: it is sent again with a growing pause
-    (the failed turn already marked a Gateway that needs repair for a restart)
-    for at most :data:`_RUNTIME_READY_WAIT_S`. Nothing was billed by a refusal.
-    """
-    from dodaios.agent_chat.runner_acp import supports_runner
-    from dodaios.agent_runtimes.base import not_ready_kind
-
-    if not supports_runner(runner):
-        return outcome
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _rc._RUNTIME_READY_WAIT_S
-    delay = _rc._RUNTIME_READY_FIRST_DELAY_S
-    repairs = 0
-    while outcome.status == "error" and not started_work() and not handle.cancel.is_set():
-        kind = not_ready_kind(outcome.error)
-        if not kind:
-            break
-        if kind == "repair":
-            if repairs:
-                break  # one restart (with its migration) per turn; its error stands
-            repairs += 1
-        left = deadline - loop.time()
-        if left <= 0:
-            log.warning(
-                "agent chat %s: %s still not ready after %.0f s",
-                handle.turn_id,
-                runner,
-                _rc._RUNTIME_READY_WAIT_S,
-            )
-            break
-        log.info(
-            "agent chat %s: %s not ready (%s: %s); sending again in %.0f s",
-            handle.turn_id,
-            runner,
-            kind,
-            (outcome.error or "")[:160],
-            min(delay, left),
-        )
-        with suppress(TimeoutError):  # the pause ended; send again below
-            await asyncio.wait_for(handle.cancel.wait(), timeout=min(delay, left))
-        if handle.cancel.is_set():
-            break
-        delay = min(delay * 2, _rc._RUNTIME_READY_MAX_DELAY_S)
-        outcome = await send()
-    return outcome
 
 
 # A print-mode CLI that cannot ask back treats an unanswered permission
@@ -499,7 +428,6 @@ def _on_provider(
     *,
     provider: str,
     model: str,
-    runtime: str = "",
     permission_mode: str | None = None,
     build_mode: str | None = None,
     pending_handover: str = "",
@@ -509,7 +437,6 @@ def _on_provider(
     updates: dict[str, Any] = {
         "provider": provider,
         "model": model,
-        "runtime": runtime,
         "vendor_session": "",
         "account_id": "",
         "pending_handover": pending_handover,
@@ -568,7 +495,6 @@ async def _apply_provider_failover(
                 handle,
                 provider=switched.to_provider,
                 model=switched.to_model,
-                runtime=str(getattr(switched.session, "runtime", "") or ""),
                 permission_mode=str(getattr(switched.session, "permission_mode", "") or ""),
                 build_mode=str(getattr(switched.session, "build_mode", "") or ""),
                 pending_handover=pending_handover,
@@ -597,7 +523,6 @@ async def _apply_provider_failover(
             {
                 "provider": moved.session.provider,
                 "model": moved.session.model,
-                "runtime": getattr(moved.session, "runtime", ""),
                 "vendor_session": "",
             },
         )
@@ -1155,16 +1080,6 @@ async def run_cli_turn(
                 handle, user_text, runner, None, identity=ident, bridge=bridge
             )
             resume = None
-        if outcome.status == "error" and not started_work():
-            outcome = await _send_again_when_runtime_ready(
-                handle,
-                outcome,
-                runner,
-                lambda: _rc._run_cli_once(
-                    handle, user_text, runner, resume, identity=ident, bridge=bridge
-                ),
-                started_work,
-            )
         from dodaios.agent_chat.network_resume import continue_after_network_drop
 
         outcome = await continue_after_network_drop(
@@ -1606,6 +1521,9 @@ def hosted_turn_meta(
         }
     if plan.acp is not None:
         meta["acp"] = plan.acp.to_hosted_meta()
+        for server in meta["acp"]["mcp_servers"]:
+            # The host keeps this record in a file; the control key is read again.
+            server["headers"].pop("Authorization", None)
     return meta
 
 
@@ -1620,6 +1538,9 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         from dodaios.agent_runtimes.acp import AcpTurn
 
         acp = AcpTurn.from_hosted_meta(turn_id, acp_meta)
+        key = dodaios_harness.control_key()
+        for server in acp.mcp_servers if key else ():
+            server.headers.setdefault("Authorization", f"Bearer {key}")
     env: dict[str, str] = {}
     if codex_home:
         env["CODEX_HOME"] = codex_home
@@ -1682,6 +1603,32 @@ def _arm_approval_bridge(
             else lambda _name, _args: False,
         ),
     )
+
+
+@contextmanager
+def app_actions_bound(
+    handle: TurnHandle, runner: str, bridge: Any | None, always_allowed: set[str]
+) -> Iterator[None]:
+    """Give a coding thread's turn the app actions, answered by this thread's card.
+
+    One step on purpose: a CLI that named its chat while no card was armed would
+    wait ten minutes for an answer nobody can give, and one that did not name it
+    would fall under the app-wide default, which asks nobody. No effect on a turn
+    that may not have them (:func:`app_tools.thread_of`).
+    """
+    thread = app_tools.thread_of(handle)
+    if not thread or bridge is None:
+        yield
+        return
+    context = register_turn(thread)
+    _arm_approval_bridge(bridge, approval_ref(thread), runner, handle, always_allowed)
+    token = app_tools.bind(thread)
+    try:
+        yield
+    finally:
+        app_tools.unbind(token)
+        bridge.disarm(approval_ref(thread))
+        unregister_turn(thread, context)
 
 
 def _hosted_is_identity(meta: dict[str, Any], session: Any) -> bool:
@@ -1822,9 +1769,13 @@ async def resume_hosted_cli_turn(
     handle = _rc.replace(handle, emit=observe)
     # Restore trusted turn context and approval bridge BEFORE the first await
     # so an in-flight MCP callback from the detached CLI sees them immediately.
+    # A coding thread's app actions ask on its card, so it needs both as well.
+    thread = app_tools.thread_of(handle) if bridge is not None else ""
+    bound = is_identity or bool(thread)
     origin_token, tz_token, tool_context, ref = _enter_hosted_identity_context(
-        handle, meta, runner, is_identity=is_identity, bridge=bridge, always_allowed=always_allowed
+        handle, meta, runner, is_identity=bound, bridge=bridge, always_allowed=always_allowed
     )
+    thread_token = app_tools.bind(thread)
     turn_seats = await asyncio.to_thread(
         _hosted_turn_seats, meta, runner, handle.session, codex_home
     )
@@ -1856,13 +1807,14 @@ async def resume_hosted_cli_turn(
             bridge=bridge,
         )
     finally:
+        app_tools.unbind(thread_token)
         _TURN_SEATS.reset(seats_token)
         ACCOUNT_OVERRIDE.reset(account_token)
         _exit_hosted_identity_context(
             session.session_id,
             proc,
             meta,
-            is_identity=is_identity,
+            is_identity=bound,
             bridge=bridge,
             ref=ref,
             origin_token=origin_token,

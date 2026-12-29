@@ -6324,7 +6324,8 @@ def _is_missing_key_exc(msg: str) -> bool:
         # paid 7-10 s for the same miss before a working provider was tried.
         "default credentials were not found", "defaultcredentialserror",
         "application default credentials were not found",
-    ))
+        # What the key-based brain plugins raise: "No Anthropic API key found."
+    )) or re.search(r"\bno \w+ api key found\b", m) is not None
 
 
 def _is_account_blocked_exc(msg: str) -> bool:

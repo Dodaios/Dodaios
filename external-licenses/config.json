@@ -336,18 +336,6 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
-    "pypi:scipy@1.17.1": {
-      "declared": "BSD License",
-      "reasons": [
-        "Check embedded copyleft or use restrictions, exceptions and alternatives"
-      ]
-    },
-    "pypi:scipy@1.18.0": {
-      "declared": "BSD License",
-      "reasons": [
-        "Check embedded copyleft or use restrictions, exceptions and alternatives"
-      ]
-    },
     "pypi:scipy@1.18.1": {
       "declared": "BSD License",
       "reasons": [
