@@ -523,8 +523,14 @@ only there can the runs a rule agrees with show without bias how that rule's
 runs would end. A rule agrees with a draw among k proposals one time in k, so
 in the lot's part each of those runs counts k times: its counts stand for
 every decision of the lot, and a decision with few alternatives weighs no more
-than its share. Folio's own rule, replayed, picks what it picked on every
-decision (`tests/folio_world`, #2347).
+than its share. That holds only while the rule's pick does not depend on the
+draw. The decision keeps the number the lot was seeded with (`Decision.seed`),
+so a rule with a lot of its own, seeded with it, would draw the logged lot
+again and agree with every draw. So a replay judges the choice a rule makes
+without a lot: what it agrees with and how those runs ended are counted with
+the seed withheld, and whether the rule, given the seed, picks what was picked
+is counted apart (`same`). Folio's own rule, replayed, picks what it picked on
+every decision (`tests/folio_world`, #2347).
 
 ## The capability map (`capabilities.py`)
 

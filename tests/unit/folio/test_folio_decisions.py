@@ -11,9 +11,9 @@ import pytest
 from dodaios.folio import decisions, loop, record
 from dodaios.folio.choice import Candidate, Choice, choose
 from dodaios.folio.decisions import Decision, DecisionLog
-from dodaios.folio.store import FolioStore, Goal, Project, Proposal, Run
+from dodaios.folio.store import FolioStore, Goal, Project, Proposal, Run, now_ms
 
-from .test_folio_runs import ready
+from .test_folio_runs import only_run, ready
 from .world import FakeThread, World, make_world
 
 ONE = Project(key="one", folder="/one")
@@ -178,6 +178,88 @@ async def test_a_run_gets_its_outcome_whatever_became_of_its_project(
     assert (decision.outcome, decision.known) == ("declined", True)
 
 
+# The tests below run in the static gates' light environment (the folio-mutants gate judges
+# its mutants by them): no coding run reaches a coding agent, so nothing needs the coding
+# threads' own store (aiosqlite) that the gate does not install.
+
+
+async def test_the_pass_writes_down_the_run_it_starts_before_a_coding_agent_is_asked(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no coding agent free, the run Folio chose by itself is held before it reaches
+    one, and its decision is written all the same; the run the person sealed leaves none."""
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(loop, "MAX_AUTO_RUNS_PER_DAY", 99)
+    world.seat = None
+    first = world.store.proposals(project=key)[0]
+    idea = world.store.add_proposal(
+        Proposal(id="", project=key, source="idea", kind="test", title="A test", prompt="p")
+    )
+    assert idea is not None
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "stopped" and world.thread.sent == [], "held before any coding agent"
+    (decision,) = world.folio.decisions.decisions(key)
+    assert (decision.run, decision.proposal, decision.project) == (run.id, first.id, key)
+    assert (decision.reason, decision.lot, decision.opened) == ("new", False, 0)
+    assert {item.proposal for item in decision.offered} == {first.id, idea.id}
+    assert decision.outcome == ""
+    world.folio.learn()
+    (decision,) = world.folio.decisions.decisions(key)
+    assert (decision.outcome, decision.known) == (decisions.STOPPED, False)
+
+    # What the person sealed starts first, and is not Folio's choice: nothing is written.
+    await world.folio.seal(idea.id)
+    await world.folio.pause(False)  # the person says carry on: the hold for a seat ends
+    await world.folio.tick()
+    await world.finish_runs()
+    sealed = world.store.proposal(idea.id)
+    assert sealed is not None and sealed.run and sealed.run != run.id
+    assert world.store.journal(sealed.run)[0]["text"] == "Started because you approved it."
+    assert [d.run for d in world.folio.decisions.decisions()] == [run.id]
+
+
+@pytest.mark.parametrize("became", ["off", "gone", "quiet", "blocked"])
+async def test_a_pass_settles_every_waiting_decision_whatever_became_of_its_project(
+    world: World, tmp_path: Path, became: str
+) -> None:
+    """The run of a decision ends after its project was switched off, left the library, fell
+    quiet or got blocked: the next pass attaches how it ended all the same."""
+    key = await ready(world, tmp_path, mode=2)
+    project = world.store.project(key)
+    assert project is not None and project.enabled and not project.blocked
+    proposal = world.store.proposals(project=key)[0]
+    among = (Candidate(proposal, project, None, 0),)
+    chosen = choose(list(among))
+    assert chosen is not None
+    run = world.store.open_run(proposal, project.mode)
+    assert world.folio.decisions.record(replace(chosen, among=among, at_ms=now_ms()), run)
+    if became == "off":
+        await world.folio.set_project(key, choice="off")
+    elif became == "gone":
+        world.store.mark_gone(set())
+    else:
+        world.store.sync_project(
+            key,
+            folder=project.folder,
+            name=project.name,
+            repo=project.repo,
+            active=became == "blocked",
+            activity={},
+            blocked="not a git repository" if became == "blocked" else "",
+            has_tests=project.has_tests,
+        )
+    world.store.save_run(run, state="declined", stage="done")
+    now = world.store.project(key)
+    assert now is not None and not (now.enabled and not now.blocked), became
+    assert now.blocked if became == "blocked" else not now.blocked, became
+    assert world.store.projects(include_gone=True) == [now], "no other project's pass settles it"
+    world.folio.learn()
+    (decision,) = world.folio.decisions.decisions(key)
+    assert (decision.outcome, decision.known) == ("declined", True)
+
+
 # ------------------------------------------------------------------ replay
 
 
@@ -209,7 +291,8 @@ def test_replay_of_the_current_rule_agrees_with_itself_on_every_decision(tmp_pat
     }
     assert all(decisions.current(d) == d.proposal for d in stored)
     counted = log.replay(decisions.current)
-    assert (counted["rule"]["decisions"], counted["rule"]["agree"]) == (8, 8)
+    assert (counted["rule"]["decisions"], counted["rule"]["same"]) == (8, 8)
+    assert counted["rule"]["agree"] == 8, "Folio's own decisions drew no lot"
     assert counted["lot"]["decisions"] == 0
 
 
@@ -243,6 +326,7 @@ def test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart(
     counted = log.replay(oldest)
     assert counted["rule"] == {
         "decisions": 4,
+        "same": 3,
         "agree": 3,
         "runs": 2,
         "known": 2,
@@ -253,6 +337,7 @@ def test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart(
     # stands for three of the lot's decisions.
     assert counted["lot"] == {
         "decisions": 3,
+        "same": 2,
         "agree": 2,
         "runs": 1,
         "known": 3,
@@ -306,6 +391,7 @@ def test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among(tmp_path: 
     counted = log.replay(first)
     assert counted["lot"] == {
         "decisions": 12,
+        "same": 2,
         "agree": 2,
         "runs": 2,
         "known": 12,
@@ -315,6 +401,51 @@ def test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among(tmp_path: 
     assert counted["rule"]["decisions"] == 0
     # Folio's rule is not a draw: each run stands for itself.
     assert decisions.weight(replace(log.decisions()[0], lot=False)) == 1
+
+
+def test_a_rule_that_draws_the_logged_lot_again_is_judged_by_what_it_picks_without_it(
+    tmp_path: Path,
+) -> None:
+    """Seeded as the logged lot was, a rule with a lot of its own agrees with every draw, and
+    counted ``k`` times each its runs would end as no rule's would. So it is judged on the
+    choice it makes without a lot (the seed withheld), weighed as any other rule; that it
+    reproduces every draw is counted apart."""
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+    #: The logged lot: per seed (the runs opened before), the place of the proposal drawn.
+    drawn: dict[int, int] = {}
+
+    def redraw(decision: Decision) -> str | None:
+        """Another rule, with a lot seeded as Folio's: the same draw again; with no seed, no
+        lot: the first proposal offered."""
+        if not decision.offered:
+            return None
+        place = drawn[decision.seed] if decision.seed is not None else 0
+        return decision.offered[place].proposal
+
+    # As in the test above: the first proposal ends clean wherever ten were offered and
+    # fails wherever two were, so without its lot the rule would end ten of the twelve clean.
+    for k, how in ((10, "clean"), (2, "failed")):
+        for place in range(k):
+            drawn[store.runs_since(0)] = place
+            among = [offer(f"k{k}d{place}o{n}", "c") for n in range(k)]
+            end(store, decide(store, log, among, among[place].proposal.id, lot=True), how)
+    assert log.settle() == 12
+    stored = log.decisions()
+    assert [d.seed for d in stored] == [d.opened for d in stored] == list(range(11, -1, -1))
+    assert sorted(drawn) == list(range(12))
+    assert all(replace(d, seedless=True).seed is None for d in stored)
+    assert all(redraw(d) == d.proposal for d in stored), "given the seed, it draws the same"
+    nothing = dict.fromkeys(record.OUTCOMES, 0)
+    assert log.replay(redraw)["lot"] == {
+        "decisions": 12,
+        "same": 12,
+        "agree": 2,
+        "runs": 2,
+        "known": 12,
+        "outcomes": nothing | {"clean": 10, "failed": 2},
+        "too_few": True,
+    }
 
 
 # ------------------------------------------------------------------ what is stored

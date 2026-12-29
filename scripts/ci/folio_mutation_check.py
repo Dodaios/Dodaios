@@ -88,6 +88,8 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
 _DECISIONS = "tests/unit/folio/test_folio_decisions.py"
+#: A rule that draws the logged lot again is judged without the seed (#2347).
+_REDRAW = "test_a_rule_that_draws_the_logged_lot_again_is_judged_by_what_it_picks_without_it"
 #: The scenario that replays the decision log (#2347).
 _REPLAY = f"{_SCENARIOS}::test_replaying_the_decision_log_reproduces_every_recorded_choice"
 
@@ -670,8 +672,23 @@ MUTANTS: tuple[Mutant, ...] = (
         "                changed = self._give_up(project, stamp) or changed\n"
         "            elif project.enabled and not project.blocked:\n"
         "                self.decisions.settle()\n",
-        (f"{_DECISIONS}::test_a_run_gets_its_outcome_whatever_became_of_its_project",),
+        (
+            f"{_DECISIONS}::"
+            "test_a_pass_settles_every_waiting_decision_whatever_became_of_its_project",
+        ),
         "once the run has ended, the pass attaches how, whatever became of its project",
+    ),
+    Mutant(
+        "record-call-removed",
+        "choice",
+        "loop.py",
+        "        self.decisions.record(chosen, run)\n",
+        "",
+        (
+            f"{_DECISIONS}::"
+            "test_the_pass_writes_down_the_run_it_starts_before_a_coding_agent_is_asked",
+        ),
+        "every run Folio starts by itself is written into its decision log",
     ),
     Mutant(
         "lot-unweighted",
@@ -699,6 +716,34 @@ MUTANTS: tuple[Mutant, ...] = (
         '"too_few": sum(self.ended.values()) < KNOWN_FROM,',
         (f"{_DECISIONS}::test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among",),
         "below 10 runs of known end a replay says it has too few, however they are weighted",
+    ),
+    Mutant(
+        "lot-judged-with-its-seed",
+        "choice",
+        "decisions.py",
+        "if rule(replace(decision, seedless=True)) != decision.proposal:",
+        "if rule(decision) != decision.proposal:",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "a replay judges the choice a rule makes without a lot: the seed is withheld",
+    ),
+    Mutant(
+        "seed-never-withheld",
+        "choice",
+        "decisions.py",
+        "return None if self.seedless else self.opened",
+        "return self.opened",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "a decision handed over without its seed gives a rule no seed to draw the logged lot",
+    ),
+    Mutant(
+        "same-counted-without-the-seed",
+        "choice",
+        "decisions.py",
+        "        if rule(decision) == decision.proposal:\n            part.same += 1\n",
+        "        if rule(replace(decision, seedless=True)) == decision.proposal:\n"
+        "            part.same += 1\n",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "whether a rule reproduces each decision is counted with the seed it drew with",
     ),
 )
 

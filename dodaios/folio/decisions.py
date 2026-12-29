@@ -22,7 +22,7 @@ One row of the table ``decisions`` holds:
   runs ended, the newest first, and when the newest ended;
 * the open goals of those projects: kind, subject, metric, target and window;
 * how many runs Folio had opened before this one, so a lot seeded with that
-  number draws the same again;
+  number draws the same again (:attr:`Decision.seed`);
 * once the run ended: how (one of :data:`.record.OUTCOMES`), or ``stopped``
   when it was stopped or held, which is not an end: its proposal is offered
   again and a later decision may start it.
@@ -35,26 +35,36 @@ The table lives in ``folio.db`` and belongs to this module (the store only
 lends its connection); it is created the first time the log is used.
 
 **Replay.** :func:`replay` gives a choice rule (:data:`Rule`) every stored
-decision as it was and counts how often the rule picks what was picked, and
-how the runs it would have picked ended where that is known: the runs of the
-decisions it agrees with, whose outcome is attached. The decisions drawn by
-lot are counted apart. Only there was the run picked without any rule, every
-admissible proposal equally likely, so only there can the runs a rule agrees
-with show without bias how that rule's runs would end; on Folio's own
-decisions a rule that resembles Folio's is favoured by what was tried. Even
-there a rule agrees with a draw among ``k`` proposals only one time in ``k``,
-so a decision with few alternatives would weigh more than its share: each run
-of the lot's part counts ``k`` times (:func:`weight`), and its counts then
-stand for every decision of the lot, as if the rule had chosen all of them.
-:func:`current` is Folio's own rule as :mod:`.choice` holds it today; it agrees
-with itself on every stored decision.
+decision and counts how often the rule picks what was picked, and how the runs
+it would have picked ended where that is known: the runs of the decisions it
+agrees with, whose outcome is attached. The decisions drawn by lot are counted
+apart. Only there was the run picked without any rule, every admissible
+proposal equally likely, so only there can the runs a rule agrees with show
+without bias how that rule's runs would end; on Folio's own decisions a rule
+that resembles Folio's is favoured by what was tried. Even there a rule agrees
+with a draw among ``k`` proposals only one time in ``k``, so a decision with
+few alternatives would weigh more than its share: each run of the lot's part
+counts ``k`` times (:func:`weight`), and its counts then stand for every
+decision of the lot, as if the rule had chosen all of them.
+
+That holds only while the rule's pick does not depend on the draw. A rule that
+draws a lot of its own seeds it with :attr:`Decision.seed`, which is what the
+logged lot was seeded with, so it could draw the logged lot again and agree
+with every draw, each agreement still counted ``k`` times. So a replay judges
+the choice a rule makes without a lot: ``agree`` and the outcomes are counted
+on the decision with its seed withheld (``seed`` is ``None``, which draws no
+lot). Whether the rule, given the seed too, picks what was picked is counted
+apart (``same``): a rule that holds Folio's lot reproduces every draw there. A
+rule reads the seed only through :attr:`Decision.seed`, never through
+``opened``. :func:`current` is Folio's own rule as :mod:`.choice` holds it
+today; it reproduces every stored decision.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from . import record
@@ -251,6 +261,15 @@ class Decision:
     #: How the run ended (:func:`ending`); ``""`` until it has.
     outcome: str = ""
     ended_ms: int = 0
+    #: Given without its seed (:attr:`seed` is ``None``): how :func:`replay` hands a
+    #: decision to a rule to judge the choice the rule makes without a lot of its own.
+    seedless: bool = False
+
+    @property
+    def seed(self) -> int | None:
+        """What a rule that draws a lot seeds it with: :attr:`opened`, the seed Folio's lot
+        drew with, so the same lot draws the same again; ``None`` (no lot) when withheld."""
+        return None if self.seedless else self.opened
 
     def candidates(self) -> list[Candidate]:
         """What the rule was given, in its order, rebuilt from what was stored."""
@@ -279,7 +298,8 @@ class Decision:
 
 
 #: A choice rule as :func:`replay` runs it: one stored decision in, the id of the
-#: proposal it would start out (``None`` for none).
+#: proposal it would start out (``None`` for none). A rule that draws a lot seeds it with
+#: :attr:`Decision.seed` and draws none when that is ``None``.
 Rule = Callable[[Decision], str | None]
 
 
@@ -299,6 +319,9 @@ def weight(decision: Decision) -> int:
 @dataclass(slots=True)
 class _Tally:
     decisions: int = 0
+    #: The rule, given the seed too, picked what was picked.
+    same: int = 0
+    #: The rule, choosing without a lot, picked what was picked.
     agree: int = 0
     #: The runs of known end the rule agrees with, each once: what the counts rest on.
     runs: int = 0
@@ -307,6 +330,7 @@ class _Tally:
     def to_json(self) -> dict[str, Any]:
         return {
             "decisions": self.decisions,
+            "same": self.same,
             "agree": self.agree,
             "runs": self.runs,
             "known": sum(self.ended.values()),
@@ -318,20 +342,27 @@ class _Tally:
 def replay(rule: Rule, decisions: Iterable[Decision]) -> dict[str, dict[str, Any]]:
     """Run ``rule`` over ``decisions`` and count, apart for Folio's rule and the lot:
 
-    ``decisions``: how many; ``agree``: how many times the rule picked what was picked;
-    ``runs``: of those, how many runs ended with an outcome; ``outcomes``: how they
-    ended (:data:`.record.OUTCOMES`), each run counted :func:`weight` times, and
-    ``known`` their sum. In Folio's part ``known`` is ``runs``; in the lot's a run drawn
-    among ``k`` counts ``k`` times, so ``outcomes`` and ``known`` stand for every
-    decision of the lot and ``outcomes.clean`` of ``known`` is a fair share whatever
-    the number offered. ``too_few``: fewer than :data:`KNOWN_FROM` runs to go by.
-    Counts only, "x of n": ``agree`` of ``decisions``, ``outcomes.clean`` of ``known``.
+    ``decisions``: how many; ``same``: how many times the rule, given each decision with
+    its seed, picked what was picked; ``agree``: how many times it did choosing without a
+    lot (the decision's seed withheld); ``runs``: of those, how many runs ended with an
+    outcome; ``outcomes``: how they ended (:data:`.record.OUTCOMES`), each run counted
+    :func:`weight` times, and ``known`` their sum. In Folio's part ``known`` is ``runs``;
+    in the lot's a run drawn among ``k`` counts ``k`` times, so ``outcomes`` and
+    ``known`` stand for every decision of the lot and ``outcomes.clean`` of ``known`` is
+    a fair share whatever the number offered: the rule chose without the seed, so its
+    pick does not depend on the draw. ``too_few``: fewer than :data:`KNOWN_FROM` runs to
+    go by. Counts only, "x of n": ``same`` and ``agree`` of ``decisions``,
+    ``outcomes.clean`` of ``known``.
     """
     parts = {"rule": _Tally(), "lot": _Tally()}
     for decision in decisions:
         part = parts["lot" if decision.lot else "rule"]
         part.decisions += 1
-        if rule(decision) != decision.proposal:
+        if rule(decision) == decision.proposal:
+            part.same += 1
+        # A rule judged with the seed could draw the logged lot again and agree with every
+        # draw: what it agrees with is what it picks without a lot.
+        if rule(replace(decision, seedless=True)) != decision.proposal:
             continue
         part.agree += 1
         if decision.known:

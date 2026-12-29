@@ -662,8 +662,9 @@ def _knew_broken(
 
 
 def replay_reproduces(trace: Trace) -> list[str]:
-    """Folio's own rule, given what each decision stored, picks what was picked every time,
-    and the replay counts every decision as agreeing, Folio's and the lot's apart."""
+    """Folio's own rule, given what each decision stored, picks what was picked every time:
+    the replay counts every decision the same, Folio's and the lot's apart, and on Folio's
+    own decisions, which drew no lot, it agrees without the seed too."""
     log = log_of(trace)
     broken = [
         f"replayed, decision {decision.n} picks {picked}; {decision.proposal} was picked"
@@ -673,6 +674,8 @@ def replay_reproduces(trace: Trace) -> list[str]:
     counted = replay(current, log)
     lot = sum(1 for decision in log if decision.lot)
     for part, total in (("rule", len(log) - lot), ("lot", lot)):
-        if (counted[part]["decisions"], counted[part]["agree"]) != (total, total):
+        if (counted[part]["decisions"], counted[part]["same"]) != (total, total):
             broken.append(f"the replay counts {counted[part]} for {part}, wanted all {total}")
+    if counted["rule"]["agree"] != len(log) - lot:
+        broken.append(f"without the seed the rule agrees {counted['rule']} on its own decisions")
     return broken

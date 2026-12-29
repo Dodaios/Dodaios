@@ -232,9 +232,14 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the rules of the page
   `test_folio_learning.py`; for the parts of the decision log no world reaches,
-  such as the lot's weight in a replay, the cap per project, a proposal's size
-  and a project switched off while its run was under way:
-  `test_folio_decisions.py`). The check runs them, with
+  such as the lot's weight in a replay, the seed a replay withholds, the cap
+  per project, a proposal's size, a project switched off while its run was
+  under way and the record call in `Folio._tick`, which the world's driver
+  mirrors: `test_folio_decisions.py`). The gate runs in the static gates' light
+  environment, so a test a mutant is judged by imports nothing more than the
+  `gates` job of `ci.yml` installs: no coding run that reaches the coding
+  threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests
+  among them that way). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
