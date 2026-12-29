@@ -13,6 +13,7 @@
  */
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+import { normalizeOpportunityRounds, type FolioOpportunityRound } from "./folioOpportunities";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
@@ -71,7 +72,8 @@ export interface FolioProject {
  * Where a proposal came from. `signal` is an idea taken from what the team said
  * in the connected team chat; it always waits for the person's seal.
  */
-export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal";
+/** `bet`: a piece of a feature bet the person decided (its prototype, trial, removal or restore). */
+export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal" | "bet";
 export type ProposalKind = "fix" | "test" | "feature" | "prototype" | "exploration" | "chore";
 export type ProposalSize = "small" | "medium" | "large";
 export type ProposalState =
@@ -412,6 +414,10 @@ export interface FolioCapability {
   /** The last revision its evidence was seen at. */
   revision: string;
   evidence: FolioCapabilityEvidence[];
+  /** When it came onto the map; 0 from a backend that does not say. */
+  created_ms: number;
+  /** When its wording, area or evidence last changed; 0 from a backend that does not say. */
+  updated_ms: number;
 }
 
 /** The capability map of one project that is switched on. */
@@ -460,6 +466,8 @@ export interface FolioOverview {
   research_wait?: string;
   /** Per project that is switched on: what it can do today. Read-only; `normalizeOverview` always sets it. */
   capabilities?: FolioCapabilityMap[];
+  /** Per project that is switched on: its newest opportunity round (#2358); none from a backend without rounds. */
+  opportunities?: FolioOpportunityRound[];
   paused: boolean;
   /** The person has not confirmed the choice of projects yet. */
   first_visit: boolean;
@@ -819,7 +827,7 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
 
 const EVIDENCE_KINDS: readonly string[] = ["command", "route", "setting", "page", "doc", "file"];
 
-function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
+export function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
   return {
     id: text(raw.id),
     project: text(raw.project),
@@ -834,6 +842,8 @@ function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
       text: text(item.text),
       gone: Boolean(item.gone),
     })),
+    created_ms: count(raw.created_ms),
+    updated_ms: count(raw.updated_ms),
   };
 }
 
@@ -866,6 +876,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     })),
     research_wait: text(data.research_wait),
     capabilities: list<Partial<FolioCapabilityMap>>(data.capabilities).map(normalizeCapabilityMap),
+    opportunities: normalizeOpportunityRounds((data as { opportunities?: unknown }).opportunities),
     first_visit: Boolean(data.first_visit),
     syncing: Boolean(data.syncing),
     status: {

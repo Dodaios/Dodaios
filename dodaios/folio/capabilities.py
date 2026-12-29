@@ -166,6 +166,8 @@ class Entry:
             "state": self.state,
             "edited": self.edited,
             "revision": self.revision,
+            "created_ms": self.created_ms,
+            "updated_ms": self.updated_ms,
             "evidence": [
                 {
                     "kind": str(item.get("kind", "file")),

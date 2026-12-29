@@ -8,6 +8,11 @@
  * line with one quiet line of facts under it. Nothing stands at its right: no
  * mark, no button, no badge and no box sits inside a row. Everything else is
  * in the row's detail, which a click opens over the list.
+ *
+ * Feature bets add two sections before the ideas (Bets.tsx): "Bets", the bets
+ * that have not ended, and "Refused", the candidates the charter stopped,
+ * which stands folded until the person opens it, and then shows six rows
+ * before "View all" like every other section.
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -33,6 +38,7 @@ import type { FolioActions } from "@/hooks/useFolio";
 import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
+import { betRowLook } from "./Bets";
 import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
 import { goalCounted, goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
@@ -313,6 +319,10 @@ function useRowLook(locale: string, page: ProjectPage) {
           meta: "",
           when: when(item, "created"),
         };
+      case "bet":
+      case "charter":
+      case "refused":
+        return betRowLook(t, item, locale);
     }
   };
 }
@@ -365,6 +375,8 @@ function Row({ item, look, onOpen }: { item: InboxItem; look: RowLook; onOpen: (
 const GROUP_LABEL: Record<InboxGroup, string> = {
   needs: "folio.inbox.needs",
   work: "folio.inbox.work",
+  bets: "folio.bets.group",
+  refused: "folio.bets.refused.group",
   ideas: "folio.inbox.ideas",
   past: "folio.chronicle.title",
   learned: "folio.inbox.learned",
@@ -392,7 +404,9 @@ export function InboxList({
 }) {
   const t = useT();
   const look = useRowLook(locale, page);
+  // The sections the person asked to see whole, and the folded ones they opened.
   const [whole, setWhole] = useState<ReadonlySet<InboxGroup>>(new Set());
+  const [unfolded, setUnfolded] = useState<ReadonlySet<InboxGroup>>(new Set());
   const ref = useRef<HTMLElement>(null);
   const { project } = page;
   // Nothing at all in the project yet: say when the first proposals come.
@@ -404,8 +418,8 @@ export function InboxList({
     [...rows].find((row) => row.dataset.key === focusKey)?.focus();
   }, [focusKey]);
 
-  const toggle = (id: InboxGroup) =>
-    setWhole((before) => {
+  const flip = (set: typeof setWhole, id: InboxGroup) =>
+    set((before) => {
       const next = new Set(before);
       if (!next.delete(id)) next.add(id);
       return next;
@@ -417,30 +431,43 @@ export function InboxList({
         // "Needs you" always stands, so the person sees at once that nothing waits.
         if (group.items.length === 0 && (group.id !== "needs" || kind)) return null;
         // A row the person came back from is in view again, wherever it stood.
-        const open = whole.has(group.id) || group.items.slice(SECTION_HEAD).some((item) => item.key === focusKey);
-        const items = open ? group.items : group.items.slice(0, SECTION_HEAD);
+        const behind = (from: number) => group.items.slice(from).some((item) => item.key === focusKey);
+        // "Refused" stands folded: its rows show only once the person opens it.
+        const foldable = group.id === "refused";
+        const shown = !foldable || unfolded.has(group.id) || behind(0);
+        const open = whole.has(group.id) || behind(SECTION_HEAD);
+        const items = !shown ? [] : open ? group.items : group.items.slice(0, SECTION_HEAD);
         return (
           <section key={group.id} aria-labelledby={`folio-group-${group.id}`} className="flex flex-col gap-2.5" data-testid={`folio-group-${group.id}`}>
             <div className="flex items-baseline justify-between gap-3 px-1">
               <h3 id={`folio-group-${group.id}`} className="text-body font-medium text-muted-foreground">
                 {t(GROUP_LABEL[group.id])}
               </h3>
-              {group.items.length > SECTION_HEAD && (
-                <TextLink aria-expanded={open} onClick={() => toggle(group.id)} data-testid="folio-view-all" data-group={group.id}>
-                  {t(open ? "folio.inbox.view_fewer" : "folio.inbox.view_all")}
-                </TextLink>
-              )}
+              <span className="flex items-baseline gap-4">
+                {shown && group.items.length > SECTION_HEAD && (
+                  <TextLink aria-expanded={open} onClick={() => flip(setWhole, group.id)} data-testid="folio-view-all" data-group={group.id}>
+                    {t(open ? "folio.inbox.view_fewer" : "folio.inbox.view_all")}
+                  </TextLink>
+                )}
+                {foldable && (
+                  <TextLink aria-expanded={shown} onClick={() => flip(setUnfolded, group.id)} data-testid="folio-unfold" data-group={group.id}>
+                    {t(shown ? "folio.bets.refused.hide" : "folio.bets.refused.show")}
+                  </TextLink>
+                )}
+              </span>
             </div>
             {group.items.length === 0 ? (
               <p className={cn(CONTAINER, "px-4 py-3.5 text-body text-muted-foreground")} data-testid={fresh ? "folio-proposals-empty" : "folio-needs-empty"}>
                 {fresh ? t(project.blocked ? "folio.proposals.empty_blocked" : "folio.proposals.empty") : t("folio.inbox.needs_empty")}
               </p>
             ) : (
-              <ul className={cn(CONTAINER, "divide-y divide-border")}>
-                {items.map((item) => (
-                  <Row key={item.key} item={item} look={look(item)} onOpen={() => onOpen(item)} />
-                ))}
-              </ul>
+              items.length > 0 && (
+                <ul className={cn(CONTAINER, "divide-y divide-border")}>
+                  {items.map((item) => (
+                    <Row key={item.key} item={item} look={look(item)} onOpen={() => onOpen(item)} />
+                  ))}
+                </ul>
+              )
             )}
           </section>
         );

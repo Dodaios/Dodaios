@@ -133,6 +133,9 @@ refused with that reason and nothing is touched.
   are full. No daily discovery quota applies. An empty round waits for new
   evidence and periodically checks for outside developments. The separate
   daily limit for starting automatic builds still applies.
+- Research has a second kind of investigation, the opportunity round: capabilities
+  the project does not have yet, from outside its code ("Opportunities", below).
+  It takes the slot of a discovery when one is due.
 - Existing model ideas that still await approval are adopted into research. Already
   approved orders and their run histories retain their original decisions.
 - Project needs and public research can both start a question. The local
@@ -245,6 +248,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `capabilities` | what the project can do today: a job, its area and the evidence, at a revision |
 | `capability_surfaces` | the reachable surfaces already put to a model, so each is asked about once |
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
+| `opportunities` | candidate capabilities of the opportunity rounds: source, move, job, evidence, and how each ended (refused with the limit or rule, duplicate of what, passed, chosen) (`opportunities.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
@@ -253,6 +257,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `bets` | feature bets: the case, the measure (fixed once the trial started), the stage, the removal prepared with the case, the person's decisions, and how the bet ended with its counts (`bets.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -351,6 +356,7 @@ own (Enter sends it; the first line is the title, the whole text the order), a
 row of pills with the kinds of work that occur in the project (one is on at a
 time and filters every section), then the sections in a fixed order: *Needs
 you* (work to review, proposals to approve), *Pull requests* (runs in work),
+*Bets* and the folded *Refused* (feature bets, below, where there are any),
 *Ideas* (research, proposals that wait for a coding agent), *History* and
 *Learned* (goals, kinds of work, sources of proposals, lessons, checks). A
 section is one bordered list of rows and shows 6 of them; "View all" shows
@@ -571,8 +577,31 @@ the entry: a round that words the job the old way adds evidence to it instead
 of a second entry. A removed entry stays as a tombstone: the same job is not
 brought back, and a round that names it is dropped. A merged entry stands for
 the one it was merged into. Evidence the person names is checked like any
-other. These calls have no route yet; the page for the map comes with a later
-step.
+other. The person rewords and removes an entry on the charter's page (below);
+merging has no route yet.
+
+Routes, all under `/api/folio`: `GET /projects/{key}/capabilities/nearest?text=`
+(the entries nearest to a text, the closest first, without their scores),
+`PUT /capabilities/{id}` with `job` and `area` (a field left out stays as it
+was; a blank job is refused with `capability_needs_job`), and
+`DELETE /capabilities/{id}`. An entry the map does not list answers 404
+(`capability_unknown`).
+
+**On the page** the map is one of the small buttons of the charter's page,
+"Can do", and stands under the charter's lists when all are shown
+(`views/folio/Capabilities.tsx`): one section per area, the entries without an
+area last, each a quiet label over one container, six rows before "View all".
+A row is a state icon, the job and one line of facts: a stale entry is marked
+"no longer found in the code", an entry the person worded says so, the places
+it was found in read "x of n", and the line ends in when the entry last changed
+(`updated_ms`) or came onto the map (`created_ms`). In each area the entry that
+changed last comes first. While the map is a part, a line under it says how
+many surfaces were sorted, "x of n". Under "Can do" the charter's field for a
+new line is not shown: the map is not a charter list. A click opens the entry
+over the list with where it shows in the code (a place no longer found is
+struck through), the person's reword and "Take off the map", which asks once
+more before it removes: a removed entry is a tombstone that later rounds never
+bring back, and no route restores it.
 
 `nearest(store, project, text)` returns the entries closest to a text by words,
 current and stale ones, each with its state and a score from 0 to 1: a
@@ -628,9 +657,10 @@ says so, and no model is asked.
 **In force.** Nothing is in force until the person confirms it at the app's
 window. `charter.in_force(path, project)` is the one reading the rest of Folio
 may use; it answers `None` for a draft, for the person's unconfirmed edits and
-for a waiting amendment. Nothing reads it yet: filtering proposals by the
-charter is a later step (#2358), so a project works exactly as before, with or
-without a charter.
+for a waiting amendment. The opportunity round reads it ("Opportunities",
+below): it runs only for a project whose charter is in force, and checks every
+candidate against its limits. Proposals from the other sources are not checked
+against it.
 
 **The person's lines.** The person can reword every line, remove one and add
 their own; their lines need no quote. Each change leaves a version that waits
@@ -666,8 +696,9 @@ kinds of file that were not found, both about the last reading of the files and
 said in every state once there was one, also after a confirmation or a
 discard; the decision (confirm, draft again,
 discard); one field for a line of the person's own, with the list it goes to
-picked beside the send button; a row of small buttons that shows one list or
-all five; then the lists, each a quiet label over one container, six rows
+picked beside the send button; a row of small buttons that shows one list,
+all five, or what the project can do ("Can do", the capability map above);
+then the lists, each a quiet label over one container, six rows
 before "View all", the newest line first. A row is a state icon (waits, in
 force, new, changed, would be removed), the line, and where it comes from
 with its time. A click opens the line over the list with the passage and the
@@ -677,6 +708,334 @@ the control that caused it: one on a line in that line's detail and no other.
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
 per decision record).
+
+## Opportunities (`opportunities.py`)
+
+Every other source of proposals looks at what exists (issues, untested files,
+TODO notes), and a model asked "what is missing here" returns variants of what
+it reads. The opportunity round proposes capabilities the project does not have
+yet, from four other inputs, and names one way of varying for every candidate.
+
+**Sources**, one per candidate:
+
+| Source | What it starts from | Its evidence |
+| --- | --- | --- |
+| `need` | what the person does again and again by hand or works around: their own coding threads in the project (Folio's own never count), the requests the self-build loop counted more than once, the open issues they wrote | only refs to those items: a candidate that cites anything else, a stranger's issue, the map or a public reading, or nothing, is refused (`need_not_person`) |
+| `adjacent` | two capabilities on the map that together give a third | two different current entries of the map (`adjacent_no_pair`) |
+| `outside` | public primary sources read through `sources.py` | a reading of this round that had text (`outside_no_source`) |
+| `transfer` | how another field solves the same job | the field it borrows from (`transfer_no_field`) |
+
+**Moves**, one per candidate: `combine`, `transfer`, `invert` (turn one of the
+charter's principles around, named by number; never a hard limit, and a
+principle the person also wrote as a limit cannot be inverted:
+`invert_no_principle`, `invert_limit`), `remove` (what could go away),
+`automate` (a job done by hand), `serve` (a new situation or audience).
+
+**A round** is a few model calls (four for a round of 24 candidates against two
+limits, when every answer is complete), each under the background policy on
+the path research uses (`investigate.answer`: a subscription or a local model,
+never a per-token key, yielding to the person's own sessions):
+
+1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
+   a job in at most 12 words and one or two sentences. It is shown the
+   charter, the map's current jobs, the person's needs, the public readings
+   and the jobs of the 40 newest earlier candidates (none left `unjudged`).
+   A source's entries beyond its 6 are left out. What cannot be read (no known
+   source or move, no job or text) is counted, not stored.
+2. Python checks the evidence rule of each source and move (above).
+3. **The charter.** A call judges the remaining candidates against every hard
+   limit, at most 48 candidate-limit pairs to a call (24 candidates against two
+   limits in one call, against six limits in three), each call with a budget
+   sized to the verdicts it asks for (600 tokens and 60 per pair), so no answer
+   is cut off. Python keeps a limit as passed only where the answer says, for
+   that candidate and that limit, that it does not cross it, and nowhere says
+   otherwise: a limit the answer anywhere says is crossed is crossed. A verdict
+   left out, or anything but a plain `true` or `false`, is unanswered: it does
+   not pass the limit, and it is not a crossing either. A candidate that
+   crosses a limit is kept in the table as refused, with the limit named
+   (`reason.limit`, all crossed in `reason.limits`, any left unanswered in
+   `reason.unanswered`). A candidate the judgement left unanswered, and named
+   no crossing for, is asked about once more; if it is still unanswered it is
+   refused as `unjudged`, with the limits left unanswered and none named as
+   crossed. An answer that says nothing plain at all (prose, cut off before its
+   first verdict, numbers written as text) leaves every candidate it was asked
+   about unanswered; when the answer asked once more cannot be read either,
+   the round could not finish (below). One call reshapes the candidates
+   refused for a named limit ("the same job without crossing this limit"), and
+   the reshaped ones are judged again against every limit: a second refusal is
+   final (`reason.final`). The reshaped candidate keeps its source, move and
+   evidence and names the one it reshapes (`reshaped_from`). A charter without
+   limits needs no judgement.
+4. **Novelty**, in Python: the distance (1 minus the score) of the candidate's
+   job to the nearest current capability of the map (`capabilities.nearest`) and
+   to the nearest earlier candidate of the project, any round, any state but
+   `unjudged` (no judgement could judge it, so it may come again), or a
+   candidate that passed earlier in the same round (the same weighted measure
+   over the candidates' jobs). Below 0.4 it is a duplicate, with what it
+   restates. A stale entry is a capability the project lost and does not count.
+5. **Spread first.** What passes is ranked: a candidate whose source and move
+   no candidate before it has, then one with a new source, then one with a new
+   move; among equals the more distant. At most 3 are `chosen`, no two from the
+   same source and move; they are what the next step, feature bets, may draft
+   a case from (`opportunities.chosen`). The rest stay `passed`.
+
+The round is written to `folio.db` at once, at its end: a round that stops half
+way (no seat answered, the loop needed the seat) leaves nothing. Nor does a
+proposal or a judgement that cannot be read (not JSON, or cut off): it is not a
+round in which the model proposed nothing or the judge refused everything, so
+nothing is counted and the week is not used up.
+
+**When a round runs.** In the slot of a research pass, when no investigation
+has a step to take, for a project whose charter is in force, whose capability
+map is complete (no surface waits to be sorted, since novelty is measured
+against it), with room in its build queue (fewer than 8 proposals waiting), and
+with a model seat free; at most once in 7 days per project. Otherwise nothing
+runs, nothing is stored and nothing is logged as a failure; research goes on
+with a discovery.
+
+**A round that could not finish** (no seat answered half way, say a local
+model that cannot write the proposal in time or a subscription at its limit,
+or the proposal or the judgement could not be read) waits an hour before it
+runs again; the wait doubles with every such round in a row, up to a day, and
+a round that finishes ends the wait. The passes in between go to discovery, so
+the large proposal call is not repeated every pass and discovery is not
+starved. When no seat answered, the loop is told as well: research backs off
+as for a discovery the seat did not answer. A seat that was free and gave
+nothing counts as no seat answering even while another seat is the person's
+(they code on their subscription while the local model cannot finish): waiting
+for them would repeat, every pass, the call the free seat could not answer.
+Only when the person's own sessions alone kept every seat from answering (a
+seat theirs, or taken half way) does the loop wait for them, as for any
+research step, with the round still due.
+
+**No private word in a public search.** The `outside` source reads one public
+subject per round, a name of the fixed list in `sources.py`: one this project's
+research chose before, else any, the one read longest ago first. The subject is
+chosen in Python; no project name, path, thread or issue text is ever part of
+it, and `sources.passages` refuses any other subject. The person's threads,
+issues and counted requests reach only the model call.
+
+`GET /api/folio` carries the newest round per project that is switched on, as
+`opportunities`: `round` (its counts: `written`, and how each of them ended,
+`refused`, `duplicate`, `passed`, `chosen`, which add up to `written`; `reshaped`,
+`unreadable`, `calls`, `subject`, `at_ms`), `next_ms` (when the next may run,
+also after a round that could not finish; 0 when it may run now and none ran
+yet) and its candidates, the chosen first (at most 60). Before the first round
+`round` is `null`. `GET /api/folio/projects/{key}/opportunities/{id}` reads one
+candidate of the project by its id, from whichever round wrote it: a bet names
+only the candidate it was drafted from, and a prototype or a trial outlives its
+round (404 `opportunity_unknown`, or `opportunity_no_project` for a project that
+is not in the library). The page shows them on the project's list (feature
+bets on the page, below).
+
+Limits fixed in code (`opportunities.py`): 6 candidates per source and 24 per
+round, 320 characters of text and 160 of job, 8 refs per candidate, 5,000
+tokens for the proposal, 48 candidate-limit pairs per judgement call with 600
+tokens and 60 per pair, a duplicate below a distance of 0.4, 3 chosen, one
+round in 7 days, a round that could not finish again after an hour, doubling
+up to a day, 20 need items of each kind, 60 capabilities and 40 earlier jobs
+shown, 2,000 characters of a public reading. None of them is a surface a
+learner can change (`dodaios/self_change/surfaces.py`).
+
+## Feature bets (`bets.py`)
+
+A new capability reaches a project as a bet with a stated end, never as an
+open-ended feature. A bet passes four stages, and the person decides at the
+first two:
+
+```
+case ──(the person: go)──> prototype ──(the person: go)──> trial ──(used)──> kept
+ │                            │                              │
+ └─(the person: no)─> dropped └─(the person: stop)─> shelved └─(unused at its end)─> removing
+                                                                                        │
+                                kept <── restoring <──(the person: undo)── removed <────┘
+```
+
+**The case** is one page. It says the problem, for whom, why now, the smallest
+proof, what would end the bet, what it costs to run (naming every service or
+server it needs), what it adds to the product's surface, and what it replaces
+or which existing place it moves into. It also says whether it adds a new
+top-level place to the product (yes or no; a yes is marked on the bet), the
+name of the switch its trial hides behind, and the measure of its trial. A
+case that leaves any of them empty is refused with the first one it lacks
+(`bet_case_replaces`, `bet_case_ends`, ...). The charter decides what a bet may
+need, and its silence is no yes: a case that names a service needs a charter
+in force (`bet_needs_charter`), a line of it outside the hard limits and the
+"not" list that names the service (`bet_service_not_allowed`; the person allows
+a service by naming it in a line of their charter), and no hard limit or "not"
+line that names it (`bet_crosses_limit`). A case that waits may wait for its
+charter, so only a limit that names its service refuses it; from the go at the
+case on, the charter is asked again at every edit of the case and at the go
+before the trial. Every bet carries its removal from the case on: the prompt of
+the run that would take it out again.
+
+**Nothing starts by itself.** A case queues no work, in any mode. The person's
+go at the case queues the prototype; the person's go after seeing the
+prototype queues the trial. Each is a sealed proposal of source `bet`, built by
+Folio's ordinary runs; a bet's proposal that goes back to the list waits for
+the person again, in every mode. The proposal and the bet are written in one
+transaction: neither is stored without the other. A declined run does not
+settle a bet's work: the person asked for it, and may ask again.
+
+**The person's reasons.** A "not this" at the case (`POST /bets/{id}/drop`)
+may carry `{"reason": ...}`: the person's words, kept exactly as sent, spaces and
+line breaks included, on the bet's result (`result.reason`) and on the `drop`
+decision. Nothing is trimmed or reworded; a reason of spaces only is no reason
+(`""`), and one longer than 2,000 characters is refused
+(`bet_reason_too_long`), never cut. Every other decision carries `reason: ""`.
+
+**The prototype** is one run on its own branch and is never merged: its run is
+opened in mode 1 whatever the project's mode, and an approval of it is refused
+(`bet_prototype_never_merges`). The person sees it in its pull request or, on a
+project that is not on GitHub, on its local branch with the diff, as any other
+run. When the person moves on to the trial or stops the bet, the prototype's
+run ends as stopped (it counts neither for the level nor in the record), its
+pull request is closed and its worktree removed, and its branch stays (the run
+is stopped first, so a pass that looks at runs in review does not settle it as
+closed and delete its branch). A shelved prototype keeps its branch name and
+what it established; the next prototypes of the project are told what it
+established, and its branch while git still finds it. A prototype the person
+rejects in review, or whose run fails or is closed, loses its branch as any
+such run does ("Reject this work? Its branch is deleted."); what it
+established is still told. A prototype being built is stopped at its run
+first (`bet_prototype_running`); one the person stopped and then discarded is
+shelved. The review screen offers no merge for a prototype.
+
+**The trial** builds the capability behind the switch, off by default for
+everyone but the person, and merges like any other change of the project's
+mode. Its measure is fixed from the person's go on: the case can still be
+edited before, never after (`bet_measure_fixed`), and `folio.db` refuses a
+change of it with a trigger. Its days count from the moment its change
+merged: not from the go, not while it waits in review. A measure is one of two
+kinds, counted by code, never by a model:
+
+- `uses`: uses the person reports while the trial runs
+  (`POST /api/folio/bets/{id}/uses`); a report outside the trial is refused;
+- `references`: the lines that name the capability on the default branch,
+  counted by `git grep`, beyond those that were there when the trial landed
+  (the trial's own lines among them). On a project on GitHub the default
+  branch is fetched first, so what was pushed since counts and the trial's own
+  lines are in the first reading. Git is asked at most once an hour, and
+  always at the trial's end; when it cannot say, nothing is concluded and the
+  bet waits, asked again hourly.
+
+Reached within its days, the bet is kept. Not reached when its days are over,
+the removal prepared with the case is queued, sealed by the person's go
+before the trial, with what the trial landed (branch, pull request, commits).
+Once it merged, the bet ends as `removed`, with the counts: "reached 1 of 2
+in 7 days". A removal that fails is queued again once, then waits for the
+person; one the person rejects, closes or discards keeps the bet.
+
+**Ending a trial.** The person can end a trial at any time (step `end`). One
+that has not landed stops, as if it had never been built (`trial_stopped`);
+while its run is built or waits in review, the person stops or rejects that run
+first (`bet_trial_running`). One that landed has its prepared removal queued
+now, with the use counted so far: the way out of a trial whose use git can no
+longer read. A trial whose run the person stopped and whose work they then
+discarded ends as never built (`trial_not_built`) and frees the project.
+
+**Undo.** The person can take a removal back. Not started yet, it is
+withdrawn and the bet is kept. In review, the person rejects it there and the
+bet is kept. Merged (even before a pass has seen it), a restore run reverts
+its commits; once that merged, the bet is kept again, and a restore that does
+not land leaves it removed, to be asked again. A restore is refused while
+another bet of the project is past its case. A bet that ended stays as it
+ended (`folio.db` refuses anything else); only `removed` can move on, to
+`restoring`.
+
+**Guards against overload.** At most 3 cases wait per project
+(`bet_too_many_cases`), and at most 1 bet per project is past its case
+(`bet_one_at_a_time`): a second bet cannot get its prototype while another is
+in prototype, trial, removal or restore.
+
+**One writer at a time.** The person's steps and Folio's pass can touch a bet
+at once. Every write names the version of the bet it read; a bet that changed
+in between is not overwritten, and the pass reads it again next time
+(`bet_moved`). A use the person reports while a pass reads the bet is kept.
+
+**Shares of self-started work.** The person splits what Folio starts by itself,
+per project, into upkeep, improvement (research's proposals) and bets; 70, 20
+and 10 by default, whole numbers that make 100 (`PUT
+/api/folio/projects/{key}/shares`). The next run Folio starts by itself comes
+from the share furthest behind its part over the last 7 days (a tie goes to
+upkeep, then improvement); a share with nothing to start yields its turn, and a
+share of 0 starts nothing. Below 5
+starts in the window, `GET /api/folio/projects/{key}/bets` says the shares
+cannot be judged yet, with the starts so far of the 5 needed.
+A discovery round for new capabilities (#2358) counts against the bets share:
+one runs only while that share is behind its part, and with a bets share of 0
+none runs (`bets.may_discover`). What the person
+sealed, a bet's work included, is not self-started and is not counted.
+
+Drafting a case from an opportunity (`bets.draft`) asks the model once, through
+the background path research uses, and then applies the checks of a case a
+person writes. The opportunity is noted on the bet, so it is drafted once.
+
+Routes, all under `/api/folio`: `GET /projects/{key}/bets` (the bets, the
+cases waiting "x of 3", the bets past their case "x of 1", and the shares with
+their starts), `POST /projects/{key}/bets` (a new case), `PUT /bets/{id}` (the
+case, before its trial), `POST /bets/{id}/{step}` with `step` one of
+`prototype`, `trial`, `drop`, `shelve`, `end`, `restore`, `POST /bets/{id}/uses`,
+and `PUT /projects/{key}/shares`. A refusal answers 409 with its code.
+
+Limits fixed in code (`bets.py`): 600 characters per field of the case, 120 per
+title, 8 services, trials of 7 to 60 days, 2 tries of a removal, a fetch of 30
+seconds at most, 2,000 characters of a reason.
+
+## Feature bets on the page (`views/folio/Bets.tsx`)
+
+The bets of a project (`GET /api/folio/projects/{key}/bets`, from `bets.py`)
+are rows of the project's list like any other work. A backend without that
+route answers 404, and the page shows nothing of bets.
+
+- **"Bets"**, above the ideas: the bets that have not ended, the newest first
+  (a case by when it was written, a later stage by when it last moved), one
+  row each. A row is the stage's icon, the bet's title and one line of facts:
+  the stage with its counts where it has them ("Trial, 2 of 5 so far"), "adds
+  a new place" where it does, and the time. The section is there only when a
+  bet is; without a charter in force it opens with one row that invites the
+  person to confirm one, and that row opens the charter.
+- **"Refused"**, folded under "Show": the candidates of the newest opportunity
+  round (`opportunities` of `GET /api/folio`, #2358) that a hard limit of the
+  charter stopped, each with the limit it crossed in its line of facts, the
+  newest first, six before "View all". Only the charter's refusals stand there:
+  `reason.code` `limit`, or `invert_limit`, a move that turns a hard limit
+  around. A candidate the round refused by the evidence rule of its source or
+  move, or left unjudged, crossed no limit and is not listed. Its detail names
+  the limits it crossed and how the refusal stands: reshaped and refused again
+  (final), refused with no reshaped version back, or reshaped into a new version
+  judged on its own.
+- A bet that ended (kept, removed, "not this", stopped at the prototype) joins
+  the history with its result.
+- A list cut down to one kind of work holds no bet.
+
+A click opens the bet over the list. Under its title stands the decision the
+stage takes: "Build a prototype" and "Not this" at the case; "Start the trial"
+(once the prototype can be looked at) and "Remove" at the prototype; "Keep it
+after all" for a removal; "I used it" while a trial measured by reported uses
+runs. "Not this" asks for the reason in the person's own words and sends it
+exactly as written, nothing trimmed; `bets.py` keeps it as sent, and the ended
+bet shows `result.reason` in a quotation. A case that waits
+while another bet is past its case says so ("1 of 1"); a removal that waits
+for the person says why. Then, in order: how it ended, the prototype (its pull
+request, or its local branch and a link to its run, and what it established),
+the trial (its measure, the counts so far "x of n" and the day it ends), the
+case as written with its services, new place, switch and measure, where it
+came from (the source and the move of the candidate it was drafted from, read
+by its id when the newest round no longer holds it, or that it was written as
+a case), the nearest entry of the capability map with
+its area and whether it is stale, and the stage with every decision and its
+time. A refusal is said in words beside the decision.
+
+**The split** of self-started work is one control in the project's head,
+beside the mode: "70 · 20 · 10". A click opens the three shares, each a whole
+number "of 100" with its starts in the window ("7 of 10 starts in the last 7
+days"); the sum is said as "Makes n of 100" and only a sum of 100 is saved
+(`PUT /api/folio/projects/{key}/shares`). With too few starts the form says the
+split cannot be judged yet, and a bets share of 0 says that no discovery runs.
+These three are the only shares on the page; every other number is a count.
+
+Limit fixed in code (`Bets.tsx`): a reason of at most 600 characters.
 
 ## Who may do what
 
@@ -690,14 +1049,36 @@ it and discarding what waits need the person at the app's window, like a seal.
 An agent with the control key can read it and ask for a draft, which is in
 force for nothing.
 
+Rewording or removing an entry of the capability map needs the person at the
+app's window too; an agent with the control key can read the map and ask what
+is nearest to a text.
+
+A feature bet's decisions are the person's: the go at the case and before the
+trial, stopping or dropping a bet, taking a removal back, editing a case,
+reporting a use and setting the shares need the person at the app's window. An
+agent with the control key can read the bets and write a case, which starts
+nothing.
+
 ## Not built yet
+
+- Nothing proposes a feature bet's case by itself yet, and nothing holds a
+  discovery round to the bets share: `bets.draft`, `bets.may_discover`
+  and `bets.note_discovery` exist for the discovery round (#2358), which does
+  not call them yet. Until it does, a bets share of 0 stops no round; once its
+  module is in, `test_bets.py` fails until a bets share of 0 holds its round
+  back.
 
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
 - A second critic on another model than the one that wrote the change.
-- The charter is not used yet: no proposal is checked against it (#2358). Its
-  lines are not checked for instruction-like wording either; the person reads
-  every line before it counts.
+- Only the opportunity round is checked against the charter; proposals from
+  the other sources are not. The charter's lines are not checked for
+  instruction-like wording either; the person reads every line before it counts.
+- Whether a candidate crosses a hard limit is a model's judgement; Python only
+  refuses what the judgement does not clear. Novelty is measured by words, so a
+  restatement in other words is not caught as a duplicate.
+- A removed entry of the capability map cannot be put back: the page asks
+  before it removes one, but no route restores a tombstone.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.
@@ -724,7 +1105,17 @@ repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
-`map`) are judged by those two files.
+`map`) are judged by those two files, and its routes are tested in
+`test_capability_routes.py`. The opportunity round is tested on real git
+repositories with the test world's GitHub and a scripted model and public
+search (`test_opportunities.py`); its mutants (area `opportunities`) are judged
+by that file. Feature bets are tested on `folio.db` and once end to end on a
+project that is not on GitHub, from the case to the removal of an unused trial
+and back (`test_bets.py`); their mutants (area `bets`) are judged by that file.
+
+The page's bets, refused candidates, split and capability map are tested on
+the rendered page against the routes held in memory
+(`dodaios/ui/web/frontend/src/views/folio/Bets.test.tsx`), in every locale.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

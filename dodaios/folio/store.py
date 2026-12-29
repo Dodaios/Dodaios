@@ -27,7 +27,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -644,6 +644,20 @@ class FolioStore:
             if proposal.source != "person" and self.settled(proposal.project, proposal.title):
                 return None
             return self._insert_proposal(proposal)
+
+    def add_asked_proposal(
+        self, proposal: Proposal, write: Callable[[sqlite3.Connection], None]
+    ) -> Proposal | None:
+        """Store work the person asked for in so many words, and ``write`` on the same
+        transaction: both are stored or neither (``bets.py`` keeps its own row beside the
+        work it queues). ``write`` must not commit; when it raises, nothing is stored. A
+        declined run does not settle such work (:meth:`settled`); ``None`` when its
+        ``dedupe`` was used before, and then ``write`` is not called."""
+        with self._lock, self._conn:
+            added = self._insert_proposal(proposal)
+            if added is not None:
+                write(self._conn)
+            return added
 
     def _insert_proposal(self, proposal: Proposal) -> Proposal | None:
         stamp = now_ms()
