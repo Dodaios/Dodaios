@@ -590,7 +590,7 @@ def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
     held = {name: value for name, (value, _base) in found.items()}
     try:
         Policy.of(held)
-    except PolicyError:
+    except PolicyError:  # the set breaks a limit between values: keep the most that fit
         held = _fitting(held, entries, found)
     for name in held:
         value, base = found[name]
@@ -611,7 +611,7 @@ def _fitting(
             held = {name: values[name] for name in names if name not in dropped}
             try:
                 Policy.of(held)
-            except PolicyError:
+            except PolicyError:  # these still break a limit: try leaving out others
                 continue
             for name in dropped:
                 try:
@@ -1158,32 +1158,47 @@ def _check_in_effect(
             continue  # the person's own, or taken back with a newer one this round
         if locks.covers(change.surface, change.target):
             continue  # locked: only the person moves it (registry.settle would not either)
-        in_effect = current()
-        rests = _resting(change)
-        if rests and change.state is State.TRIAL:
-            found = refused(
-                f"it has no effect in this version: {rests}", in_effect=in_effect, app=app
-            )
-            moved = _settle(registry, change, replace(found, split="trial", at_ms=now), "trial")
+        again = updated or change.target in restale
+        done.extend(_check_one(registry, change, log_, app=app, now=now, again=again))
+    return done
+
+
+def _check_one(
+    registry: SelfChangeRegistry,
+    change: Change,
+    log_: list[Decision],
+    *,
+    app: str,
+    now: int,
+    again: bool,
+) -> list[dict[str, Any]]:
+    """One learned value in effect (:func:`_check_in_effect`), what moved of it. ``again``:
+    judge it again on the whole log first (after an app update or a changed default)."""
+    from dodaios.self_change import State
+
+    in_effect = current()
+    rests = _resting(change)
+    if rests and change.state is State.TRIAL:
+        found = refused(f"it has no effect in this version: {rests}", in_effect=in_effect, app=app)
+        moved = _settle(registry, change, replace(found, split="trial", at_ms=now), "trial")
+        return [moved] if moved is not None else []
+    done: list[dict[str, Any]] = []
+    without = _without(change, in_effect)
+    if again:
+        found = replace(recheck(in_effect, log_, without=without, app=app), at_ms=now)
+        # A recheck only takes back: a trial is kept on new decisions alone.
+        if str(found.verdict) == "reject" or (found.accepted and change.state is State.LIVE):
+            moved = _settle(registry, change, found, "recheck")
             if moved is not None:
                 done.append(moved)
-            continue
-        without = _without(change, in_effect)
-        if updated or change.target in restale:
-            found = replace(recheck(in_effect, log_, without=without, app=app), at_ms=now)
-            # A recheck only takes back: a trial is kept on new decisions alone.
-            if str(found.verdict) == "reject" or (found.accepted and change.state is State.LIVE):
-                moved = _settle(registry, change, found, "recheck")
-                if moved is not None:
-                    done.append(moved)
-                if str(found.verdict) == "reject":
-                    continue
-        if change.state is State.TRIAL:
-            since = [d for d in log_ if d.n > _since(change.id, registry)]
-            found = replace(hold(in_effect, since, without=without, app=app), at_ms=now)
-            moved = _settle(registry, change, found, "trial")
-            if moved is not None:
-                done.append(moved)
+        if str(found.verdict) == "reject":
+            return done
+    if change.state is State.TRIAL:
+        since = [d for d in log_ if d.n > _since(change.id, registry)]
+        found = replace(hold(in_effect, since, without=without, app=app), at_ms=now)
+        moved = _settle(registry, change, found, "trial")
+        if moved is not None:
+            done.append(moved)
     return done
 
 
@@ -1403,29 +1418,10 @@ def _shown(text: str | None) -> Any:
         return None
 
 
-def overview(
-    store: FolioStore,
-    registry: SelfChangeRegistry | None,
-    *,
-    decisions: Sequence[Decision] | None = None,
-) -> dict[str, Any]:
-    """The Self-improvement page's part about Folio's rules (``folio_policy`` of
-    ``GET /api/self-improvement``): the policy in effect against the fixed rule, the
-    newest measurement in counts, the calibration, and the stored values that rest
-    (no effect in this version, with why; a change whose value rests says so in
-    ``rests``). Read-only. ``decisions``: the log to go by; the store's own decision log
-    when none is given."""
-    from dodaios.self_change import OWNER, State
-
-    from .decisions import DecisionLog
-
-    in_effect = current()
+def _settings_shown(in_effect: Policy) -> list[dict[str, Any]]:
+    """Every setting as the page reads it: its value in effect, the shipped one, its limits."""
     changed = in_effect.changed()
-    held = installed()
-    resting = {
-        e.name: e for e in (held.entries() if held is not None else ()) if e.status == "dormant"
-    }
-    settings = [
+    return [
         {
             "name": s.name,
             "value": _plain(in_effect.get(s.name)),
@@ -1438,34 +1434,71 @@ def overview(
         }
         for s in SETTINGS
     ]
+
+
+def _changes_shown(
+    registry: SelfChangeRegistry | None, resting: Mapping[str, Entry]
+) -> tuple[list[dict[str, Any]], int]:
+    """Every change of this surface that waits, is on trial or is kept, as the page reads it,
+    and when the first learned value went in (0: none is in effect). A change whose value
+    has no effect in this version says why in ``rests``."""
+    from dodaios.self_change import OWNER, State
+
+    changes: list[dict[str, Any]] = []
+    first_ms = 0
+    if registry is None:
+        return changes, first_ms
+    locks = registry.lock_snapshot()
+    surface = _surface()
+    for change in _ours(registry, (State.PROPOSED, State.TRIAL, State.LIVE)):
+        applied = registry.store.applied_ms(change.id)
+        in_effect = change.state in (State.TRIAL, State.LIVE)
+        if in_effect and change.author != OWNER and applied:
+            first_ms = min(first_ms or applied, applied)
+        changes.append(
+            {
+                "id": change.id,
+                "target": change.target,
+                "state": change.state.value,
+                "before": _shown(change.before),
+                "after": _shown(change.after),
+                "default": _plain(default(change.target)) if change.target in INDEX else None,
+                "since_ms": applied or change.created_ms,
+                "locked": locks.set_by_person(surface, change.target),
+                "rests": resting[change.target].why
+                if in_effect and change.target in resting
+                else "",
+            }
+        )
+    return changes, first_ms
+
+
+def overview(
+    store: FolioStore,
+    registry: SelfChangeRegistry | None,
+    *,
+    decisions: Sequence[Decision] | None = None,
+) -> dict[str, Any]:
+    """The Self-improvement page's part about Folio's rules (``folio_policy`` of
+    ``GET /api/self-improvement``): the policy in effect against the fixed rule, the
+    newest measurement in counts, the calibration, and the stored values that rest
+    (no effect in this version, with why; a change whose value rests says so in
+    ``rests``). Read-only. ``decisions``: the log to go by; the store's own decision log
+    when none is given."""
+    from .decisions import DecisionLog
+
+    in_effect = current()
+    changed = in_effect.changed()
+    held = installed()
+    resting = {
+        e.name: e for e in (held.entries() if held is not None else ()) if e.status == "dormant"
+    }
+    settings = _settings_shown(in_effect)
     found = DecisionLog(store).decisions() if decisions is None else decisions
     log_ = sorted(found, key=lambda d: d.n)
     gate = judge(in_effect, log_, app="", split="recheck")
     lot = sum(1 for d in log_ if d.lot)
-    changes: list[dict[str, Any]] = []
-    first_ms = 0
-    if registry is not None:
-        locks = registry.lock_snapshot()
-        surface = _surface()
-        for change in _ours(registry, (State.PROPOSED, State.TRIAL, State.LIVE)):
-            applied = registry.store.applied_ms(change.id)
-            if change.state in (State.TRIAL, State.LIVE) and change.author != OWNER:
-                first_ms = min(first_ms or applied, applied) if applied else first_ms
-            changes.append(
-                {
-                    "id": change.id,
-                    "target": change.target,
-                    "state": change.state.value,
-                    "before": _shown(change.before),
-                    "after": _shown(change.after),
-                    "default": _plain(default(change.target)) if change.target in INDEX else None,
-                    "since_ms": applied or change.created_ms,
-                    "locked": locks.set_by_person(surface, change.target),
-                    "rests": resting[change.target].why
-                    if change.state in (State.TRIAL, State.LIVE) and change.target in resting
-                    else "",
-                }
-            )
+    changes, first_ms = _changes_shown(registry, resting)
     try:
         last = json.loads(store.meta(_META_ROUND) or "{}")
     except ValueError:  # shown as "no round yet"

@@ -869,8 +869,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "dormant-trial-kept",
         "policy",
         "policy.py",
-        "        if rests and change.state is State.TRIAL:\n",
-        "        if False:\n",
+        "    if rests and change.state is State.TRIAL:\n",
+        "    if False:\n",
         (
             f"{_POLICY}::test_a_value_with_no_effect_in_this_version_is_shown_resting_and_its_trial_ends",
         ),
