@@ -608,12 +608,21 @@ jobs: of the text it reads the first sentence or line that holds a word, cut to
 with a small letter ("e.g. the team lead"), the word before it is an
 abbreviation: one letter ("z. B."), letters with stops between them ("i.e.",
 "z.B."), one of a few words that always need one after them ("bzw.", "Mr.",
-"vs.", "inkl.", "approx.") or the short form of a month ("Jan.", "Okt."), or
-the number before it counts the word after it, as German writes a day or a
-rank ("jeden 1. Montag", "am 3. Oktober"): a number of at most three digits
-after a word of its sentence that names nothing and before one that can name
-a job. A list's "1. Export" has no word before its number, "in version 2."
-ends its sentence, and so does "up to 10. Then"; a line break always ends one. Callers pass what names the job first, a
+"vs.", "inkl.", "approx.") or the short form of a month beside a number ("Jan.
+1", "Okt. 2027", "15. Dez. Belege"; "with Jan. Export" ends), or the number
+before it dates or ranks the word after it, as German writes them: a day (1 to
+31) before a German month, whatever comes before the day ("Am Freitag, 1.
+März", "seit 1. Januar"), or a number after an article, a preposition joined
+with one or a form of "jede" of its sentence ("jeden 1. Montag", "am 3. Tag",
+"jeden 1000. Kunden") before a word that can name a job ("am 1. Und" ends).
+English never writes a rank so: a number at the end of a sentence ends it after
+any other word ("to 50. Users", "at 3. Send", "um 8. Teams", "bis 10."). A
+list's "1. Export" has no word before its number, and "socket AM4." no number
+of its own; a line break always ends one. Two readings stay wrong, rare enough
+to keep the rules short: a sentence that ends in one letter ("Plan B. Export
+notes.") and one that ends in a number up to 31 before a sentence that starts
+with a German month ("to 20. August reviews them.") run on into the next one.
+Callers pass what names the job first, a
 proposal's title or a candidate's job sentence; the rest of a page is not
 read. A page about one job mentions many others on its way ("share it with the
 team, export it to a file"), and read whole it held every word of a dozen short

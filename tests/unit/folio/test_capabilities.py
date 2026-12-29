@@ -1398,6 +1398,15 @@ DE_ORDINAL = "Plane jeden 1. Montag ein Teamtreffen."  # i18n-allow: input vocab
 DE_DATE = "Die Miete am 1. Tag des Monats überweisen."  # i18n-allow: input vocabulary
 DE_MONTH = "Die Miete am 1. Okt. 2027 überweisen."  # i18n-allow: input vocabulary
 EN_MONTH = "Remind me on Jan. 1 to pay the rent."
+#: A day before a month, whatever comes before the day: a weekday and a comma, a
+#: preposition that ranks nothing ("seit"); a month's short form after a day.
+DE_WEEKDAY = "Am Freitag, 1. März die Miete überweisen."  # i18n-allow: input vocabulary
+DE_SINCE = "Umsätze seit 1. Januar als CSV exportieren."  # i18n-allow: input vocabulary
+DE_DAY_AND_MONTH = "Bis 15. Dez. Belege für die Steuer sammeln."  # i18n-allow: input vocabulary
+#: A rank of three and of four digits after a rank word of five letters: "jeden 1000"
+#: needs ten characters before the stop.
+DE_HUNDREDTH = "Belohne jeden 100. Kunden mit einem Gutschein."  # i18n-allow: input vocabulary
+DE_THOUSANDTH = "Belohne jeden 1000. Kunden mit einem Gutschein."  # i18n-allow: input vocabulary
 
 
 @pytest.mark.parametrize(
@@ -1424,7 +1433,19 @@ EN_MONTH = "Remind me on Jan. 1 to pay the rent."
         (f"{LONG_LAST_WORD} Then share them.", LONG_LAST_WORD),
         *(
             (f"{one} Then share them.", one)
-            for one in (DE_FOUR_LETTERS, SIX_LETTERS, DE_ORDINAL, DE_DATE, DE_MONTH, EN_MONTH)
+            for one in (
+                DE_FOUR_LETTERS,
+                SIX_LETTERS,
+                DE_ORDINAL,
+                DE_DATE,
+                DE_MONTH,
+                EN_MONTH,
+                DE_WEEKDAY,
+                DE_SINCE,
+                DE_DAY_AND_MONTH,
+                DE_HUNDREDTH,
+                DE_THOUSANDTH,
+            )
         ),
         # a number that counts nothing: after a word that names something, before a
         # function word, a year, a thousand
@@ -1432,10 +1453,42 @@ EN_MONTH = "Remind me on Jan. 1 to pay the rent."
         ("Export notes up to 10. Then share them.", "Export notes up to 10."),
         ("Export the notes of 2027. Share them.", "Export the notes of 2027."),
         ("Export up to 1,000. Notes stay.", "Export up to 1,000."),
+        # English never writes a rank as a number and a stop: a number at the end of a
+        # sentence ends it, whatever word comes before it or after it
+        ("Set the page size to 50. Users can change it.", "Set the page size to 50."),
+        ("Run the backup at 3. Send a report to the team.", "Run the backup at 3."),
+        ("Export notes up to 10. Share them with the team.", "Export notes up to 10."),
+        ("Limit each board to 50. Archive the rest.", "Limit each board to 50."),
+        # nor does German after a word that ranks nothing ("um 8 Uhr", "bis 10")
+        (
+            "Sende die Übersicht um 8. Teams bekommen sie später.",  # i18n-allow: input vocabulary
+            "Sende die Übersicht um 8.",  # i18n-allow: input vocabulary
+        ),
+        ("Notizen bis 10. Dann teilen.", "Notizen bis 10."),  # i18n-allow: input vocabulary
+        # after a rank word, before a word that names nothing
+        (
+            "Zahle die Miete am 1. Und die Steuer am 15.",  # i18n-allow: input vocabulary
+            "Zahle die Miete am 1.",  # i18n-allow: input vocabulary
+        ),
+        (
+            "Zahle die Miete am 1. Dann die Steuer am 15.",  # i18n-allow: input vocabulary
+            "Zahle die Miete am 1.",  # i18n-allow: input vocabulary
+        ),
+        # a rank's number is a word of its own: "AM4" and "A4" rank nothing
+        ("List every board for socket AM4. Show its price.", "List every board for socket AM4."),
+        ("Export notes as A4. Print them.", "Export notes as A4."),
+        # a day is 1 to 31: "50. August" dates nothing
+        ("Limit each board to 50. August reviews them.", "Limit each board to 50."),
+        # a month's short form dates only beside a number: "Jan." here is a name
+        ("Share a board with Jan. Export it as a PDF later.", "Share a board with Jan."),
         # a number with no word before it in its sentence numbers a list
         ("2. Export notes to a file. Then share them.", "Export notes to a file."),
         ("## 2. Export notes. Then share them.", "Export notes."),
         ("# To do\n1. Export notes to a file. Then share them.", "Export notes to a file."),
+        (
+            "# Für jeden\n1. Notizen exportieren. Dann teilen.",  # i18n-allow: input vocabulary
+            "Notizen exportieren.",  # i18n-allow: input vocabulary
+        ),
     ],
 )
 def test_the_job_sentence_runs_on_past_an_abbreviation(text: str, sentence: str) -> None:
@@ -1444,8 +1497,34 @@ def test_the_job_sentence_runs_on_past_an_abbreviation(text: str, sentence: str)
     word that always needs one after it), or the number before it counts the word after
     it. A line break always ends one. Cut at "e.g.", the job of a manager exporting notes
     read "Let a manager, e.g." and was near no entry; cut at "1.", "Plane jeden 1. Montag
-    ein Teamtreffen" read "Plane jeden 1." and was near none either."""
+    ein Teamtreffen" read "Plane jeden 1." and was near none either. Run on past "to 50.",
+    a job took in the next sentence and the entries that sentence mentions."""
     assert capabilities._job_sentence(text) == sentence
+
+
+def test_a_first_sentence_that_ends_in_a_number_keeps_the_next_one_out(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """The sentence after the one that names the job mentions other entries in passing.
+    Read with it, each of these texts found one of those first."""
+    cmap = notes_map(store, tmp_path)
+    for text, job in (
+        (
+            "Export notes in batches of 10. Users can then share each batch with the team.",
+            "export notes to a file",
+        ),
+        (
+            "Keep the history of a note for 30. People can restore a deleted note.",
+            "see the history of a note",
+        ),
+        (
+            "Print every note in groups of 5. People invited to the team can comment.",
+            "print a note",
+        ),
+        ("Pin up to 3. Pinned notes sync across devices.", "pin a note to the top"),
+        ("Share a note with Jan. Export it to a file later.", "share a note with the team"),
+    ):
+        assert cmap.nearest("notes", text)[0].entry.job == job, text
 
 
 def test_a_job_with_an_abbreviation_in_it_finds_its_entry(
@@ -1487,6 +1566,14 @@ def test_a_job_with_a_date_in_it_finds_its_entry(store: FolioStore, tmp_path: Pa
     ):
         found = cmap.nearest("de", text)
         assert found and found[0].entry.job == job and found[0].score > 0.5, (text, found)
+    # a day before a month after a weekday, after "seit", a month's short form after a day
+    for text, job in (
+        (DE_WEEKDAY, GERMAN[1][0]),
+        ("Die Miete seit 1. Januar jeden Monat überweisen", GERMAN[1][0]),  # i18n-allow
+        (DE_DAY_AND_MONTH, GERMAN[6][0]),
+    ):
+        found = cmap.nearest("de", text)
+        assert found and found[0].entry.job == job and found[0].score > 0.4, (text, found)
 
 
 @pytest.mark.parametrize("size", [10, 40])
