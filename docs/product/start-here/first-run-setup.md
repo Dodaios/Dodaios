@@ -101,6 +101,13 @@ opens your workspace in place with zero app restart. A single fresh restart
 setting during setup, such as enabling wake-word activation or switching the
 interface language.
 
+Finishing setup also decides which provider answers your first message. The
+assistant's conversation moves to what you connected during setup. If you
+connected nothing new, it takes the first one that works on this computer, in
+this order: a signed-in subscription, a saved API key, a local model, and last
+an installed coding CLI that does not say whether it is signed in. A
+conversation you already wrote in keeps its provider.
+
 ## Optional First Conversation on Chats
 
 The first time you open the **Chats** view after a fresh setup, your assistant

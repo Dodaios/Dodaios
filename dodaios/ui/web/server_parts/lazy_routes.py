@@ -324,6 +324,11 @@ _FIRST_PAINT_MODULES: tuple[tuple[str, str], ...] = (
 # prefixes listed strictly ahead of broader prefixes).
 _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec(
+        "ui-command",
+        ("/api/ui/open", "/api/ui/layout"),
+        (("dodaios.ui.web.ui_command_routes", "router"),),
+    ),
+    _GroupSpec(
         "frontier", ("/api/frontier",), (("dodaios.ui.web.frontier_routes", "router"),), priority=1
     ),
     _GroupSpec(
@@ -628,16 +633,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
             ("dodaios.ui.web.society_browser_routes", "router"),
             ("dodaios.ui.web.browser_profile_routes", "router"),
         ),
-    ),
-    _GroupSpec(
-        "agent-runtimes",
-        ("/api/agent-runtimes",),
-        (("dodaios.ui.web.agent_runtime_routes", "router"),),
-    ),
-    _GroupSpec(
-        "runtime-gateway",
-        ("/api/runtime-gateway/v1",),
-        (("dodaios.ui.web.runtime_gateway_routes", "router"),),
     ),
     _GroupSpec("drop", ("/api/chat",), (("dodaios.ui.web.drop_routes", "router"),)),
     _GroupSpec(

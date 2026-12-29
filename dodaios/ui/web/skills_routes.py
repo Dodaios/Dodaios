@@ -1513,17 +1513,17 @@ def update_skill(
     return _skill_to_detail(updated)
 
 
-@router.post("/{name}/enable")
+@router.post("/{name}/enable", summary="Turn a skill on")
 def enable_skill(name: str, request: Request) -> dict[str, Any]:
     return _flip_state(request, name, SkillLifecycleState.ACTIVE)
 
 
-@router.post("/{name}/disable")
+@router.post("/{name}/disable", summary="Turn a skill off")
 def disable_skill(name: str, request: Request) -> dict[str, Any]:
     return _flip_state(request, name, SkillLifecycleState.DISABLED)
 
 
-@router.post("/reload")
+@router.post("/reload", summary="Read the skill files again")
 async def reload_registry(request: Request) -> dict[str, Any]:
     reg = _require_registry(request)
     await reg.reload()

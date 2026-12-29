@@ -1,7 +1,7 @@
 """External CLI dependency checks + best-effort auto-install.
 
 Welle 3 (2026-05-17): the first-run wizard used to only *announce*
-that ``claude``, ``node``, ``openclaw`` should be on PATH -- the user
+that ``claude`` and ``node`` should be on PATH -- the user
 had to copy-paste npm commands by hand. Today the runtime depends on
 ``claude`` (the OAuth-backed worker / critic path lives there since
 the BUG-023 + CRIT-1 fixes) but a fresh install does not ship it.
@@ -17,8 +17,7 @@ Design constraints kept tight on purpose:
 * **Only npm-packaged CLIs auto-install.** Dropping a binary into
   ``%APPDATA%\\npm\\`` is reversible (``npm uninstall -g <pkg>``)
   and the global CLAUDE.md autonomy rule explicitly permits
-  non-destructive actions. ``openclaw`` (npm too) is treated as
-  optional since the default path no longer requires it.
+  non-destructive actions.
 * **Probe-Verify pattern.** Each check returns ``(present, version,
   install_hint)`` -- never just a bool. The version is also a smoke
   test that the binary is launchable, not just that a .cmd shim
@@ -44,7 +43,7 @@ class DependencyStatus:
     """Result of probing one external CLI dependency.
 
     Attributes:
-        name: Short identifier (``"node"``, ``"npm"``, ``"claude"``, ``"openclaw"``).
+        name: Short identifier (``"node"``, ``"npm"``, ``"claude"``).
         present: True when the binary is on PATH *and* responded to
             ``--version`` within the probe timeout.
         version: Truncated version string when present, else None.
@@ -183,30 +182,6 @@ def check_claude_cli() -> DependencyStatus:
             "claude is on PATH but did not respond to `claude --version`. "
             "Re-install with `npm i -g @anthropic-ai/claude-code`."
         ),
-    )
-
-
-def check_openclaw() -> DependencyStatus:
-    """Probe ``openclaw`` -- optional since the BUG-023 fix routed the
-    default path through ``ClaudeDirectWorker``. Only required if the
-    user sets ``[brain.sub_jarvis].provider`` to a non-claude-api
-    value (gemini / grok / openrouter / openai)."""
-    path = _resolve_binary("openclaw")
-    if path is None:
-        return DependencyStatus(
-            name="openclaw",
-            present=False,
-            install_hint=(
-                "Optional. Needed for OpenClaw society agents "
-                "(docs/agent-runtimes.md). Install it from the agent's "
-                "Brain settings, or with the official installer; "
-                "2026.9.8 or newer."
-            ),
-        )
-    version = _probe_version(path, "--version")
-    return DependencyStatus(
-        name="openclaw", present=version is not None, version=version, path=path,
-        install_hint=None,
     )
 
 
@@ -506,7 +481,6 @@ __all__ = [
     "check_claude_cli",
     "check_node",
     "check_npm",
-    "check_openclaw",
     "install_claude_cli",
     "install_npm_package",
     "classify_pip_failure",

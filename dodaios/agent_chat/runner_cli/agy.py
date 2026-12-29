@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios import __version__
-from dodaios.agent_chat import dodaios_harness, model_lists
+from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
@@ -318,6 +318,10 @@ def _plan_agy_acp(
         effort=acp_effort,
         auto_allow=mode == "skip-permissions",
         auto_deny=mode == "plan",
+        mcp_servers=[
+            *dodaios_harness.acp_mcp_servers(app_tools.session_for(None)),
+            *dodaios_harness.acp_thread_servers(),
+        ],
         supported_mcp_only=True,
         idle_limit=False,
         runner="agy-cli",
@@ -937,6 +941,11 @@ def _agy_model_ladder(model: str) -> list[str] | None:
         if row.get("id") == model and "efforts" in row:
             return list(row["efforts"])
     return None
+
+
+def agy_effort_choices(model: str) -> list[str] | None:
+    """The levels a new thread can pick for ``model``; none when its id carries one."""
+    return [] if _split_effort(model)[1] else _agy_model_ladder(model)
 
 
 def _agy_effective_effort(model: str, effort: str) -> str:

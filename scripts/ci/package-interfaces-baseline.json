@@ -17,7 +17,6 @@
     "dodaios/agent_resets.py::private-name::function::dodaios.agent_usage:_iso_from_epoch": 1,
     "dodaios/agent_resets.py::private-name::function::dodaios.agent_usage:_read_json_file": 1,
     "dodaios/agent_resets.py::private-name::function::dodaios.codex_app_server:_subscription_env_allowed": 1,
-    "dodaios/agent_runtimes/gateway.py::private-module::function::dodaios.plugins.brain._agent_profile": 2,
     "dodaios/agent_usage.py::private-name::function::dodaios.grok_build_auth:_auth_record": 1,
     "dodaios/agent_usage.py::private-name::function::dodaios.grok_build_auth:_derive_auth": 1,
     "dodaios/agentic_ide/chat_threads.py::private-name::function::dodaios.society.coding_threads:_label_of": 2,

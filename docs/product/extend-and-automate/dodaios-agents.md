@@ -58,7 +58,7 @@ conversation.
    the task. The mission then runs separately, so you can continue the main
    conversation.
 
-3. **Open Nodes from the icon rail.** Every run is listed there with its
+3. **Open Nodes from the sidebar.** Every run is listed there with its
    status, such as **Running**, **Succeeded**, **Failed**, or **Cancelled**. Open
    a run for its summary, files, and run map under **Preview**, **Files**, and
    **Run**.

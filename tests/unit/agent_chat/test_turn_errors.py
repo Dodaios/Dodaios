@@ -10,8 +10,6 @@ import pytest
 from dodaios.agent_chat import turn_errors
 from dodaios.agent_chat.turn_errors import (
     APP_RESTARTED,
-    RUNTIME_UPDATING,
-    STILL_STARTING,
     readable_turn_error,
     redact,
     stall_reason,
@@ -19,17 +17,17 @@ from dodaios.agent_chat.turn_errors import (
 
 HOME = os.path.expanduser("~")
 
-HERMES_DUMP = "\n".join(
+RAW_DUMP = "\n".join(
     [
         "2026-10-27 17:05:19 [INFO] tools.tool_search: tool_search activated (tier 1): "
         "10 core/visible tools kept, 381 deferred",
         "2026-10-27 17:05:19 [INFO] acp_adapter.server: New session 6d5a "
-        f"(cwd={HOME}\\Desktop\\Personal Jarvis\\data\\society\\qa-hermes-local\\workspace)",
+        f"(cwd={HOME}\\Desktop\\Personal Jarvis\\data\\society\\qa-local\\workspace)",
         "2026-10-27 17:05:21 [INFO] acp_adapter.server: Prompt on session 6d5a: <jarvis_identity>",
-        "## You are QA Hermes local",
+        "## You are QA local",
         "Tier: specialist. Permission ceiling: ask. You do not",
         "2026-10-27 17:05:21 [INFO] agent.turn_context: conversation turn: session=6d5a "
-        "model=qwen3.5:9b msg='<jarvis_identity> ## You are QA Hermes local  Tier: spec...'",
+        "model=qwen3.5:9b msg='<jarvis_identity> ## You are QA local  Tier: spec...'",
         "2026-10-27 17:05:25 [INFO] run_agent: OpenAI client created provider=custom "
         "base_url=http://127.0.0.1:47821/api/runtime-gateway/v1 model=qwen3.5:9b",
     ]
@@ -37,12 +35,12 @@ HERMES_DUMP = "\n".join(
 
 
 def test_a_raw_stderr_dump_becomes_a_short_reason_with_redacted_details() -> None:
-    reason, details = readable_turn_error(HERMES_DUMP, runner="hermes-cli", provider="ollama")
-    assert reason == "Hermes stopped with an error. Try again."
+    reason, details = readable_turn_error(RAW_DUMP, runner="devin-cli", provider="ollama")
+    assert reason == "Devin stopped with an error. Try again."
     assert details is not None
     for leak in (
         "<jarvis_identity>",
-        "You are QA Hermes",
+        "You are QA local",
         "Permission ceiling",
         "127.0.0.1:47821",
         "runtime-gateway",
@@ -67,58 +65,21 @@ def test_redact_strips_prompt_blocks_urls_secrets_and_home() -> None:
     assert out.startswith("[agent instructions removed] ok")
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (
-            "Internal error: UNAVAILABLE: OpenClaw agent database C:/x/state.db uses schema "
-            "version 3; run openclaw doctor --fix to migrate persisted media before using it.",
-            RUNTIME_UPDATING,
-        ),
-        (
-            "Agent main has not completed startup inspection and preparation. busy",
-            STILL_STARTING,
-        ),
-    ],
-)
-def test_gateway_unavailable_replies_read_as_reasons(raw: str, expected: str) -> None:
-    reason, details = readable_turn_error(raw, runner="openclaw-cli")
-    assert reason == expected
-    assert details and details.startswith(raw[:20])  # the raw reply, redacted, stays apart
-
-
-def test_acp_error_text_translates_unavailable_details_without_exposing_them() -> None:
-    from dodaios.agent_runtimes.acp import _error_text
-
-    error = {
-        "message": "Internal error",
-        "data": {"details": "Agent main has not completed startup inspection and preparation."},
-    }
-    assert _error_text(error) == STILL_STARTING
-    error = {
-        "message": "Internal error",
-        "data": {"details": "state db uses schema version 9; run openclaw doctor --fix first"},
-    }
-    assert _error_text(error) == RUNTIME_UPDATING
-    # Anything else stays the bare wrapper.
-    assert _error_text({"message": "Internal error", "data": {"details": "x"}}) == "Internal error"
-
-
 def test_a_bare_internal_error_names_the_runtime() -> None:
-    reason, details = readable_turn_error("Internal error", runner="openclaw-cli")
-    assert reason == "OpenClaw hit an internal error and stopped this turn. Try again."
+    reason, details = readable_turn_error("Internal error", runner="devin-cli")
+    assert reason == "Devin hit an internal error and stopped this turn. Try again."
     assert details is None
 
 
 def test_a_stall_uses_the_display_name_and_suspects_a_local_model() -> None:
-    cloud = stall_reason("openclaw-cli", 300, provider="openai-codex")
-    assert cloud.startswith("OpenClaw got no reply from the model for 5 minutes")
-    assert "openclaw-cli" not in cloud
-    local = stall_reason("openclaw-cli", 300, provider="ollama")
+    cloud = stall_reason("devin-cli", 300, provider="openai-codex")
+    assert cloud.startswith("Devin got no reply from the model for 5 minutes")
+    assert "devin-cli" not in cloud
+    local = stall_reason("devin-cli", 300, provider="ollama")
     assert "local model" in local and "busy" in local
     legacy, _ = readable_turn_error(
-        "openclaw-cli stopped responding (nothing for 5 minutes); the turn was stopped.",
-        runner="openclaw-cli",
+        "devin-cli stopped responding (nothing for 5 minutes); the turn was stopped.",
+        runner="devin-cli",
         provider="ollama",
     )
     assert legacy == local
@@ -141,9 +102,9 @@ def test_deliberate_reasons_pass_through_unchanged() -> None:
         "Ollama is not reachable. If it is a model server on this computer, start it.",
         "mandated_tool_unfulfilled",
     ):
-        assert readable_turn_error(text, runner="openclaw-cli") == (text, None)
-    assert readable_turn_error("openclaw-cli exited with code 1.") == (
-        "OpenClaw exited with code 1.",
+        assert readable_turn_error(text, runner="devin-cli") == (text, None)
+    assert readable_turn_error("devin-cli exited with code 1.") == (
+        "Devin exited with code 1.",
         None,
     )
     assert readable_turn_error(None) == (None, None)
@@ -157,12 +118,11 @@ def test_the_service_publishes_the_reason_and_keeps_details_apart(tmp_path) -> N
     store = AgentChatStore(tmp_path / "chat.db")
     service = AgentChatService(store)
     session = store.create_session(
-        provider="ollama",
+        provider="devin",
         model="qwen3.5:9b",
         effort="",
         cwd=str(tmp_path),
         surface="society",
-        runtime="hermes",
     )
     seen: list[dict] = []
 
@@ -172,7 +132,7 @@ def test_the_service_publishes_the_reason_and_keeps_details_apart(tmp_path) -> N
             session.session_id,
             make_event(
                 "turn_finished",
-                {"turn_id": "t1", "status": "error", "usage": {}, "error": HERMES_DUMP},
+                {"turn_id": "t1", "status": "error", "usage": {}, "error": RAW_DUMP},
             ),
         )
         seen.append(queue.get_nowait())
@@ -180,8 +140,8 @@ def test_the_service_publishes_the_reason_and_keeps_details_apart(tmp_path) -> N
     asyncio.run(run())
     payload = seen[0]["payload"]
     assert "jarvis_identity" not in payload["error"]
-    assert payload["error"] == "Hermes stopped with an error. Try again."
-    assert "You are QA Hermes" not in payload["error_details"]
+    assert payload["error"] == "Devin stopped with an error. Try again."
+    assert "You are QA local" not in payload["error_details"]
     stored = [e for e in store.list_events(session.session_id) if e["kind"] == "turn_finished"]
     assert stored and stored[0]["payload"]["error"] == payload["error"]
 
@@ -224,7 +184,7 @@ def test_a_dump_naming_a_spent_allowance_or_full_window_keeps_that_meaning(
 ) -> None:
     # The card hides Retry until the reset and offers the context action, so a
     # long or logged usage-limit error must not become the generic crash reason.
-    reason, details = readable_turn_error(raw, runner="openclaw-cli")
+    reason, details = readable_turn_error(raw, runner="devin-cli")
     assert reason == expected
     assert details
 

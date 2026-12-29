@@ -493,10 +493,9 @@ class EventsMixin(_HostBase):
         if not isinstance(raw, str) or not raw.strip():
             return event
         session = self.store.get_session(session_id)
-        runtime = session.runtime if session is not None else ""
         provider = session.provider if session is not None else ""
-        runner = _s.EXTERNAL_RUNTIME_RUNNERS.get(runtime, "")
-        if not runner and provider:
+        runner = ""
+        if provider:
             row = _s.provider_row(provider)
             runner = row.runner if row is not None else ""
         reason, details = _s.turn_errors.readable_turn_error(raw, runner=runner, provider=provider)

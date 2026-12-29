@@ -407,7 +407,7 @@ async def list_subagents(
     session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
+    runner = _r.resolve_runner(session.provider, surface=session.surface)
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
@@ -493,7 +493,7 @@ async def get_context_window(
     session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
+    runner = _r.resolve_runner(session.provider, surface=session.surface)
     cap = context_window.capability_for_runner(runner)
     if not cap["supported"] or session.computer_id:
         return {
@@ -633,15 +633,6 @@ def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, 
     return changed
 
 
-def _reset_acp_vendor_on_model_change(runner: str, current: Any, fields: dict[str, Any]) -> None:
-    """Clear vendor_session when an ACP runtime's model changes mid-thread."""
-    if "model" in fields and fields["model"] != current.model:
-        from dodaios.agent_chat.runner_acp import supports_runner as supports_acp_runner
-
-        if supports_acp_runner(runner):
-            fields["vendor_session"] = ""
-
-
 async def _announce_move(
     svc: Any, session_id: str, session: Any, current: Any, fields: dict[str, Any], runner: str
 ) -> None:
@@ -670,7 +661,10 @@ def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
         raise HTTPException(status_code=409, detail="Agent chat is working")
 
 
-@router.patch("/sessions/{session_id}")
+@router.patch(
+    "/sessions/{session_id}",
+    summary="Switch a chat's model, reasoning effort, speed, folder or access mode",
+)
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
 ) -> dict[str, Any]:
@@ -704,9 +698,7 @@ async def patch_session(
         fields.get("provider") or current.provider,
         surface=current.surface,
         account_id=effective_account,
-        runtime=str(getattr(current, "runtime", "") or ""),
     )
-    _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
     _patch_speed(current, body, fields)
     ladder = ladder_key(current.surface, runner)
@@ -734,11 +726,7 @@ async def patch_session(
         # OpenCode's "auto" (full access).
         before = ladder_key(
             current.surface,
-            _r.resolve_runner(
-                current.provider,
-                surface=current.surface,
-                runtime=str(getattr(current, "runtime", "") or ""),
-            ),
+            _r.resolve_runner(current.provider, surface=current.surface),
         )
         fields["permission_mode"] = normalize_permission(
             ladder, current.permission_mode, source=before
@@ -799,7 +787,7 @@ async def patch_session(
     return d
 
 
-@router.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}", summary="Delete a chat for good")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
     if svc.store.handoffs.get(session_id):
@@ -848,7 +836,7 @@ def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
     return kwargs
 
 
-@router.post("/sessions/{session_id}/messages", status_code=202)
+@router.post("/sessions/{session_id}/messages", summary="Send a message to a chat", status_code=202)
 async def post_message(session_id: str, body: MessageBody, request: Request) -> dict[str, Any]:
     from dodaios.tasks.calendar import calendar_zone
     from dodaios.tasks.context import client_timezone

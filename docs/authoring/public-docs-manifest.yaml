@@ -1,7 +1,7 @@
 version: 1
 language: en
 content_root: docs/product
-page_count: 48
+page_count: 53
 navigation_principle: reader-journey
 authoring_contract:
   audience: People using Dodaios, including readers with no software background.
@@ -25,8 +25,6 @@ pages:
     diataxis: explanation
     summary: See how Dodaios turns your computer into an AI agent, what stays under your control, and where to begin.
     authoritative_sources:
-      - README.md
-      - AGENTS.md
       - dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
       - dodaios/ui/web/frontend/src/components/layout/MainView.tsx
     related:
@@ -49,7 +47,6 @@ pages:
       - install/install.ps1
       - install/install.sh
       - install/installer.py
-      - pyproject.toml
     related:
       - first-run-setup
       - local-ai-providers
@@ -93,7 +90,6 @@ pages:
       - dodaios/ui/web/frontend/src/App.tsx
       - dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
       - dodaios/ui/web/frontend/src/components/layout/MainView.tsx
-      - dodaios/ui/web/frontend/src/i18n/locales/en.json
     related:
       - start-your-first-chat
       - chats
@@ -333,7 +329,6 @@ pages:
       - dodaios/providers/families.py
       - dodaios/brain/provider_registry.py
       - dodaios/brain/resolver.py
-      - dodaios/core/config.py
     related:
       - local-ai-providers
       - dictation
@@ -468,6 +463,26 @@ pages:
       - providers-and-api-keys
       - dictation
       - voice-conversations
+    reader_level: beginner
+    maturity: stable
+
+  - section: Personalize and connect
+    section_order: 3
+    order: 8
+    slug: designs
+    file: docs/product/personalize-and-connect/designs.md
+    title: Designs
+    diataxis: howto
+    summary: Change the colours of the whole app and add a moving background by describing the look you want, or pick a ready design.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/DesignsView.tsx
+      - dodaios/ui/web/designs_routes.py
+      - dodaios/ui/designs/presets.py
+      - dodaios/ui/designs/store.py
+    related:
+      - settings-and-appearance
+      - chats
+      - app-command-reference
     reader_level: beginner
     maturity: stable
 
@@ -676,7 +691,9 @@ pages:
       - docs/computer-use.md
       - dodaios/plugins/tool/computer_use_tool.py
       - dodaios/harness/native_computer_use.py
-      - dodaios/vision/engine.py
+      - dodaios/cu/direct.py
+      - dodaios/cu/engine.py
+      - dodaios/cli_ctl/commands/computer_use.py
     related:
       - permissions
       - safety-and-approvals
@@ -715,21 +732,23 @@ pages:
     file: docs/product/extend-and-automate/agentic-ide.md
     title: Agentic IDE
     diataxis: howto
-    summary: Open a project workspace, coordinate coding agents in live terminal panes, and keep every instruction and result visible.
+    summary: Give coding agents work in your own projects, follow every step in a chat, and review the changes before you merge them.
     authoritative_sources:
-      - dodaios/ui/web/frontend/src/views/AgenticIdeView.tsx
-      - dodaios/ui/web/frontend/src/components/agentic/FolderPicker.tsx
-      - dodaios/ui/web/agentic_ide_routes.py
-      - dodaios/agentic_ide/session.py
-      - dodaios/agentic_ide/github_clone.py
-      - dodaios/agentic_ide/resume_store.py
-      - dodaios/agentic_ide/notifications.py
-      - dodaios/workspace/trust.py
+      - dodaios/ui/web/frontend/src/components/agentic/ProjectConnectDialog.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadMachineChip.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadHeader.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ProjectMenu.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/threads/ThreadRowMenu.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/sidePanel/sidePanelTabs.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/sidePanel/pullRequest/PullRequestActions.tsx
+      - dodaios/agent_chat/permissions.py
+      - dodaios/agent_chat/provider_failover.py
+      - dodaios/society/thread_spawn.py
     related:
-      - cli-connections
-      - jarvis-agents
-      - cli-reference
+      - terminal-grid
+      - providers-and-api-keys
       - safety-and-approvals
+      - jarvis-agents
     reader_level: intermediate
     maturity: stable
 
@@ -749,6 +768,8 @@ pages:
       - dodaios/screen_context/targeting.py
       - dodaios/screen_context/redaction.py
       - dodaios/screen_context/ports.py
+      - dodaios/agent_chat/screen_reference.py
+      - dodaios/plugins/tool/live_screen.py
     related:
       - computer-use
       - permissions
@@ -764,13 +785,12 @@ pages:
     file: docs/product/extend-and-automate/connect-home-assistant.md
     title: Connect Home Assistant
     diataxis: howto
-    summary: Connect a self-hosted Home Assistant, protect its long-lived token, and use approved smart-home reads and actions safely.
+    summary: Connect a self-hosted Home Assistant through its MCP server, protect its long-lived token, and know which actions run without asking.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/PluginsView.tsx
       - dodaios/ui/web/marketplace_routes.py
-      - dodaios/marketplace/seed_catalog.json
-      - dodaios/marketplace/usage_cards/github.md
-      - dodaios/plugins/tool/home_assistant_rest.py
+      - dodaios/marketplace/custom_connector.py
+      - dodaios/ui/web/frontend/src/views/AddConnectorDialog.tsx
     related:
       - plugins
       - skills
@@ -778,6 +798,100 @@ pages:
       - credentials-and-secrets
     reader_level: beginner
     maturity: stable
+
+  - section: Extend and automate
+    section_order: 5
+    order: 11
+    slug: terminal-grid
+    file: docs/product/extend-and-automate/terminal-grid.md
+    title: Terminal Grid
+    diataxis: howto
+    summary: Run several coding programs side by side as live terminals, arrange and address them by name, and find them again after a restart.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/AgenticIdeView.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/ideHotkeys.ts
+      - dodaios/ui/web/frontend/src/components/agentic/IdeProjectTree.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/WorkspaceTerminalHeader.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/CustomCliDialog.tsx
+      - dodaios/ui/web/frontend/src/components/agentic/PromptReceipt.tsx
+      - dodaios/agentic_ide/names.py
+      - dodaios/agentic_ide/drops.py
+    related:
+      - agentic-ide
+      - cli-connections
+      - safety-and-approvals
+    reader_level: intermediate
+    maturity: stable
+
+  - section: Extend and automate
+    section_order: 5
+    order: 12
+    slug: ideas-and-implementation
+    file: docs/product/extend-and-automate/ideas-and-implementation.md
+    title: "Ideas & Implementation"
+    diataxis: howto
+    summary: "Let your assistant propose work in your coding projects, build what you allow, and hand you a checked result to merge."
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/FolioView.tsx
+      - dodaios/ui/web/frontend/src/views/folio/ProjectHead.tsx
+      - dodaios/ui/web/frontend/src/views/folio/ReviewActions.tsx
+      - dodaios/ui/web/frontend/src/i18n/locales/folio/en.json
+      - dodaios/ui/web/folio_routes.py
+      - dodaios/folio/loop.py
+      - dodaios/folio/review.py
+      - dodaios/self_build/code/seat.py
+    related:
+      - agentic-ide
+      - self-improvement
+      - safety-and-approvals
+      - plugins
+    reader_level: intermediate
+    maturity: experimental
+
+  - section: Extend and automate
+    section_order: 5
+    order: 13
+    slug: self-improvement
+    file: docs/product/extend-and-automate/self-improvement.md
+    title: Self-Improvement and the Learning Book
+    diataxis: explanation
+    summary: "See what your assistant learned, built, and changed in itself, how each change was proven, and how to take it back or stop it."
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/LearningBookView.tsx
+      - dodaios/ui/web/frontend/src/views/SelfBuildView.tsx
+      - dodaios/ui/web/frontend/src/views/SelfImprovementView.tsx
+      - dodaios/ui/web/frontend/src/i18n/locales/self_improvement/en.json
+      - dodaios/learning_book/loops.py
+      - dodaios/self_build/policy.py
+      - dodaios/rsi/night.py
+      - dodaios/rsi/budget.py
+    related:
+      - wiki-and-memory
+      - ideas-and-implementation
+      - skills
+      - privacy-and-local-data
+    reader_level: intermediate
+    maturity: experimental
+
+  - section: Extend and automate
+    section_order: 5
+    order: 14
+    slug: factory
+    file: docs/product/extend-and-automate/factory.md
+    title: Factory
+    diataxis: explanation
+    summary: Watch your coding chats as a 3D scene, answer waiting agents, and start new orders from this early, experimental view.
+    authoritative_sources:
+      - dodaios/ui/web/frontend/src/views/FactoryView.tsx
+      - dodaios/ui/web/frontend/src/components/factory/hud/Handheld.tsx
+      - dodaios/ui/web/frontend/src/components/alpine/AlpineBase.tsx
+      - dodaios/ui/web/agent_chat_routes/factory_stream.py
+    related:
+      - agentic-ide
+      - ideas-and-implementation
+      - desktop-app-tour
+    reader_level: intermediate
+    maturity: experimental
 
   - section: Privacy, safety, and support
     section_order: 6
@@ -788,7 +902,6 @@ pages:
     diataxis: explanation
     summary: Learn what Dodaios stores locally, what may be sent to a connected service, and how each optional feature changes that boundary.
     authoritative_sources:
-      - AGENTS.md
       - dodaios/core/paths.py
       - dodaios/core/redact.py
       - dodaios/state/chat_store.py
@@ -810,7 +923,6 @@ pages:
     diataxis: explanation
     summary: Understand how credentials are entered, stored, redacted, replaced, and kept out of conversations and documentation.
     authoritative_sources:
-      - dodaios/core/config.py
       - dodaios/core/control_key.py
       - dodaios/core/plugin_token_store.py
       - dodaios/core/redact.py
@@ -833,13 +945,13 @@ pages:
     summary: See when macOS asks for microphone, screen, accessibility, and input access, and how to change an answer later.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/lib/permissionToast.ts
-      - dodaios/ui/web/frontend/src/i18n/locales/en.json
       - dodaios/cli_ctl/commands/permissions.py
       - dodaios/core/macos_privacy_strings.py
       - dodaios/ui/web/permissions_routes.py
       - dodaios/platform/permissions.py
       - dodaios/platform/permission_service.py
       - dodaios/platform/capabilities.py
+      - dodaios/appshot/hotkey.py
     related:
       - first-run-setup
       - audio-and-wake-word
@@ -857,7 +969,6 @@ pages:
     diataxis: explanation
     summary: Learn why some actions run immediately, some require confirmation, and some are blocked before they can affect your computer or accounts.
     authoritative_sources:
-      - AGENTS.md
       - dodaios/safety/risk_tier.py
       - dodaios/safety/approval.py
       - dodaios/safety/tool_executor.py
@@ -966,7 +1077,6 @@ pages:
     authoritative_sources:
       - dodaios/core/config.py
       - dodaios/core/config_writer.py
-      - pyproject.toml
       - dodaios/ui/web/settings_routes.py
       - dodaios/providers/catalog.py
       - dodaios/ui/web/provider_spec.py
@@ -1013,7 +1123,6 @@ pages:
       - dodaios/core/protocols.py
       - dodaios/core/bus.py
       - dodaios/brain/factory.py
-      - pyproject.toml
     related:
       - providers-and-api-keys
       - jarvis-agents
@@ -1031,11 +1140,11 @@ pages:
     diataxis: reference
     summary: Check operating-system support, optional hardware and audio capabilities, headless behavior, and graceful feature fallbacks.
     authoritative_sources:
-      - pyproject.toml
       - install/README.md
       - install/install.ps1
       - install/install.sh
       - dodaios/platform/capabilities.py
+      - dodaios/platform/probes.py
     related:
       - install-dodaios
       - permissions

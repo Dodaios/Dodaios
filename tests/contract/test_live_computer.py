@@ -8,9 +8,9 @@ import pytest
 
 from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
 from dodaios.cu.direct import TOOL_DESCRIPTION, tool_schema
+from dodaios.live.config import build_backend_config, build_session_config
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
-from dodaios.live.config import build_backend_config, build_session_config
 from tests.fakes.fake_subscription_session import AppshotSubscriptionGateway
 
 

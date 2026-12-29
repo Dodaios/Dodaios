@@ -33,7 +33,6 @@ from filelock import FileLock, Timeout
 from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
-from dodaios.i18n import catalog as i18n_catalog
 from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
     bar_anchor,
@@ -1677,34 +1676,6 @@ def acquire_single_instance_lock(
                     "Dodaios lock is held but the holder is not responding."
                 ) from last_exc
             time.sleep(0.3)
-
-
-# ---------------------------------------------------------------------------
-# Conductor -> voice bridge
-# ---------------------------------------------------------------------------
-# Conductor is a standalone OSS package that must never import ``jarvis``, so
-# it cannot reach the EventBus itself. It hands out structured facts through
-# the ``on_event`` callback its Runner has always had; THIS side turns them
-# into a sentence and publishes it — the same seam every other embedded
-# component uses to get the bus.
-#
-# Division of labour: Conductor decides WHETHER a finished run is news
-# (``conductor.core.notify`` — state changes only, never every-run chatter);
-# Jarvis decides WHAT IS SAID and in WHICH LANGUAGE, so no locale is ever
-# baked into the standalone package.
-
-#: One plain sentence per news kind and locale. No job ids, no exit codes, no
-#: stack traces — the user hears the outcome; the technical reason rides along
-#: in ``AnnouncementRequested.detail``, which the transcript shows and the
-#: voice never speaks. Runtime voice output is the closed product surface, so
-#: these strings stay localized (AGENTS.md).
-_CONDUCTOR_NEWS_PHRASES: dict[str, dict[str, str]] = i18n_catalog.nested_table(
-    "ui.desktop.conductor_news_phrases"
-)
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -5512,27 +5483,22 @@ class DesktopApp:
             # a cron tick from still triggering a run mid-shutdown.
             wf_scheduler = getattr(self, "_workflow_scheduler", None)
             wf_store = getattr(self, "_workflow_store", None)
-            cd_scheduler = getattr(self, "_conductor_scheduler", None)
-            cd_store = getattr(self, "_conductor_store", None)
-            if any(x is not None for x in (wf_scheduler, wf_store, cd_scheduler, cd_store)):
+            if wf_scheduler is not None or wf_store is not None:
 
                 async def _workflow_cleanup() -> None:
-                    for sched in (wf_scheduler, cd_scheduler):
-                        try:
-                            if sched is not None:
-                                await sched.stop()
-                        except Exception:  # noqa: BLE001, S110
-                            # One scheduler refusing to stop must not skip the
-                            # other, nor the store closes below.
-                            pass
-                    for st in (wf_store, cd_store):
-                        try:
-                            if st is not None:
-                                await st.close()
-                        except Exception:  # noqa: BLE001, S110
-                            # Same: the process is exiting, so an unclosed
-                            # store handle is released by the OS anyway.
-                            pass
+                    try:
+                        if wf_scheduler is not None:
+                            await wf_scheduler.stop()
+                    except Exception:  # noqa: BLE001, S110
+                        # A scheduler refusing to stop must not skip the store close.
+                        pass
+                    try:
+                        if wf_store is not None:
+                            await wf_store.close()
+                    except Exception:  # noqa: BLE001, S110
+                        # The process is exiting, so an unclosed store handle
+                        # is released by the OS anyway.
+                        pass
 
                 try:
                     asyncio.run_coroutine_threadsafe(

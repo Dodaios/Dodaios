@@ -57,7 +57,7 @@ function rowFor(agent: SocietyAgent, body: Record<string, unknown>) {
       permission_ceiling: agent.permissionCeiling, approval_mode: agent.approvalMode ?? null,
       approval_rules: { require_approval: [], always_allow: [] },
       daily_budget_usd: agent.dailyBudgetUsd, max_concurrent_runs: agent.maxConcurrentRuns,
-      browser_mode: "own", browser_allowed_domains: [], computer_id: null, runtime: "jarvis",
+      browser_mode: "own", browser_allowed_domains: [], computer_id: null,
       session_id: agent.chatSessionId, created_ms: 0, updated_ms: 0,
       stats: { runs: 0, total_cost_usd: 0, last_active_ms: null },
       ...body,

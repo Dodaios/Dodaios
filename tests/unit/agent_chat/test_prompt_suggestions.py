@@ -30,7 +30,6 @@ from dodaios.agent_chat.turn_prompts import (
     split_next_message,
     take_next_message,
 )
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 from dodaios.agent_runtimes.acp import AcpTurn, initialize_request
 
 _LINE = {"type": "prompt_suggestion", "suggestion": "run the  tests\n", "session_id": "s"}
@@ -230,7 +229,7 @@ async def test_every_reader_gets_the_clean_reply_and_the_composer_the_guess(tmp_
     assert stored["prompt_suggestion"] == {"text": "yeah, I moved it around 4:20", "turn_id": "t1"}
 
 
-@pytest.mark.parametrize("runner", sorted({*_PLANNERS, *RUNNER_RUNTIMES}))
+@pytest.mark.parametrize("runner", sorted(_PLANNERS))
 def test_every_runner_has_one_source_of_suggestions(runner: str) -> None:
     """Claude Code predicts itself (``claude-cli``) or reads the protocol in its
     system prompt (``glm-cli``, ``test_thread_visuals``); all others get it with

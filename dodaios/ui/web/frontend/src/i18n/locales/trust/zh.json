@@ -216,7 +216,7 @@
     "channels_intro": "对话也会通过这些渠道到达你。",
     "channels_none": "没有已连接的聊天频道。",
     "screen_title": "屏幕",
-    "screen_intro": "仅在你要求时截取一次光标所在屏幕，之后即丢弃。",
+    "screen_intro": "仅在你要求时截取一次光标所在屏幕。如果你在聊天中用文字提出要求，图片会保存在该聊天的文件夹中；超过 7 天的副本会在下次向该文件夹保存文件时删除。",
     "screen_switch": "在你要求时可以查看屏幕",
     "recipients_line": "从这里联系过 {count} 位收件人",
     "state_on": "开启",
