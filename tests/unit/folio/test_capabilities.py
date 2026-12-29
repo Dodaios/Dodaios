@@ -426,6 +426,24 @@ async def test_nearest_returns_the_expected_entry(store: FolioStore, project: Pr
     assert capabilities.nearest(store, "boards", "export everything")[0].entry.area == "export"
 
 
+async def test_nearest_returns_a_stale_entry_and_says_it_is_stale(
+    store: FolioStore, project: Project
+) -> None:
+    """Whether a capability whose evidence vanished still counts is the caller's
+    decision: nearest returns it with its state, as it returns a current one."""
+    cmap, _ = await built(store, project)
+    folder = Path(project.folder)
+    git(folder, "rm", "-q", "cmd/server/export.go")
+    commit(folder, {})
+    assert cmap.recheck("boards", head(project)) == 1
+    found = cmap.nearest("boards", "Export every board to a file")
+    assert [(near.entry.job, near.entry.state) for near in found][:1] == [
+        ("export all boards to a file", "stale")
+    ]
+    shared = cmap.nearest("boards", "Let people share one board with a colleague")
+    assert (shared[0].entry.job, shared[0].entry.state) == ("share a board with someone", "current")
+
+
 WORDED = [
     ("see every board of the team", "boards"),
     ("share a board with someone", "sharing"),
@@ -1372,6 +1390,14 @@ DE_SPACED = "Notizen z. B. als PDF exportieren."  # i18n-allow: input vocabulary
 DE_NEEDS_A_WORD = "Aufgaben bzw. Termine morgens planen."  # i18n-allow: input vocabulary
 ES_SPACED = "Exportar notas, p. ej. a PDF."  # i18n-allow: input vocabulary
 LONG_LAST_WORD = "Export an archive of the transcriptions."
+#: A listed abbreviation of four letters, and the longest listed (six).
+DE_FOUR_LETTERS = "Notizen inkl. Anhänge exportieren."  # i18n-allow: input vocabulary
+SIX_LETTERS = "Export notes approx. Twice a day."
+#: German writes a date or a rank as a number and a stop before the word it counts.
+DE_ORDINAL = "Plane jeden 1. Montag ein Teamtreffen."  # i18n-allow: input vocabulary
+DE_DATE = "Die Miete am 1. Tag des Monats überweisen."  # i18n-allow: input vocabulary
+DE_MONTH = "Die Miete am 1. Okt. 2027 überweisen."  # i18n-allow: input vocabulary
+EN_MONTH = "Remind me on Jan. 1 to pay the rent."
 
 
 @pytest.mark.parametrize(
@@ -1396,13 +1422,29 @@ LONG_LAST_WORD = "Export an archive of the transcriptions."
         ('Export the "notes". Then share them.', 'Export the "notes".'),
         ("Export every single note. Then share them.", "Export every single note."),
         (f"{LONG_LAST_WORD} Then share them.", LONG_LAST_WORD),
+        *(
+            (f"{one} Then share them.", one)
+            for one in (DE_FOUR_LETTERS, SIX_LETTERS, DE_ORDINAL, DE_DATE, DE_MONTH, EN_MONTH)
+        ),
+        # a number that counts nothing: after a word that names something, before a
+        # function word, a year, a thousand
+        ("Export notes in version 2. Share them.", "Export notes in version 2."),
+        ("Export notes up to 10. Then share them.", "Export notes up to 10."),
+        ("Export the notes of 2027. Share them.", "Export the notes of 2027."),
+        ("Export up to 1,000. Notes stay.", "Export up to 1,000."),
+        # a number with no word before it in its sentence numbers a list
+        ("2. Export notes to a file. Then share them.", "Export notes to a file."),
+        ("## 2. Export notes. Then share them.", "Export notes."),
+        ("# To do\n1. Export notes to a file. Then share them.", "Export notes to a file."),
     ],
 )
 def test_the_job_sentence_runs_on_past_an_abbreviation(text: str, sentence: str) -> None:
-    """A stop ends a sentence unless the next word starts with a small letter or the word
-    before the stop is an abbreviation: one letter, letters with stops between them, or a
-    word that always needs one after it. A line break always ends one. Cut at "e.g.", the
-    job of a manager exporting notes read "Let a manager, e.g." and was near no entry."""
+    """A stop ends a sentence unless the next word starts with a small letter, the word
+    before the stop is an abbreviation (one letter, letters with stops between them, or a
+    word that always needs one after it), or the number before it counts the word after
+    it. A line break always ends one. Cut at "e.g.", the job of a manager exporting notes
+    read "Let a manager, e.g." and was near no entry; cut at "1.", "Plane jeden 1. Montag
+    ein Teamtreffen" read "Plane jeden 1." and was near none either."""
     assert capabilities._job_sentence(text) == sentence
 
 
@@ -1414,8 +1456,37 @@ def test_a_job_with_an_abbreviation_in_it_finds_its_entry(
         ("Let a manager, e.g. the team lead, export notes to a file", "export notes to a file"),
         ("Turn a recorded memo, e.g. a voice note, into written text", TRANSCRIBE),
         ("Turn a recorded memo, z. B. a voice note, into written text", TRANSCRIBE),
+        ("On Jan. 1, export notes to a file", "export notes to a file"),
     ):
         assert cmap.nearest("notes", text)[0].entry.job == job, text
+
+
+#: The jobs of a German calendar and accounts app (input vocabulary).
+GERMAN = [
+    ("Ein Teamtreffen für jeden Montag planen", "Kalender"),  # i18n-allow: input vocabulary
+    ("Die Miete jeden Monat überweisen", "Zahlungen"),  # i18n-allow: input vocabulary
+    ("Notizen als PDF exportieren", "Notizen"),  # i18n-allow: input vocabulary
+    ("Eine Notiz mit dem Team teilen", "Teilen"),  # i18n-allow: input vocabulary
+    ("Erinnerungen für Geburtstage anlegen", "Kalender"),  # i18n-allow: input vocabulary
+    ("Aufgaben nach Fälligkeit sortieren", "Aufgaben"),  # i18n-allow: input vocabulary
+    ("Belege für die Steuer sammeln", "Zahlungen"),  # i18n-allow: input vocabulary
+    ("Kontakte importieren", "Kontakte"),  # i18n-allow: input vocabulary
+]
+
+
+def test_a_job_with_a_date_in_it_finds_its_entry(store: FolioStore, tmp_path: Path) -> None:
+    """Cut at the stop of "1.", a German job with a day or a rank in it named none."""
+    tree = Tree(tmp_path / "de", commit(tmp_path / "de", {"README.md": "# Kalender\n"}))
+    cmap = CapabilityMap(store)
+    for job, area in GERMAN:
+        cmap.add("de", job, area, ["README.md"], tree)
+    for text, job in (
+        (DE_ORDINAL, GERMAN[0][0]),
+        (DE_DATE, GERMAN[1][0]),
+        (DE_MONTH, GERMAN[1][0]),
+    ):
+        found = cmap.nearest("de", text)
+        assert found and found[0].entry.job == job and found[0].score > 0.5, (text, found)
 
 
 @pytest.mark.parametrize("size", [10, 40])

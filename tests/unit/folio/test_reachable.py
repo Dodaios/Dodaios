@@ -165,6 +165,22 @@ def test_a_ruby_command_is_a_desc_that_opens_its_line(tmp_path: Path) -> None:
     assert reachable.declared_commands(tree) == [Surface("command", "cli.rb", "export")]
 
 
+def test_a_ruby_route_is_a_verb_that_opens_its_line(tmp_path: Path) -> None:
+    """A Rails route names its verb at the start of a line. A client call or a cache
+    read in any Ruby file holds the same words after something else and is no route,
+    nor is a route in a comment."""
+    tree = tree_of(
+        tmp_path,
+        {
+            "config/routes.rb": '  get "/boards", to: "boards#index"\n  # post "/old"\n',
+            "lib/api_client.rb": '    response = client.get "/api/boards"\n'
+            "    cache.get :boards\n"
+            '    http.post "/api/share", body\n',
+        },
+    )
+    assert reachable.routes(tree) == [Surface("route", "config/routes.rb", "GET /boards")]
+
+
 def test_settings_are_the_top_level_names_of_settings_files(tmp_path: Path) -> None:
     tree = tree_of(
         tmp_path,
@@ -320,7 +336,14 @@ def _failing(command: str, code: int) -> Any:
 def test_a_git_failure_is_never_read_as_nothing_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
-    tree = tree_of(tmp_path, {"main.go": 'mux.HandleFunc("GET /boards", b)\n', "a.md": "# A\n"})
+    tree = tree_of(
+        tmp_path,
+        {
+            "main.go": 'mux.HandleFunc("GET /boards", b)\n',
+            "a.md": "# A\n",
+            "README.md": "# A\n\n```sh\na serve\n```\n",
+        },
+    )
     monkeypatch.setattr(gitcmd, "git", _failing("grep", code))
     with pytest.raises(Unreadable, match="git grep"):
         reachable.collect(tree)
@@ -329,7 +352,14 @@ def test_a_git_failure_is_never_read_as_nothing_found(
     monkeypatch.setattr(gitcmd, "git", _failing("ls-tree", code))
     with pytest.raises(Unreadable, match="ls-tree"):
         Tree(tree.folder, tree.rev).has("main.go")
+    # git sizes the README (cat-file --batch-check), then cannot read it (cat-file blob):
+    # read as no commands, every claim on the README would go stale.
     monkeypatch.undo()
+    monkeypatch.setattr(gitcmd, "git", _failing("blob", code))
+    with pytest.raises(Unreadable, match="git cat-file README.md"):
+        reachable.readme_commands(Tree(tree.folder, tree.rev))
+    monkeypatch.undo()
+    assert texts(reachable.readme_commands(Tree(tree.folder, tree.rev))) == ["a serve"]
     # No match at all is an answer, and an empty one.
     assert reachable.routes(Tree(tree.folder, tree.rev).within(["a.md"])) == []
 
@@ -352,12 +382,32 @@ def drop_object(tree: Tree, path: str) -> None:
     loose.unlink()
 
 
+#: What git may print on standard error before an error, and go on: a warning.
+GIT_WARNING = "warning: unable to access 'info/attributes': Permission denied\n"
+
+
+def _warned_first(warning: str) -> Any:
+    """``gitcmd.git`` whose ``git grep`` prints ``warning`` on standard error before
+    anything else it prints there."""
+    real = gitcmd.git
+
+    def git_call(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        result = real(args, cwd, **kwargs)
+        if "grep" not in args:
+            return result
+        return gitcmd.Result(result.code, result.out, warning + result.err)
+
+    return git_call
+
+
+@pytest.mark.parametrize("warning", ["", GIT_WARNING])
 def test_a_file_git_cannot_read_is_unreadable_only_when_a_collector_needs_it(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warning: str
 ) -> None:
     """Read as "too large" or "no line matched", a README or a guide git could not read
     declared nothing, and every claim on it went stale. A blob no collector reads costs
-    nothing."""
+    nothing. A warning is no failure, and an error after one is still an error."""
+    monkeypatch.setattr(gitcmd, "git", _warned_first(warning))
     tree = tree_of(tmp_path, PARTIAL)
     everything = reachable.collect(tree)
     assert texts(everything) == ["tool export --all", "GET /boards", "Tool", "Guide"]
@@ -373,6 +423,30 @@ def test_a_file_git_cannot_read_is_unreadable_only_when_a_collector_needs_it(
     assert texts(reachable.routes(lacking)) == ["GET /boards"]
 
     drop_object(tree, "README.md")  # read whole
+    with pytest.raises(Unreadable, match="README.md"):
+        reachable.readme_commands(Tree(tree.folder, tree.rev))
+
+
+def damage_object(tree: Tree, path: str) -> None:
+    """Flip the last two bytes of the loose blob of ``path``, its checksum: git still
+    reads its header, and its size, and then fails to read its bytes."""
+    oid = tree.oid(path)
+    loose = Path(tree.folder) / ".git" / "objects" / oid[:2] / oid[2:]
+    loose.chmod(0o644)  # git writes its objects read-only
+    data = bytearray(loose.read_bytes())
+    data[-2] ^= 0xFF
+    data[-1] ^= 0xFF
+    loose.write_bytes(bytes(data))
+
+
+def test_a_damaged_readme_is_unreadable_never_a_readme_without_commands(
+    tmp_path: Path,
+) -> None:
+    """Read whole after git sized it, a README git could not read showed no commands,
+    and every claim on it went stale."""
+    tree = tree_of(tmp_path, PARTIAL)
+    assert texts(reachable.readme_commands(tree)) == ["tool export --all"]
+    damage_object(tree, "README.md")
     with pytest.raises(Unreadable, match="README.md"):
         reachable.readme_commands(Tree(tree.folder, tree.rev))
 

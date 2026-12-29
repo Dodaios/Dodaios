@@ -342,23 +342,33 @@ _SENTENCE_END = re.compile(r"[.!?]\s+|[\u3002\uff01\uff1f]|\n")
 #: read in the last :data:`_WORD_WINDOW` characters, so a stop costs the same however
 #: long the text before it.
 _LAST_WORD = re.compile(r"(?:^|[^\w.])((?:[^\W\d_]\.)*[^\W\d_]+)$")
+#: A number of at most three digits just before a stop, and the word before it, read in
+#: the same window: not a year ("of 2027."), nor the end of "1,000" or "1.000".
+_RANK = re.compile(r"(?<!\w)([^\W\d_]+)\s+\d{1,3}$")
+#: The word just after a stop, read in the same window.
+_NEXT_WORD = re.compile(r"[^\W\d_]+")
 _WORD_WINDOW: Final[int] = 12
 #: Words after which a stop never ends a sentence, as people write them in the
 #: languages of :data:`_FUNCTION_WORDS`: each needs a word after it ("bzw. Termine",
-#: "Mr. Smith"). Words that often end one ("etc.", "usw.") are not among them.
+#: "Mr. Smith", "Jan. 1"). Words that often end one ("etc.", "usw.") are not among
+#: them, nor the short forms of months that are words a sentence ends with ("may",
+#: "set", "out", "ago", "mar", "mai").
 _ABBREVIATIONS: Final[frozenset[str]] = frozenset(
     "approx cf dr esp incl mr mrs ms vs".split()
     + "bspw bzw ca evtl ggf inkl nr sog vgl zzgl".split()  # i18n-allow: input vocabulary
     + "aprox ej sr sra srta ex".split()  # i18n-allow: input vocabulary
+    + "jan feb apr jun jul aug sep sept oct nov dec".split()
+    + "mär okt dez ene abr dic fev".split()  # i18n-allow: input vocabulary
 )
 
 
-def _ends(text: str, mark: re.Match[str]) -> bool:
-    """Whether ``mark`` ends a sentence. A stop before a space does unless the next word
-    starts with a small letter ("e.g. the team lead", "etc. from the trash"), or the
-    word before it is an abbreviation: one letter ("z. B. Notizen"), letters with stops
-    between them ("z.B. Notizen") or one of :data:`_ABBREVIATIONS`. A line break always
-    ends one."""
+def _ends(text: str, mark: re.Match[str], start: int) -> bool:
+    """Whether ``mark`` ends the sentence that begins at ``start``. A stop before a
+    space does unless the next word starts with a small letter ("e.g. the team lead",
+    "etc. from the trash"), the word before it is an abbreviation: one letter ("z. B.
+    Notizen"), letters with stops between them ("z.B. Notizen") or one of
+    :data:`_ABBREVIATIONS`, or the number before it counts the word after it
+    (:func:`_counts`). A line break always ends one."""
     found = mark.group()
     if found[0] not in ".!?" or "\n" in found:
         return True
@@ -367,11 +377,27 @@ def _ends(text: str, mark: re.Match[str]) -> bool:
     if found[0] != ".":
         return True
     stop = mark.start()
-    word = _LAST_WORD.search(text[max(0, stop - _WORD_WINDOW) : stop])
+    window = text[max(0, stop - _WORD_WINDOW) : stop]
+    word = _LAST_WORD.search(window)
     if word is None:  # a number, a bracket or a quote before the stop
-        return True
+        return not _counts(text, mark, start)
     letters = word.group(1)
     return not ("." in letters or len(letters) == 1 or letters.lower() in _ABBREVIATIONS)
+
+
+def _counts(text: str, mark: re.Match[str], start: int) -> bool:
+    """Whether the stop of ``mark`` closes a number that counts the word after it, as
+    German writes a day or a rank ("jeden 1. Montag", "am 3. Oktober"): a number of at
+    most three digits after a word of its sentence that names nothing (an article, a
+    preposition: no word of :func:`_words`) and before one that can name a job. A
+    list's "1. Export" has no word before its number, "in version 2. Share" a word that
+    names something, and "up to 10. Then" a function word after it: each ends there."""
+    stop = mark.start()
+    rank = _RANK.search(text, max(start, stop - _WORD_WINDOW), stop)
+    if rank is None or _words(rank.group(1)):
+        return False
+    following = _NEXT_WORD.match(text, mark.end(), mark.end() + _WORD_WINDOW)
+    return following is not None and bool(_words(following.group()))
 
 
 def _sentences(text: str) -> Iterator[str]:
@@ -379,7 +405,7 @@ def _sentences(text: str) -> Iterator[str]:
     once from the start: a sentence costs only the text up to its end."""
     start = 0
     for mark in _SENTENCE_END.finditer(text):
-        if _ends(text, mark):
+        if _ends(text, mark, start):
             yield text[start : mark.start() + len(mark.group().rstrip())]
             start = mark.end()
     yield text[start:]
