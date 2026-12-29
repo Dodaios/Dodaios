@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,7 +101,8 @@ def kimi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     script = tmp_path / "kimi.py"
     script.write_text(KIMI, encoding="utf-8")
     monkeypatch.setattr(runner_cli, "kimi_argv_prefix", lambda: [sys.executable, str(script)])
-    return {"KIMI_CODE_HOME": str(tmp_path)}
+    # On top of this process's own: without SYSTEMROOT, Windows opens no socket.
+    return {**os.environ, "KIMI_CODE_HOME": str(tmp_path)}
 
 
 async def test_kimi_imports_the_session_through_its_own_server(
@@ -119,6 +121,7 @@ async def test_an_older_kimi_leaves_the_thread_as_it_is(
 ) -> None:
     (tmp_path / "old").touch()
     assert not await kimi_desktop.list_in_desktop(kimi, "session_1")
+    assert (tmp_path / "seen.json").exists()  # It was asked, and has no such call.
 
 
 def test_the_open_app_is_asked_first_and_the_token_stays_here(tmp_path: Path) -> None:

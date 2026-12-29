@@ -106,7 +106,7 @@ async def _import_once(env: dict[str, str], session_id: str) -> bool:
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=_START_TIMEOUT_S)
         ready = json.loads(line.decode("utf-8", errors="replace") or "null")
         if not isinstance(ready, dict) or not ready.get("origin"):
-            return False
+            raise ValueError("Kimi's local server did not start")
         return await _import(str(ready["origin"]), str(ready.get("token") or ""), session_id)
     finally:
         if proc.returncode is None:
@@ -115,5 +115,5 @@ async def _import_once(env: dict[str, str], session_id: str) -> bool:
                 await asyncio.wait_for(proc.wait(), timeout=5.0)
             except TimeoutError:
                 log.debug("agent chat: kimi server did not stop on its own; killing")
-                proc.kill()
+                _rc._kill(proc)
                 await proc.wait()

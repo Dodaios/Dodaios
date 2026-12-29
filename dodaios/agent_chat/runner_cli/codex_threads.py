@@ -101,8 +101,7 @@ async def app_server(env: dict[str, str], cwd: Path | None = None) -> AsyncItera
             await asyncio.wait_for(proc.wait(), timeout=2.0)
         except TimeoutError:
             log.debug("agent chat: codex app-server did not exit on its own; killing")
-            with contextlib.suppress(ProcessLookupError):  # It exited just now.
-                proc.kill()
+            _rc._kill(proc)
             await proc.wait()
 
 
