@@ -113,7 +113,7 @@ def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str, s
     raise ValueError(f"Unsupported runner or provider: {target!r}")
 
 
-def _normalized_permissions(
+def carried_permissions(
     session: AgentChatSession, from_runner: str, to_runner: str
 ) -> tuple[str, str]:
     """Map the session's permission_mode and build_mode onto the target runner's ladder."""
@@ -253,7 +253,7 @@ def switch_session_runner_internal(
         if packet is not None:
             pending_handover = packet.block
 
-    permission, build = _normalized_permissions(session, from_runner, to_runner)
+    permission, build = carried_permissions(session, from_runner, to_runner)
     fields: dict[str, Any] = {
         "provider": to_provider,
         "model": to_model,

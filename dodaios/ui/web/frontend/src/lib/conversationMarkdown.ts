@@ -159,7 +159,7 @@ export function formatTimestamp(ms: number, offsetMinutes: number = -new Date(ms
  * gets its closing fence: left open, it would take every later heading of the
  * file into the code block.
  */
-function withClosedFence(text: string): string {
+export function withClosedFence(text: string): string {
   let open: { mark: string; size: number } | null = null;
   for (const line of text.split("\n")) {
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);

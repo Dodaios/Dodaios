@@ -101,7 +101,7 @@ jobs:
           BRANCH: bot/contributor-wall
         run: |
           set -euo pipefail
-          if git diff --quiet -- README.md; then
+          if git diff --quiet -- README.md docs/i18n; then
             echo "contributors: nothing changed, no pull request."
             exit 0
           fi
@@ -111,7 +111,7 @@ jobs:
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- README.md
+          git add -- README.md docs/i18n
           git commit -m "docs(readme): refresh the contributor avatar wall"
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # One bot branch, rebuilt from main each run: an older refresh that

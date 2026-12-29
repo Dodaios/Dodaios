@@ -1,5 +1,11 @@
 # Microsoft sign-in for Outlook, OneDrive, Teams, SharePoint, OneNote, To Do and Azure
 
+> **Current catalog.** Version 7.0.0 narrowed the built-in catalog to developer
+> tools. **Microsoft Azure** is the only plugin of this family left in it; Outlook,
+> OneDrive, Teams, SharePoint, OneNote and To Do were retired
+> (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`). The rows
+> for them below apply only to a custom catalog entry.
+
 A normal user clicks **Connect**, signs in at Microsoft in the browser, and
 approves the permissions for that plugin. No Azure portal, no app
 registration, no client id and no client secret.

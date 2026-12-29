@@ -66,11 +66,15 @@ export function ChatPromptCard({
 export function ChatPromptButton({
   children,
   onClick,
+  onPointerEnter,
+  onFocus,
   disabled,
   testId,
 }: {
   children: ReactNode;
   onClick: () => void;
+  onPointerEnter?: () => void;
+  onFocus?: () => void;
   disabled?: boolean;
   testId?: string;
 }) {
@@ -78,6 +82,8 @@ export function ChatPromptButton({
     <button
       type="button"
       onClick={onClick}
+      onPointerEnter={onPointerEnter}
+      onFocus={onFocus}
       disabled={disabled}
       data-testid={testId}
       className="shrink-0 rounded-full bg-foreground px-4 py-1.5 text-sm font-medium text-background transition-colors hover:bg-foreground/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"

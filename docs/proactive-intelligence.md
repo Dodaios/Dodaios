@@ -299,7 +299,7 @@ untrusted data:
   `3h`, tomorrow), `Not useful`, `Less like this`, and one-click `Undo`.
   Settlement notices (`proactive_insight_resolved`) collapse settled state
   silently without triggering notifications.
-- **Settings (`InitiativeSection.tsx` and `ProactiveConnectorsPanel.tsx`):**
+- **The assistant's profile page (`InitiativeSection.tsx` and `ProactiveConnectorsPanel.tsx`):**
   Exposes proactivity level (`off` / `important` / `everything`), topic
   switches (`mail`, `calendar`, `agents`, `deadlines`), check cadence, Morning
   Brief toggle and local time, manual **Check connectors now** trigger

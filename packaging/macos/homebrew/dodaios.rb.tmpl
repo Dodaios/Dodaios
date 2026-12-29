@@ -1,0 +1,32 @@
+cask "dodaios" do
+  arch arm: "arm64", intel: "x64"
+
+  version "{{VERSION}}"
+  sha256 arm:   "{{SHA256_ARM64}}",
+         intel: "{{SHA256_X64}}"
+
+  url "https://github.com/{{REPO}}/releases/download/v#{version}/Dodaios-macOS-#{arch}.dmg"
+  name "Dodaios"
+  desc "Open-source desktop app to coordinate coding agents on your own machine"
+  homepage "https://github.com/{{REPO}}"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on macos: ">= :{{MIN_MACOS_CODENAME}}"
+
+  app "{{MACOS_APP_NAME}}"
+  binary "#{appdir}/{{MACOS_APP_NAME}}/Contents/MacOS/{{CLI_EXE_NAME}}"
+
+  zap trash: [
+    "~/.dodaios-data",
+    "~/.jarvis",
+    "~/Library/Application Support/JarvisVoiceEngine",
+    "~/Library/Caches/{{BUNDLE_IDENTIFIER}}",
+    "~/Library/LaunchAgents/{{AUTOSTART_LABEL}}.plist",
+    "~/Library/Preferences/{{BUNDLE_IDENTIFIER}}.plist",
+    "~/Library/Saved Application State/{{BUNDLE_IDENTIFIER}}.savedState",
+  ]
+{{CAVEATS_BLOCK}}end

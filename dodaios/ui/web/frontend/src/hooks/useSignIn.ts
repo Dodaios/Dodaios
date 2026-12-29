@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fill, useT } from "@/i18n";
 import { requestPluginFocus } from "@/lib/customConnector";
-import { openExternalUrl } from "@/lib/openExternal";
+import { reserveExternalTab } from "@/lib/openExternalTab";
 import { useEventStore } from "@/store/events";
 
 /**
@@ -13,6 +13,23 @@ import { useEventStore } from "@/store/events";
 
 const POLL_MS = 2_500;
 const GIVE_UP_MS = 10 * 60_000;
+const PREWARM_TTL_MS = 60_000;
+const prewarmedAt = new Map<string, number>();
+
+export function clearPluginPrewarm(id: string): void {
+  prewarmedAt.delete(id);
+}
+
+/** Speculatively pre-warm a single plugin's remote OAuth start (DCR / device flow). */
+export function prewarmPluginConnect(id: string): void {
+  if (!id) return;
+  const now = Date.now();
+  if (now - (prewarmedAt.get(id) ?? 0) < PREWARM_TTL_MS) return;
+  prewarmedAt.set(id, now);
+  void fetch(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/prepare`, {
+    method: "POST",
+  }).catch(() => undefined);
+}
 
 export type SignInPhase =
   | { kind: "idle" }
@@ -83,44 +100,56 @@ export function useSignIn(label: string, onConnected: () => void | Promise<void>
   };
 
   const connectPlugin = async (id: string) => {
-    let flow: Record<string, unknown>;
+    clearPluginPrewarm(id);
+    const pendingTab = reserveExternalTab();
     try {
-      flow = await postJson(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/start`);
-    } catch {
-      // Token paste, an instance address or a pending client: the Plugins page
-      // has the full dialog. The card keeps watching for the connection.
-      requestPluginFocus(id);
-      setActiveSection("plugins");
-      setPhase({ kind: "waiting" });
-      watch(() => pluginConnected(id));
-      return;
-    }
-    const flowId = String(flow.flow_id ?? "");
-    if (flow.kind === "device_flow") {
-      const verifyUrl = String(flow.verification_uri_complete ?? flow.verification_uri ?? "");
-      if (verifyUrl) await openExternalUrl(verifyUrl);
-      setPhase({ kind: "waiting", code: String(flow.user_code ?? ""), verifyUrl });
-    } else {
-      if (flow.open_url) await openExternalUrl(String(flow.open_url));
-      setPhase({ kind: "waiting" });
-    }
-    if (flow.kind === "local" || !flowId) {
-      watch(() => pluginConnected(id));
-      return;
-    }
-    watch(async () => {
-      const res = await fetch(
-        `/api/marketplace/plugins/${encodeURIComponent(id)}/connect/poll/${encodeURIComponent(flowId)}`,
-      );
-      if (res.status === 404) return pluginConnected(id);
-      const data = (await res.json()) as { state?: string; error?: string };
-      if (data.state === "error") {
-        stopRef.current();
-        setPhase({ kind: "failed", message: fill(t("connect_card.failed"), { label }) });
-        return false;
+      let flow: Record<string, unknown>;
+      try {
+        flow = await postJson(`/api/marketplace/plugins/${encodeURIComponent(id)}/connect/start`);
+      } catch {
+        pendingTab.cancel();
+        // Token paste, an instance address or a pending client: the Plugins page
+        // has the full dialog. The card keeps watching for the connection.
+        requestPluginFocus(id);
+        setActiveSection("plugins");
+        setPhase({ kind: "waiting" });
+        watch(() => pluginConnected(id));
+        return;
       }
-      return data.state === "connected";
-    });
+      const flowId = String(flow.flow_id ?? "");
+      if (flow.kind === "device_flow") {
+        const verifyUrl = String(
+          flow.verification_uri_complete || flow.verification_uri || flow.open_url || "",
+        );
+        setPhase({ kind: "waiting", code: String(flow.user_code ?? ""), verifyUrl });
+        if (verifyUrl) await pendingTab.open(verifyUrl);
+        else pendingTab.cancel();
+      } else {
+        const openUrl = flow.open_url ? String(flow.open_url) : "";
+        setPhase({ kind: "waiting", verifyUrl: openUrl || undefined });
+        if (openUrl) await pendingTab.open(openUrl);
+        else pendingTab.cancel();
+      }
+      if (flow.kind === "local" || !flowId) {
+        watch(() => pluginConnected(id));
+        return;
+      }
+      watch(async () => {
+        const res = await fetch(
+          `/api/marketplace/plugins/${encodeURIComponent(id)}/connect/poll/${encodeURIComponent(flowId)}`,
+        );
+        if (res.status === 404) return pluginConnected(id);
+        const data = (await res.json()) as { state?: string; error?: string };
+        if (data.state === "error") {
+          stopRef.current();
+          setPhase({ kind: "failed", message: fill(t("connect_card.failed"), { label }) });
+          return false;
+        }
+        return data.state === "connected";
+      });
+    } finally {
+      pendingTab.cancel();
+    }
   };
 
   /** Run one sign-in; whatever it throws ends as the card's "try again" line. */

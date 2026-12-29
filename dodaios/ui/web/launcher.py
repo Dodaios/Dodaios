@@ -1272,9 +1272,9 @@ def _missing_window_toolkit() -> str | None:
         f"missing from this Python install.\n\n"
         f"Python: {sys.executable}\n\n"
         f"Install the desktop extra:\n"
-        f"    pip install 'personal-jarvis[full]'\n\n"
+        f"    pip install 'dodaios[full]'\n\n"
         f"Or start it without a window:\n"
-        f"    jarvis serve"
+        f"    dodaios serve"
     )
 
 

@@ -124,6 +124,10 @@ live probe demonstrates one controlled project-specific planning improvement.
 
 ## Verification
 
+This is the record of the removed experience journal. The contract test and
+the script named here are no longer in the tree; the current loop is covered by
+`tests/unit/society/test_learning.py` and `test_learning_loop_v2.py`.
+
 - Contract: `tests/contract/test_agent_learning_loop.py`, including restart,
   strict scope, concurrent writers, poisoned input, corrections, negative
   feedback, failed turns, independent reviews and Dodaios chat/voice integration.
