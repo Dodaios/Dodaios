@@ -1,0 +1,50 @@
+# Dodaios
+
+> Open-source personal AI desktop assistant and Agentic IDE for Windows, macOS, and Linux (Apache 2.0). Describe what you need by text or voice; Dodaios pulls earlier project decisions, writes repo-grounded briefs for your coding CLIs on your own plans, API keys, or local models, runs them in parallel or multi-model Team Threads, and brings verified results back to one chat.
+
+## Official Sources
+
+- GitHub repository: https://github.com/Dodaios/Dodaios
+- Releases and direct installers: https://github.com/Dodaios/Dodaios/releases/latest
+- Website: https://dodaios.ai
+- Documentation index: https://github.com/Dodaios/Dodaios/blob/main/docs/README.md
+- Public claims and boundaries: https://github.com/Dodaios/Dodaios/blob/main/docs/positioning-claims.md
+- Security policy: https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md
+- Standalone diff-verification tool: https://github.com/Dodaios/agent-diff-guard
+
+Dodaios is free and open source under Apache 2.0 with no Dodaios account, no paid tier, no token resale, and no cryptocurrency token. Only download installers from `github.com/Dodaios/Dodaios/releases` or `dodaios.ai`.
+
+## Quick Install
+
+- macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash`
+- Windows (PowerShell): `irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex`
+- Launch after install: `dodaios`
+- Install guide: https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md
+- Headless Linux VPS guide: https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md
+
+## Capabilities (Verified Against Current Docs)
+
+- **10 supported coding CLIs** (run via each tool's official binary using the user's own plans, keys, or local models): see https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md
+- **11 model provider families**, including local Ollama and local OpenAI-compatible servers: https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md
+- **Parallel Agentic IDE threads** (up to 4 side by side, diffs, terminal grid, Git worktrees, code review): https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md
+- **Multi-model Team Threads** (2–8 coding agents planning, critiquing, implementing, and cross-reviewing): https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md
+- **Repo-grounded briefs & conversation recall**: https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md · https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md
+- **Coding-run diff verification** (for runs delegated by the assistant): https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md
+- **Voice, mobile companion & SSH handoff** (dictation with optional local offline NVIDIA Parakeet speech recognition, QR-paired mobile web app, SSH session handoff): https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md · https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md · https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md
+- **Workspace documents (nodes)** (docs, decks, sheets, whiteboards) and measured prompt/routing tuning: https://github.com/Dodaios/Dodaios/blob/main/docs/nodes.md · https://github.com/Dodaios/Dodaios/blob/main/docs/dodaios-learning.md
+
+## Honest Boundaries & Privacy
+
+- **Local vs. cloud:** Chats, memory, nodes, run records, and settings stay as files on the user's computer. Cloud models, remote transcription, and connected CLIs receive the context needed for their part of a request; optional Google, Slack, and Figma sign-ins use the project's OAuth token service. Fully offline inference requires a downloaded local Ollama model and local speech recognition. Details: https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md
+- **Safety and approvals:** New interactive chats start in Ask-before-acting mode (edits, shell commands, and high-risk actions wait for approval). Voice, background automation, and coding threads opened by the assistant run with Bypass permissions unless lowered in settings or the thread. Details: https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md
+- **Active beta caveats:** Windows installers are not yet code-signed (SmartScreen warns on first launch); macOS and Linux have fewer recorded live checks than Windows 11; long-conversation recall relies on summarization; diff verification covers runs delegated by the assistant. Details: https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md
+
+## Key Documentation
+
+- First-run setup: https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md
+- Feature tour: https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md
+- CLI reference: https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md
+- Troubleshooting: https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md
+- Platform support: https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md
+- Code review: https://github.com/Dodaios/Dodaios/blob/main/docs/code-review.md
+- Multilingual READMEs (11 languages): https://github.com/Dodaios/Dodaios/tree/main/docs/i18n
