@@ -100,7 +100,7 @@ export function ThreadCallBar({ call, agent, pane, threadId, title = "", draftKe
   const spoken = useSpoken(threadId, speaking);
   const working = phase === "working" || turn !== null;
   // Its words come first; then what waits for the person, then what it works on.
-  const above = spoken ? "caption" : phase === "asking" ? "approval" : working && phase !== "starting" ? "topic" : "caption";
+  const above = spoken ? "caption" : phase === "asking" ? "approval" : working && phase !== "starting" ? "topic" : "nothing";
   // Dictation: the agent takes the words down until they are sent, and answers in writing.
   const recording = call.can_send;
   const sent = useSentWords(threadId, call);
@@ -169,20 +169,21 @@ export function ThreadCallBar({ call, agent, pane, threadId, title = "", draftKe
   return <div className="selection-text-only relative mx-auto w-full max-w-[760px]" data-testid="thread-call" data-phase={phase}>
     <p role="status" className="sr-only">{says}</p>
     <div ref={box}>
-      <div className={cn("relative z-10 grid h-6 items-center justify-items-center [&>*]:col-start-1 [&>*]:row-start-1", opening ? "-mt-9 mb-3" : "mb-3")}>
-        <div className={cn("w-full", above !== "caption" && "invisible")}><SpokenCaption text={spoken} speaking={speaking} /></div>
+      {/* Tucked behind the box like the strip below it, and out of sight while there is nothing to say. */}
+      <div className={cn("call-tab", opening && "-mt-9")} data-open={above !== "nothing" || undefined}>
+        <div className={cn("w-full", (above === "approval" || above === "topic") && "invisible")}><SpokenCaption text={spoken} speaking={speaking} /></div>
         {above === "approval" ? <button type="button" onClick={openTerminal} data-testid="thread-call-approve"
-          className="call-status inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-accent px-3 text-sm font-medium text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          className="call-status inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-accent px-3 text-sm font-medium text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <SquareTerminal aria-hidden className="h-4 w-4 shrink-0" /><span className="truncate">{says}</span>
         </button>
           : above === "topic" && <CallTopic label={title || t("thread_turn.thinking")} hint={call.can_mute ? t("ide_threads.voice.call.more") : ""} />}
       </div>
       <div className="relative">
-        <CallLight call={call} bars={bars} lift={opening ? 4 : 30} />
         <div className="relative z-10 overflow-hidden rounded-[20px] [container-type:inline-size] border border-border-strong/75 bg-card shadow-[0_12px_32px_-12px_rgb(var(--scrim-rgb)/0.55)] transition-[border-color] focus-within:border-border-strong">
           {opening ? <>{field}<div className="flex items-center justify-between gap-2 px-4 pb-3.5 pt-1">{terminal}{controls}</div></>
             : <div className="flex items-end gap-1.5 p-2">{terminal}<div className="min-w-0 flex-1">{field}</div>{controls}</div>}
         </div>
+        <CallLight call={call} bars={bars} />
       </div>
       {strip}
     </div>

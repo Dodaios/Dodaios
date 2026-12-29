@@ -942,21 +942,27 @@ The layout stays calm: messages and scrolling are instant, only light, dots and
 labels move. Until the first words the start page stays as it is, then the box
 glides to the foot of the chat.
 
-- **Light.** One glow behind the box's top edge (`glow.ts`, a canvas at 24
-  frames a second, half of that while it is faint). Blue (`--accent`) is the
-  person, the warm pair (`--call-agent`, `--call-agent-edge`) is the agent, and
-  the colour changes over by mixing. Only its brightness follows the voice
-  (`callLight.ts`); it is almost out while nobody speaks.
+- **Light.** The message box's own edge lights up (`edgeLight.ts`, a canvas over
+  the box that is measured from its size and round corners): a bright line on the
+  border and a soft light that stays close to it. Blue (`--accent`) is the
+  person, the warm pair (`--call-agent`, `--call-agent-edge`) is the agent. The
+  brightness follows the voice (`callLight.ts`): each syllable sets out in the
+  middle of the top edge and runs around the box, the same on both sides, and so
+  does the change of colour. While the call connects or the agent works a glint
+  takes that way now and then. While nobody speaks the edge is a thin, still
+  line, and with the microphone muted it is dark.
 - **Bars.** The three bars in "End call" show the microphone and nothing else.
   They are three dots while the call connects.
 - **Words.** What a dictation takes down stands in the box in italics, on one
   line that keeps its end in view, until it stands in the chat as a message.
   What the agent says runs above the box as a caption (`SpokenCaption.tsx`);
-  each word blurs in and out on its own clock.
+  each word blurs in and out on its own clock. That line, like the topic and the
+  button for an approval, stands on a tab that slides out from behind the box,
+  the same shape as the strip below it.
 - **Work.** The line of work names the step under way, with a glyph for the kind
   of work (`CallWork.tsx`: thinking or running, reading or searching,
   sub-agents) and the turn's seconds. Once the agent speaks again it folds into
-  its summary. The thread's title stands above the box meanwhile.
+  its summary. The thread's title stands on the tab meanwhile.
 - **Spoken or written.** An answer said aloud has a small wave in the margin.
   Its turn's id starts with `call-`; a turn that was dictated, whose answer is
   only written, starts with `voice-`.

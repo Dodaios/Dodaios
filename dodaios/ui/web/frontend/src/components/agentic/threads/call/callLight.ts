@@ -1,11 +1,11 @@
 import type { VoiceCall } from "@/lib/cliVoiceApi";
 
 /**
- * How bright the light above the message box is during a call, whose voice it
+ * How bright the edge of the message box is during a call, whose voice it
  * shows, and how high the three microphone bars stand.
  */
 export interface Light {
-  /** Opacity of the glow. Its size never changes with the voice. */
+  /** Brightness of the edge. */
   glow: number;
   /** 0: the person's colour, 1: the agent's. */
   agent: number;
@@ -15,8 +15,7 @@ export interface Light {
 
 export const DARK: Light = { glow: 0, agent: 0, bars: [0, 0, 0] };
 
-const CONNECTING = 0.02;
-const OPEN_MIC = 0.05;
+const OPEN_MIC = 0.07;
 const PERSON = 0.33;
 const AGENT = 0.42;
 
@@ -26,6 +25,10 @@ const FALL_S = 0.25;
 const COLOUR_S = 0.48;
 const BAR_RISE_S = 0.05;
 const BAR_FALL_S = 0.08;
+
+/** While the call connects, or the agent works, a glint sets out around the box every so many seconds. */
+const GLINT = 0.24;
+const glint = (s: number, every: number) => GLINT * Math.exp(-((((s % every) - 0.3) / 0.16) ** 2));
 
 const toward = (from: number, to: number, dt: number, tau: number) => to + (from - to) * Math.exp(-dt / tau);
 
@@ -41,8 +44,8 @@ export function stepLight(light: Light, phase: VoiceCall["phase"], mic: number, 
   const heard = phase === "listening" ? Math.min(1, mic) : 0;
   const glow = phase === "speaking" ? AGENT * (0.4 + 0.6 * speech(s))
     : phase === "listening" ? OPEN_MIC + (PERSON - OPEN_MIC) * Math.min(1, heard * 1.5)
-      : phase === "starting" ? CONNECTING
-        : phase === "working" ? OPEN_MIC : 0;
+      : phase === "starting" ? OPEN_MIC + glint(s, 1.3)
+        : phase === "working" ? OPEN_MIC + glint(s, 2.8) : 0;
   const bands = [heard, heard * (0.55 + 0.3 * Math.sin(s * 9)), heard * (0.25 + 0.2 * Math.sin(s * 6 + 1))];
   const bar = (i: number) => toward(light.bars[i], bands[i], dt, bands[i] > light.bars[i] ? BAR_RISE_S : BAR_FALL_S);
   return {

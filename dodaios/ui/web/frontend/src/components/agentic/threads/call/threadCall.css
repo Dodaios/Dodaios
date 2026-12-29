@@ -48,6 +48,33 @@
 @keyframes call-fade { from { opacity: 0; } }
 
 /*
+ * The line above the message box, on a tab that slides out from behind it: the
+ * same shape as the strip below (ThreadBranchBar), upside down.
+ */
+.call-tab {
+  position: relative;
+  display: grid;
+  width: calc(100% - 2.75rem);
+  height: 52px;
+  margin: 0 auto -1rem;
+  padding: 6px 12px 0;
+  align-items: start;
+  justify-items: center;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-bottom: 0;
+  border-radius: 1rem 1rem 0 0;
+  background: hsl(var(--sidebar));
+  transform: translateY(38px);
+  transition: transform 260ms cubic-bezier(0.22, 0.61, 0.36, 1) 700ms;
+}
+.call-tab[data-open] {
+  transform: none;
+  transition-delay: 0ms;
+}
+.call-tab > * { grid-area: 1 / 1; }
+
+/*
  * The caption: one centred line. Every word lives on its own clock, blurring
  * in and later out, while the line glides so that what is left stays centred.
  */
@@ -189,7 +216,7 @@
   .call-glyph[data-figure="orbit"] > i:nth-child(3), .call-glyph[data-figure="pulse"] > i:nth-child(3) { transform: translateX(6px) scale(0.8); }
   .call-glyph[data-figure="square"] > i { transform: translate(var(--x), var(--y)) scale(0.9); }
   .call-glyph-slot { transition: none; }
-  .call-caption > div { transition: none; }
+  .call-tab, .call-caption > div { transition: none; }
   .call-caption span { animation: call-gone 1ms linear var(--stays) forwards; }
 }
 @keyframes call-gone { to { opacity: 0; } }

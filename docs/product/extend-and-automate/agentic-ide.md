@@ -118,8 +118,8 @@ Some coding CLIs have a voice mode of their own. For those, the sound-wave butto
 the microphone starts a call in the chat. The CLI itself listens, on your own
 subscription; an API key is not enough.
 
-1. Select the sound-wave button. The light above the message box shows who speaks: blue is
-   you, orange is the agent.
+1. Select the sound-wave button. The edge of the message box lights up for whoever
+   speaks: blue is you, orange is the agent.
 2. Talk, or type into the box at the same time. What you said and the answers appear as
    messages in the chat; a small sound wave marks what the agent said aloud. While it works
    you see its current step, and the square button stops it.
