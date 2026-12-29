@@ -29,7 +29,8 @@ A goal ends in one of five ways, each with its numbers and a ``reason``:
   composed goal, the project's work no longer reaches its subject
   (:data:`IDLE_WINDOWS`).
 * ``superseded``: another goal replaced it (the project fell below the level
-  the goal counted, so the goal for the level it is at now took its place).
+  the goal counted, so the goal for the level it is at now took its place, or
+  the open goal that already holds that subject and metric did).
 
 Neither ``given_up`` nor ``superseded`` leaves a lesson: nothing was measured.
 
@@ -609,28 +610,42 @@ def _open_wanted(
     metric, against the fixed rules too, so the person's seal never finds either taken. No
     goal opens on a subject and metric an open goal holds, a composed one included: one bet
     is counted, judged and taught from once. A new level goal takes the place of the level
-    goals in ``replaced``, which end as superseded by it. True when a goal was opened."""
+    goals in ``replaced``, which end as superseded by it, or by the open goal that already
+    holds its subject and metric; until then they keep their places. True when a goal was
+    opened or superseded."""
     changed = False
     waits = len(drafts)
     taken = {_key(goal) for goal in still_open}
-    bets = {sentence_of(goal).key() for goal in still_open} | {said.key() for said in drafts}
+    holders = {sentence_of(goal).key(): goal for goal in still_open}
+    bets = set(holders) | {said.key() for said in drafts}
     for goal in wanted:
-        if len(still_open) + waits >= MAX_OPEN:
+        old = replaced if goal.kind == "level" else []
+        if len(still_open) + waits + len(replaced) - len(old) >= MAX_OPEN:
             break
-        if _key(goal) in taken or sentence_of(goal).key() in bets:
+        bet = sentence_of(goal).key()
+        if _key(goal) in taken or bet in bets:
+            if old and bet in holders:
+                _supersede(store, old, holders[bet].id, now)
+                replaced, changed = [], True
             continue
         goal.after_ms, goal.opened_ms = after, now
-        old = replaced if goal.kind == "level" else []
         goal.parents = [{"kind": "goal", "id": gone.id} for gone in old]
         opened = store.open_goal(goal)
-        for gone in old:
-            why = {"code": "level_fell", "by": opened.id}
-            store.settle_goal(gone, "superseded", gone.result, now, reason=why)
+        _supersede(store, old, opened.id, now)
+        if old:
+            replaced = []
         still_open.append(opened)
         taken.add(_key(goal))
-        bets.add(sentence_of(goal).key())
+        bets.add(bet)
         changed = True
     return changed
+
+
+def _supersede(store: FolioStore, old: Sequence[Goal], by: str, now: int) -> None:
+    """End the level goals the project fell below: the goal ``by`` holds their place now."""
+    for gone in old:
+        why = {"code": "level_fell", "by": by}
+        store.settle_goal(gone, "superseded", gone.result, now, reason=why)
 
 
 def _idle(

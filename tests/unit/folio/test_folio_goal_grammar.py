@@ -148,10 +148,10 @@ def test_each_metric_counts_what_its_name_says() -> None:
 #: choose which runs and proposals a goal counts (``measure``, ``guard``), judge it (``met``)
 #: and keep what it is judged against (the store, which refuses to rewrite a target).
 MEASURED_WITH = (
-    "dodaios/folio/metrics.py",
-    "dodaios/folio/goals.py",
-    "dodaios/folio/record.py",
     "dodaios/folio/capability.py",
+    "dodaios/folio/goals.py",
+    "dodaios/folio/metrics.py",
+    "dodaios/folio/record.py",
     "dodaios/folio/store.py",
 )
 
@@ -1224,6 +1224,69 @@ def test_a_fixed_source_rule_leaves_a_composed_source_goal_alone(tmp_path: Path)
     goals.review(store, "k", runs, proposals + ideas + late, NOW + 10)
     keys = [goals.sentence_of(goal).key() for goal in _open(store)]
     assert keys == [("source", "idea", "bad_proposals")]
+
+
+def _fallen() -> tuple[list[Run], list[Proposal], list[Run], list[Proposal]]:
+    """A project at level 2 (its level-1 runs, the oldest first: f c c x c), then two more
+    level-1 runs that fail (it falls to level 1) and two unwanted proposals from ``issue``
+    (the source rule asks for a goal)."""
+    proposals = [
+        proposal("p1", state="merged", at=1, run="p1-10"),
+        proposal("p2", state="merged", at=2, run="p2-1", level=2),
+    ]
+    runs = history("p1", "fccxc", start=10)
+    fails = history("p1", "ff", start=2 * NOW)
+    bad = [
+        proposal(f"i{n}", source="issue", state=state, at=2 * NOW + 10 + n)
+        for n, state in enumerate(["declined", "discarded"])
+    ]
+    return runs, proposals, fails, bad
+
+
+#: The level-1 bet a composed goal may hold while the project is at level 2.
+_LEVEL_ONE = goals.Sentence("project", "1", "clean_runs", "at_least", 4, 5)
+
+
+def test_a_level_goal_the_project_fell_below_ends_by_the_goal_that_holds_its_bet(
+    tmp_path: Path,
+) -> None:
+    """The project falls below the level goal's level while a composed goal already holds the
+    bet the new level goal would make. That goal takes the old one's place: the old one ends
+    superseded by it, and at most 2 goals stay open."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals, fails, bad = _fallen()
+    goals.review(store, "k", runs, proposals, NOW)
+    assert [(g.kind, g.subject) for g in _open(store)] == [("level", "2")]
+    composed = goals.offer(store, "k", _LEVEL_ONE, runs, proposals, NOW + 1, mode=2)
+    assert composed["state"] == "open"
+    assert goals.review(store, "k", runs + fails, proposals + bad, NOW + 10) is True
+    (level,) = store.goals("k", states=("superseded",))
+    assert (level.subject, level.reason) == ("2", {"code": "level_fell", "by": composed["goal"]})
+    assert sorted((g.kind, g.subject) for g in _open(store)) == [
+        ("composed", "project:1"),
+        ("source", "issue"),
+    ]
+
+
+def test_a_level_goal_the_project_fell_below_keeps_its_place_while_its_bet_waits(
+    tmp_path: Path,
+) -> None:
+    """While the new level's bet waits for the seal, the old level goal keeps its place: no
+    other goal takes it, so the seal finds room. Once set, the composed goal supersedes it."""
+    store = FolioStore(tmp_path / "f.db")
+    runs, proposals, fails, bad = _fallen()
+    goals.review(store, "k", runs, proposals, NOW)
+    waits = goals.offer(store, "k", _LEVEL_ONE, runs, proposals, NOW + 1, mode=1)
+    assert waits["state"] == "waiting"
+    runs, proposals = runs + fails, proposals + bad
+    assert goals.review(store, "k", runs, proposals, NOW + 10) is False
+    assert [(g.kind, g.subject) for g in _open(store)] == [("level", "2")]
+    sealed = goals.seal(store, "k", waits["id"], runs, proposals, NOW + 11)
+    assert sealed["state"] == "open"
+    assert goals.review(store, "k", runs, proposals, NOW + 12) is True
+    (level,) = store.goals("k", states=("superseded",))
+    assert level.reason == {"code": "level_fell", "by": sealed["goal"]}
+    assert sorted(g.kind for g in _open(store)) == ["composed", "source"]
 
 
 # ------------------------------------------------------------------ every open goal counts

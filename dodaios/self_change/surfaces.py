@@ -99,10 +99,8 @@ CORE_PATHS: Final[tuple[str, ...]] = (
 
 #: What the kernel reads its evidence through: the record of what happened, the
 #: judge from another model family, the skill replay, the seat that may be asked,
-#: the checks every pull request has to pass, and what Folio's goals are measured
-#: with (``dodaios/folio/metrics.py`` and the Folio modules a goal is counted and
-#: judged through). A self-change that could edit one of these could grade itself,
-#: so for the registry they are core as well.
+#: and the checks every pull request has to pass. A self-change that could edit
+#: one of these could grade itself, so for the registry they are core as well.
 #: (Kept apart from ``CORE_PATHS``: the output scan of ordinary coding runs reads
 #: that list, and these files are everyday work for a coding agent the person sent.)
 EVIDENCE_PATHS: Final[tuple[str, ...]] = (
@@ -111,13 +109,11 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",
     ".github/workflows/*",
-    # What a Folio goal is measured with: Folio composes goals, never its yardstick. The
-    # registry counts each metric; goals, record and capability choose which runs and
-    # proposals a goal counts and judge it; store keeps what it is judged against.
-    "dodaios/folio/metrics.py",
-    "dodaios/folio/goals.py",
-    "dodaios/folio/record.py",
+    # What Folio is measured with: a learner never moves the bar it is judged by.
     "dodaios/folio/capability.py",
+    "dodaios/folio/goals.py",
+    "dodaios/folio/metrics.py",
+    "dodaios/folio/record.py",
     "dodaios/folio/store.py",
 )
 
