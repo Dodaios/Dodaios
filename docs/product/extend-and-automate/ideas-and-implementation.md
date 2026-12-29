@@ -123,7 +123,9 @@ desktop app. To turn the work down, close the pull request on GitHub.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which sources of ideas
-it is resting, and the lessons it gives the next coding agent.
+it is resting, and the lessons it gives the next coding agent. When it misses a
+goal it set itself, it first looks for the cause; a miss by chance, or while the
+project, its checks or the coding agent's tools were broken, leaves no lesson.
 
 ## Write a Charter
 
@@ -138,9 +140,12 @@ not filter proposals yet.
 - Your assistant starts at most four builds a day per project by itself. What you
   approve does not count.
 - Builds and research use your subscriptions, or a local model for the smaller
-  steps. They are not billed per use, but they do use up your plan.
+  steps. They are not billed per use, but they do use up your plan. So does the
+  one short question asked about a missed goal whose cause the numbers do not
+  show; it never goes to the plan that built the work.
 - No build starts while a usage window of the plan is 80 percent full or more.
-- Research steps aside while you work with the same subscription.
+- Research, and that question, step aside while you work with the same
+  subscription.
 - A failed check on the pull request goes back to the coding agent at most twice.
   After that it waits for you.
 
