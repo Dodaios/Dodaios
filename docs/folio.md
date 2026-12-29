@@ -531,13 +531,15 @@ any worse record at the stated count; this change to it is recorded on the
 issue.) An archived lesson is never deleted and never offered again, to a
 coding agent or to the idea step. Folio judges its lessons on every pass
 (`Folio.learn()`); only a lesson that was in at least 8 prompts can have 8
-runs with it and is counted. What a lesson is measured with is a kernel path
-(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`): `lesson_worth.py`
-(`MIN_RUNS`, written out there, `CHANCE`, the counts and the review) and every
-Folio module it reads them through: `record.py` (what a settled end is),
-`capability.py` (what "merged as built" is) and `store.py` (what a prompt held,
-a run's cell, the archive). A self-change that edits one is refused, and a test
-walks what `lesson_worth.py` imports to keep that list whole.
+runs with it and is counted. What a lesson is measured with is kernel
+(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`: all of
+`dodaios/folio/`, which records and judges Folio's own work): `lesson_worth.py`
+(`MIN_RUNS`, written out there, `CHANCE`, the counts and the review), the
+modules it reads them through (`record.py`, `capability.py`, `store.py`) and
+those that write the facts it counts and run the review (`builder.py`,
+`review.py`, `loop.py`). A self-change that edits one is refused; a coding run
+the person sends may still edit them. A test walks what `lesson_worth.py`
+imports, so that it reads through nothing outside the kernel.
 
 **Never written.** A missed goal whose cause was judged `chance` or
 `surroundings` leaves no lesson: nothing about the work explains it. Not

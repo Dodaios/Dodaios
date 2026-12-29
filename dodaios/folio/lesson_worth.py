@@ -43,12 +43,13 @@ were unlucky themselves).
 A missed goal whose cause is ``chance`` or ``surroundings`` leaves no lesson at
 all; that rule belongs to where the cause is found (#2348, ``goals.py``), not here.
 
-No model is asked. What a lesson is measured with is fixed here, and this file is
-a kernel path (``dodaios/self_change/surfaces.py``, ``EVIDENCE_PATHS``), as is every
-Folio module it reads through: ``record.py`` (what a settled and a clean end are),
-``capability.py`` (what "as built" means) and ``store.py`` (what a prompt held, the
-cell of a run, the archive). A self-change that edits one is refused, so no learner
-moves the bar it is judged by.
+No model is asked. What a lesson is measured with is fixed here, and all of
+``dodaios/folio/`` is a kernel path (``dodaios/self_change/surfaces.py``,
+``EVIDENCE_PATHS``): this file, the modules it reads through (``record.py``: what a
+settled and a clean end are; ``capability.py``: what "as built" means; ``store.py``:
+what a prompt held, the cell of a run, the archive) and those that write the facts it
+counts and run the review (``builder.py``, ``review.py``, ``loop.py``). A self-change
+that edits one is refused, so no learner moves the bar it is judged by.
 """
 
 from __future__ import annotations

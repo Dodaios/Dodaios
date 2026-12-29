@@ -9,6 +9,7 @@ these tests pin each rule on its own. No model, no network.
 from __future__ import annotations
 
 import inspect
+import itertools
 import sqlite3
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ import pytest
 
 from dodaios.folio import investigate as inv
 from dodaios.folio import lesson_worth
+from dodaios.folio import store as store_mod
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
 from dodaios.folio.store import FolioStore, Lesson, Proposal, Run
 from dodaios.learning_book import loops
@@ -29,6 +31,7 @@ from .world import World, make_world
 
 ISSUE_FIX = "issue/fix/1"
 SCOUT_FIX = "scout/fix/1"
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def _store(tmp_path: Path, *, fts: bool = True) -> FolioStore:
@@ -181,8 +184,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     return make_world(tmp_path, monkeypatch)
 
 
-async def _one_run(world: World, tmp_path: Path) -> tuple[str, Lesson]:
-    """A confirmed project in mode 2 with one proposal and a lesson of its cell."""
+async def _project(world: World, tmp_path: Path) -> str:
+    """A confirmed project in mode 2 with one proposal, of the cell ``scout/feature/1``."""
     key = world.add(sandbox(tmp_path), threads=3)
     await world.folio.sync()
     await world.folio.confirm()
@@ -200,6 +203,12 @@ async def _one_run(world: World, tmp_path: Path) -> tuple[str, Lesson]:
     )
     for project in world.store.projects():
         world.store.set_project(project.key, scouted_ms=10**15)  # the scouts stay out of it
+    return key
+
+
+async def _one_run(world: World, tmp_path: Path) -> tuple[str, Lesson]:
+    """A confirmed project in mode 2 with one proposal and a lesson of its cell."""
+    key = await _project(world, tmp_path)
     world.store.add_lesson(
         key, "Add a mul function: the calc tests were not run", cell="scout/feature/1"
     )
@@ -219,6 +228,25 @@ async def test_a_use_is_counted_once_the_prompt_was_sent(world: World, tmp_path:
     assert lesson.text in world.thread.sent[0]
     assert run.data["lessons"] == [lesson.id]
     assert _uses(world, key, lesson) == 1
+
+
+async def test_what_earlier_runs_established_is_offered_inside_its_cell_too(
+    world: World, tmp_path: Path
+) -> None:
+    key, warning = await _one_run(world, tmp_path)
+    own = "Add a mul function: calc.py keeps its helpers in one place"
+    other = "Add a div function: calc.py keeps its helpers sorted"
+    world.store.add_lesson(key, own, kind="established", cell="scout/feature/1")
+    world.store.add_lesson(key, other, kind="established", cell="issue/fix/1")
+    found = {row.text: row.id for row in world.store.lesson_rows(key, kind="established")}
+    await world.folio.tick()
+    await world.finish_runs()
+
+    (run,) = world.store.runs()
+    assert own in world.thread.sent[0]
+    assert other not in world.thread.sent[0], "its own cell has one that matches"
+    assert run.data["lessons"] == sorted([warning.id, found[own]])
+    assert _uses(world, key, warning) == 1
 
 
 async def test_no_use_is_counted_when_the_prompt_never_reached_the_agent(
@@ -315,6 +343,15 @@ def test_the_verdict(counts: tuple[int, int, int, int], verdict: str) -> None:
     assert Worth(*counts).verdict == verdict
 
 
+def test_a_verdict_needs_eight_settled_runs_on_each_side() -> None:
+    # The stated count in numbers, not through the constant: 7 on either side is too few,
+    # however lopsided; 8 on both is enough.
+    assert Worth(0, 7, 8, 8).verdict == "too_few"
+    assert Worth(0, 8, 7, 7).verdict == "too_few"
+    assert Worth(0, 8, 8, 8).verdict == "worse"
+    assert Worth(0, 8, 8, 8).to_json()["needed"] == 8
+
+
 def test_worse_means_rarer_than_once_in_20_by_chance() -> None:
     # 1 of 8 against 5 of 8: by chance about once in 20 (0.0594): not yet.
     assert Worth(1, 8, 5, 8).verdict == "unclear"
@@ -322,6 +359,12 @@ def test_worse_means_rarer_than_once_in_20_by_chance() -> None:
     # 1 of 9 against 6 of 9: about once in 40 (0.0249): worse.
     assert Worth(1, 9, 6, 9).verdict == "worse"
     assert lesson_worth._lower_tail(1, 9, 6, 9) == pytest.approx(0.0249, abs=1e-4)
+    # The bar itself, from both sides: 3 of 12 against 8 of 12 (0.04977) is worse;
+    # 1 of 15 against 6 of 16 (0.05003) is not.
+    assert Worth(3, 12, 8, 12).verdict == "worse"
+    assert lesson_worth._lower_tail(3, 12, 8, 12) == pytest.approx(0.04977, abs=1e-5)
+    assert Worth(1, 15, 6, 16).verdict == "unclear"
+    assert lesson_worth._lower_tail(1, 15, 6, 16) == pytest.approx(0.05003, abs=1e-5)
 
 
 def _record(
@@ -362,6 +405,30 @@ def test_a_worse_record_at_the_stated_count_archives_the_lesson(tmp_path: Path) 
         "needed": MIN_RUNS,
     }
     assert _review(store) is False, "an archived lesson is not judged again"
+
+
+async def test_folios_pass_archives_a_lesson_and_tells_the_page(
+    world: World, tmp_path: Path
+) -> None:
+    key, lesson = await _one_run(world, tmp_path)
+    (proposal,) = world.store.proposals(project=key)
+    # Its record is worse (1 of 8 with it, 7 of 8 without), but no prompt was counted yet.
+    for clean, held in [(n < 1, [lesson.id]) for n in range(8)] + [(n < 7, []) for n in range(8)]:
+        run = world.store.open_run(proposal, 2)
+        world.store.save_run(run, state="merged" if clean else "failed", lessons=held)
+    world.folio.learn()
+    assert world.folio.learn() is False, "the rest of the record is up to date"
+    assert _uses(world, key, lesson) == 0
+    # Eight prompts held it (runs still under way): now it is judged, and archived.
+    for _ in range(MIN_RUNS):
+        world.store.offered(world.store.open_run(proposal, 2), [lesson.id])
+
+    assert world.folio.learn() is True, "an archived lesson changes the page"
+    (row,) = [row for row in world.store.lessons(key) if row["id"] == str(lesson.id)]
+    assert row["state"] == "archived"
+    assert row["worth"]["with"] == {"clean": 1, "of": 8}
+    assert row["worth"]["without"] == {"clean": 7, "of": 8}
+    assert world.folio.learn() is False
 
 
 def test_with_too_few_runs_nothing_is_archived(tmp_path: Path) -> None:
@@ -441,6 +508,43 @@ async def test_get_api_folio_shows_an_archived_lesson_behind_more_newer_lessons_
     assert "Note 4: the calc tests were slow" not in {row["text"] for row in active}
 
 
+async def test_get_api_folio_counts_an_active_lessons_runs_from_the_projects_record(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await _project(world, tmp_path)
+    (proposal,) = world.store.proposals(project=key)
+    # Each write a millisecond after the one before: "before the lesson" is exact.
+    ticks = itertools.count(store_mod.now_ms() + 1)
+    monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
+    # Before the lesson: a run that merged (without it), and the failed run it came from.
+    world.store.save_run(world.store.open_run(proposal, 2), state="merged")
+    origin = world.store.save_run(world.store.open_run(proposal, 2), state="failed")
+    world.store.add_lesson(key, "Add a mul function: the calc tests were not run", run=origin.id)
+    lesson = world.store.lesson_rows(key, limit=1)[0]
+    assert lesson.cell == "scout/feature/1"
+    # After it: three prompts held it (one merged), one did not (it merged).
+    for clean, held in ((True, True), (False, True), (False, True), (True, False)):
+        run = world.store.open_run(proposal, 2)
+        world.store.offered(run, [lesson.id] if held else [])
+        world.store.save_run(run, state="merged" if clean else "failed")
+    counted = {
+        "verdict": "too_few",
+        "with": {"clean": 1, "of": 3},
+        "without": {"clean": 2, "of": 2},
+        "needed": MIN_RUNS,
+    }
+
+    async def shown() -> dict[str, Any]:
+        page = await world.folio.overview()
+        (row,) = [row for row in page["lessons"] if row["id"] == str(lesson.id)]
+        return dict(row["worth"])
+
+    assert await shown() == counted
+    # A project Folio no longer looks after keeps its lessons' counts on the page.
+    world.store.set_project(key, choice="off")
+    assert await shown() == counted
+
+
 def test_the_page_counts_an_active_lessons_own_cell_not_its_origin_run(tmp_path: Path) -> None:
     store = _store(tmp_path)
     origin = store.open_run(_proposal(store), 2)  # issue/fix/1
@@ -492,13 +596,36 @@ def test_no_self_change_can_edit_anything_a_lesson_is_measured_with() -> None:
         if name not in seen:
             seen.add(name)
             todo.extend(_reads_through(sys.modules[name]))
-    root = Path(lesson_worth.__file__).resolve().parents[2]
+    # By module name, not by file: the same wherever the package was loaded from.
     paths = {
-        Path(str(sys.modules[n].__file__)).resolve().relative_to(root).as_posix() for n in seen
+        n.replace(".", "/") + ("/__init__.py" if hasattr(sys.modules[n], "__path__") else ".py")
+        for n in seen
     }
     # What a settled and a clean end are, and what a prompt held, are read through these.
     assert {"dodaios/folio/record.py", "dodaios/folio/store.py"} <= paths
     assert sorted(p for p in paths if not surfaces.is_kernel_path(p)) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # What the verdict reads: the rule, a settled and a clean end, what a prompt held.
+        "dodaios/folio/lesson_worth.py",
+        "dodaios/folio/record.py",
+        "dodaios/folio/capability.py",
+        "dodaios/folio/store.py",
+        # What writes the facts it counts (a run's end, "corrected", what a prompt held,
+        # whether a run was held or failed) and runs the review.
+        "dodaios/folio/builder.py",
+        "dodaios/folio/review.py",
+        "dodaios/folio/supervisor.py",
+        "dodaios/folio/loop.py",
+    ],
+)
+def test_no_self_change_can_edit_what_writes_or_reads_a_lessons_counts(path: str) -> None:
+    assert (ROOT / path).is_file(), "named as it is in the repository"
+    assert surfaces.is_kernel_path(path)
+    assert surfaces.core_reasons(surfaces.Surface.CODE, "x", "text", (path,))
 
 
 def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:
