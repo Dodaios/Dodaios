@@ -295,8 +295,10 @@ the idea was right.
 wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
-kinds are warnings; nothing is derived for runs that ended before.
+`_adopt_declined` and `_adopt_crashed`). A run from before runs held their
+level gets the level of its proposal, else the one it kept, else 1, once
+(`_add_run_level`). Lessons written before there were two kinds are warnings;
+nothing is derived for runs that ended before.
 
 ## The level
 
@@ -305,8 +307,11 @@ claimed: 1 an isolated fix, test or clean-up; 2 a small feature; 3 a prototype
 or a change across modules; 4 an architecture change. A project rises past a
 level once 3 of its last 5 settled runs at that level were merged as built and
 at most 1 of them failed or was closed. A run the person changed before
-merging is not "as built". A declined run is not counted at all. The page
-shows the counts, never a bare percentage.
+merging is not "as built". A declined run is not counted at all. A run is at
+the level its proposal had when the run opened, recorded on the run
+(`runs.level`), so a run that failed before anything else was written about it,
+or whose proposal lies past the 800 the page reads, is counted at its level all
+the same. The page shows the counts, never a bare percentage.
 
 ## What Folio learns from its own work
 
@@ -586,16 +591,27 @@ What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
 how the metric is counted.
 
-A goal is judged by its own rows, read exactly from `folio.db`
-(`goals.counted`): its window (the first `span` of what it counts that ended
-after it opened), and once the window is full and short of its target, what
-its baseline counted and the runs around its window, with the runs and
-proposals these belong to. They are read by end time
-(`FolioStore.runs_ended` and `proposals_ended`: a project, a level or a source,
-ended after or up to a moment, the oldest or the newest first, a limit), never
-from the page of the newest 400 runs and 800 proposals the overview lists, so
+Which goals the record asks for, and the project's level, are read from the
+page Folio reads for its lists, its newest 400 runs and 800 proposals
+(`record.RUNS_READ`, `PROPOSALS_READ`), and so is a goal's prediction.
+Everything a goal is judged by is read from `folio.db` itself, never from that
+page and never from the page with rows added to it. When it opens: its
+baseline, the ids behind its trigger and its guardrail's baseline, the last
+runs or proposals of its level or source before it opened, however far back
+they lie. Then its window (the first `span` of what it counts that ended after
+it opened), and once the window is full and short of its target, what its
+baseline counted and the runs around its window that can end or break a
+stretch, from the last run that got through the judge before the window's
+first run to the first one after its last. Each is read by end time
+(`FolioStore.runs_ended` and `proposals_ended`: a project, states, a level or
+a source, ended after or up to a moment, the oldest or the newest first, a
+limit) over an index, bounded by what the rule counts: the window's span, the
+baseline's size, the runs between those two that got through the judge. So
 however far back they lie a goal's numbers, the page's progress and the cause
-of a miss stay the same.
+of a miss stay the same, and a read costs what the rule counts, never the
+whole record. Rows are read in one order everywhere, in every read of the
+store as in Python: by the moment they ended, then by their id among those
+that ended in the same millisecond (`store.end_key`).
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as

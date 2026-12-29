@@ -334,7 +334,6 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         seat=SEATS.get(str(getattr(chosen, "runner", "")), ("",))[0],
         agent=str(getattr(chosen, "label", "") or chosen.provider),
         drop_env=list(getattr(chosen, "drop_env", ()) or ()),
-        level=proposal.level,
     )
     make = code_builder.make_worktree if host == "github" else make_local_worktree
     made = await asyncio.to_thread(make, project.folder, branch, base)

@@ -91,6 +91,12 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: Why a goal was missed, with a scripted reviewer (#2348).
 _AUTOPSY = "tests/unit/folio/test_folio_autopsy.py"
+#: The ids of the page ``Folio._facts`` reads for its lists: what a mutant that reads a
+#: verdict from that page keeps of the rows ``folio.db`` holds.
+_PAGE = (
+    "{row.id for row in [*store.runs(project=goal.project, limit=record.RUNS_READ),"
+    " *store.proposals(project=goal.project, limit=record.PROPOSALS_READ)]}"
+)
 
 
 @dataclass(frozen=True)
@@ -172,8 +178,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "oldest-first",
         "record",
         "record.py",
-        "key=lambda r: r.updated_ms, reverse=True)",
-        "key=lambda r: r.updated_ms)",
+        "key=end_key, reverse=True)",
+        "key=end_key)",
         (f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",),
         "a cell's outcomes are counted newest first",
     ),
@@ -266,8 +272,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "window-reaches-back",
         "goals",
         "goals.py",
-        "after = [item for item in found if item.updated_ms > goal.after_ms]",
-        "after = list(found)",
+        "    return _rows(store, goal, after_ms=goal.after_ms, oldest_first=True,"
+        " limit=goal.span)\n",
+        "    return _rows(store, goal, oldest_first=True, limit=goal.span)\n",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "only what ends after the goal was opened counts",
     ),
@@ -356,6 +363,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "        if broke(run):\n",
         (
             f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+            f"{_AUTOPSY}::test_a_run_that_broke_before_a_source_goal_opened_breaks_no_stretch_of_its_window",
         ),
         "a run that broke before the goal opened did nothing to its window",
     ),
@@ -367,6 +375,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "        if broke(run) and run.updated_ms >= since:\n",
         (
             f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+            f"{_AUTOPSY}::test_a_run_that_broke_before_a_source_goal_opened_breaks_no_stretch_of_its_window",
         ),
         "the last run the goal's baseline counted ended before its window: it breaks no stretch",
     ),
@@ -383,8 +392,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "stretch-by-run-id",
         "autopsy",
         "autopsy.py",
-        "    ended = sorted((r for r in runs if r.state in ENDED), key=lambda r: (r.updated_ms, "
-        "r.id))\n",
+        "    ended = sorted((r for r in runs if r.state in ENDED), key=end_key)\n",
         "    ended = sorted((r for r in runs if r.state in ENDED), key=lambda r: r.id)\n",
         (f"{_AUTOPSY}::test_a_broken_stretch_follows_the_moment_runs_ended_not_their_ids",),
         "a broken stretch runs between runs in the order they ended",
@@ -452,8 +460,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "before-boundary",
         "autopsy",
         "goals.py",
-        "    earlier = [item for item in found if item.updated_ms <= base.after_ms]\n",
-        "    earlier = [item for item in found if item.updated_ms < base.after_ms]\n",
+        "until_ms=base.after_ms, limit=int(",
+        "until_ms=base.after_ms - 1, limit=int(",
         (
             f"{_AUTOPSY}::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below",
         ),
@@ -1123,54 +1131,158 @@ MUTANTS: tuple[Mutant, ...] = (
         "autopsy",
         "loop.py",
         "        waiting, self._waiting = self._waiting, []\n",
-        '        waiting, self._waiting = self._waiting, []\n        self._counted("")\n',
+        '        waiting, self._waiting = self._waiting, []\n        self._facts("")\n',
         (f"{_AUTOPSY}::test_a_pass_with_no_goal_waiting_reads_nothing_more",),
         "a pass with no goal waiting for its reviewer reads nothing more",
     ),
     Mutant(
-        "judged-from-the-page",
+        "window-from-the-page",
         "autopsy",
         "goals.py",
-        "    return _union(runs, more_runs), _union(proposals, more_proposals)\n",
-        "    return runs, proposals\n",
-        (f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",),
-        "a goal's window, numbers and cause are read from folio.db, however far back they lie",
+        "    return _rows(store, goal, after_ms=goal.after_ms, oldest_first=True,"
+        " limit=goal.span)\n",
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, goal, after_ms=goal.after_ms, oldest_first=True)\n"
+        "    return [row for row in found if row.id in page][: goal.span]\n",
+        (
+            f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",
+            f"{_AUTOPSY}::test_folio_learns_from_the_rows_a_goal_is_judged_by",
+        ),
+        "a goal's window and numbers are read from folio.db, never from the page Folio lists",
     ),
     Mutant(
         "baseline-from-the-page",
         "autopsy",
         "goals.py",
-        "        if judged:\n            base = _counted_from(store, goal)\n",
-        "        if False:\n            base = _counted_from(store, goal)\n",
-        (f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",),
+        "    return _rows(store, base, until_ms=base.after_ms,"
+        ' limit=int(base.baseline.get("counted") or 0))\n',
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, base, until_ms=base.after_ms)\n"
+        '    return [row for row in found if row.id in page][: int(base.baseline.get("counted") or'
+        " 0)]\n",
+        (
+            f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",
+            f"{_AUTOPSY}::test_folio_learns_from_the_rows_a_goal_is_judged_by",
+        ),
         "what a goal's baseline counted is read from folio.db, however far back it lies",
     ),
     Mutant(
         "stretch-from-the-page",
         "autopsy",
-        "goals.py",
-        "            found += autopsy.around(store, goal, autopsy.runs_of(window, found))\n",
-        "            found += []\n",
+        "autopsy.py",
+        "    return list({run.id: run for run in [*found, *window]}.values())\n",
+        f"    page = {_PAGE}\n"
+        "    return list({run.id: run for run in [*found, *window] if run.id in page}.values())\n",
         (f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",),
         "the runs around a goal's window are read from folio.db, however far back they lie",
     ),
     Mutant(
-        "learn-from-the-page",
+        "opening-baseline-from-the-page",
         "autopsy",
-        "loop.py",
-        "        runs, proposals = goals.counted(self.store, project.key, runs, proposals)\n",
-        "",
-        (f"{_AUTOPSY}::test_folio_learns_from_the_rows_a_goal_is_judged_by",),
-        "Folio judges its goals by the rows they count, however far back they lie",
+        "goals.py",
+        "    last = _rows(store, goal, until_ms=goal.after_ms, limit=max(look, goal.span))\n",
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, goal, until_ms=goal.after_ms)\n"
+        "    last = [row for row in found if row.id in page][: max(look, goal.span)]\n",
+        (f"{_AUTOPSY}::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies",),
+        "a goal opens with the baseline of its level or source, however far back it lies",
     ),
     Mutant(
-        "level-read-loosely",
+        "baseline-not-read-when-it-opens",
+        "autopsy",
+        "goals.py",
+        "        opened = store.open_goal(_held(store, goal))\n",
+        "        opened = store.open_goal(goal)\n",
+        (f"{_AUTOPSY}::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies",),
+        "a goal holds its baseline, the ids behind it and its guardrail's from when it opens",
+    ),
+    Mutant(
+        "goal-rows-folded-into-the-page",
+        "autopsy",
+        "loop.py",
+        "        changed = goals.review(self.store, project.key, runs, proposals, stamp,"
+        " waiting=waiting)\n",
+        '        runs = [*runs, *(row for goal in self.store.goals(project.key, states=("open",))'
+        " for row in goals.window(self.store, goal) if isinstance(row, Run))]\n"
+        "        changed = goals.review(self.store, project.key, runs, proposals, stamp,"
+        " waiting=waiting)\n",
+        (f"{_AUTOPSY}::test_which_level_goal_opens_does_not_depend_on_the_goals_that_are_open",),
+        "which goal opens is read from the page Folio lists, never with a goal's rows folded in",
+    ),
+    Mutant(
+        "run-level-not-recorded",
         "autopsy",
         "store.py",
-        " NULLIF(CAST(json_extract(data, '$.level') AS INTEGER), 0), 1) = ?\"\n",
-        " NULLIF(CAST(json_extract(data, '$.level') AS INTEGER), 0), 1) >= ?\"\n",
-        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "            updated_ms=stamp,\n            level=proposal.level,\n",
+        "            updated_ms=stamp,\n            level=1,\n",
+        (
+            f"{_AUTOPSY}::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
+        "a run is at the level of its proposal when it opened, recorded on the run",
+    ),
+    Mutant(
+        "level-not-read",
+        "autopsy",
+        "store.py",
+        "        where, args = _narrowed(project, states, level=level)\n",
+        "        where, args = _narrowed(project, states)\n",
+        (
+            f"{_AUTOPSY}::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
         "a level goal counts the runs at its level",
+    ),
+    Mutant(
+        "old-runs-at-level-one",
+        "autopsy",
+        "store.py",
+        "            self._conn.execute(_RUN_LEVEL)\n",
+        "            pass\n",
+        (f"{_AUTOPSY}::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then",),
+        "a run from before runs held their level is read at the level it was read at then",
+    ),
+    Mutant(
+        "ties-by-insertion",
+        "autopsy",
+        "store.py",
+        '                f" ORDER BY updated_ms {order}, id {order} LIMIT ?",\n',
+        '                f" ORDER BY updated_ms {order}, rowid {order} LIMIT ?",\n',
+        (
+            f"{_AUTOPSY}::test_runs_that_end_in_the_same_millisecond_follow_their_ids",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
+        "rows that end in the same millisecond are read by their id, in SQL as in Python",
+    ),
+    Mutant(
+        "page-ties-unordered",
+        "autopsy",
+        "store.py",
+        'ORDER BY updated_ms DESC, id DESC LIMIT ?",  # noqa: S608',
+        'ORDER BY updated_ms DESC LIMIT ?",  # noqa: S608',
+        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "the page Folio lists reads runs in the order every other read does",
+    ),
+    Mutant(
+        "page-proposal-ties-unordered",
+        "autopsy",
+        "store.py",
+        '                " ORDER BY updated_ms DESC, id DESC LIMIT ?",\n',
+        '                " ORDER BY updated_ms DESC LIMIT ?",\n',
+        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "the page Folio lists reads proposals in the order every other read does",
+    ),
+    Mutant(
+        "ties-against-python",
+        "autopsy",
+        "store.py",
+        "    return (row.updated_ms, row.id)\n",
+        '    return (row.updated_ms, "")\n',
+        (
+            f"{_AUTOPSY}::test_a_held_run_and_a_merge_in_the_same_millisecond_follow_their_ids",
+            f"{_AUTOPSY}::test_runs_that_end_in_the_same_millisecond_follow_their_ids",
+        ),
+        "Python orders rows that end in the same millisecond by their id, as SQL does",
     ),
     Mutant(
         "ended-at-the-moment-counts-after",

@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from . import capability
-from .store import FolioStore, Proposal, Rest, Run
+from .store import FolioStore, Proposal, Rest, Run, end_key
 
 #: How a run can end for good.
 SETTLED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed", "declined"})
@@ -78,7 +78,7 @@ def nudges_of(run: Run) -> int:
 
 def settled(runs: list[Run]) -> list[Run]:
     """The runs that came to an end, the newest first."""
-    return sorted((r for r in runs if r.state in SETTLED), key=lambda r: r.updated_ms, reverse=True)
+    return sorted((r for r in runs if r.state in SETTLED), key=end_key, reverse=True)
 
 
 def median(values: list[int]) -> float:
@@ -189,7 +189,7 @@ def decided(proposals: list[Proposal], source: str) -> list[Proposal]:
     """The proposals of ``source`` nothing more happens to, the newest first."""
     return sorted(
         (p for p in proposals if p.source == source and p.state in DECIDED),
-        key=lambda p: p.updated_ms,
+        key=end_key,
         reverse=True,
     )
 

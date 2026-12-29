@@ -8,6 +8,7 @@ claimed. A proposal carries the level its work needs:
 3. a prototype or a change across modules;
 4. an architecture change, or work across repositories.
 
+A run is at the level of its proposal when it opened (:attr:`.store.Run.level`).
 A project starts at 1. It rises past a level once :data:`NEED_CLEAN` of its
 last :data:`WINDOW` settled runs at that level were merged as built and at
 most :data:`MAX_BAD` of them failed or were closed. In the modes that start
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from .store import Proposal, Run
+from .store import Run, end_key
 
 TOP: Final[int] = 4
 WINDOW: Final[int] = 5
@@ -38,14 +39,12 @@ def clean(run: Run) -> bool:
     return run.state == "merged" and not run.data.get("corrected")
 
 
-def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
+def level(runs: list[Run]) -> dict[str, Any]:
     """``{"now", "settled", "merged", "clean"}`` for one project's runs."""
-    settled = sorted(
-        (r for r in runs if r.state in COUNTED), key=lambda r: r.updated_ms, reverse=True
-    )
+    settled = sorted((r for r in runs if r.state in COUNTED), key=end_key, reverse=True)
     now = 1
     for step in range(1, TOP):
-        at = [r for r in settled if level_of(r, proposals) == step][:WINDOW]
+        at = [r for r in settled if r.level == step][:WINDOW]
         good = sum(1 for r in at if clean(r))
         bad = sum(1 for r in at if r.state != "merged")
         if good >= NEED_CLEAN and bad <= MAX_BAD:
@@ -58,8 +57,3 @@ def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
         "merged": sum(1 for r in settled if r.state == "merged"),
         "clean": sum(1 for r in settled if clean(r)),
     }
-
-
-def level_of(run: Run, proposals: dict[str, Proposal]) -> int:
-    proposal = proposals.get(run.proposal)
-    return proposal.level if proposal is not None else int(run.data.get("level") or 1)

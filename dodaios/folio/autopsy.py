@@ -65,7 +65,7 @@ from typing import Any, Final
 from loguru import logger
 
 from . import capability, capacity, record
-from .store import FolioStore, Goal, Run
+from .store import FolioStore, Goal, Run, end_key
 from .supervisor import CLI_KEPT_FAILING, TURN_ERROR
 
 #: The cause a missed goal gets when nobody could tell.
@@ -78,6 +78,9 @@ UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
 ENDED: Final[frozenset[str]] = record.SETTLED | {"stopped"}
 #: A run the judge passed (merged, or closed in review) ends a broken stretch.
 GOT_THROUGH: Final[frozenset[str]] = frozenset({"merged", "closed"})
+#: The runs that can end a stretch or break one (:func:`broke`): of what ended, all but the
+#: declined, which do neither.
+STRETCH: Final[frozenset[str]] = GOT_THROUGH | {"failed", "stopped"}
 #: At the baseline's rate, a window this low turns up at most once in twenty windows; more
 #: often than that, the miss is within the baseline's spread and put down to chance.
 CHANCE_LEVEL: Final[float] = 0.05
@@ -193,15 +196,29 @@ def runs_of(window: Sequence[Any], runs: Sequence[Run]) -> list[Run]:
 
 def around(store: FolioStore, goal: Goal, window: Sequence[Run]) -> list[Run]:
     """The runs a broken stretch over ``window`` (the runs of the goal's window) is read
-    from, exactly from ``folio.db``: every run that ended after the goal opened, up to the
-    first one after the window's last run that got through the judge, where any stretch the
-    window is in ends. Blocking."""
-    last = max((run.updated_ms for run in window), default=goal.after_ms)
+    from, exactly from ``folio.db``: the window's runs, and those that can end a stretch or
+    break one (:data:`STRETCH`) from the last that got through the judge before the window's
+    first run up to the first that got through after its last run. Every stretch a run of
+    the window is in lies between the two. A run that ended before the goal opened breaks
+    none, so the read starts at the goal at the latest. Blocking."""
+    if not window:
+        return []
+    first = min(run.updated_ms for run in window)
+    last = max(run.updated_ms for run in window)
+    start = min(first - 1, goal.after_ms)
+    since = store.runs_ended(
+        goal.project, states=GOT_THROUGH, after_ms=start, until_ms=first - 1, limit=1
+    )
     through = store.runs_ended(
         goal.project, states=GOT_THROUGH, after_ms=last, oldest_first=True, limit=1
     )
-    until = through[0].updated_ms if through else None
-    return store.runs_ended(goal.project, states=ENDED, after_ms=goal.after_ms, until_ms=until)
+    found = store.runs_ended(
+        goal.project,
+        states=STRETCH,
+        after_ms=since[0].updated_ms - 1 if since else start,
+        until_ms=through[0].updated_ms if through else None,
+    )
+    return list({run.id: run for run in [*found, *window]}.values())
 
 
 def surroundings(window: Sequence[Any], runs: Sequence[Run], since: int) -> Finding | None:
@@ -210,7 +227,7 @@ def surroundings(window: Sequence[Any], runs: Sequence[Run], since: int) -> Find
     Only a run that broke after the goal opened (``since``, the goal's ``after_ms``) breaks a
     stretch: one that ended before, among the runs the goal's baseline counted, did nothing
     to its window."""
-    ended = sorted((r for r in runs if r.state in ENDED), key=lambda r: (r.updated_ms, r.id))
+    ended = sorted((r for r in runs if r.state in ENDED), key=end_key)
     stretch_of: dict[str, int] = {}
     broken: dict[int, list[str]] = {}
     stretch = 0
@@ -306,14 +323,12 @@ class Case:
 Examine = Callable[[Case], Awaitable[tuple[dict[str, Any] | None, str] | None]]
 
 
-def case(
-    store: FolioStore,
-    goal: Goal,
-    result: dict[str, Any],
-    window: Sequence[Run],
-    titles: dict[str, str],
-) -> Case:
-    """The case of a missed goal: what it asked and reached, and its window's runs. Blocking."""
+def case(store: FolioStore, goal: Goal, result: dict[str, Any], window: Sequence[Run]) -> Case:
+    """The case of a missed goal: what it asked and reached, and its window's runs, with the
+    titles of their work, read from ``folio.db``. Blocking."""
+    asked = {run.proposal for run in window}
+    found = store.proposals(project=goal.project, ids=asked, limit=len(asked)) if asked else []
+    titles = {proposal.id: proposal.title for proposal in found}
     shown: list[dict[str, Any]] = []
     stored: dict[str, str] = {}
     builders: set[str] = set()

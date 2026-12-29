@@ -107,7 +107,7 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
             trace, project
         )
         for goal in claims.goals(trace, project):
-            measured = goals.measure(goal, runs, proposals)
+            measured = goals.measure(goal, goals.window(claims.store_of(trace), goal))
             assert 0 <= measured["counted"] <= goal.span and measured["value"] >= 0
 
 
@@ -184,6 +184,7 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
                 state=state,
                 data=data,
                 updated_ms=stamps[index],
+                level=level,
             )
         )
     return runs, proposals
@@ -194,7 +195,7 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
 def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]]) -> None:
     runs, proposals = history
     levels = {run.id: proposals[run.proposal].level for run in runs}
-    assert capability.level(runs, proposals)["now"] == oracles.level(runs, levels)
+    assert capability.level(runs)["now"] == oracles.level(runs, levels)
 
 
 @RECORDS

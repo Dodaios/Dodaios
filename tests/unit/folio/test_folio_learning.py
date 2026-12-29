@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -92,6 +94,46 @@ def history(of: str, states: str, *, start: int = 1) -> list[Run]:
         ended(f"{of}-{start + n}", of, kinds[mark], start + n, corrected=mark == "x")
         for n, mark in enumerate(states)
     ]
+
+
+def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Proposal] = ()) -> None:
+    """Write ``runs`` and ``proposals`` into ``folio.db`` as they are: the table then holds the
+    page of the record a test passes, as it does in Folio. A run of one of ``proposals`` is
+    at that proposal's level, as ``FolioStore.open_run`` records it."""
+    for rows in (runs, proposals):
+        assert len({row.id for row in rows}) == len(rows), "a page holds each row once"
+    levels = {p.id: p.level for p in proposals}
+    conn, lock = store.database()
+    with lock, conn:
+        for p in proposals:
+            conn.execute(
+                f"INSERT OR REPLACE INTO proposals ({store_mod._PROPOSAL_COLS})"  # noqa: S608 - fixed columns
+                f" VALUES ({', '.join('?' * 20)})",
+                (
+                    *(p.id, p.project, p.source, p.kind, p.title, p.why, p.prompt),
+                    *(p.hypothesis, p.measure, p.objection, p.size, p.level),
+                    *(json.dumps(p.evidence), p.state, int(p.sealed), p.note, p.run),
+                    *(p.dedupe or p.id, p.created_ms, p.updated_ms),
+                ),
+            )
+        for run in runs:
+            run.level = levels.get(run.proposal, run.level)
+            conn.execute(
+                f"INSERT OR REPLACE INTO runs ({store_mod._RUN_COLS})"  # noqa: S608 - fixed columns
+                f" VALUES ({', '.join('?' * 11)})",
+                (
+                    *(run.id, run.proposal, run.project, run.mode, run.state, run.stage),
+                    *(json.dumps(run.data), run.note, run.started_ms, run.updated_ms, run.level),
+                ),
+            )
+
+
+def reviewed(
+    store: FolioStore, runs: list[Run], proposals: list[Proposal], now: int, **kwargs: Any
+) -> bool:
+    """``goals.review`` over a page of the record that ``folio.db`` holds too (:func:`keep`)."""
+    keep(store, runs, proposals)
+    return goals.review(store, "k", runs, proposals, now, **kwargs)
 
 
 # ------------------------------------------------------------------ open notes are comments
@@ -190,13 +232,12 @@ async def test_a_run_the_agent_declines_is_a_result_of_its_own(
 
 
 def test_a_declined_run_does_not_count_for_the_level() -> None:
-    proposals = {"p": proposal("p")}
     clean = history("p", "ccc")
     declined = history("p", "ddddd", start=10)
-    assert capability.level(clean, proposals)["now"] == 2
-    assert capability.level(clean + declined, proposals) == capability.level(clean, proposals)
+    assert capability.level(clean)["now"] == 2
+    assert capability.level(clean + declined) == capability.level(clean)
     nothing = {"now": 1, "settled": 0, "merged": 0, "clean": 0}
-    assert capability.level(declined, proposals) == nothing
+    assert capability.level(declined) == nothing
 
 
 def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
@@ -218,8 +259,7 @@ def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
     assert states["stuck"] == ("failed", "no progress after 2 follow-up orders")
     runs = {r.proposal: (r.state, r.note) for r in again.runs()}
     assert runs == states
-    by_id = {p.id: p for p in again.proposals()}
-    assert capability.level(again.runs(), by_id)["settled"] == 1, "only the real failure counts"
+    assert capability.level(again.runs())["settled"] == 1, "only the real failure counts"
 
 
 def test_a_run_once_failed_because_its_coding_cli_kept_failing_is_offered_again(
@@ -608,23 +648,23 @@ def _numbers(goal: Goal) -> dict[str, Any]:
 def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p"), proposal("big", level=2)]
-    assert goals.review(store, "k", [], proposals, 1_000) is True
+    assert reviewed(store, [], proposals, 1_000) is True
     (goal,) = _open(store)
     assert (goal.kind, goal.subject, goal.metric) == ("level", "1", "clean_runs")
     assert (goal.target, goal.span, goal.unit) == (3, 5, "runs")
     assert goal.baseline == {"counted": 0, "value": 0}
-    assert goals.review(store, "k", [], proposals, 1_001) is False, "one such goal at a time"
+    assert reviewed(store, [], proposals, 1_001) is False, "one such goal at a time"
 
     # Runs at another level, declined runs and runs from before the goal do not count.
     early = history("p", "cc", start=10)
     noise = [*history("big", "cc", start=2_000), ended("d", "p", "declined", 2_050)]
     four = history("p", "cxfc", start=3_000)
-    assert goals.review(store, "k", early + noise + four, proposals, 4_000) is False
-    (shown,) = goals.page(store, "k", early + noise + four, proposals)
+    assert reviewed(store, early + noise + four, proposals, 4_000) is False
+    (shown,) = goals.page(store, "k")
     assert shown["state"] == "open" and shown["progress"] == {"counted": 4, "value": 2}
 
     five = [*four, *history("p", "c", start=3_100)]
-    assert goals.review(store, "k", early + noise + five, proposals, 5_000) is True
+    assert reviewed(store, early + noise + five, proposals, 5_000) is True
     settled = store.goals("k", states=("met",))
     assert [(_numbers(g), g.target, g.settled_ms) for g in settled] == [
         ({"counted": 5, "value": 3}, 3, 5_000)
@@ -639,9 +679,9 @@ def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) ->
 def test_a_missed_level_goal_stays_in_the_history_with_its_cause(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p")]
-    goals.review(store, "k", [], proposals, 1_000)
+    reviewed(store, [], proposals, 1_000)
     runs = history("p", "cfxrc", start=2_000)
-    assert goals.review(store, "k", runs, proposals, 3_000) is True
+    assert reviewed(store, runs, proposals, 3_000) is True
     (missed,) = store.goals("k", states=("missed",))
     assert _numbers(missed) == {"counted": 5, "value": 2} and missed.target == 3
     # Nothing ran before the goal: too few runs to tell, so chance, and chance teaches nothing.
@@ -651,7 +691,7 @@ def test_a_missed_level_goal_stays_in_the_history_with_its_cause(tmp_path: Path)
     assert "2 of 5 level-1 runs merged unchanged, the goal was 3" in lesson
     (again,) = _open(store, "level")
     assert again.subject == "1" and again.baseline == {"counted": 5, "value": 2}
-    shown = goals.page(store, "k", runs, proposals)
+    shown = goals.page(store, "k")
     assert [g["state"] for g in shown] == ["open", "missed"], "the open goal first"
     assert shown[1]["progress"] == {"counted": 5, "value": 2}
 
@@ -676,9 +716,9 @@ def test_a_source_is_asked_to_propose_better_work(
 ) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = _unwanted_twice()
-    goals.review(store, "k", [], proposals[:2], 100)
+    reviewed(store, [], proposals[:2], 100)
     assert _open(store, "source") == [], "one unwanted proposal is not enough"
-    goals.review(store, "k", [], proposals, 200)
+    reviewed(store, [], proposals, 200)
     (goal,) = _open(store, "source")
     assert (goal.subject, goal.metric, goal.unit) == ("scout", "bad_proposals", "proposals")
     assert (goal.target, goal.span) == (1, 4)
@@ -686,9 +726,9 @@ def test_a_source_is_asked_to_propose_better_work(
 
     later = [proposal(f"n{n}", state=end, at=300 + n) for n, end in enumerate(ends)]
     other = [proposal("i", source="idea", state="declined", at=250)]
-    goals.review(store, "k", [], proposals + other + later[:3], 400)
+    reviewed(store, [], proposals + other + later[:3], 400)
     assert _open(store, "source") != [], "three of four: the window is not full yet"
-    goals.review(store, "k", [], proposals + other + later, 500)
+    reviewed(store, [], proposals + other + later, 500)
     (done,) = store.goals("k", states=(state,))
     assert done.kind == "source" and _numbers(done) == {"counted": 4, "value": value}
     lessons = [row["text"] for row in store.lessons("k")]
@@ -712,17 +752,19 @@ def test_many_follow_up_orders_become_a_goal(
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p")]
     calm = [ended(f"c{n}", "p", "merged", 10 + n, nudges=2) for n in range(5)]
-    goals.review(store, "k", calm, proposals, 100)
+    reviewed(store, calm, proposals, 100)
     assert _open(store, "nudges") == [], "a median of 2 is not above 2"
 
-    pushed = [ended(f"h{n}", "p", "merged", 200 + n, nudges=n) for n in (3, 4, 3, 0, 5)]
-    goals.review(store, "k", calm + pushed, proposals, 300)
+    pushed = [
+        ended(f"h{i}", "p", "merged", 200 + i, nudges=n) for i, n in enumerate((3, 4, 3, 0, 5))
+    ]
+    reviewed(store, calm + pushed, proposals, 300)
     (goal,) = _open(store, "nudges")
     assert (goal.metric, goal.target, goal.span, goal.unit) == ("median_nudges", 1, 5, "runs")
     assert goal.baseline == {"counted": 5, "value": 3.0}
 
     next_runs = [ended(f"n{n}", "p", "merged", 400 + n, nudges=x) for n, x in enumerate(after)]
-    goals.review(store, "k", calm + pushed + next_runs, proposals, 500)
+    reviewed(store, calm + pushed + next_runs, proposals, 500)
     done = [g for g in store.goals("k", states=(state,)) if g.kind == "nudges"]
     assert [_numbers(g) for g in done] == [{"counted": 5, "value": value}]
     assert store.lessons("k") == [], "a met goal teaches nothing, and neither does chance"
@@ -743,15 +785,15 @@ def test_never_more_than_two_goals_are_open(tmp_path: Path) -> None:
     ]
     pushed = [ended(f"h{n}", "p", "failed", 60 + n, nudges=5) for n in range(5)]
     assert len(goals._wanted("k", pushed, proposals)) == 4
-    goals.review(store, "k", pushed, proposals, 100)
-    goals.review(store, "k", pushed, proposals, 200)
+    reviewed(store, pushed, proposals, 100)
+    reviewed(store, pushed, proposals, 200)
     opened = sorted((g.kind, g.subject) for g in _open(store))
     assert opened == [("level", "1"), ("source", "scout")]
 
 
 def test_a_goal_keeps_what_it_asked_for(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    goals.review(store, "k", [], [proposal("p")], 1_000)
+    reviewed(store, [], [proposal("p")], 1_000)
     (goal,) = _open(store)
     store.settle_goal(goal, "missed", {"counted": 5, "value": 0}, 2_000)
     (kept,) = store.goals("k", states=("missed",))

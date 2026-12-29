@@ -231,14 +231,8 @@ class Folio:
         runs = self.store.runs(project=project, limit=record.RUNS_READ)
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
-    def _counted(self, project: str) -> tuple[list[Run], list[Proposal]]:
-        """:meth:`_facts` with every row the project's open goals are judged by, however far
-        back it lies (``goals.counted``)."""
-        return goals.counted(self.store, project, *self._facts(project))
-
     def _level(self, project: str) -> dict[str, Any]:
-        runs, proposals = self._facts(project)
-        return capability.level(runs, {p.id: p for p in proposals})
+        return capability.level(self._facts(project)[0])
 
     @staticmethod
     def needs_seal(
@@ -264,13 +258,11 @@ class Folio:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
-        runs, proposals = goals.counted(self.store, project.key, runs, proposals)
         # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
         waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else None
         changed = goals.review(self.store, project.key, runs, proposals, stamp, waiting=waiting)
-        titles = {p.id: p.title for p in proposals}
         self._waiting += [
-            (goal, result, autopsy.case(self.store, goal, result, window, titles))
+            (goal, result, autopsy.case(self.store, goal, result, window))
             for goal, result, window in waiting or ()
         ]
         return changed or rested
@@ -291,7 +283,7 @@ class Folio:
 
     def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> bool:
         """Blocking: end a missed goal with the cause its autopsy found. True when it ended."""
-        runs, proposals = self._counted(goal.project)
+        runs, proposals = self._facts(goal.project)
         goals.settle_missed(self.store, goal, finding, runs, proposals, now_ms(), result=result)
         return goal.state == "missed"
 
@@ -315,7 +307,7 @@ class Folio:
         open goals end as given up. True when one did."""
         if not self.store.goals(project.key, states=("open",), limit=1):
             return False
-        runs, proposals = self._counted(project.key)
+        runs, proposals = self._facts(project.key)
         code = "project_gone" if project.gone else "project_off"
         return goals.give_up(self.store, project.key, runs, proposals, code, stamp)
 
@@ -661,7 +653,7 @@ class Folio:
             return []
         runs, proposals = self._facts(project.key)
         by_id = {p.id: p for p in proposals}
-        level_now = int(capability.level(runs, by_id)["now"])
+        level_now = int(capability.level(runs)["now"])
         rested = record.resting(store, project.key, stamp)
         cells = record.cells(runs, by_id)
         return [
@@ -941,12 +933,10 @@ class Folio:
         # them, however far back in the history it lies, by the title of its work.
         named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
         return {
-            "level": int(capability.level(runs, by_id)["now"]),
+            "level": int(capability.level(runs)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
-            "goals": goals.page(
-                self.store, project.key, *goals.counted(self.store, project.key, runs, proposals)
-            ),
+            "goals": goals.page(self.store, project.key),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
 
