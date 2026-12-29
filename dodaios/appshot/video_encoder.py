@@ -6,7 +6,6 @@ import logging
 import queue
 import threading
 import time
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +39,7 @@ class VideoEncoder:
     def __init__(
         self, path: Path, *, options: RecordingOptions | None = None,
         fps: int | None = None, epoch: float | None = None, hdr: bool = False,
+        microphone: Any = None,
     ) -> None:
         self.path = path
         #: HDR frames arrive as finished P010 planes ``(y, uv)`` at the output
@@ -51,6 +51,8 @@ class VideoEncoder:
         self.dropped_frames = 0
         self.first_frame_at: float | None = None
         self._audio: Any = None
+        #: :class:`dodaios.appshot.recording_microphone.RecordingMicrophone` or ``None``.
+        self._microphone = microphone
         self.partial = path.with_suffix(".partial")
         self.frames: queue.Queue[tuple[Any, float]] = queue.Queue(maxsize=2)
         self.stopping = threading.Event()
@@ -87,24 +89,20 @@ class VideoEncoder:
             from PySide6.QtCore import Qt
             from PySide6.QtGui import QImage
 
-            if self.options.system_audio:
-                from dodaios.appshot.recording_audio import SystemAudioCapture
+            from dodaios.appshot.recording_audio import AudioTrack
 
-                self._audio = SystemAudioCapture(self.epoch)
-                self._audio.start()
-                if not self._audio.ready.wait(timeout=5) or self._audio.error:
-                    raise RuntimeError(self._audio.error or "System audio startup timed out.")
+            audio = self._audio = AudioTrack(
+                self.epoch, self._microphone, system_audio=self.options.system_audio
+            )
+            audio.start()
             stream = None
-            audio_stream = None
             source_size = None
             last_pts = -1
             encoded_frames = 0
             last_array = None
             while not self.stopping.is_set() or not self.frames.empty():
-                if self._audio is not None and self._audio.error:
-                    raise RuntimeError(self._audio.error)
-                if audio_stream is not None:
-                    self._drain_audio(av, container, audio_stream)
+                if not self.stopping.is_set():
+                    audio.pump()
                 try:
                     image, elapsed = self.frames.get(timeout=0.1)
                 except queue.Empty:  # Normal idle tick: recheck stop without blocking shutdown.
@@ -123,10 +121,7 @@ class VideoEncoder:
                         av, self.partial, self.size, self.fps,
                         self.options.bitrate_mbps * 1_000_000, hdr=self.hdr,
                     )
-                    if self._audio is not None:
-                        audio_stream = container.add_stream("aac", rate=48000)
-                        audio_stream.layout = "stereo"
-                        audio_stream.bit_rate = 192000
+                    audio.open(container)
                 if self._source_size(image) != source_size:
                     raise ValueError("The selected display changed size during recording.")
                 # Hold the first usable picture from time zero instead of an
@@ -175,14 +170,7 @@ class VideoEncoder:
                 self.dropped_frames = max(0, round(self.duration * self.fps) - encoded_frames)
                 for packet in stream.encode(None):
                     container.mux(packet)
-                if self._audio is not None:
-                    self._audio.stop()
-                    if self._audio.error:
-                        raise RuntimeError(self._audio.error)
-                    assert audio_stream is not None
-                    self._drain_audio(av, container, audio_stream)
-                    for packet in audio_stream.encode(None):
-                        container.mux(packet)
+                audio.finish(self.duration)
                 container.close()
                 container = None
                 self.partial.replace(self.path)
@@ -193,7 +181,7 @@ class VideoEncoder:
                 "The video could not be saved. Check free disk space and video support."
             )
         finally:
-            if self._audio is not None and not self._audio.stopping.is_set():
+            if self._audio is not None:
                 self._audio.stop()
             if container is not None:
                 try:
@@ -205,27 +193,6 @@ class VideoEncoder:
             except OSError:
                 log.warning("appshot: partial video cleanup failed", exc_info=True)
             self.done.set()
-
-    def _drain_audio(self, av: Any, container: Any, stream: Any) -> None:
-        while True:
-            try:
-                samples, pts = self._audio.chunks.get_nowait()
-            except queue.Empty:  # All currently queued audio has been encoded.
-                return
-            if self.stopping.is_set():
-                remaining = max(0, round(self.duration * 48000) - pts)
-                samples = samples[:, :remaining]
-            if not samples.shape[1]:
-                continue
-            import numpy as np
-
-            frame = av.AudioFrame.from_ndarray(
-                np.ascontiguousarray(samples), format="fltp", layout="stereo"
-            )
-            frame.sample_rate = 48000
-            frame.pts, frame.time_base = pts, Fraction(1, 48000)
-            for packet in stream.encode(frame):
-                container.mux(packet)
 
     def _source_size(self, image: Any) -> tuple[int, int]:
         if self.hdr:

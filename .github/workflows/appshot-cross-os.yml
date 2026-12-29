@@ -16,7 +16,6 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "dodaios/appshot/**"
-      - "dodaios/dodaiosx/**"
       - "dodaios/platform/clipboard*.py"
       - "dodaios/platform/screen_access.py"
       - "dodaios/platform/user_dirs.py"

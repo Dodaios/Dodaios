@@ -22,6 +22,7 @@ import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/sto
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadHandoff } from "./ThreadHandoff";
 import { ThreadComposer } from "./ThreadComposer";
+import { useAlsoModels } from "./AlsoModels";
 import { ThreadHandoverChip } from "./ThreadHandoverChip";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
@@ -37,6 +38,7 @@ import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
+import { IdeEmptyState } from "../IdeEmptyState";
 
 // Team threads carry their own canvas, planner, and roster choreography; load
 // them only when a team thread is selected.
@@ -75,6 +77,8 @@ export function ThreadView({ onScreen, column }: {
   const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const connectProject = useIdeProjectsStore((state) => state.connectProject);
+  const openPlayground = useIdeProjectsStore((state) => state.openPlayground);
+  const playgroundBusy = useIdeProjectsStore((state) => state.playgroundBusy);
   const picked = useIdeThreadsStore((state) => state.selection);
   const selection = useMemo<ThreadSelection>(
     () => (column ? { projectId: column.projectId, sessionId: column.sessionId } : picked),
@@ -98,6 +102,7 @@ export function ThreadView({ onScreen, column }: {
   const lastError = chatStore((state) => state.lastError);
   const [checkout, setCheckout] = useState<ThreadCheckout>("current");
   const [base, setBase] = useState("");
+  const [inRepo, setInRepo] = useState(false);
   const [projectMenu, setProjectMenu] = useState(false);
   const [composerHeight, setComposerHeight] = useState(160);
   // The overview card shows while no side panel is open, and gives way to one.
@@ -139,6 +144,8 @@ export function ThreadView({ onScreen, column }: {
   // A team thread on screen is neither a thread nor a thread's draft.
   const isDraft = selection.sessionId === null && !selection.team;
   const originatingProject = project?.id;
+  const also = useAlsoModels({ enabled: isDraft && inRepo && !draft.computerId, project, base });
+  const ownWorktree = also.count > 0 || checkout === "worktree";
   const rememberCreated = useCallback((created: AgentChatSession) => {
     if (originatingProject) useIdeThreadsStore.getState().rememberProject(created.session_id, originatingProject);
   }, [originatingProject]);
@@ -293,7 +300,7 @@ export function ThreadView({ onScreen, column }: {
       return null;
     }
     startingIn.current = project.id;
-    if (checkout !== "worktree" || isCloudTarget(draft.computerId)) return project.path;
+    if (!ownWorktree || isCloudTarget(draft.computerId)) return project.path;
     try {
       const prepared = await prepareGit(project.path, { mode: "new_worktree", branch: "", base });
       if (prepared.message) pushToast("success", prepared.message);
@@ -302,7 +309,7 @@ export function ThreadView({ onScreen, column }: {
       startingIn.current = null;
       throw error;
     }
-  }, [project, checkout, base, draft.computerId, pushToast]);
+  }, [project, ownWorktree, base, draft.computerId, pushToast]);
 
   // A failed first send leaves the draft a draft.
   useEffect(() => {
@@ -437,12 +444,8 @@ export function ThreadView({ onScreen, column }: {
     </div>;
   }
   if (!project && projectsLoaded) {
-    return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
-      <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
-      <h1 className="text-lg font-medium">{t("ide_threads.connect_a_project")}</h1>
-      <p className="max-w-md text-sm text-muted-foreground">{t("ide_threads.empty_body")}</p>
-      <button type="button" onClick={connectProject} className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-secondary">{t("ide_threads.connect_folder")}</button>
-    </div>;
+    return <IdeEmptyState testId="thread-view-empty" title={t("ide_threads.connect_a_project")} body={t("ide_threads.empty_body")}
+      onConnect={connectProject} onPlayground={openPlayground} playgroundBusy={playgroundBusy} />;
   }
 
   if (selection.team && project) {
@@ -513,7 +516,7 @@ export function ThreadView({ onScreen, column }: {
     onCloudRepo={(repo) => void chatStore.getState().setDraft({ cloudRepo: repo, cloudBranch: "" })}
     cloudBranch={cloudBranch}
     onCloudBranch={(branch) => void chatStore.getState().setDraft({ cloudBranch: branch })}
-    draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running}
+    draft={isDraft} checkout={ownWorktree ? "worktree" : "current"} worktreeOnly={also.count > 0} onRepo={setInRepo} onCheckout={setCheckout} base={base} onBase={setBase} locked={running}
     pendingMove={session?.pending_move ?? ""} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view" data-find-scope="">
@@ -546,7 +549,7 @@ export function ThreadView({ onScreen, column }: {
           </div>
         </ThreadPopover>
         <div className={sendingFirst ? "selection-text-only w-full px-5 pb-4 pt-6" : "selection-text-only mt-7 w-full"}>
-          <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} onScreen={onScreen} />
+          <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} />
         </div>
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>

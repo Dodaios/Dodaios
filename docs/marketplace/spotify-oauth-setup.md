@@ -1,5 +1,9 @@
 # Spotify plugin setup
 
+> **Retired.** Version 7.0.0 removed the Spotify plugin from the built-in catalog
+> (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`). A fresh
+> install does not offer it; this page is kept as the record of its setup.
+
 The Spotify plugin logs in through an app **you** register once, and there is no
 way around that: since 11 February 2026 a Spotify Development Mode app allows at
 most **five authorized users**, so no shared Dodaios-owned client could ever serve

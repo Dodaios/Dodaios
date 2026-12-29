@@ -8,7 +8,7 @@ order: 1
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-10-08
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [privacy, local-data, retention, deletion, providers, backups]
@@ -17,7 +17,8 @@ related: [credentials-and-secrets, permissions, wiki-and-memory, jarvis-board]
 
 Dodaios (formerly Personal Jarvis) stores history on its host and contacts configured services for remote
 AI, speech, tools, calls, or sharing. A local installation also contacts the
-project's OAuth service for some plugin sign-ins.
+project's OAuth service for some plugin sign-ins, and GitHub for updates, the
+Feedback page's issue lists, and the community marketplace.
 
 This page explains those boundaries and their current limits. It is a product
 map, not a promise about a provider's own storage, training, or deletion rules.
@@ -33,31 +34,36 @@ A normal request can cross several boundaries:
 1. **You provide input.** Chat text, microphone audio, a dropped file, a
    screenshot, or a scheduled task starts the work.
 2. **Dodaios adds context locally.** Depending on the feature, this can include
-   recent conversation history, standing instructions, a Profile summary,
-   contact names and relationships, or relevant Wiki excerpts.
+   recent conversation history, standing instructions, a Profile summary, or
+   matching memories.
 3. **The selected capability processes it.** Local providers work on the host.
    Remote providers receive the input and context needed for their part.
 4. **Tools use their own boundary.** A local command can stay on the host, but
    a plugin or Model Context Protocol (MCP) connection can contact a service.
    Safety approval does not make that request local.
-5. **Dodaios stores the result.** Replies, transcripts, tasks, missions, Wiki
-   updates, output files, and Board totals can use different local stores.
+5. **Dodaios stores the result.** Replies, transcripts, tasks, missions,
+   memories, output files, and Board totals can use different local stores.
 
 ## Know What Is Stored
 
-Local stores include the installation data folder, app user-data folder, Wiki
-vault, Dodaios-Agent output area, and saved exports.
+Local stores include the installation data folder, app user-data folder, memory
+file, Dodaios-Agent output area, and saved exports. For an overview of what
+your assistant knows and which provider receives what, open **Settings > Trust
+and privacy > What it knows**.
 
 | Area | What it can contain | Current retention or removal boundary |
 |---|---|---|
-| Chats | Text-thread metadata and the messages that are successfully persisted | Text threads are pruned after 365 days at startup. **Delete** removes one text thread, not related audit records or provider copies. |
+| Chats | The assistant's conversation, coding chats, and their attachments | A coding chat can be deleted from its menu. The assistant's own conversation cannot be deleted. Text threads from earlier versions are pruned after 365 days at startup. |
 | Voice sessions | Transcripts, replies, provider and model names, tool names, timings, token and cost totals, and selected event details | The default retention is 30 days. Sessions can be copied or saved, but the current app has no per-session delete action. |
-| Tasks and missions | Task instructions, schedules, steps, results, errors, mission prompts, review events, and status history | A finished task can be deleted. Mission database history has a separate life and is not removed with the task. |
-| Profile and Contacts | Profile fields and observations, an optional avatar, contact details, aliases, relationships, and notes | You can clear Profile fields, remove the avatar, and delete contacts. Clearing a field does not automatically remove earlier observations that mention it. |
-| Wiki and memory | Markdown pages, contact companion notes, candidate facts, a derived search index, archives, and local recovery snapshots | Wiki content persists until changed locally. Curator actions archive instead of hard-delete, and the current Wiki view has no permanent-delete control. |
-| Dodaios-Agents and Outputs | Mission work areas, logs, reviews, diffs, and approved deliverables | Mission output folders older than 14 days are removed during the normal startup cleanup. Files copied to Downloads or another destination are separate and remain there. |
-| Dodaios Board | Daily totals, tool categories, streaks, achievements, generated biography text, and reactions | These derived summaries are local and have no current clear-all control. Older summaries can remain after their source voice sessions are pruned. |
-| Diagnostics and audit data | A rotating desktop log, daily Flight Recorder events, captured screenshot blobs, and an optional latency log | The desktop log rotates at 10 MB and keeps three rotated files. The Flight Recorder is on by default. Its screenshot blobs are removed after 10 days by default, but its daily event files and the optional latency log have no age-based cleanup. |
+| Dictation | The raw and cleaned text of recent dictations; audio only when a dictation failed or was cancelled | The newest 200 entries are kept for up to 30 days, and audio of a failed dictation for up to 7 days. |
+| Routines, tasks, and missions | Instructions, schedules, steps, results, errors, mission prompts, review events, and status history | A finished task can be deleted. Mission database history has a separate life and is not removed with the task. |
+| Profile and contacts | Profile fields and observations, an optional avatar, contact details, aliases, relationships, and notes | You can clear Profile fields and remove the avatar in the app, and delete contacts with `dodaios contacts delete`. Clearing a field does not automatically remove earlier observations that mention it. |
+| Memory | One file, `data/memory/vault.db`, with short sentences about you, their earlier versions, and where each came from | A memory persists until it ends or you forget it. **Forget** erases it with every earlier version. An older Wiki folder is no longer read or written and stays on disk until you remove it. |
+| Appshots and screen recordings | The pictures and videos you took yourself, with your voice while **Include microphone** is on | They stay in the Appshots history or recording folder until you delete them. |
+| Dodaios-Agents and Nodes | Mission work areas, logs, reviews, diffs, and approved deliverables | Mission output folders older than 14 days are removed during the normal startup cleanup. Files copied to Downloads or another destination are separate and remain there. |
+| Dodaios Board | Daily totals, tool categories, streaks, achievements, and generated biography text | These derived summaries are local and have no current clear-all control. Older summaries can remain after their source voice sessions are pruned. |
+| Activity log | Every tool action with who started it, how it was approved, and how it ended | Read-only in **Settings > Trust and privacy**; it can be exported, not cleared. |
+| Diagnostics | A rotating desktop log, daily Flight Recorder events, captured screenshot blobs, and an optional latency log | The desktop log rotates at 10 MB and keeps three rotated files. The Flight Recorder is on by default. Its screenshot blobs are removed after 10 days by default, but its daily event files and the optional latency log have no age-based cleanup. |
 
 The embedded app also keeps small interface preferences, such as panel sizes,
 theme and language choices, sound choices, recent-document entries, and an
@@ -73,27 +79,23 @@ has separate data unless you copy it or sync its files through another service.
 ### Understand What Is Not Saved Together
 
 One request can leave records in more than one place. Deleting a chat does not
-delete a task it started, a Wiki fact learned from it, a Dodaios-Agent mission,
-an output file, a Board total, an exported transcript, or an audit-log event.
-
-Text chat history also has a current saving gap: user messages are not always
-written to the Chat store even though replies may be. This does not mean the
-input was never processed or recorded elsewhere. Do not use an empty reopened
-chat as proof that no local or remote copy exists.
+delete a task it started, a memory learned from it, a Dodaios-Agent mission,
+an output file, a Board total, an exported transcript, or an activity-log
+entry.
 
 ## Know What Can Leave the Dodaios Host
 
 | Feature | What another service may receive | When it happens |
 |---|---|---|
-| Chat and the Brain | Your request, recent context, standing instructions, relevant Profile or Wiki context, dropped text, images, and tool results | When the selected Brain is remote rather than local |
+| Chat and the Brain | Your request, recent context, standing instructions, relevant Profile details and memories, dropped text, images, and tool results | When the selected Brain is remote rather than local |
 | Voice | Microphone audio for remote speech recognition or Realtime voice, transcripts for the Brain, and reply text for remote speech output | While you use the corresponding remote voice capability |
 | Vision and Computer Use | Screenshots, visible window context, the requested action, and action results | When a remote vision or action model is needed; approvals still apply to consequential actions |
 | Plugins, MCP, and CLI connections | The arguments and context passed to the tool, plus any result it returns | When you or Dodaios runs that connection; a local CLI can itself contact services outside Dodaios |
-| Project OAuth token service | Authorization codes, PKCE verifiers, client and redirect information, refresh tokens, and provider token responses | When connecting or refreshing a grant issued to a shipped Google or Slack client; Slack's browser callback also uses this service |
+| Project OAuth token service | Authorization codes, PKCE verifiers, client and redirect information, refresh tokens, and provider token responses | When connecting or refreshing a grant issued to a shipped Google, Slack, or Figma client; Slack's browser callback also uses this service |
 | Dodaios-Agents | The mission request, selected files or repository context, scoped tool calls, worker output, and review material | When a remote worker or model handles the mission |
-| Wiki processing | Candidate facts and relevant page excerpts | When a remote Wiki extractor or curator reviews a possible memory update |
-| Board and sharing | A share card when you send it; a request routed through a configured Board federation service when that API is used | Sharing is user-triggered. Enabling federation alone does not start an automatic aggregate upload in the current app. The biography limitation below is separate. |
-| Feedback and community links | Whatever you post or attach, under the destination's rules | The current Feedback screen opens an external community site; Dodaios does not attach the active chat automatically |
+| Learning | What you said in a conversation and the stored memories it is compared with | After a conversation, when a remote model does the background learning pass. **Pause learning** in Memory stops it. |
+| Board and sharing | A share card when you send it | Sharing is user-triggered. The biography limitation below is separate. |
+| Feedback and community links | Your report with the operating system and Python version, or whatever you post | The Feedback page opens a prefilled GitHub issue; Dodaios does not attach the active chat automatically |
 
 Phone calls and connected messaging channels necessarily pass audio or messages
 through their configured services. Once data reaches a provider, channel,
@@ -102,8 +104,8 @@ Removing the local Dodaios record does not send a deletion request to them.
 
 ### Understand the Project OAuth Service
 
-Shipped Google, Slack and Figma clients use the project-run `token.personaljarvis.ai`
-service on Cloudflare for token exchange and refresh. Slack's browser callback
+Shipped Google, Slack and Figma clients use the project-run `token.dodaios.ai`
+service on Cloudflare (legacy: `token.personaljarvis.ai`) for token exchange and refresh. Slack's browser callback
 also passes through it. You sign in and approve access at the provider.
 
 These requests exclude chat histories and local files; plugins separately send
@@ -114,27 +116,26 @@ integrations follow their configured authentication paths.
 
 An optional feedback API relay can send a report title, description, screenshot,
 app and runtime versions, operating-system description, and submission time to
-Discord when an operator configures and uses it. The current Feedback screen
-does not use this relay. It opens the community site for you to review and post
-the report yourself.
+Discord. Only an installation whose operator configured it shows **Send without
+a GitHub account**.
 
 > [!warning] Never put a password, API key, recovery code, or other credential
-> into chat, voice, a Wiki page, a task, feedback, or an output file. Use the
-> protected fields in **API Keys & Providers**. Pattern-based guards reduce some
-> accidental exposure, but they do not recognize every secret or personal fact.
+> into chat, voice, a memory, a task, feedback, or an output file. Use the
+> protected fields in **Settings > API Keys** or the vault under **Settings >
+> Trust and privacy**. Pattern-based guards reduce some accidental exposure,
+> but they do not recognize every secret or personal fact.
 
 ### Current Board Biography Limitation
 
-Viewing or refreshing the Board does not publish its statistics. Optional
-Board federation is off by default, and enabling it alone does not start
-background aggregate synchronization in the current app.
+Viewing the Board does not publish its statistics, and the app has no shared
+Board to upload them to.
 
-A separate background biography feature is less obvious: after Dodaios has
-enough activity, it can ask the currently selected Brain provider to summarize
-Board facts. That request can include tool and task totals, activity timing,
-selected recent activity summaries, mission statistics or titles, and an older
-biography. The current Board screen does not show this biography or provide an
-on/off control. Disabling federation does not disable this Brain request.
+A separate background biography feature is less obvious: when you unlock an
+achievement, Dodaios can ask a connected provider to summarize Board facts, at
+most once every 24 hours. That request can include tool and task totals,
+activity timing, selected recent activity summaries, mission statistics or
+titles, and an older biography. The Board does not show this biography or
+provide an on/off control.
 
 ### Current Audit and Redaction Limitation
 
@@ -146,7 +147,7 @@ switch or clear button for these stores, and only the Flight Recorder's
 screenshot blobs have the default 10-day cleanup.
 
 Dodaios masks common credential shapes in selected session previews and refuses
-Wiki writes that match several credential patterns. The flight recorder does
+memories that match several credential patterns. The flight recorder does
 not pass every event through that same masking step. These guards reduce risk;
 they are not a complete personal-data or secret filter.
 
@@ -160,52 +161,47 @@ or share them, or if a connected feature sends relevant diagnostic context.
 
 | What you want to remove | Available action | What can remain |
 |---|---|---|
-| A text conversation | Use **Delete** in Chats | Voice sessions, tasks, Wiki changes, outputs, Board totals, exports, audit events, and provider-side records |
-| A Profile detail or avatar | Clear the field or remove the avatar in Profile | Earlier Profile observations, Wiki facts, backups, and context already sent to a provider |
-| A contact | Use **Delete** in Contacts | Its Wiki companion page is moved to the Wiki archive; it can retain the name, aliases, relationship, and note, but not phone, email, or street address from the contact record |
+| A coding chat | Delete it from the chat's menu | The coding agent's own history on disk, voice sessions, tasks, memories, outputs, Board totals, exports, audit events, and provider-side records |
+| A memory | Open it in Memory and choose **Forget** | Chats that mention it, exports, backups, and context already sent to a provider |
+| A Profile detail or avatar | Clear the field or remove the photo in Profile | Earlier Profile observations, memories, backups, and context already sent to a provider |
+| A contact | Run `dodaios contacts delete` | Memories that mention the person, vCard exports, and backups |
 | A task | Cancel it if active, then delete it after it reaches a final state | Mission history, generated outputs, audit events, and actions already completed |
 | A voice session, Board history, Flight Recorder event file, or latency log | No item-level removal control is available in the current app | The applicable automatic retention may remove some data later, but not every related or derived record. Desktop log rotation limits old log files, but it is not a privacy erase action. |
 | A saved export or output copy | Delete the file with the operating system or destination app | The original Dodaios record and any copies, backups, recipients, or provider records |
 
-Dodaios does not currently provide one **Export all my data** or **Delete all my
-data** workflow. If complete removal matters, treat each local store, every
-export, every backup, and every connected service as a separate copy.
+Memory has its own **Export memory (.zip)**. Dodaios does not currently provide
+one **Export all my data** or **Delete all my data** workflow. If complete
+removal matters, treat each local store, every export, every backup, and every
+connected service as a separate copy.
 
 Do not treat uninstalling the app as complete erasure. Data outside the
-installation folder can remain, including the app user-data folder, a separate
-Wiki vault, Dodaios-Agent outputs, saved exports, browser preferences, backups,
-and copies held by connected services.
+installation folder can remain, including the app user-data folder, an old Wiki
+folder, Dodaios-Agent outputs, saved exports, browser preferences, backups, and
+copies held by connected services.
 
 ### Back up the full set
 
-The Wiki curator keeps up to ten recent local recovery snapshots before its
-own changes. Those snapshots are for rollback, not a complete personal backup:
-Wiki archives and attachments are excluded.
-
-For a broader backup, close Dodaios first and include all of these locations in
-your operating-system backup:
+Close Dodaios first and include all of these locations in your operating-system
+backup:
 
 - the installation data folder, including conversations, sessions, tasks,
-  missions, Profile files, memory databases, diagnostic logs, and the optional
+  missions, Profile files, the memory file, diagnostic logs, and the optional
   latency log;
-- the app user-data folder, including Contacts, Board data, user skills, the
+- the app user-data folder, including contacts, Board data, user skills, the
   Profile avatar, and other app-owned files;
-- the active Wiki vault, including its archive and attachments, plus the Wiki
-  recovery-snapshot folder if you want rollback history;
 - the Dodaios-Agent output area and any exported copies in Downloads or another
   folder you chose.
 
-An Obsidian Sync account, cloud-drive folder, system backup, or server snapshot
-creates another copy governed by that system. Check its retention before using
+A cloud-drive folder, system backup, or server snapshot creates another copy
+governed by that system. Check its retention before using
 it for sensitive material.
 
 ## How It Fits Together
 
 1. **Chats and Voice** collect requests for local or remote providers.
-2. **Tasks** schedule future work; deletion does not undo completed actions.
-3. **Profile, Contacts, and Wiki** supply durable context. Contact mirroring
-   excludes structured phone, email, and address fields, but can copy names,
-   relationships, aliases, and notes.
+2. **Routines and tasks** schedule future work; deletion does not undo completed
+   actions.
+3. **Profile, contacts, and memory** supply durable context.
 4. **Dodaios-Agents** retain a separate mission trail and exported copies.
 5. **Board** derives summaries and optional share cards.
 6. **Feedback** opens an external handoff for you to review before posting.
@@ -216,13 +212,12 @@ erase older provider-side data.
 
 ## Check That It Works
 
-1. Start a new text chat and send a harmless request that contains no personal
+1. Start a new coding chat and send a harmless request that contains no personal
    information.
-2. Confirm that the reply appears, then return to **History** and delete that
-   text conversation.
-3. Confirm that the conversation disappears from Chats.
-4. Open **Sessions**, **Outputs**, and **Board**. Confirm that deleting the text
-   thread did not claim to clear those separate areas.
+2. Confirm that the reply appears, then delete that chat from its menu.
+3. Confirm that the chat disappears from the list.
+4. Open **Transcription**, **Nodes**, and **Board**. Confirm that deleting the
+   chat did not claim to clear those separate areas.
 
 This check confirms the current store-specific delete behavior. It does not
 prove that audit logs or a remote provider deleted their records.
@@ -234,7 +229,7 @@ prove that audit logs or a remote provider deleted their records.
 | A deleted item still appears in another view | The other view uses a separate source, archive, or derived summary | Identify the feature that owns that copy and use its removal option where available; do not repeat the delete blindly. |
 | An old voice session disappears | The session crossed its retention window | Check any transcript export you intentionally saved. The app does not restore a pruned session from Board totals. |
 | An output is missing but a downloaded file remains | Startup cleanup removed the mission folder, while the exported copy has its own life | Keep or delete the downloaded copy with the operating system. |
-| A Wiki search result survives a local edit | The derived search index has not caught up | Open Wiki and use **Rebuild index**. Also check the Wiki archive and recovery snapshots when removal matters. |
+| Your assistant still knows something you deleted | A memory or an earlier conversation still holds it | Open **Memory**, search for it, and choose **Forget**; an ended memory stays in its timeline until you do. |
 | You expected a request to stay local | A remote Brain, speech service, plugin, MCP server, channel, or worker handled part of it | Review the selected provider and connected features before the next request. Choose a local capability where one is available. |
 | You need a complete data export or erasure | The app has no global workflow for it yet | Back up what you need, then handle each Dodaios store, export, backup, and provider account separately. |
 
@@ -244,7 +239,6 @@ prove that audit logs or a remote provider deleted their records.
   connection credentials belong and how to replace or remove them safely.
 - Review [App Permissions](permissions) to grant only the microphone, screen,
   notification, and file access required by the features you use.
-- Use [Wiki and Memory](wiki-and-memory) to understand durable facts, local
-  indexing, archives, and remote curator processing in more detail.
-- Read [Dodaios Board](jarvis-board) before sharing statistics or enabling an
-  experimental connection to another Board service.
+- Use [Memory](wiki-and-memory) to understand what is remembered, how it is
+  corrected, and how to forget or export it.
+- Read [Dodaios Board](jarvis-board) before sharing statistics.

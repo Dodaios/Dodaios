@@ -131,6 +131,9 @@ def test_a_cli_is_recognised_by_executable_or_by_script() -> None:
 
 def test_names() -> None:
     assert stem(r"C:\Tools\Claude.EXE") == "claude"
+    assert stem("/usr/bin/python3.12") == "python"
+    assert stem("python3") == "python3"
+    assert describe("python3.12", ("python3.12", "-m", "uvicorn", "main:app"))[1] == "uvicorn"
     assert pretty("blender.exe") == "Blender"
     assert pretty("GoogleDriveFS.exe") == "GoogleDriveFS"
 

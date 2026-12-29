@@ -164,21 +164,6 @@ function disconnect() {
   net.dispose();
   clearRemoval();
 }
-function districts() {
-  const { ready, travelLoaded, travelTotal } = s.stats;
-  if (
-    s.scene !== "loading" ||
-    ready !== false ||
-    !Number.isInteger(travelTotal) ||
-    travelTotal < 1 ||
-    travelTotal > 10 ||
-    !Number.isInteger(travelLoaded) ||
-    travelLoaded < 0 ||
-    travelLoaded > travelTotal
-  )
-    return "";
-  return t("districts") + " · " + count(travelLoaded) + " / " + count(travelTotal);
-}
 function updateGate() {
   const m = s.status;
   const operation = packageAction();
@@ -262,7 +247,7 @@ function updateGate() {
             : "start";
     paintText(
       "step",
-      districts() || (s.video ? t("reveal") + " · " + t(ids[s.selected]) : t(preparing)),
+      s.video ? t("reveal") + " · " + t(ids[s.selected]) : t(preparing),
     );
     track.removeAttribute("aria-valuenow");
     track.classList.add("busy");
@@ -391,11 +376,11 @@ function finishIntro() {
           $("entrance").hidden = true;
           if (!s.hidden && !flightData()) help(t(s.third ? "playerHelp" : "pan"));
         }
-      }, 1170);
+      }, 520);
       drawHud();
       if (s.tour) nextTour();
     },
-    Math.max(520, 1750 - (clock() - s.boot)),
+    Math.max(120, 500 - (clock() - s.boot)),
   );
 }
 function gate() {
@@ -506,7 +491,6 @@ async function enter() {
   s.scene = "loading";
   reportDisplay();
   s.cameraReady = s.video = s.ready = s.changing = false;
-  s.stats.travelTotal = 0;
   s.boot = clock();
   s.status.phase_game = "idle";
   document.body.classList.add("loading");
@@ -517,9 +501,6 @@ async function enter() {
   armLoadingTimeout();
   updateGate();
   await net.play(s.selected);
-  setTimeout(() => {
-    if (s.scene === "loading") finishIntro();
-  }, 520);
 }
 function chooseProfile(key) {
   if (!profiles.includes(key) || !s.status.profiles) return;
@@ -996,7 +977,6 @@ function eventFrame(m) {
     if (s.scene === "loading") {
       if (m.ready && m.map === s.selected) s.changing = false;
       finishIntro();
-      if (m.travelTotal || prior.travelTotal) updateGate();
     }
     if (s.scene === "world") {
       const moved = prior.selected !== m.selected || prior.map !== m.map || prior.view !== m.view;

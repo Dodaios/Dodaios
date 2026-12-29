@@ -23,19 +23,11 @@ tests/unit/voice/test_instant_ack.py
 # The assistant's own proactive messages are worded in the person's language (German here).
 tests/unit/agent_chat/test_proactive_voice.py
 
-# --- Parked results (ADR-0034, 2026-08-18): the closed de/en/es wait-query
-#     vocabulary, the re-anchoring pools, and the fixtures that pin them ---
-dodaios/voice/parked_results.py
-tests/unit/voice/test_parked_results.py
-
 # --- Smalltalk-head/action-tail guard: the verbatim German voice utterances
 #     (the live Bill-Gates turn) ARE the regression fixtures under test ---
 tests/unit/brain/test_smalltalk_action_tail.py
 
 # --- The translation tooling itself (necessarily contains German word lists) ---
-scripts/bulk_translate*.py
-scripts/find_german_strings.py
-scripts/rewrite_locales.py
 scripts/ci/_german_detect.py
 scripts/ci/check_no_new_german.py
 scripts/ci/german-allowlist.txt
@@ -69,12 +61,6 @@ dodaios/plugins/tool/navigate.py
 dodaios/plugins/tool/inspect_pointer.py
 dodaios/plugins/tool/contact_lookup.py
 
-# --- Codex live-probe speech fixtures: the German nonce sentences the
-#     headless realtime harness SPEAKS at ChatGPT-Live (speech-input data for
-#     a bilingual voice product, category 3; committed as WAV + manifest so
-#     the probe needs no TTS key) ---
-scripts/gen_realtime_speech_fixtures.py
-
 # --- Tests for the above: German fixture utterances are required to exercise
 #     the bilingual recognizers (same rationale as the gate's own tests) ---
 tests/unit/pointer/*
@@ -85,37 +71,17 @@ tests/unit/brain/test_routing.py
 tests/unit/plugins/tool/test_navigate.py
 tests/unit/channels/test_discord_channel.py
 tests/unit/contacts/test_store.py
-tests/unit/speech/test_brain_stall_guard.py
 tests/unit/telephony/test_outbound.py
-scripts/pointer_smoke.py
 scripts/probe_telephony_e2e.py
 
 # --- Design docs that document the German speech recognition (quoted DE
 #     example utterances are necessary to specify the recognizer) ---
 docs/adr/0011-router-pure-dispatcher.md
-docs/plans/ai-pointer/DESIGN.md
-docs/superpowers/plans/2026-06-02-configurable-keybinds.md
-docs/superpowers/specs/2026-06-02-configurable-keybinds-design.md
-
-# Implementation plan for plugin<->skill pairing (2026-06-07): an internal
-# reference doc that quotes illustrative German voice-input test utterances
-# (intentional — they demonstrate the German speech path the tests exercise).
-docs/superpowers/plans/2026-06-07-plugin-skill-pairing-reachability.md
-
-# --- Forensic voice-bug deep-dive: an internal diagnosis doc that necessarily
-#     quotes the German voice phrases, log lines and user utterance it analyses ---
-docs/phantom-worker-aborted-deep-dive/*
 
 # --- Bilingual skill trigger matcher: the German filler/politeness words ARE
 #     the recognizer's input vocabulary (same rationale as navigate.py) ---
 dodaios/skills/trigger_matcher.py
 tests/unit/skills/test_trigger_matcher.py
-
-# --- Internal design/plan docs that quote German voice phrases to specify the
-#     bilingual speech path (same rationale as the keybinds design docs) ---
-docs/plans/mission-reliability/*
-docs/superpowers/specs/2026-06-07-languages-into-settings-design.md
-docs/superpowers/specs/2026-06-07-move-taskbar-into-settings-design.md
 
 # --- Voice-session transcript renderer: emits LOCALIZED session content
 #     ("Du:" / "Jarvis:" speaker labels, German header) that a user copies in
@@ -123,15 +89,6 @@ docs/superpowers/specs/2026-06-07-move-taskbar-into-settings-design.md
 #     necessarily quotes German voice utterances + umlauts to prove the render. ---
 dodaios/sessions/formatter.py
 tests/unit/sessions/test_formatter.py
-
-# --- Forensic voice-bug deep-dive: an internal diagnosis doc that necessarily
-#     quotes the German voice phrases, log lines and user utterance it analyses ---
-docs/phantom-worker-aborted-deep-dive/*
-
-# --- Manual voice-QA scripts: the test utterances a human speaks to Jarvis are
-#     bilingual (DE+EN) by design — the German phrases are the content under
-#     test, not an untranslated artifact ---
-docs/qa/*
 
 # --- The local-action gate's own tests: the gate classifies German voice
 #     utterances, so its regression fixtures (open-app, computer-use, sub-agent
@@ -166,34 +123,9 @@ tests/unit/voice/test_action_phrases.py
 dodaios/brain/local_action_gate.py
 dodaios/missions/stream_evidence.py
 
-# --- Personal-memory relevance gate, VOCABULARY ONLY (reason 3: the German
-#     tokens a classifier must literally contain to match German utterances).
-#     Deliberately split from dodaios/brain/wiki_relevance.py so the LOGIC file
-#     stays fully checked — only the token tuples are exempt, and any future
-#     German prose in the gate itself is still caught ---
-dodaios/brain/wiki_relevance_vocab.py
-
-# --- Relevance-gate tests: the German/Spanish utterances and vault fixtures
-#     ARE the content under test (reason 4) — the tallest-tower regression
-#     only means anything in the language it was reported in ---
-tests/unit/brain/test_wiki_relevance.py
-tests/unit/brain/test_wiki_context_relevance.py
-
 # --- Screen-narration guard test: the German voice fixtures and the assertions
 #     on the German persona/system-prompt content are the behaviour under test ---
 tests/unit/brain/test_screen_narration_guard.py
-
-# --- Completion-ellipsis test: German "trailed-off" voice fixtures are the
-#     turn-completion content under test ---
-tests/unit/speech/test_completion_ellipsis.py
-
-# --- Re-run mission design spec: the i18n key table documents the localized
-#     (DE/EN/ES) UI strings — the German column is reference data ---
-docs/superpowers/specs/2026-06-15-rerun-missions-continue-restart-design.md
-
-# --- Computer-use fail-gate design spec: quotes the German harness log traces
-#     and voice phrases it analyses — the German is faithful captured evidence ---
-docs/superpowers/specs/2026-06-15-cu-fail-gate-completion-enforcement-design.md
 
 # --- open_app voice tool: a bilingual Voice tool like navigate.py. Its German
 #     strings are load-bearing — the "Gestartet:" success output is recognized by
@@ -209,27 +141,10 @@ tests/unit/plugins/tool/test_open_app_plausibility.py
 dodaios/plugins/tool/spawn_worker.py
 tests/unit/plugins/tool/test_spawn_worker_mission_prompt.py
 
-# --- Voice turn-taking / endpoint tests: German dictation + command fixtures are
-#     the content under test (bilingual VAD / silence-window behaviour) ---
-tests/unit/harness/test_cu_screenshot_fastpath.py
-tests/unit/speech/test_long_composition_patience.py
-tests/unit/speech/test_pipeline_completion.py
-tests/unit/speech/test_thinking_pause_patience.py
-tests/unit/speech/test_continuation_recombine.py
-
 # --- Ack-continuation-grace + announcement floor-guard tests: the German ack
 #     preamble / completion / interrupt voice fixtures are the content under
 #     test (AD-OE5 "never speak over the user mid-utterance") ---
-tests/unit/speech/test_ack_continuation_grace.py
 tests/unit/speech/test_announcement_user_speaking_guard.py
-
-# --- Forensic / design docs that quote the German voice phrases, harness logs
-#     and localized i18n key tables they analyse (same rationale as the
-#     cu-fail-gate + rerun-missions specs above) ---
-docs/superpowers/plans/2026-06-16-adjustable-silence-window-slider.md
-docs/superpowers/plans/2026-06-16-subagent-recap-doomloop-fix.md
-docs/superpowers/specs/2026-06-16-cu-modal-awareness-design.md
-docs/superpowers/specs/2026-06-16-voice-continuation-recombine-while-thinking-design.md
 
 # --- Run-inspector + CU-idle + ack-failover + CLI-routing tests: the German TTS
 #     phrases ("Das hat leider nicht geklappt.", "Das am Bildschirm hat nicht
@@ -258,7 +173,6 @@ tests/unit/brain/test_refresh_tools_di.py
 tests/unit/brain/test_voice_confirm_flow.py
 tests/unit/core/test_evidence_domains_config.py
 tests/unit/core/test_turn_language.py
-tests/unit/speech/test_continuation_buffer.py
 tests/unit/speech/test_output_language_pin.py
 tests/unit/voice/test_echo_confirmation_es.py
 
@@ -272,7 +186,6 @@ dodaios/voice/tool_confirmation.py
 #     de/en/es, same speech-input-vocabulary rationale as the wake words ---
 dodaios/safety/explicit_intent.py
 tests/unit/safety/test_explicit_intent.py
-tests/unit/safety/test_workspace_send_intent.py
 
 # --- manager.py + config.py: forensic comments quote the same German runtime
 #     phrase, and config.py carries the evidence-domain voice-intent keyword
@@ -283,13 +196,6 @@ tests/unit/safety/test_workspace_send_intent.py
 dodaios/brain/manager.py
 dodaios/brain/manager_parts/*
 dodaios/core/config.py
-
-# --- CU informational/read-goal classifier tests: the German voice utterances
-#     ("öffne discord und sag mir was abgeht", "zeig mir die neuesten
-#     nachrichten", the dictation counter-example "sag ihm dass ...") are the
-#     content under test for _goal_needs_reading's bilingual DE+EN matching
-#     (same rationale as the voice turn-taking + local-action-gate test blocks) ---
-tests/unit/harness/test_cu_read_informational_goal.py
 
 # --- Continuation-drain + spoken-heartbeat + provider-connectivity-test
 #     (2026-06-19): the voice-pipeline source files carry forensic comments that
@@ -306,36 +212,19 @@ dodaios/speech/pipeline.py
 # pipeline_parts/* holds methods moved verbatim out of pipeline.py (same German logs
 # and comments, same rationale).
 dodaios/speech/pipeline_parts/*
-dodaios/speech/completion.py
-dodaios/speech/continuation_buffer.py
 dodaios/brain/provider_test.py
-tests/unit/speech/test_continuation_drain.py
-tests/unit/speech/test_completion_detection.py
 tests/unit/speech/test_spawn_watchdog.py
 tests/unit/brain/test_provider_test.py
-
-# --- Cross-platform readiness deep-dive + fix-tracker: an internal forensic
-#     audit doc that necessarily quotes the German runtime error strings it
-#     analyses ("nur auf Windows verfuegbar", "Kein Mikrofon-Device verfuegbar",
-#     tray "Öffnen") — captured evidence, same rationale as the
-#     docs/phantom-worker-aborted-deep-dive + docs/plans/mission-reliability
-#     entries above ---
-docs/plans/cross-platform-mac-linux/*
 
 # --- Session-close backup snapshot (2026-06-19): in-flight parallel-session work
 #     whose German is either voice/runtime fixtures under test, German voice-intent
 #     matching data (capability_provider, same rationale as navigation_intent.py),
 #     localized deliverable/readback strings, or forensic/plan docs quoting German
 #     utterances. Whole-file scope for the contested shared tree; narrow later. ---
-docs/prompts/*
-docs/superpowers/plans/2026-06-17-jarvisctl-control-cli.md
-docs/superpowers/plans/2026-06-17-run-inspector-debug-section.md
-docs/superpowers/plans/2026-06-18-voice-turn-split-and-cu-ack-leak.md
 dodaios/clis/capability_provider.py
 dodaios/missions/controller/deliverable.py
 tests/unit/clis/test_capability_provider.py
 tests/unit/sessions/test_recorder_posthangup_readback.py
-tests/unit/speech/test_subagent_readback.py
 tests/unit/ui/test_tray.py
 
 # --- Frozen "June 13" Computer-Use engine (2026-06-27): a byte-for-byte
@@ -349,8 +238,6 @@ tests/unit/ui/test_tray.py
 #     verbatim forensic code-blocks). Each is one of the four allowed buckets. ---
 # German runtime self-observation system prompt (bucket 1, multiline string)
 dodaios/board/prompts.py
-# German user-utterance examples in the wiki-extraction prompt (bucket 3, multiline string)
-dodaios/memory/wiki/prompt.py
 # German false-completion detection examples in the critic prompt (bucket 3/4, multiline string)
 dodaios/missions/critic/prompts.py
 # German voice-intent vocabulary in the skill/intent catalog (bucket 3, JSON)
@@ -361,45 +248,12 @@ tests/eval/review_quality/queries.json
 scripts/config-soll.json
 # glob pattern references the German-named config-soll.json (matching data)
 scripts/ci/privacy_gate/references/distribution-denylist.txt
-# verbatim German brain-output leak quoted as forensic evidence in a code block (bucket 4)
-docs/persona-audit-report.md
-# German voice-output example inside a multi-line code span (bucket 1/4)
-docs/plans/optimistic-execution-v1/prototype/CONTRACTS.md
-# verbatim German ack/answer log excerpt in a fenced code block (bucket 4)
-docs/plans/optimistic-execution-v2-real-ai/README.md
-# German runtime prompt text quoted inside a code fence (bucket 1/4)
-docs/plans/vision-gating-hybrid-plan.md
-# quoted de.json i18n-locale strings in a code block (bucket 2)
-docs/superpowers/plans/2026-06-09-wiki-autonomous-curator-wave1.md
-# quoted de.json i18n-locale value in a code block (bucket 2)
-docs/superpowers/plans/2026-06-20-assistant-name-coupled-to-wake-word.md
 # voice-output scrubber test: asserted German product phrases + simulated German utterances (bucket 4)
 tests/unit/brain/test_output_filter.py
 # built frontend bundle (gitignored source, injected at release): minified vendor
 # code + compiled i18n incl. the German locale (bucket 2); the UI source is gated
 # separately, so the prose detector must not run on the generated bundle.
 dodaios/ui/web/dist/*
-
-# --- Rolling-Whisper wake echo/silence gates (2026-07-02): the German strings
-#     ("Hey Nico wie spät ist es", "Hey Fable …") are verbatim Whisper
-#     hallucination transcripts the tests pin as the wake-fixture content under
-#     test (bucket 4, same rationale as the speech turn-taking block above) ---
-tests/unit/speech/test_rolling_whisper_wake_echo_confirm.py
-tests/unit/speech/test_rolling_whisper_wake_silence_ghost.py
-# rolling-whisper wake module: verbatim German Whisper-hallucination examples
-# ('Ja.', 'Das ist ein Problem.') inside English docstrings documenting the
-# ghost-activation forensics — inline i18n-allow impossible inside a docstring
-# (bucket 4, forensic; same rationale as the docstring/prompt files above)
-dodaios/speech/rolling_whisper_wake.py
-
-# --- Interim-ack redesign spec (2026-07-06): quotes the German spoken ack
-#     phrases (product surface, reason 1) it specifies, incl. the broken
-#     ASCII-umlaut variants under repair ---
-docs/superpowers/specs/2026-07-06-interim-ack-redesign-design.md
-
-# --- TTS evaluation corpus: the German sentences ARE the evaluation data the
-#     speech synthesis is scored on (product-surface test fixtures, reason 4) ---
-dodaios/speech/tts_eval/corpus.py
 
 # --- Skill-routing golden set: every `text:` value is a simulated user
 #     utterance, i.e. the speech input the matcher is scored on. The file has
@@ -479,9 +333,6 @@ dodaios/society/focus.py
 #     German or Spanish system (closed product surface: InfoPlist
 #     localisations). The InfoPlist.strings files are generated from it. ---
 dodaios/core/macos_privacy_strings.py
-# --- Local voice engine bench (2026-10-01): the German speech-input corpus the
-#     P0 bench renders, transcribes and sends to the local LLM (ADR-0037) ---
-dodaios/voice_engine/bench/corpus/de.json
 
 # --- Chat history titles (2026-10-02): the closed de/en/es greeting, small-talk
 #     and polite lead-in vocabulary the rules strip from spoken openings, and the

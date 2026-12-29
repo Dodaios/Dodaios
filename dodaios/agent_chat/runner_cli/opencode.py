@@ -166,6 +166,7 @@ def plan_opencode(
     if identity is not None and not _REMOTE_PLANNING.get():
         env = dodaios_harness.apply_env(env)
         env = dodaios_harness.apply_opencode_mcp_env(env, identity.session_id)
+    env = dodaios_harness.apply_opencode_thread_env(env)
     return CliPlan(argv, env, None, "opencode", resume)
 
 

@@ -16,6 +16,8 @@ import { PAGE_NOTICE_KIND, PageCard, pageModesForTurn } from "@/components/agent
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { isRoutineResult } from "@/components/agentchat/routineResult";
 import { sideThreadCards, sideThreadMessages } from "@/components/agentchat/SideThread";
+import { MessageWithChips } from "@/components/agentchat/ToolChoiceChips";
+import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
   ASIDE_ASKED,
@@ -182,11 +184,13 @@ const UserBubble = memo(function UserBubble({
   messageId,
   text,
   attachments,
+  toolChoices = [],
   replyTo,
 }: {
   messageId: string;
   text: string;
   attachments?: readonly UserAttachment[];
+  toolChoices?: ToolChoice[];
   replyTo?: ReplyToMeta;
 }) {
   const collapsible = useMemo(() => isLongUserMessage(text), [text]);
@@ -225,7 +229,7 @@ const UserBubble = memo(function UserBubble({
               )}
               data-testid="dodaios-user-text"
             >
-              {text}
+              <MessageWithChips text={text} choices={toolChoices} />
             </div>
             {collapsible && (
               <button
@@ -799,6 +803,7 @@ export const DodaiosMessageRow = memo(function DodaiosMessageRow({
         messageId={userItem.id}
         text={userItem.text}
         attachments={userItem.attachments}
+        toolChoices={userItem.toolChoices}
         replyTo={userItem.replyTo}
       />
     );

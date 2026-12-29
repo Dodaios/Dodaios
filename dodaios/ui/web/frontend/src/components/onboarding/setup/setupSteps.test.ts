@@ -24,8 +24,8 @@ describe("setup steps", () => {
     expect([...block![1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1])).toEqual([...SETUP_STEP_IDS]);
   });
 
-  it("show three steps in the window, then the walk", () => {
-    expect([...WIZARD_STEP_IDS]).toEqual(["name", "connect", "voice"]);
+  it("show connect and optional voice in the window, then the optional tour", () => {
+    expect([...WIZARD_STEP_IDS]).toEqual(["connect", "voice"]);
     expect(SETUP_STEP_IDS[SETUP_STEP_IDS.length - 1]).toBe("tour");
   });
 });
@@ -81,17 +81,19 @@ describe("the walk", () => {
 describe("resumeStep", () => {
   it("returns to the saved step", () => {
     expect(resumeStep("connect")).toBe("connect");
+    expect(resumeStep("voice")).toBe("voice");
     expect(resumeStep("tour")).toBe("tour");
   });
 
-  it("starts with the name for a fresh run or an unknown, old step id", () => {
-    expect(resumeStep(null)).toBe("name");
-    expect(resumeStep("keys")).toBe("name");
-    expect(resumeStep("welcome")).toBe("name");
+  it("starts on connect for a fresh run or an unknown, legacy step id", () => {
+    expect(resumeStep(null)).toBe("connect");
+    expect(resumeStep("name")).toBe("connect");
+    expect(resumeStep("keys")).toBe("connect");
+    expect(resumeStep("welcome")).toBe("connect");
   });
 
-  it("restarts a stored legacy permissions step with the name", () => {
+  it("restarts a stored legacy permissions step on connect", () => {
     // An older build stored "permissions" (macOS only); that step no longer exists.
-    expect(resumeStep("permissions")).toBe("name");
+    expect(resumeStep("permissions")).toBe("connect");
   });
 });

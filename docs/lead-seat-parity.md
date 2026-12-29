@@ -96,7 +96,7 @@ command line. Closing them needs a per-CLI config file written for the turn.
 
 Two constant blocks ride in the lead conversation's prompt, on the brain runner and on
 the CLI identity alike, and nowhere else (not on a society seat, a worker or a plain
-call): `LEAD_DOCTRINE` (`dodaios/brain/lead_doctrine.py`, at most 1,800 characters, placed
+call): `LEAD_DOCTRINE` (`dodaios/brain/lead_doctrine.py`, at most 2,800 characters, placed
 right after the persona) and the ecosystem map (`dodaios/brain/lead_ecosystem.py`, after
 the team card). The brain runner marks the turn with `TurnOverride.lead`; the CLI identity
 asks `render_surface_prompt(lead=True)`. Both blocks are byte-stable, so they stay in the

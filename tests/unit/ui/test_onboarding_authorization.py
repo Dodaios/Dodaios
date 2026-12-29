@@ -40,8 +40,12 @@ def test_locked_completion_requires_session_and_restarts_only_once(tmp_path, mon
             )
         assert restarts == [] and not state.is_onboarding_complete(path)
         headers = {"Origin": "http://127.0.0.1", "Cookie": "jarvis_session=fixture-session"}
-        first = client.post("/api/onboarding/complete", headers=headers)
-        second = client.post("/api/onboarding/complete", headers=headers)
+        first = client.post(
+            "/api/onboarding/complete", headers=headers, json={"restart_required": True}
+        )
+        second = client.post(
+            "/api/onboarding/complete", headers=headers, json={"restart_required": True}
+        )
         assert first.json() == {"ok": True, "restarting": desktop}
         assert second.json() == {"ok": True, "restarting": False}
         assert (

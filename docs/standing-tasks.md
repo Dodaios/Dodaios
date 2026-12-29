@@ -68,8 +68,8 @@ the owner has one, gets a section on what the standing tasks did since the last 
 
 - The level is not only wording. A `watch` or `prepare` run gets a chat in the `ask`
   permission mode. An `act` run gets at most the mode of the chat the task was accepted in,
-  and less when that chat has been narrowed since. A task the owner writes by hand in the
-  panel gets what an ordinary lead routine gets.
+  and less when that chat has been narrowed since. A task the owner writes by hand on the
+  profile page gets what an ordinary lead routine gets.
 - Nobody watches a run's chat, so an approval card raised there is answered at once instead
   of being left open. A call that only looks is let through: reading a file, searching,
   fetching a page, and every read of Dodaios' own tools and connected accounts. A level above
@@ -127,7 +127,7 @@ with those words. The assistant suggests one:
 A proposal the owner declined, or a task they ended, is not suggested again for 30 days.
 Suggesting the same title twice returns the open task.
 
-**The owner writes one by hand** in the assistant's panel (`POST` below).
+**The owner writes one by hand** on the assistant's profile page (`POST` below).
 
 A request with a pace in it ("keep an eye on my inbox every day") is still a standing task. A
 time of day ("every day at 8") or the word "routine" keeps it a routine
@@ -182,7 +182,7 @@ or limit conflict 409, the scheduler not running 503.
 `standing_tasks.db`),
 `work_order.py` (the run's prompt and the brief section, pure text), `service.py` (taking on,
 the backing routine, runs, the hooks the routine runner calls). The tool is
-`dodaios/brain/standing_task_tool.py`, the routes are in `dodaios/ui/web/agent_chat_routes.py`.
+`dodaios/brain/standing_task_tool.py`, the routes are in `dodaios/ui/web/agent_chat_routes/lead.py`.
 
 ## What is not done
 

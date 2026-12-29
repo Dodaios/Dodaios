@@ -26,6 +26,7 @@ import { leadsInto, threadLinks, type ThreadLink } from "./threadLinks";
 import { currentPlan, editedFiles, folderName, type EditedFile } from "./threadOverviewModel";
 import { ThreadCommits, ThreadLoop } from "./ThreadAutomation";
 import { ThreadOverviewBranch } from "./ThreadOverviewBranch";
+import { ServerRow, useDevServers } from "./ThreadServers";
 import { projectPath } from "./threadPaths";
 
 /** How many rows of each list the card shows before the rest fold behind one row. */
@@ -207,6 +208,8 @@ function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
  * - The side panel's tabs a thread needs most, each with what the thread
  *   knows about it: the uncommitted changes in its folder, the folder itself,
  *   its terminals, the branch it works on.
+ * - The web servers running out of its folder; one opens with a click and
+ *   can be stopped.
  * - What runs beside the agent right now: background shells, agents and
  *   tasks, each with its clock.
  * - Its pull requests with how each stands (checks, review, merge).
@@ -249,8 +252,10 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
   const edited = useMemo(() => editedFiles(items), [items]);
   const plan = currentPlan(usePlanViews(items));
   const tasks = useMemo(() => runningBackgroundTasks(items), [items]);
-  // A pull request listed above is not named a second time as a link.
-  const links = useMemo(() => threadLinks(items).filter((link) => !requests.some((request) => leadsInto(link.url, request.url))), [items, requests]);
+  const { servers, local, refresh: refreshServers } = useDevServers(sessionId, updatedMs, onScreen);
+  // A pull request or a running server listed above is not named a second time as a link.
+  const links = useMemo(() => threadLinks(items).filter((link) => !requests.some((request) => leadsInto(link.url, request.url))
+    && !servers.some((server) => link.url.replace(/\/$/, "") === server.url)), [items, requests, servers]);
   // The sub-agents the thread view published: only one of them has a conversation to open.
   const agents = useThreadSubagentsStore((state) => (state.sessionId === sessionId ? state.rows : NO_AGENTS));
   const [allFiles, setAllFiles] = useState(false);
@@ -337,6 +342,12 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
 
       <ThreadCommits key={JSON.stringify([sessionId, folder])} sessionId={sessionId} folder={folder} revision={updatedMs + branchSwitchTick} visible={onScreen} row={ROW} />
       <ThreadLoop key={"loop:" + sessionId} sessionId={sessionId} visible={onScreen} row={ROW} />
+
+      {servers.length > 0 && <section aria-label={t("ide_threads.overview.servers")} data-testid="thread-overview-servers">
+        <Heading label={t("ide_threads.overview.servers")} count={servers.length} />
+        {servers.map((server) => <ServerRow key={server.id} server={server} local={local} row={ROW}
+          onOpen={() => openAddress(server.url)} onStopped={refreshServers} />)}
+      </section>}
 
       {tasks.length > 0 && <section aria-label={t("ide_threads.overview.background_tasks")} data-testid="thread-overview-tasks">
         <Heading label={t("ide_threads.overview.background_tasks")} count={tasks.length} />

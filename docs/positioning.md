@@ -22,9 +22,9 @@ Follow with concrete mechanisms ("Why Dodaios"), supported coding CLIs and model
 
 ## Updating the README
 
-Update the README when the maintainer requests it. A feature pull request leaves it alone. The contributors workflow updates its own block. Keep those markers intact. Use absolute links in the root document because it also appears on the package page. Run `python scripts/ci/check_readme_absolute_urls.py` and check both mobile and desktop layouts.
+Update the README when the maintainer requests it. A feature pull request leaves it alone. The contributors workflow updates its own block across `README.md` and every `docs/i18n/README.*.md`. Keep those markers intact. Use absolute links in the root document and every translation because the root README also appears on the package page.
 
-The translations in `docs/i18n/` follow only when the maintainer asks for them.
+Whenever `README.md` changes, update all translations in `docs/i18n/` in the same pull request. Run `python scripts/ci/check_readme_i18n_sync.py --base origin/main` (also enforced by `scripts/ci/run_gates.py`) and check both mobile and desktop layouts.
 
 Check claims against the stable build a visitor can install. Read the relevant technical sources and changes since the previous update. Before reusing a benchmark, repeat its commands in [README figures](readme-figures.md), update `assets/readme/results.json` and regenerate plots with `python scripts/readme_figures.py`. Keep the method, task count, uncertainty and date with each result. If a component changed, remake its illustration from the source prompt and verify its labels.
 

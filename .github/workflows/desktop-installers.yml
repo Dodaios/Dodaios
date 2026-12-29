@@ -255,8 +255,8 @@ jobs:
 
       - name: Sign the installer (SignPath Foundation)
         if: env.HAS_SIGNPATH_SIGNING == 'true'
-        # pin: signpath/github-action-submit-signing-request@v3.0 - pinned by commit SHA.
-        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092
+        # pin: signpath/github-action-submit-signing-request@v3.3 - pinned by commit SHA.
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -347,7 +347,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
-      HAS_APPLE_SIGNING: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+      HAS_APPLE_SIGNING: ${{ github.ref_type == 'tag' && (secrets.APPLE_CERTIFICATE_P12_BASE64 != '' || secrets.APPLE_SIGNING_IDENTITY != '') }}
     strategy:
       fail-fast: false
       matrix:
@@ -392,6 +392,7 @@ jobs:
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
           umask 077
@@ -412,10 +413,24 @@ jobs:
           keychains=("$keychain")
           while IFS= read -r original; do keychains+=("$original"); done < "$RUNNER_TEMP/jarvis-original-keychains.txt"
           security list-keychains -d user -s "${keychains[@]}"
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            identities="$(security find-identity -v -p codesigning "$keychain")"
+            identity="$(
+              printf '%s\n' "$identities" \
+                | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' \
+                | sed -n '1p'
+            )"
+            if [ -z "$identity" ]; then
+              echo "::error::The imported certificate holds no valid 'Developer ID Application' identity."
+              exit 1
+            fi
+          fi
 
       # The script decides what to do with these: with them it codesigns with
       # the Developer ID identity and notarizes; without them it ad-hoc signs,
-      # skips notarization and prints a one-line notice.
+      # skips notarization and prints a one-line notice. When signing is active
+      # without an explicit APPLE_SIGNING_IDENTITY secret, read the Developer ID
+      # identity back from the temporary keychain imported above.
       - name: Build the DMG
         shell: bash
         env:
@@ -424,6 +439,21 @@ jobs:
           APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_TEAM_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
         run: |
+          set -euo pipefail
+          if [ "${HAS_APPLE_SIGNING:-}" = "true" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            keychain="$RUNNER_TEMP/jarvis-signing.keychain-db"
+            identities="$(security find-identity -v -p codesigning "$keychain")"
+            APPLE_SIGNING_IDENTITY="$(
+              printf '%s\n' "$identities" \
+                | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' \
+                | sed -n '1p'
+            )"
+            if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+              echo "::error::The imported certificate holds no valid 'Developer ID Application' identity."
+              exit 1
+            fi
+            export APPLE_SIGNING_IDENTITY
+          fi
           chmod +x packaging/macos/build.sh
           ./packaging/macos/build.sh
 
@@ -440,7 +470,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HAS_APPLE_SIGNING" != "true" ]; then
-            echo "::error::REQUIRE_SIGNED_INSTALLERS names macOS, but APPLE_SIGNING_IDENTITY is not configured: the DMG is not notarized."
+            echo "::error::REQUIRE_SIGNED_INSTALLERS names macOS, but APPLE_CERTIFICATE_P12_BASE64 (or APPLE_SIGNING_IDENTITY) is not configured: the DMG is not notarized."
             exit 1
           fi
           xcrun stapler validate "$DMG"
