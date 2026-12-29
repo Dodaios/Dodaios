@@ -744,9 +744,10 @@ answer is cut off.
 2. Python checks the evidence rule of each source and move (above).
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
-   limits in one call, against six limits in three). Python keeps a limit as passed only where the answer says, for
-   that candidate and that limit, that it does not cross it, and nowhere says
-   otherwise: a limit the answer anywhere says is crossed is crossed. A verdict
+   limits in one call, against six limits in three). Python keeps a limit as
+   passed only where the answer says, for that candidate and that limit, that
+   it does not cross it, and nowhere says otherwise: a limit the answer
+   anywhere says is crossed is crossed. A verdict
    left out, or anything but a plain `true` or `false`, is unanswered: it does
    not pass the limit, and it is not a crossing either. A candidate that
    crosses a limit is kept in the table as refused, with the limit named

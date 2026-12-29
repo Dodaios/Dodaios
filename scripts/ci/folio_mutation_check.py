@@ -445,6 +445,16 @@ MUTANTS: tuple[Mutant, ...] = (
         "a manifest that nests deeper than Python reads declares no script",
     ),
     Mutant(
+        "map-rests-when-no-seat-answers",
+        "map",
+        "capabilities.py",
+        "        except CapacityDeferred:  # no seat answered: the loop waits or backs off, as for"
+        " research\n            raise\n",
+        "",
+        (f"{_MAP}::test_a_map_step_no_seat_answers_makes_the_whole_pass_wait",),
+        "only no seat answering makes the whole pass wait, as it does for research",
+    ),
+    Mutant(
         "duplicate-surfaces",
         "map",
         "reachable.py",
