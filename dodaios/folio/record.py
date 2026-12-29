@@ -426,6 +426,14 @@ def _fruitful(held: list[Bet]) -> set[str]:
     }
 
 
+def _withdrawn(gone: Iterable[Bet]) -> int:
+    """The points the trials in ``gone`` had earned before their removal: the person's go
+    at the case and their go before the trial, each one."""
+    return sum(
+        int((case_decision(bet) or ("", 0))[0] == "taken") + int(taken_further(bet)) for bet in gone
+    )
+
+
 def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
     """The counts of one cell from its own bets."""
     decided: list[tuple[str, str, int]] = sorted(
@@ -446,11 +454,7 @@ def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
         fruitful=sum(1 for bet in own if bet.id in fruitful),
         decided_cases=tuple(decided),
         kept_ms=tuple(sorted((bet.ended_ms for bet in own if bet.stage == "kept"), reverse=True)),
-        withdrawn=sum(
-            (1 if (case_decision(bet) or ("",))[0] == "taken" else 0)
-            + (1 if taken_further(bet) else 0)
-            for bet in gone
-        ),
+        withdrawn=_withdrawn(gone),
     )
 
 

@@ -12,7 +12,7 @@
 import type { ReactNode } from "react";
 import { FlaskConical, Pause } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import type { FolioBetCell } from "@/lib/folioApi";
+import type { FolioBetCell } from "@/lib/folioBets";
 import { Block, DetailHead, PANE, joinFacts, tone } from "./parts";
 import { capital, inkDay, word, type Translate } from "./words";
 

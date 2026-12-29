@@ -2,9 +2,9 @@
  * Folio's small wording helpers: a backend word turned into the page's word,
  * and the two ways the page writes a moment in time.
  */
+import type { FolioBetCell } from "@/lib/folioBets";
 import {
   aboveLevel,
-  type FolioBetCell,
   type FolioCell,
   type FolioCheck,
   type FolioGoal,
