@@ -223,9 +223,12 @@ mark, an even draw among all that may start, an open goal or not), goal first
 (also the open goals `_next` reads from the store), the standings (losing
 ground first, mastered work looked at again by the clock of the choice, flat
 work last, flat in either direction and only below a change of two, declined
-work flat), the learning score (progress in either direction, the doubt, the
-wait), the cell rest and the `standing` the page is sent at the moment it is
-read.
+work flat and one declined run not, losing ground before due work), the
+learning score (progress in either direction and as a share of the runs
+compared, the doubt and the wait, each also at another size than the doc
+gives), the reason the journal names for it (the part that chose, only when
+it is the highest of all, another proposal of the same kind no rival), the
+cell rest and the `standing` the page is sent at the moment it is read.
 
 ## Adding a mutant
 

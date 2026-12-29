@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ import pytest
 from dodaios.folio import capability, choice, goals, loop, record, scouts
 from dodaios.folio import store as store_mod
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
+from dodaios.i18n import t
 from tests.unit.self_build.code_sandbox import git, sandbox
 
 from .test_folio_runs import only_run, ready
@@ -848,9 +851,15 @@ def test_the_kind_of_work_whose_record_moves_the_most_comes_first() -> None:
     picked = _pick([still, _candidate("c", "ccff")])
     assert picked.proposal.id == "c"
     assert (picked.reason, picked.fields) == ("learning", {"recent": 0, "before": 2, "n": 2})
-    # The same progress, ended at the same time: the kind with fewer runs is less certain.
+    # The same progress, ended at the same time: the kind with fewer runs is less certain,
+    # and the journal says so instead of naming a progress it does not have (#2346).
     fewer, more = _candidate("d", "fcfc", since=5), _candidate("e", "fcfcfcfc", at=-1)
-    assert _pick([more, fewer]).proposal.id == "d"
+    picked = _pick([more, fewer])
+    assert picked.proposal.id == "d"
+    assert (picked.reason, picked.fields) == (
+        "learning_fewest",
+        {"recent": 1, "before": 1, "n": 2, "runs": 4},
+    )
 
 
 def test_work_still_being_learned_gains_weight_while_it_waits() -> None:
@@ -858,7 +867,7 @@ def test_work_still_being_learned_gains_weight_while_it_waits() -> None:
     lately = _candidate("a", "cfcf", since=again)
     long_ago = _candidate("b", "cfcf", at=5)
     picked = _pick([lately, long_ago], now=2 * again)
-    assert picked.proposal.id == "b" and picked.reason == "learning"
+    assert picked.proposal.id == "b" and picked.reason == "learning_waited"
 
 
 def test_mastered_work_that_slips_comes_before_work_still_being_learned() -> None:
@@ -894,7 +903,8 @@ def test_work_that_shows_no_learning_progress_comes_last() -> None:
     assert (picked.reason, picked.fields) == ("flat", {"clean": 5, "n": 10})
     gaining = _candidate("d", "fcfcffcccf", at=5)  # three of the newest four, one before
     picked = _pick([noise, gaining])
-    assert picked.proposal.id == "d" and picked.reason == "learning"
+    assert picked.proposal.id == "d"
+    assert (picked.reason, picked.fields) == ("learning_only", {"recent": 3, "before": 1, "n": 4})
 
 
 def test_from_ten_runs_a_change_of_two_clean_merges_either_way_keeps_work_learning() -> None:
@@ -931,6 +941,152 @@ def test_when_nothing_tells_them_apart_the_old_order_decides() -> None:
     picked = _pick([newer, older])
     assert picked.proposal.id == "c" and (picked.reason, picked.fields) == ("order", {"n": 2})
     assert _pick([newer, older, issue]).proposal.id == "e", "an issue before an idea"
+
+
+def _ended(ident: str, states: str, *, now: int, ago: int = 0) -> Any:
+    """A candidate whose newest run ended ``ago`` before ``now``."""
+    return _candidate(ident, states, since=now - ago - len(states) + 1)
+
+
+def test_learning_progress_is_the_change_divided_by_the_runs_compared() -> None:
+    """docs/folio.md, "Which run starts next": the progress of a kind of work still being
+    learned is its change in clean merges divided by the runs compared (4, or half its
+    runs), so a change of 2 among 4 runs is 0.5 and the same change among 2 runs is 1."""
+    now = 30 * DAY
+    # Oldest first. a: ten runs, 3 of the newest 4 merged unchanged against 1 of the 4
+    # before, ended just now; b: 4 runs and no change, ended 24 days ago.
+    a = _ended("a", "fcfcffcccf", now=now)
+    b = _ended("b", "cfcf", now=now, ago=24 * DAY)
+    assert choice.terms(a.cell, now) == pytest.approx((2 / 4, 1 / math.sqrt(10), 0.0))
+    assert choice.terms(b.cell, now) == pytest.approx((0.0, 1 / math.sqrt(4), 0.5 * 2))
+    picked = _pick([a, b], now=now)
+    assert picked.proposal.id == "b", "0.82 against 1.5: a change of 2 among 4 runs is 0.5, not 2"
+    assert picked.reason == "learning_waited"
+
+    # The same change of 2 among 2 runs is a progress of 1: it beats a change of 3 among 4
+    # (0.75), which a change not divided, or divided by 4 every time, would put first.
+    two = _ended("c", "ffcc", now=now)
+    three = _ended("d", "fffffccc", now=now)
+    assert [choice.standing(c, now) for c in (two, three)] == ["learning", "learning"]
+    picked = _pick([three, two], now=now)
+    assert picked.proposal.id == "c"
+    assert (picked.reason, picked.fields) == ("learning", {"recent": 2, "before": 0, "n": 2})
+
+
+def test_the_doubt_is_one_over_the_square_root_of_the_runs() -> None:
+    """A doubt of 1 (``DOUBT``): after 2 runs 0.71, after 8 runs 0.35. It outweighs a
+    change of 1 among 4 runs (0.25) but not one of 2 (0.5)."""
+    now = 10 * DAY
+    few = _ended("a", "cc", now=now)  # no change, 2 runs: 0.71
+    plus_two = _ended("b", "cfffcfcc", now=now)  # +2 among 4, 8 runs: 0.5 + 0.35
+    plus_one = _ended("c", "cffffcfc", now=now)  # +1 among 4, 8 runs: 0.25 + 0.35
+    assert choice.terms(few.cell, now)[1] == pytest.approx(1 / math.sqrt(2))
+    assert {choice.standing(c, now) for c in (few, plus_two, plus_one)} == {"learning"}
+    picked = _pick([few, plus_two], now=now)
+    assert picked.proposal.id == "b", "a doubt of 2 would put the two runs first"
+    assert picked.reason == "learning"
+    picked = _pick([plus_one, few], now=now)
+    assert picked.proposal.id == "a", "a doubt of a half would put the change of 1 first"
+    assert (picked.reason, picked.fields["runs"]) == ("learning_fewest", 2)
+
+
+def test_a_wait_weighs_a_half_for_every_twelve_days() -> None:
+    """``WAIT_WEIGHT``: 0.5 for every 12 days since its newest run ended. A change of 1
+    among 2 runs (0.5) beats a wait of 6 days (0.25) and loses to one of 18 days (0.75)."""
+    now = 40 * DAY
+    rising = _ended("a", "fffc", now=now)  # +1 among 2, ended just now
+    six = _ended("b", "cfcf", now=now, ago=6 * DAY)  # the same runs, no change
+    eighteen = _ended("c", "cfcf", now=now, ago=18 * DAY)
+    assert choice.terms(six.cell, now)[2] == pytest.approx(0.25)
+    picked = _pick([six, rising], now=now)
+    assert picked.proposal.id == "a", "a weight above 1 for 12 days would put the wait first"
+    assert picked.reason == "learning"
+    picked = _pick([rising, eighteen], now=now)
+    assert picked.proposal.id == "c", "a weight below a third would leave it waiting"
+    assert (picked.reason, picked.fields) == ("learning_waited", {"recent": 1, "before": 1, "n": 2})
+
+
+def test_the_journal_names_the_part_of_the_score_that_chose() -> None:
+    """#2346: the first journal line says why the run was chosen, so a kind of work still
+    being learned names what made the difference, and only what is true of every rival."""
+    now = 30 * DAY
+    rising = _ended("a", "fffc", now=now)  # +1 among 2, 4 runs, ended just now: 1.0
+    waited = _ended("b", "cfcf", now=now, ago=18 * DAY)  # 0.5 + 0.75 = 1.25
+    # Waited longer than b, but with 8 runs its doubt is smaller: 0.35 + 0.85 = 1.2.
+    longer = _ended("c", "cfcfcfcf", now=now, ago=int(20.4 * DAY))
+    picked = _pick([rising, waited], now=now)
+    assert (picked.proposal.id, picked.reason) == ("b", "learning_waited")
+    # Against c, b wins by its doubt, but it has no fewer runs than a; and c waited longer.
+    picked = _pick([rising, waited, longer], now=now)
+    assert (picked.proposal.id, picked.reason) == ("b", "learning_weighed")
+    assert picked.fields == {"recent": 1, "before": 1, "n": 2}
+
+    # Another proposal of the same kind of work is no rival: b is still the only kind
+    # being learned when the rest are mastered or flat.
+    twin = choice.Candidate(proposal("b2", kind="b", at=1), waited.project, waited.cell)
+    mastered = _ended("d", "fcccc", now=now)
+    flat = _ended("e", "cfcfcfcfcf", now=now)
+    picked = _pick([mastered, twin, flat, waited], now=now)
+    assert picked.proposal.id == "b" and picked.reason == "learning_only"
+
+    # Every sentence is true of the choice it names, in every catalog, all fields filled.
+    catalogs = Path(__file__).resolve().parents[3] / "dodaios" / "i18n" / "locales"
+    seen = {
+        "learning_waited": _pick([rising, waited], now=now),
+        "learning_weighed": _pick([rising, waited, longer], now=now),
+        "learning_only": picked,
+        "learning_fewest": _pick(
+            [_ended("f", "cfcfcfcf", now=now), _ended("g", "cfcf", now=now)], now=now
+        ),
+        "learning": _pick([_ended("h", "ffcc", now=now), _ended("i", "cfcf", now=now)], now=now),
+    }
+    assert set(seen) == set(choice.LEARNING_REASONS)
+    for reason, chosen in seen.items():
+        assert chosen.reason == reason
+        for lang in ("en", "de", "es", "pt"):
+            raw = json.loads((catalogs / f"{lang}.json").read_text(encoding="utf-8"))
+            assert reason in raw["folio"]["choice"], (lang, reason)
+            text = t(f"folio.choice.{reason}", lang, **chosen.fields)
+            assert "{" not in text and str(chosen.fields["recent"]) in text, (lang, reason)
+    english = {reason: t(f"folio.choice.{reason}", "en", **c.fields) for reason, c in seen.items()}
+    assert "waited the longest" in english["learning_waited"]
+    assert "the fewest finished runs (4)" in english["learning_fewest"]
+    assert "the only kind of work still being learned" in english["learning_only"]
+    assert "moves the most" in english["learning"]
+    assert not any("moves the most" in english[r] for r in seen if r != "learning")
+
+
+def test_one_declined_run_among_merges_leaves_a_kind_of_work_learning() -> None:
+    """Only a kind of work the coding agent declined every time is flat for that reason."""
+    now = 10 * DAY
+    for states in ("cdcf", "dcfc", "fcfcffcccd"):
+        candidate = _ended("a", states, now=now)
+        assert choice.standing(candidate, now) == "learning", states
+    picked = _pick([_ended("b", "cfcfcfcfcf", now=now), _ended("c", "cdcf", now=now)], now=now)
+    assert picked.proposal.id == "c" and picked.reason == "learning_only"
+    assert choice.standing(_ended("d", "ddd", now=now), now) == "flat"
+
+
+def test_the_standings_go_in_the_order_the_doc_gives() -> None:
+    """docs/folio.md: new, losing ground, due, learning, mastered, flat; losing ground
+    before due."""
+    now = choice.LOOK_AGAIN_MS + 100
+    pool = {
+        "new": _ended("a", "c", now=now),
+        "losing": _ended("b", "cccccff", now=now),
+        "due": _candidate("c", "fcccc"),  # ended at 5: more than twelve days ago
+        "learning": _ended("d", "cfcf", now=now),
+        "mastered": _ended("e", "fcccc", now=now),
+        "flat": _ended("f", "cfcfcfcfcf", now=now),
+    }
+    assert {kind: choice.standing(c, now) for kind, c in pool.items()} == {k: k for k in pool}
+    left, order = list(pool.items()), []
+    while left:
+        picked = _pick([c for _kind, c in reversed(left)], now=now)
+        order.append(next(kind for kind, c in left if c.proposal is picked.proposal))
+        left = [(kind, c) for kind, c in left if c.proposal is not picked.proposal]
+    assert order == ["new", "losing", "due", "learning", "mastered", "flat"]
+    assert _pick([pool["due"], pool["losing"]], now=now).reason == "losing"
 
 
 def _goal(kind: str, subject: str, *, project: str = "k", state: str = "open") -> Goal:
@@ -1157,7 +1313,7 @@ async def test_folio_looks_at_mastered_work_again_by_the_clock_of_the_choice(
 
     soon = world.folio._next()
     assert soon is not None and soon.proposal.id == learning.id, "mastered work waits"
-    assert soon.reason == "learning"
+    assert soon.reason == "learning_only", "the only kind of work still being learned"
 
     later = loop.now_ms() + choice.LOOK_AGAIN_MS + 1000
     monkeypatch.setattr(loop, "now_ms", lambda: later)

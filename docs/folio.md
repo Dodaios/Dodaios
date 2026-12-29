@@ -517,11 +517,17 @@ nothing above the project's level. Among those it chooses:
    3. *due*: mastered, and no run of it ended for 12 days (`LOOK_AGAIN_MS`). A
       skill left alone can slip, and only a run shows it. The one left alone
       the longest first;
-   4. *learning*: by its learning progress in either direction (the clean
-      merges among its newest 4 runs, or the newest half while it has fewer
-      than 8, against as many before), plus a doubt of 1 divided by the
-      square root of its runs (`DOUBT`), plus 0.5 for every 12 days it waited
-      (`WAIT_WEIGHT`), so a slow one is not left alone for good;
+   4. *learning*: by a score of three parts added up, the highest first. Its
+      learning progress in either direction, as a share of the runs compared:
+      the clean merges among its newest 4 runs minus those among the 4 before
+      (the newest half against the half before while it has fewer than 8),
+      without its sign, divided by those 4 (or the half). A change of 2 among
+      4 runs is 0.5, one of 2 among 2 runs is 1. Plus a doubt of 1 divided by
+      the square root of its runs (`DOUBT`): 0.71 after 2 runs, 0.5 after 4,
+      0.35 after 8. Plus 0.5 for every 12 days since its newest run ended
+      (`WAIT_WEIGHT`), so a slow one is not left alone for good. Of two with
+      as many runs, a change of 1 among 2 runs (0.5) goes before a wait of 6
+      days (0.25) and after one of 18 days (0.75);
    5. *mastered*: the one left alone the longest first;
    6. *flat*: every run of it was declined, or it has 10 runs or more
       (`FLAT_AFTER`), is not mastered, and the clean merges of its newest 4
@@ -533,8 +539,14 @@ nothing above the project's level. Among those it chooses:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.", "Drawn by lot
 among the 3 proposals that may start by themselves right now: ...", "Chosen
-because it counts toward the open goal to reach level 2."). What these
-numbers do on a simulated project, against the lot and the old order:
+because it counts toward the open goal to reach level 2."). For a kind of
+work still being learned it names the part of the score that made the
+difference against the runner-up, and only while that part is also the
+highest of every kind still being learned: its record moves the most, it has
+the fewest finished runs, or it waited the longest. The only kind still being
+learned says so; otherwise the three parts are named together. Another
+proposal of the same kind of work is no rival. What these numbers do on a
+simulated project, against the lot and the old order:
 [folio-verification.md](folio-verification.md).
 
 ## The capability map (`capabilities.py`)

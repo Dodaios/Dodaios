@@ -20,10 +20,14 @@ Folio chooses in this order:
    c. ``due``: mastered, and no run of it ended for :data:`LOOK_AGAIN_MS`: a
       skill left alone can slip, and only a run shows it. The one left alone
       the longest first;
-   d. ``learning``: by its learning progress in either direction
-      (``Cell.change``: a fall counts like a rise), plus a doubt that shrinks
-      with every run (:data:`DOUBT`) and a weight that grows while it waits
-      (:data:`WAIT_WEIGHT`);
+   d. ``learning``: by a score of three parts (:func:`terms`), highest first:
+      its learning progress in either direction (``Cell.change``: a fall
+      counts like a rise) as a share of the runs compared, that is the change
+      in clean merges divided by those runs (4, or half its runs while it has
+      fewer than 8), so a change of 2 among 4 runs is 0.5; plus a doubt of
+      :data:`DOUBT` divided by the square root of its runs; plus
+      :data:`WAIT_WEIGHT` for every :data:`LOOK_AGAIN_MS` since its newest run
+      ended;
    e. ``mastered``: the one left alone the longest first;
    f. ``flat``: no learning field: every run of it was declined, or it has
       :data:`FLAT_AFTER` runs or more, is not mastered, and the clean merges
@@ -35,7 +39,8 @@ Folio chooses in this order:
 
 Every choice comes with its reason (:attr:`Choice.reason` and
 :attr:`Choice.fields`, a key of the phrase catalog under ``folio.choice``), so
-the run's journal can say why it was started.
+the run's journal can say why it was started. A kind of work still being
+learned names the part of its score that made the difference (:func:`_learning_reason`).
 """
 
 from __future__ import annotations
@@ -79,6 +84,17 @@ _DAY_MS: Final[int] = 86_400_000
 
 #: The standings in the order they are preferred, the first first.
 STANDINGS: Final[tuple[str, ...]] = ("new", "losing", "due", "learning", "mastered", "flat")
+#: Why a kind of work still being learned won, by the part of its score (:func:`terms`) that
+#: made the difference: its progress, its few runs (the doubt), or its wait. Then
+#: ``learning_only`` (no other kind still being learned may start) and ``learning_weighed``
+#: (no single part both made the difference and is the highest of them all).
+LEARNING_REASONS: Final[tuple[str, ...]] = (
+    "learning",
+    "learning_fewest",
+    "learning_waited",
+    "learning_only",
+    "learning_weighed",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +121,9 @@ class Choice:
     project: Project
     #: Why this one, a key under ``folio.choice``: ``sealed`` (the person's seal), ``lot``,
     #: ``goal_level``, ``goal_source``, ``goal_nudges``, ``goal``, ``only``, the standing
-    #: that won (:data:`STANDINGS`; ``new`` is ``fewest`` once the kind has a run), or
-    #: ``order`` when every one stood the same.
+    #: that won (:data:`STANDINGS`; ``new`` is ``fewest`` once the kind has a run;
+    #: ``learning`` is one of :data:`LEARNING_REASONS`), or ``order`` when every one stood
+    #: the same.
     reason: str
     fields: dict[str, Any] = field(default_factory=dict)
     #: Drawn by lot (#2346): the run is marked ``explored``.
@@ -136,6 +153,23 @@ def standing(candidate: Candidate, now: int) -> str:
     return "learning"
 
 
+def terms(cell: Cell, now: int) -> tuple[float, float, float]:
+    """The three parts of the score of a kind of work still being learned, each higher first:
+
+    * its **progress**: the change in clean merges (:meth:`Cell.change`, in either
+      direction) divided by the runs compared, 4 or half its runs: a share, so a change of
+      2 among 4 runs is 0.5 and a change of 1 among 1 run is 1;
+    * its **doubt**: :data:`DOUBT` divided by the square root of its runs;
+    * its **wait**: :data:`WAIT_WEIGHT` for every :data:`LOOK_AGAIN_MS` since its newest run
+      ended.
+
+    It needs :data:`TRY_FIRST` runs or more, as every kind of work still being learned has.
+    """
+    gained, span = cell.change()
+    waited = _waited(cell, now) / LOOK_AGAIN_MS
+    return abs(gained) / span, DOUBT / math.sqrt(cell.settled), WAIT_WEIGHT * waited
+
+
 def _worth(candidate: Candidate, kind: str, now: int) -> float:
     """Within one standing, higher first."""
     cell = candidate.cell
@@ -144,9 +178,8 @@ def _worth(candidate: Candidate, kind: str, now: int) -> float:
     if kind == "new":
         return -float(cell.settled)
     if kind == "learning":
-        gained, span = cell.change()
-        waited = _waited(cell, now) / LOOK_AGAIN_MS
-        return abs(gained) / span + DOUBT / math.sqrt(cell.settled) + WAIT_WEIGHT * waited
+        progress, doubt, wait = terms(cell, now)
+        return progress + doubt + wait
     if kind in ("due", "mastered"):
         return float(_waited(cell, now))
     if kind == "flat":
@@ -235,13 +268,50 @@ def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict
     if kind == "losing":
         return "losing", {"clean": newest, "n": MASTERED_SPAN}
     if kind == "learning":
-        gained, span = cell.change()
-        recent = cell.outcomes[:span].count("clean")
-        return "learning", {"recent": recent, "before": recent - gained, "n": span}
+        return _learning_reason(best, cell, pool, now)
     if kind in ("due", "mastered"):
         days = _waited(cell, now) // _DAY_MS
         return kind, {"clean": newest, "n": MASTERED_SPAN, "days": days}
     return "flat", {"clean": cell.clean, "n": cell.settled}
+
+
+def _learning_reason(
+    best: Candidate, cell: Cell, pool: list[Candidate], now: int
+) -> tuple[str, dict[str, Any]]:
+    """Why ``best``, whose kind of work ``cell`` is still being learned, won: one of
+    :data:`LEARNING_REASONS`.
+
+    Its rivals are the other candidates in ``pool`` of another kind of work still being
+    learned; another proposal of the same kind is none (``best`` beat it by the old order,
+    with the same score). The part of the score (:func:`terms`) with the biggest lead over
+    the runner-up made the difference; it is named only while ``best`` is also the highest
+    of every rival in that part, so the sentence is true of all of them ("moves the most",
+    "the fewest finished runs", "waited the longest"). Otherwise the parts are named
+    together.
+    """
+    gained, span = cell.change()
+    recent = cell.outcomes[:span].count("clean")
+    fields: dict[str, Any] = {"recent": recent, "before": recent - gained, "n": span}
+    rivals = [
+        other.cell
+        for other in pool
+        if other is not best
+        and other.cell is not None
+        and other.cell != cell
+        and standing(other, now) == "learning"
+    ]
+    if not rivals:
+        return "learning_only", fields
+    mine = terms(cell, now)
+    runner_up = max(rivals, key=lambda rival: sum(terms(rival, now)))
+    leads = [own - theirs for own, theirs in zip(mine, terms(runner_up, now), strict=True)]
+    decided = max(range(len(leads)), key=leads.__getitem__)
+    highest = all(mine[decided] > terms(rival, now)[decided] for rival in rivals)
+    if sum(leads) <= 0 or leads[decided] <= 0 or not highest:
+        return "learning_weighed", fields
+    if decided == 1:
+        fields["runs"] = cell.settled
+    return LEARNING_REASONS[decided], fields
 
 
 def choose(

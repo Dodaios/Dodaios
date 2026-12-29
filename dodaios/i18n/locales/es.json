@@ -702,10 +702,14 @@
       "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
       "fewest": "Elegida porque aquí se han completado menos ejecuciones de este tipo. Hasta ahora: {n}.",
       "losing": "Elegida porque este tipo de trabajo está perdiendo terreno aquí: estaba dominado y ahora {clean} de sus últimas {n} ejecuciones se fusionaron sin cambios.",
-      "learning": "Elegida porque el historial de este tipo de trabajo es el que más se mueve aquí: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "learning": "Elegida porque, de los tipos de trabajo que aquí aún se están aprendiendo, el historial de este es el que más se mueve: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "learning_fewest": "Elegida porque, de los tipos de trabajo que aquí aún se están aprendiendo, este tiene menos ejecuciones terminadas ({runs}), así que su historial es el que menos dice todavía: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "learning_waited": "Elegida porque, de los tipos de trabajo que aquí aún se están aprendiendo, este es el que más tiempo lleva esperando desde que terminó una de sus ejecuciones: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "learning_only": "Elegida porque es el único tipo de trabajo que aquí aún se está aprendiendo; cualquier otro tipo que puede empezar por sí solo está dominado o no muestra progreso de aprendizaje: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "learning_weighed": "Elegida porque, de los tipos de trabajo que aquí aún se están aprendiendo, este queda primero al sopesar juntos su progreso de aprendizaje, su número de ejecuciones terminadas y cuánto ha esperado: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
       "due": "Elegida para volver a mirar un trabajo dominado: {clean} de sus últimas {n} ejecuciones fusionadas sin cambios, y ninguna ha terminado desde hace {days} días. Una habilidad abandonada puede perderse.",
       "mastered": "Elegida porque ahora mismo no se está aprendiendo nada aquí y este tipo de trabajo está dominado: {clean} de sus últimas {n} ejecuciones fusionadas sin cambios.",
-      "flat": "Elegida aunque este tipo de trabajo no muestra progreso de aprendizaje aquí ({clean} de {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
+      "flat": "Elegida aunque este tipo de trabajo no muestra progreso de aprendizaje aquí ({clean} de {n} ejecuciones fusionadas sin cambios): ningún tipo de trabajo que puede empezar por sí solo ahora mismo muestra alguno.",
       "order": "Elegida en el orden habitual: de cada tipo de trabajo que podría empezar se sabe lo mismo aquí. Ejecuciones terminadas de cada uno: {n}."
     },
     "status": {
