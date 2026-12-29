@@ -801,14 +801,18 @@ def go_prototype(
 
 
 def drop(store: FolioStore, bet_id: str, *, reason: Any = None, stamp: int = 0) -> Bet:
-    """The person's no at the case, with their reason kept word for word."""
+    """The person's no at the case, with their reason kept word for word. Read, checked and
+    written under the store's lock, as the go at the case is: a go that came first is never
+    overwritten (``bet_not_a_case``)."""
     said = check_reason(reason)
     stamp = stamp or now_ms()
-    bet = _bet_or_refuse(store, bet_id)
-    if bet.stage != "case":
-        raise Refused("bet_not_a_case")
-    _decided(bet, "drop", stamp, said)
-    return _end(store, bet, "dropped", {"code": "dropped", "reason": said}, stamp)
+    _conn, lock = _db(store)
+    with lock:
+        bet = _bet_or_refuse(store, bet_id)
+        if bet.stage != "case":
+            raise Refused("bet_not_a_case")
+        _decided(bet, "drop", stamp, said)
+        return _end(store, bet, "dropped", {"code": "dropped", "reason": said}, stamp)
 
 
 def _prototype_ready(store: FolioStore, bet: Bet) -> Run | None:
@@ -856,30 +860,34 @@ def shelve(
 ) -> tuple[Bet, Run | None]:
     """The person stops a prototype, with their reason kept word for word. The bet keeps the
     prototype's branch name and what it established. Returns the run the caller ends
-    (:func:`close_prototype`), if one waits."""
+    (:func:`close_prototype`), if one waits. Read, checked and written under the store's
+    lock, as the go before the trial is: a trial that started first is never overwritten
+    (``bet_not_a_prototype``)."""
     said = check_reason(reason)
     stamp = stamp or now_ms()
-    bet = _bet_or_refuse(store, bet_id)
-    if bet.stage != "prototype":
-        raise Refused("bet_not_a_prototype")
-    proto = bet.data.get("prototype") or {}
-    proposal, run = _work_run(store, str(proto.get("proposal") or ""))
-    if run is not None and run.state == "building":
-        raise Refused("bet_prototype_running")
-    if proposal is not None and proposal.state in ("proposed", "queued"):
-        store.update_proposal(proposal.id, state="superseded", note="the bet was shelved")
-    waiting = run if run is not None and run.state in ("review", "merged") else None
-    if waiting is not None:
-        _note_prototype(bet, waiting)
-    _decided(bet, "shelve", stamp, said)
-    proto = bet.data.get("prototype") or {}
-    result = {
-        "code": "shelved",
-        "branch": str(proto.get("branch") or ""),
-        "established": str(proto.get("established") or ""),
-        "reason": said,
-    }
-    return _end(store, bet, "shelved", result, stamp), waiting
+    _conn, lock = _db(store)
+    with lock:
+        bet = _bet_or_refuse(store, bet_id)
+        if bet.stage != "prototype":
+            raise Refused("bet_not_a_prototype")
+        proto = bet.data.get("prototype") or {}
+        proposal, run = _work_run(store, str(proto.get("proposal") or ""))
+        if run is not None and run.state == "building":
+            raise Refused("bet_prototype_running")
+        if proposal is not None and proposal.state in ("proposed", "queued"):
+            store.update_proposal(proposal.id, state="superseded", note="the bet was shelved")
+        waiting = run if run is not None and run.state in ("review", "merged") else None
+        if waiting is not None:
+            _note_prototype(bet, waiting)
+        _decided(bet, "shelve", stamp, said)
+        proto = bet.data.get("prototype") or {}
+        result = {
+            "code": "shelved",
+            "branch": str(proto.get("branch") or ""),
+            "established": str(proto.get("established") or ""),
+            "reason": said,
+        }
+        return _end(store, bet, "shelved", result, stamp), waiting
 
 
 def restore(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> Bet:

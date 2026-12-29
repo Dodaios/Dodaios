@@ -4,6 +4,7 @@
  */
 import {
   aboveLevel,
+  type FolioBetCell,
   type FolioCell,
   type FolioCheck,
   type FolioGoal,
@@ -122,6 +123,8 @@ export type InboxItem =
   /** One cell of the record; `shared` when another source has the same kind and level. */
   | { key: string; type: "cell"; cell: FolioCell; shared: boolean }
   | { key: string; type: "source"; source: FolioSourceRecord }
+  /** One source and move of opportunities, with what the person made of its bets (#2361). */
+  | { key: string; type: "betcell"; cell: FolioBetCell }
   | { key: string; type: "check"; check: FolioCheck }
   | { key: string; type: "lesson"; lesson: FolioLesson };
 
@@ -174,6 +177,8 @@ export function timeOf(item: InboxItem): number {
       return item.cell.last[0]?.at_ms ?? 0;
     case "source":
       return item.source.at_ms || item.source.rest?.since_ms || 0;
+    case "betcell":
+      return item.cell.at_ms || item.cell.rest?.since_ms || 0;
     case "lesson":
       return item.lesson.ts_ms;
     case "research":
@@ -224,6 +229,8 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
     ),
     // Where the proposals come from: every source, with what became of its proposals.
     ...(page.record?.sources ?? []).map((source): InboxItem => ({ key: `source:${source.source}`, type: "source", source })),
+    // Where the bets come from: every source and move a case was drafted from.
+    ...(page.record?.bets.cells ?? []).map((cell): InboxItem => ({ key: `betcell:${cell.source}:${cell.move}`, type: "betcell", cell })),
     // The checks in use first; an archived one stays readable under them.
     ...[...page.checks]
       .sort((a, b) => Number(a.state === "archived") - Number(b.state === "archived"))

@@ -357,7 +357,8 @@ row of pills with the kinds of work that occur in the project (one is on at a
 time and filters every section), then the sections in a fixed order: *Needs
 you* (work to review, proposals to approve), *Pull requests* (runs in work),
 *Ideas* (research, proposals that wait for a coding agent), *History* and
-*Learned* (goals, kinds of work, sources of proposals, lessons, checks). A
+*Learned* (goals, kinds of work, sources of proposals, cells of bets, lessons,
+checks). A
 section is one bordered list of rows and shows 6 of them; "View all" shows
 the rest. Coming back from the detail of a row beyond the first 6, its
 section stands unfolded and the row has the focus.
@@ -399,6 +400,16 @@ the source, whether it rests, how many of its proposals were started ("1 of 4
 started"), and when one of them last changed. Its detail has every count
 (proposed, started, declined by the agent, discarded by you, merged) and,
 while it rests, since when, why and until when.
+
+**What your decisions on bets teach** is a row per cell of bets under
+*Learned* (`views/folio/BetRecord.tsx`): "Bets from" its source, its move,
+whether it rests, how many of its decided cases the person took ("1 of 4
+taken"), or, with fewer than 3 decided, that there are too few cases to say
+("2 of 3 decided"), and when the person last decided one of its cases. Its
+detail has every count (cases, taken, turned down, taken further, kept,
+removed, built on later) and, while it rests, since when and until when, and
+why: the cases turned down, the newest first, each with the person's reason as
+they typed it.
 
 "Losing ground" and "resting" are shown only when the backend reports them
 for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
@@ -724,10 +735,14 @@ yielding to the person's own sessions):
    stored.
 2. Python checks the evidence rule of each source and move (above), then
    **what the person turned down**: a candidate whose job resembles one of
-   those cases by words (RESEMBLES_RULE) and does not say how it differs from
-   that very case is refused (`reason.code` `turned_down`, with the case, its
+   those cases by words (at least 2 words in common and a Dice score of at
+   least 0.4 over the words that can name a job, against the case's title or
+   the job of the candidate it was drafted from, whichever is nearer) and does
+   not say how it differs from that very case is refused (`reason.code` `turned_down`, with the case, its
    title and the person's reason). A sentence about another case does not
-   count. A reshaped candidate (step 3) is checked again.
+   count. Each case is measured on its own: which other cases the person
+   turned down changes nothing about it. A reshaped candidate (step 3) is
+   checked again.
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
    limits in one call, against six limits in three), each call with a budget
@@ -940,25 +955,30 @@ taken further (the go before the trial), kept, removed, and **fruitful**: a
 prototype the person stopped that a later bet they took built on. A stepping
 stone counts as what it was, never as a failure.
 
-**Taste.** Its points are taken + taken further + fruitful + kept; its taste
-is (points + 1) / (decided cases + 1), the 1 standing for an untried case. So a
-cell with few decided cases stands above one whose cases were turned down and
-below one whose bets were kept. The ratio orders cells inside a round; the
+**Taste.** Its points are taken + taken further + fruitful + kept; a trial
+removed for want of use earns its bet nothing, so its go and its further are
+taken back. Its taste is (points + 1) / (decided cases + 1), the 1 standing
+for an untried case. So a cell with few decided cases stands above one whose
+cases were turned down or whose trials were removed, and below one whose bets
+were kept. The ratio orders cells inside a round; the
 page shows the counts, never the ratio. With fewer than 3 decided cases the
 record says it has too few to say, with "x of 3".
 
 **A cell rests** when its last 3 decided cases were all turned down: from the
 third "no", for 28 days, no slot of a round goes to it, neither by taste nor by
-lot. A bet of the cell kept after that ends the rest at once; otherwise it runs
-out by itself, and the same three cases never begin a second one. Counted from
-the bets each time, so nothing about it is stored.
+lot. A kept bet of the cell is the newest word on it, as a merge is for a
+source: only cases decided after the newest kept bet count. So a bet kept
+after the "no"s ends the rest at once and it takes 3 new "no"s to rest the
+cell again, while a bet kept before them stops nothing. Otherwise the rest
+runs out by itself, and the same three cases never begin a second one.
+Counted from the bets each time, so nothing about it is stored.
 
 `GET /api/folio` carries it per project in `record[].bets`: `cells` (per cell
 its counts, `decided`, `too_few`, `needed`, `at_ms`, and `rest`: `since_ms`,
 `until_ms` and the cases turned down, each with its title and the person's
 reason; `null` when it does not rest), `turned_down` (the 6 newest "no"s, with
 the step and the reason) and `built_on` (per kept bet the earlier bets it built
-on). The cells have no rows on the page yet.
+on). The page shows the cells as rows under *Learned* (above).
 
 Routes, all under `/api/folio`: `GET /projects/{key}/bets` (the bets, the
 cases waiting "x of 3", the bets past their case "x of 1", and the shares with
@@ -966,13 +986,18 @@ their starts), `POST /projects/{key}/bets` (a new case), `PUT /bets/{id}` (the
 case, before its trial), `POST /bets/{id}/{step}` with `step` one of
 `prototype`, `trial`, `drop`, `shelve`, `restore` (`drop` and `shelve` with an
 optional `{"reason": ...}`), `POST /bets/{id}/uses`, and
-`PUT /projects/{key}/shares`. A refusal answers 409 with its code.
+`PUT /projects/{key}/shares`. A refusal answers 409 with its code. A "no" at
+the case and a stop at the prototype are read, checked and written under the
+store's lock, as the go at the case and the go before the trial are: of two
+decisions that cross, the second is refused (`bet_not_a_case`,
+`bet_not_a_prototype`) and never overwrites the first.
 
 Limits fixed in code (`bets.py`): 600 characters per field of the case, 120 per
 title, 8 services, 5 earlier bets built on, 2,000 characters of a reason, trials
 of 7 to 60 days, 2 tries of a removal. In `record.py`: a cell rests after 3
 cases in a row turned down, for 28 days; 3 decided cases before the record
-says anything; 6 "no"s shown to a round. None of them is a surface a learner
+says anything; 6 "no"s shown to a round. In `opportunities.py`: a candidate
+resembles a turned-down case with 2 words in common and a Dice score of 0.4. None of them is a surface a learner
 can change (`dodaios/self_change/surfaces.py`).
 
 ## Who may do what
@@ -996,8 +1021,7 @@ nothing.
 ## Not built yet
 
 - Feature bets have no page yet (#2360): they are read and decided through
-  the routes above. The record of bets per cell has no rows on the page yet
-  either; it is in `GET /api/folio`.
+  the routes above. The record of bets per cell has its rows (above).
 - Whether a candidate resembles a case the person turned down is measured by
   words, like novelty: the same idea in other words is not caught.
 
@@ -1046,7 +1070,8 @@ and back (`test_bets.py`); their mutants (area `bets`) are judged by that file.
 What the person's decisions teach is tested on `folio.db` and on a real round
 with the scripted model (`test_taste.py`), and in the taste world of the
 harness (`tests/folio_world/taste.py`): a planted preference is learned within
-24 decisions, a coin-flip cell is not, and one slot in three is drawn by lot.
+24 decisions, a coin-flip cell is not, one slot in three is drawn by lot, and
+the cells a round rests are the ones the person's own decisions rest.
 Its mutants (area `taste`) are judged by those.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the

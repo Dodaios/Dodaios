@@ -31,6 +31,7 @@ import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
 import { CharterPage } from "./folio/Charter";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
+import { BetCellDetail } from "./folio/BetRecord";
 import { GoalDetail, SourceDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
@@ -385,6 +386,8 @@ function Detail({
       return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
     case "source":
       return <SourceDetail key={item.key} source={item.source} locale={locale} />;
+    case "betcell":
+      return <BetCellDetail key={item.key} cell={item.cell} locale={locale} />;
     case "check":
       return <CheckDetail key={item.key} check={item.check} />;
     case "lesson":

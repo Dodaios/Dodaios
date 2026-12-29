@@ -149,11 +149,16 @@ RETRY_MAX_MS: Final[int] = 86_400_000
 LOT_EVERY: Final[int] = 3
 #: What seeds the lot, with the project and the slot's place: the same slot draws the same.
 LOT_SEED: Final[str] = "folio-opportunity-lot"
-#: A candidate resembles a case the person turned down when its job and that case share
-#: words weighing at least this much (the weighted Dice score of :func:`closest`, 0 to 1).
-#: Looser than a duplicate (above 0.6): "export a month to the calendar" resembles
-#: "export the week as a calendar file"; "share a board with a link" does not.
-RESEMBLES: Final[float] = 0.35
+#: A candidate resembles a case the person turned down when its job and the case's title,
+#: or the job the case was drafted from, have at least this Dice score over their words
+#: (:func:`likeness`, 0 to 1): "export a month to the calendar" resembles "export the week
+#: as a calendar file" (0.57, two words of three and four), "export the week as a calendar
+#: file offline" resembles it too (0.89). Each case is measured on its own, so whether a
+#: candidate resembles one never depends on which other cases the person turned down.
+RESEMBLES: Final[float] = 0.4
+#: ... sharing at least this many of those words: one word in common ("share a board with a
+#: link" and "read the board aloud") is the project's subject, not a resemblance.
+RESEMBLES_SHARED: Final[int] = 2
 #: One sentence on how a candidate differs from a case the person turned down.
 MAX_DIFFERS_CHARS: Final[int] = 240
 #: A draft refused for these is asked again on a later pass: there was no room for a case
@@ -829,26 +834,33 @@ def rank(
     return chosen
 
 
+def likeness(job: str, text: str) -> float:
+    """How alike ``job`` and ``text`` are by words, 0 to 1: the Dice coefficient over the
+    words that can name a job (``capabilities._words``), 0 when they share fewer than
+    :data:`RESEMBLES_SHARED`. The two texts alone decide it: no other text weighs in."""
+    mine, theirs = capabilities._words(job), capabilities._words(text)
+    shared = len(mine & theirs)
+    if shared < RESEMBLES_SHARED:
+        return 0.0
+    return 2 * shared / (len(mine) + len(theirs))
+
+
 def resembles(
     job: str, turned: Sequence[Mapping[str, Any]]
 ) -> list[tuple[int, Mapping[str, Any], float]]:
     """The cases the person turned down (numbered from 1, as a round shows them) that
-    ``job`` resembles by words: a score (:func:`scores`) of at least :data:`RESEMBLES`
-    against the case's title or the job of the candidate it was drafted from."""
-    texts = [
-        (str(number), text)
-        for number, case in enumerate(turned, 1)
-        for text in (str(case.get("title") or ""), str(case.get("job") or ""))
-        if text
-    ]
-    best: dict[int, float] = {}
-    for key, _text, score in scores(job, texts):
-        best[int(key)] = max(best.get(int(key), 0.0), score)
-    return [
-        (number, turned[number - 1], score)
-        for number, score in sorted(best.items())
-        if score >= RESEMBLES
-    ]
+    ``job`` resembles by words: a :func:`likeness` of at least :data:`RESEMBLES` to the
+    case's title or to the job of the candidate it was drafted from, whichever is nearer.
+    Each case on its own: the others the person turned down change nothing."""
+    found: list[tuple[int, Mapping[str, Any], float]] = []
+    for number, case in enumerate(turned, 1):
+        score = max(
+            likeness(job, str(case.get("title") or "")),
+            likeness(job, str(case.get("job") or "")),
+        )
+        if score >= RESEMBLES:
+            found.append((number, case, score))
+    return found
 
 
 def unaddressed(candidate: Candidate, turned: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:

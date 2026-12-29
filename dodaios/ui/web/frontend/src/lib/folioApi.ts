@@ -277,10 +277,43 @@ export interface FolioSourceRecord {
 }
 
 /** What the assistant knows about its own work in one project: plain counts. */
+/** One case the person turned down, among those that rest a cell of bets: their words as typed. */
+export interface FolioBetRestCase {
+  id: string;
+  title: string;
+  reason: string;
+}
+/** Why and how long a cell of bets rests: its last cases were turned down. */
+export interface FolioBetRest {
+  since_ms: number;
+  until_ms: number;
+  cases: FolioBetRestCase[];
+}
+/** What the person made of the cases one source and move of opportunities brought, in counts. */
+export interface FolioBetCell {
+  source: string;
+  move: string;
+  shown: number;
+  taken: number;
+  turned_down: number;
+  further: number;
+  kept: number;
+  removed: number;
+  fruitful: number;
+  decided: number;
+  /** Fewer decided cases than `needed`: the record has too few to say. */
+  too_few: boolean;
+  needed: number;
+  /** When the person last decided one of its cases or kept one of its bets. */
+  at_ms: number;
+  rest: FolioBetRest | null;
+}
 export interface FolioRecord {
   project: string;
   cells: FolioCell[];
   sources: FolioSourceRecord[];
+  /** The record of feature bets per cell (#2361). */
+  bets: { cells: FolioBetCell[] };
 }
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
@@ -735,6 +768,36 @@ function normalizeSource(raw: Partial<FolioSourceRecord>): FolioSourceRecord {
   };
 }
 
+function normalizeBetCell(raw: Partial<FolioBetCell>): FolioBetCell {
+  const rest = raw.rest && typeof raw.rest === "object" ? (raw.rest as Partial<FolioBetRest>) : null;
+  return {
+    source: text(raw.source),
+    move: text(raw.move),
+    shown: count(raw.shown),
+    taken: count(raw.taken),
+    turned_down: count(raw.turned_down),
+    further: count(raw.further),
+    kept: count(raw.kept),
+    removed: count(raw.removed),
+    fruitful: count(raw.fruitful),
+    decided: count(raw.decided),
+    too_few: Boolean(raw.too_few),
+    needed: count(raw.needed),
+    at_ms: count(raw.at_ms),
+    rest: rest
+      ? {
+          since_ms: count(rest.since_ms),
+          until_ms: count(rest.until_ms),
+          cases: list<Partial<FolioBetRestCase>>(rest.cases).map((one) => ({
+            id: text(one.id),
+            title: text(one.title),
+            reason: text(one.reason),
+          })),
+        }
+      : null,
+  };
+}
+
 function normalizeNumbers(raw: unknown): FolioGoalNumbers {
   const numbers = (raw && typeof raw === "object" ? raw : {}) as Partial<FolioGoalNumbers>;
   return { counted: count(numbers.counted), value: count(numbers.value) };
@@ -899,6 +962,11 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       project: text(known.project),
       cells: list<Partial<FolioCell>>(known.cells).map(normalizeCell),
       sources: list<Partial<FolioSourceRecord>>(known.sources).map(normalizeSource),
+      bets: {
+        cells: list<Partial<FolioBetCell>>(fields(known.bets).cells)
+          .map(normalizeBetCell)
+          .filter((cell) => cell.source && cell.move),
+      },
     })),
     // A goal of a kind this page has no sentence for is left out, not shown as a riddle.
     goals: list<Partial<FolioGoal>>(data.goals)

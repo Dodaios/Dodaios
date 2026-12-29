@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 import { FolioView } from "@/views/FolioView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
-import type { FolioOverview } from "@/lib/folioApi";
+import { normalizeOverview, type FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -341,9 +341,11 @@ describe("a project's page", () => {
     expect(groupKeys("learned")).toEqual([
       "source:scout",
       "source:idea",
+      "betcell:need:automate",
       "goal:g-source",
       "cell:scout:fix:1",
       "goal:g-level",
+      "betcell:outside:serve",
       "goal:g-nudges",
       "cell:scout:prototype:3",
       "lesson:l-1",
@@ -1018,7 +1020,7 @@ describe("the goals it set itself and what it knows about its work", () => {
     const rows = screen.getAllByTestId("folio-row");
     // Research has no time in the contract, a check neither: every other row has one.
     const timed = rows.filter((row) => !["research", "check"].includes(row.dataset.type ?? ""));
-    expect(new Set(timed.map((row) => row.dataset.type))).toEqual(new Set(["review", "proposal", "work", "past", "goal", "cell", "source", "lesson"]));
+    expect(new Set(timed.map((row) => row.dataset.type))).toEqual(new Set(["review", "proposal", "work", "past", "goal", "cell", "source", "betcell", "lesson"]));
     for (const row of timed) {
       const meta = within(row).getByTestId("folio-row-meta");
       const when = within(row).getByTestId("folio-row-when");
@@ -1257,6 +1259,68 @@ describe("the goals it set itself and what it knows about its work", () => {
     );
     expect(within(working).queryByTestId("folio-rest")).toBeNull();
     expect(working.textContent).not.toContain("%");
+  });
+
+  it("lists every cell of bets as a row, and opens each with its counts and, while it rests, since when, until when and why", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    // A cell that rests says so first, then what became of its cases, then its time.
+    const need = rowOf("betcell:need:automate");
+    expect(within(need).getByTestId("folio-row-title").textContent).toBe("Resting: Bets from a need you showed: automate");
+    expect(within(need).getByTestId("folio-row-meta").textContent).toBe("Resting \u00b7 1 of 4 taken \u00b7 updated 30 minutes ago");
+    // One with fewer decided cases than needed says it has too few to say.
+    const outside = rowOf("betcell:outside:serve");
+    expect(within(outside).getByTestId("folio-row-title").textContent).toBe("What your decisions on bets teach: Bets from a public source: serve someone new");
+    expect(within(outside).getByTestId("folio-row-meta").textContent).toBe("Too few cases to say: 2 of 3 decided \u00b7 updated 3 days ago");
+
+    const resting = within(openRow("betcell:need:automate")).getByTestId("folio-bet-cell");
+    expect(resting.dataset.rested).toBe("true");
+    expect(within(resting).getByTestId("folio-bet-cell-counts").textContent).toBe(
+      "cases: 4 \u00b7 taken: 1 \u00b7 turned down: 3 \u00b7 taken further: 1 \u00b7 kept: 1 \u00b7 removed: 0 \u00b7 built on later: 0",
+    );
+    const rest = within(resting).getByTestId("folio-bet-rest");
+    expect(rest.getAttribute("role")).toBe("status");
+    expect(rest.textContent).toContain("Resting since ");
+    expect(rest.textContent).toContain("you turned down its last 3 cases. Until ");
+    expect(rest.textContent).toContain("no round passes on one of its candidates.");
+    // Why: the cases turned down, the newest first, each with the person's words as typed.
+    const cases = within(rest).getAllByTestId("folio-bet-rest-case");
+    expect(cases.map((one) => one.textContent)).toEqual([
+      "Read the board aloud: We never listen to boards.\nNot even in the car.",
+      "Mail the board every Monday: No reason given.",
+      "Print the board as a poster: Paper is gone here.",
+    ]);
+
+    fireEvent.click(screen.getByTestId("folio-back"));
+    const few = within(openRow("betcell:outside:serve")).getByTestId("folio-bet-cell");
+    expect(few.dataset.rested).toBe("false");
+    expect(within(few).getByTestId("folio-bet-cell-state").textContent).toBe("Too few cases to say: 2 of 3 decided");
+    expect(within(few).queryByTestId("folio-bet-rest")).toBeNull();
+    expect(few.textContent).not.toContain("%");
+  });
+
+  it("keeps the record of bets the API sends and leaves out a cell it cannot name", () => {
+    const overview = normalizeOverview({
+      record: [
+        {
+          project: "harbor-notes",
+          cells: [],
+          sources: [],
+          bets: {
+            cells: [
+              { source: "need", move: "automate", shown: 3, taken: 0, turned_down: 3, decided: 3, too_few: false, needed: 3, at_ms: 5, rest: { since_ms: 5, until_ms: 9, cases: [{ id: "b1", title: "A", reason: "  as typed " }] } },
+              { source: "", move: "serve", shown: 1 },
+            ],
+          },
+        },
+        { project: "tide-table", cells: [], sources: [] },
+      ],
+    });
+    const [harbor, tide] = overview.record;
+    expect(harbor.bets.cells).toHaveLength(1);
+    expect(harbor.bets.cells[0].rest?.cases).toEqual([{ id: "b1", title: "A", reason: "  as typed " }]);
+    expect(harbor.bets.cells[0].further).toBe(0);
+    expect(tide.bets.cells).toEqual([]);
   });
 
   it("a proposal from a rested source says so and can still be approved", async () => {

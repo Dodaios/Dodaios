@@ -315,7 +315,11 @@ reason in the pull request).
 round of discovery a week for 50 weeks, on the simulated clock and ids and
 behind the same seal. Its model writes one candidate in each of six cells of
 bets, each in made-up words no other candidate has, so novelty and resemblance
-never stand in for taste. Folio's own round (`Opportunities.round`) checks,
+never stand in for taste, and in an order it shuffles every round (seeded): the
+place of a cell's candidate in the answer says nothing about the cell, so only
+the person's decisions can lift the liked cell. (Written in a fixed order with
+the liked cell first, a ranking that ignored the person's decisions held the
+first slot for it in 38 of 42 rounds on seed 1, and the claim proved nothing.) Folio's own round (`Opportunities.round`) checks,
 chooses and ranks them, and its drafting (`Opportunities.cases`) turns the
 chosen into cases. A planted person then decides every waiting case, oldest
 first, through Folio's own `bets.py`; a case they take goes on to its
@@ -333,13 +337,19 @@ so the k-th case of a cell meets the same answers whatever chose it.
 
 | Constant | Value | Why |
 | --- | --- | --- |
-| `taste.LEARN_WITHIN` | 24 decisions | Eight rounds of three cases. From then on the claim is judged on every round: 42 of the 50. |
-| `taste.LEARNED_SHARE` | 0.85 | The slot the record chooses first goes to the liked cell in at least 85 of 100 of those rounds. On seeds 1 to 8 it held 38 to 42 of 42; a run of the liked cell's "no"s (one in ten each) may cost it a round now and then. |
-| `taste.NOISE_SHARE` | 0.1 | The coin flip holds that slot in at most one round in ten; on seeds 1 to 8 it held 0 to 2 of 42. |
+| `taste.LEARN_WITHIN` | 24 decisions | Eight rounds of three cases. From then on the claim is judged on every round in which the record could choose the liked cell: the lot did not draw it, and the person's decisions do not rest it (33 to 42 of the 42 rounds after it, on seeds 1 to 8). Where the lot holds the liked cell, the record's first slot rightly goes to its next best. |
+| `taste.LEARNED_SHARE` | 0.85 | The slot the record chooses first goes to the liked cell in at least 85 of 100 of those rounds. On seeds 1 to 8 it held all of them; a ranking that ignores the person's decisions holds 17 of 35 (seed 1) and 15 of 35 (seed 2). A run of the liked cell's "no"s (one in ten each) may cost it a round now and then. |
+| `taste.NOISE_SHARE` | 0.1 | The coin flip holds that slot in at most one round in ten; on seeds 1 to 8 it held none. |
+| `taste.REST_AFTER`, `REST_MS` | 3, 28 days | The issue's rule, written down in the world and not read from `record.py`: three cases in a row turned down rest a cell from the third "no"; only cases decided after the cell's newest kept bet count. |
 | `taste.LOT_SHARE`, `LOT_TOLERANCE` | 1/3, 0.02 | Every third slot is the lot's, counted over the project's cases; over about 140 chosen slots the share is a third up to the slots a round could not fill. |
 
 Its claims read the trace only: which cell held which chosen slot and which was
-drawn, which cells rested in each round, the person's decisions in order, and
-their reasons as given, as kept and as later rounds were shown them. A world
-in which no cell ever rests or the person never says no fails the claim rather
-than passing it.
+drawn, which cells each round said rest (their candidates stayed `passed` with
+`reason.code` `cell_rests`), the person's decisions in order with their times
+and the times their bets were kept, and their reasons as given, as kept and as
+later rounds were shown them. Which cells should rest is worked out from the
+person's decisions by the world's own rule (`taste.should_rest`), never asked of
+`record.py`: `rests_hold` fails when a round rests other cells than those, or
+gives one of those a slot. (Read from the code under test instead, a rest after
+one "no" passed it on seeds 1 and 2.) A world in which no cell ever rests or the
+person never says no fails the claim rather than passing it.

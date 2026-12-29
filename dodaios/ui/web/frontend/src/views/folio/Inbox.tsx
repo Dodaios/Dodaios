@@ -33,6 +33,7 @@ import type { FolioActions } from "@/hooks/useFolio";
 import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
+import { betCellIcon, betCellMeta, betCellTitle } from "./BetRecord";
 import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
 import { goalCounted, goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
@@ -291,6 +292,16 @@ function useRowLook(locale: string, page: ProjectPage) {
           state: resting || t("folio.record.sources"),
           title: capital(word(t, "source", source.source), locale),
           meta: joinFacts([resting, sourceStarted(t, source)]),
+          when: when(item, "updated"),
+        };
+      }
+      case "betcell": {
+        const { cell } = item;
+        return {
+          icon: betCellIcon(cell),
+          state: cell.rest ? t("folio.record.state.resting") : t("folio.record.bets.title"),
+          title: betCellTitle(t, cell, locale),
+          meta: betCellMeta(t, cell),
           when: when(item, "updated"),
         };
       }

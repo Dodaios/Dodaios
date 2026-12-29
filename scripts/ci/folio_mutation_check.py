@@ -673,8 +673,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "chosen-from-every-round",
         "opportunities",
         "opportunities.py",
-        'states=("chosen",), round_id=str(last.get("id") or "")',
-        'states=("chosen",)',
+        'states=("chosen",), round_id=str(last.get("id") or ""))\n    return [row.to_json()',
+        'states=("chosen",))\n    return [row.to_json()',
         (f"{_OPPS}::test_at_most_three_go_on_and_the_bets_read_them_best_first",),
         "the feature bets read what the newest round chose",
     ),
@@ -1016,8 +1016,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-shelved-forgets-its-prototype",
         "bets",
         "bets.py",
-        '        "code": "shelved",\n        "branch": str(proto.get("branch") or ""),\n',
-        '        "code": "shelved",\n',
+        '            "code": "shelved",\n            "branch": str(proto.get("branch") or ""),\n',
+        '            "code": "shelved",\n',
         (f"{_BETS}::test_a_shelved_prototype_keeps_its_branch_and_what_it_established",),
         "a shelved prototype keeps its branch",
     ),
@@ -1054,32 +1054,68 @@ MUTANTS: tuple[Mutant, ...] = (
         "taste-rests-after-two",
         "taste",
         "record.py",
-        "    streak = cell.decided_cases[:BET_REST_AFTER]\n    if len(streak) < BET_REST_AFTER or",
-        "    streak = cell.decided_cases[:2]\n    if len(streak) < 2 or",
+        "    streak = since_kept[:BET_REST_AFTER]\n    if len(streak) < BET_REST_AFTER or",
+        "    streak = since_kept[:2]\n    if len(streak) < 2 or",
         (
             f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
         ),
         "three cases turned down in a row rest the cell",
     ),
     Mutant(
+        "taste-rests-after-one",
+        "taste",
+        "record.py",
+        "BET_REST_AFTER: Final[int] = REST_AFTER\n",
+        "BET_REST_AFTER: Final[int] = 1\n",
+        (f"{_SCENARIOS}::test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word",),
+        "three cases turned down in a row rest the cell, by the person's own decisions",
+    ),
+    Mutant(
         "taste-kept-bet-leaves-the-rest",
         "taste",
         "record.py",
-        "    if now >= until or any(at > since for at in cell.kept_ms):",
-        "    if now >= until:",
+        "    newest_kept = cell.kept_ms[0] if cell.kept_ms else None\n",
+        "    newest_kept = None\n",
         (
             f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
         ),
         "a kept bet of the cell ends its rest",
     ),
     Mutant(
+        "taste-kept-bet-before-stops-the-rest",
+        "taste",
+        "record.py",
+        "    if len(streak) < BET_REST_AFTER or any(outcome",
+        "    if cell.kept_ms or len(streak) < BET_REST_AFTER or any(outcome",
+        (f"{_TASTE}::test_a_bet_kept_before_the_three_no_does_not_stop_the_rest",),
+        "only a bet kept after the rest began ends it",
+    ),
+    Mutant(
+        "taste-kept-bet-does-not-start-the-count-again",
+        "taste",
+        "record.py",
+        "    since_kept = [\n"
+        "        entry for entry in cell.decided_cases"
+        " if newest_kept is None or entry[2] > newest_kept\n"
+        "    ]\n"
+        "    streak = since_kept[:BET_REST_AFTER]\n",
+        "    streak = cell.decided_cases[:BET_REST_AFTER]\n"
+        "    if newest_kept is not None and streak and newest_kept > streak[0][2]:\n"
+        "        return None\n",
+        (
+            f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
+        ),
+        "a kept bet starts the count of turned-down cases again",
+    ),
+    Mutant(
         "taste-rest-never-runs-out",
         "taste",
         "record.py",
-        "    if now >= until or any(",
-        "    if any(",
+        '    if now >= until:\n        return None\n    return {\n        "since_ms": since,',
+        '    return {\n        "since_ms": since,',
         (
             f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
+            f"{_TASTE}::test_a_bet_kept_before_the_three_no_does_not_stop_the_rest",
         ),
         "a cell rests for 28 days from its third no",
     ),
@@ -1087,13 +1123,25 @@ MUTANTS: tuple[Mutant, ...] = (
         "taste-kept-bets-not-counted",
         "taste",
         "record.py",
-        "        return self.taken + self.further + self.fruitful + self.kept\n",
-        "        return self.taken + self.further + self.fruitful\n",
+        "        return self.taken + self.further + self.fruitful + self.kept - self.withdrawn\n",
+        "        return self.taken + self.further + self.fruitful - self.withdrawn\n",
         (
             f"{_TASTE}::test_the_counts_per_cell_follow_each_bet_to_its_end",
             f"{_TASTE}::test_ranking_prefers_few_decided_cases_and_kept_bets_and_skips_a_resting_cell",
         ),
         "a cell's points count its kept bets",
+    ),
+    Mutant(
+        "taste-removed-trial-earns-points",
+        "taste",
+        "record.py",
+        "        return self.taken + self.further + self.fruitful + self.kept - self.withdrawn\n",
+        "        return self.taken + self.further + self.fruitful + self.kept\n",
+        (
+            f"{_TASTE}::test_a_trial_removed_for_want_of_use_earns_its_cell_nothing",
+            f"{_TASTE}::test_the_counts_per_cell_follow_each_bet_to_its_end",
+        ),
+        "a trial removed for want of use earns its cell nothing",
     ),
     Mutant(
         "taste-untried-worth-nothing",
@@ -1116,6 +1164,66 @@ MUTANTS: tuple[Mutant, ...] = (
         "a prototype a later bet built on counts as fruitful",
     ),
     Mutant(
+        "taste-fruitful-also-further",
+        "taste",
+        "record.py",
+        '        and first[0] == "taken"\n        and not taken_further(by_id[key])\n',
+        '        and first[0] == "taken"\n',
+        (
+            f"{_TASTE}::test_only_a_stopped_prototype_a_later_bet_the_person_took_built_on_is_fruitful",
+        ),
+        "a prototype taken further counts as further, never also as fruitful",
+    ),
+    Mutant(
+        "taste-fruitful-from-a-no",
+        "taste",
+        "record.py",
+        '        and first[0] == "taken"\n        and not',
+        "        and not",
+        (
+            f"{_TASTE}::test_only_a_stopped_prototype_a_later_bet_the_person_took_built_on_is_fruitful",
+        ),
+        "a case turned down before its prototype is never a stepping stone",
+    ),
+    Mutant(
+        "taste-stones-of-a-no",
+        "taste",
+        "record.py",
+        '        if decided is None or decided[0] != "taken":\n            continue\n',
+        "        if decided is None:\n            continue\n",
+        (
+            f"{_TASTE}::test_only_a_stopped_prototype_a_later_bet_the_person_took_built_on_is_fruitful",
+        ),
+        "only a later bet the person took makes a stepping stone fruitful",
+    ),
+    Mutant(
+        "taste-never-too-few",
+        "taste",
+        "record.py",
+        '                "too_few": cell.decided < BET_TOO_FEW,\n',
+        '                "too_few": False,\n',
+        (f"{_TASTE}::test_the_counts_per_cell_follow_each_bet_to_its_end",),
+        "with too few decided cases the API says so",
+    ),
+    Mutant(
+        "taste-built-on-not-only-kept",
+        "taste",
+        "record.py",
+        '            if titles[key].stage == "kept"\n',
+        "",
+        (f"{_TASTE}::test_a_prototype_a_later_bet_built_on_is_fruitful_and_a_kept_bet_names_it",),
+        "a kept bet names the earlier bets it built on",
+    ),
+    Mutant(
+        "taste-every-no-shown",
+        "taste",
+        "record.py",
+        "    return found[: max(0, limit)]\n",
+        "    return found\n",
+        (f"{_TASTE}::test_a_round_is_shown_the_six_newest_no_and_no_more",),
+        "a round is shown the person's 6 latest no's",
+    ),
+    Mutant(
         "taste-favours-what-was-turned-down",
         "taste",
         "opportunities.py",
@@ -1128,6 +1236,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "the round passes on first the cell the person's decisions favour",
     ),
     Mutant(
+        "taste-ranking-ignores-the-person",
+        "taste",
+        "opportunities.py",
+        "        return (-record.taste(cell), cell.decided if cell else 0, place[id(row)])",
+        "        return (0, 0, place[id(row)])",
+        (f"{_SCENARIOS}::test_the_persons_planted_preference_is_learned_within_its_decisions",),
+        "the person's decisions, not the order a candidate was written in, lift a cell",
+    ),
+    Mutant(
         "taste-resting-cell-chosen",
         "taste",
         "opportunities.py",
@@ -1138,6 +1255,17 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_SCENARIOS}::test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word",
         ),
         "no slot goes to a cell while it rests",
+    ),
+    Mutant(
+        "taste-resting-not-marked",
+        "taste",
+        "opportunities.py",
+        "            rests = known.resting.get(_cell(row))\n",
+        "            rests = None\n",
+        (
+            f"{_TASTE}::test_a_round_marks_a_resting_cells_candidate_and_shows_a_draft_the_earlier_bets",
+        ),
+        "a resting cell's candidate says since when and until when it rests",
     ),
     Mutant(
         "taste-lot-every-other-slot",
@@ -1164,6 +1292,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "one chosen slot in three goes to a cell drawn by lot",
     ),
     Mutant(
+        "taste-lot-ignores-the-place",
+        "taste",
+        "opportunities.py",
+        '    luck = random.Random(f"{LOT_SEED}:{project}:{place}")',
+        '    luck = random.Random(f"{LOT_SEED}:{project}")',
+        (f"{_TASTE}::test_the_lot_gives_every_open_cell_the_same_chance_slot_by_slot",),
+        "the lot draws each open cell as likely, seeded with the slot's place",
+    ),
+    Mutant(
         "taste-resemblance-unchecked",
         "taste",
         "opportunities.py",
@@ -1175,16 +1312,81 @@ MUTANTS: tuple[Mutant, ...] = (
         "a candidate that resembles a turned-down case without saying how it differs is dropped",
     ),
     Mutant(
+        "taste-reshaped-unchecked",
+        "taste",
+        "opportunities.py",
+        "            if row.reshaped_from:\n"
+        "                refusal = unaddressed(row, known.turned)\n"
+        "                if refusal is not None:\n"
+        '                    row.state, row.reason = "refused", refusal\n'
+        "                    continue\n",
+        "",
+        (f"{_TASTE}::test_a_reshaped_candidate_resembling_a_turned_down_case_is_refused_too",),
+        "a reshaped candidate is checked against the turned-down cases again",
+    ),
+    Mutant(
         "taste-resemblance-too-strict",
         "taste",
         "opportunities.py",
-        "RESEMBLES: Final[float] = 0.35\n",
+        "RESEMBLES: Final[float] = 0.4\n",
         "RESEMBLES: Final[float] = 0.95\n",
         (
             f"{_TASTE}::test_resemblance_is_by_words_and_a_sentence_for_another_case_does_not_count",
             f"{_TASTE}::test_a_candidate_resembling_a_turned_down_case_without_addressing_it_is_dropped",
         ),
         "a candidate resembling a turned-down case by words is checked",
+    ),
+    Mutant(
+        "taste-resemblance-by-one-word",
+        "taste",
+        "opportunities.py",
+        "RESEMBLES_SHARED: Final[int] = 2\n",
+        "RESEMBLES_SHARED: Final[int] = 1\n",
+        (f"{_TASTE}::test_resemblance_is_by_words_and_a_sentence_for_another_case_does_not_count",),
+        "one word in common is no resemblance",
+    ),
+    Mutant(
+        "taste-resemblance-title-only",
+        "taste",
+        "opportunities.py",
+        '            likeness(job, str(case.get("job") or "")),\n',
+        "            0.0,\n",
+        (
+            f"{_TASTE}::test_resemblance_is_by_words_and_a_sentence_for_another_case_does_not_count",
+            f"{_TASTE}::test_a_case_drafted_from_a_candidate_is_resembled_on_its_own_whatever_else_was_turned_down",
+        ),
+        "a candidate is checked against a case's title and the job it was drafted from",
+    ),
+    Mutant(
+        "taste-turned-down-without-its-job",
+        "taste",
+        "opportunities.py",
+        '        {**row, "job": links.get(str(row["opportunity"]), ("", "", ""))[2]}\n',
+        '        {**row, "job": ""}\n',
+        (
+            f"{_TASTE}::test_a_case_drafted_from_a_candidate_is_resembled_on_its_own_whatever_else_was_turned_down",
+        ),
+        "a candidate is checked against the job a turned-down case was drafted from",
+    ),
+    Mutant(
+        "taste-resemblance-weighed-by-the-other-cases",
+        "taste",
+        "opportunities.py",
+        "    found: list[tuple[int, Mapping[str, Any], float]] = []\n"
+        "    for number, case in enumerate(turned, 1):\n"
+        "        score = max(\n",
+        "    found: list[tuple[int, Mapping[str, Any], float]] = []\n"
+        "    texts = [(str(n), str(c.get(k) or '')) for n, c in enumerate(turned, 1)"
+        " for k in ('title', 'job') if c.get(k)]\n"
+        "    best: dict[int, float] = {}\n"
+        "    for key, _text, got in scores(job, texts):\n"
+        "        best[int(key)] = max(best.get(int(key), 0.0), got)\n"
+        "    for number, case in enumerate(turned, 1):\n"
+        "        score = best.get(number, 0.0) or 0.0 * max(\n",
+        (
+            f"{_TASTE}::test_a_case_drafted_from_a_candidate_is_resembled_on_its_own_whatever_else_was_turned_down",
+        ),
+        "whether a candidate resembles a case never depends on the other cases turned down",
     ),
     Mutant(
         "taste-no-shown-to-the-round",
@@ -1211,6 +1413,17 @@ MUTANTS: tuple[Mutant, ...] = (
         "the person's reason for a no is kept word for word",
     ),
     Mutant(
+        "taste-draft-without-earlier-bets",
+        "taste",
+        "bets.py",
+        '        "earlier": await asyncio.to_thread(_earlier_bets, store, project.key),\n',
+        '        "earlier": [],\n',
+        (
+            f"{_TASTE}::test_a_round_marks_a_resting_cells_candidate_and_shows_a_draft_the_earlier_bets",
+        ),
+        "a drafted case may name the earlier bets it builds on",
+    ),
+    Mutant(
         "taste-drafts-past-the-room",
         "taste",
         "opportunities.py",
@@ -1218,6 +1431,52 @@ MUTANTS: tuple[Mutant, ...] = (
         "        for row in chosen:\n",
         (f"{_TASTE}::test_a_round_drafts_cases_from_what_it_chose_best_first_while_there_is_room",),
         "a round drafts cases while fewer than three wait",
+    ),
+    Mutant(
+        "taste-owed-cases-forgotten",
+        "taste",
+        "opportunities.py",
+        "        owed = await asyncio.to_thread(undrafted, self.store, project.key)\n",
+        "        owed: list[Candidate] = []\n",
+        (
+            f"{_TASTE}::test_drafting_cut_off_half_way_keeps_the_chosen_and_drafts_them_on_a_later_pass",
+            f"{_TASTE}::test_no_seat_answering_half_way_through_drafting_waits_and_then_drafts_the_rest",
+        ),
+        "chosen candidates a drafting left are drafted on a later pass",
+    ),
+    Mutant(
+        "taste-no-written-past-a-go",
+        "taste",
+        "bets.py",
+        "    with lock:\n"
+        "        bet = _bet_or_refuse(store, bet_id)\n"
+        '        if bet.stage != "case":\n'
+        '            raise Refused("bet_not_a_case")\n'
+        '        _decided(bet, "drop"',
+        "    with type(lock)():\n"
+        "        bet = _bet_or_refuse(store, bet_id)\n"
+        '        if bet.stage != "case":\n'
+        '            raise Refused("bet_not_a_case")\n'
+        '        _decided(bet, "drop"',
+        (f"{_TASTE}::test_a_no_at_the_case_never_overwrites_a_go_that_came_in_between",),
+        "the person's no and go at a case never overwrite each other",
+    ),
+    Mutant(
+        "taste-stop-written-past-a-trial",
+        "taste",
+        "bets.py",
+        "    with lock:\n"
+        "        bet = _bet_or_refuse(store, bet_id)\n"
+        '        if bet.stage != "prototype":\n'
+        '            raise Refused("bet_not_a_prototype")\n'
+        '        proto = bet.data.get("prototype") or {}\n',
+        "    with type(lock)():\n"
+        "        bet = _bet_or_refuse(store, bet_id)\n"
+        '        if bet.stage != "prototype":\n'
+        '            raise Refused("bet_not_a_prototype")\n'
+        '        proto = bet.data.get("prototype") or {}\n',
+        (f"{_TASTE}::test_stopping_a_prototype_never_overwrites_a_trial_started_in_between",),
+        "stopping a prototype never overwrites a trial the person started",
     ),
 )
 

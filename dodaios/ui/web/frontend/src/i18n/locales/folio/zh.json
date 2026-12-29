@@ -514,7 +514,38 @@
         "resting": "暂停中：{name} 暂时不会自己开始这种工作。"
       },
       "last_one": "它最近的一次运行",
-      "last": "它最近的 {n} 次运行，最新的在前"
+      "last": "它最近的 {n} 次运行，最新的在前",
+      "bets": {
+        "title": "你对押注的决定说明了什么",
+        "cell": "来自{source}的押注：{move}",
+        "source": {
+          "need": "你表现出的需求",
+          "adjacent": "两项可以组合的能力",
+          "outside": "公开来源",
+          "transfer": "其他领域"
+        },
+        "move": {
+          "combine": "组合",
+          "transfer": "迁移",
+          "invert": "反转一条原则",
+          "remove": "去掉",
+          "automate": "自动化",
+          "serve": "服务新的人群"
+        },
+        "row": "{total} 个中已接受 {n} 个",
+        "too_few": "案例太少，还说不出什么：{needed} 个中已决定 {n} 个",
+        "count": {
+          "shown": "案例：{n}",
+          "taken": "已接受：{n}",
+          "turned_down": "已拒绝：{n}",
+          "further": "继续推进：{n}",
+          "kept": "已保留：{n}",
+          "removed": "已移除：{n}",
+          "fruitful": "后来被借鉴：{n}"
+        },
+        "rest": "自 {since} 起休整：你拒绝了它最近的 {n} 个案例。在 {until} 之前，没有任何一轮会传出它的候选。",
+        "no_reason": "没有给出理由。"
+      }
     },
     "research": {
       "scope": "确定研究问题",

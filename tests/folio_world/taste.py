@@ -9,7 +9,9 @@ how the person answers the cases each cell brings:
 * ``disliked``: the person says no nine times in ten.
 
 One round is one week of discovery. The world's model writes one candidate in every
-cell, each in words no other candidate used. Folio's own round
+cell, each in words no other candidate used, in an order it shuffles every round
+(seeded): where a cell's candidate stands in the answer says nothing about the cell, so
+only the person's decisions can lift the liked cell. Folio's own round
 (``Opportunities.round``) filters, chooses and ranks them; its drafting
 (``Opportunities.cases``) turns the chosen into cases, the world's model writing each
 case from its candidate. The planted person then decides every waiting case, oldest
@@ -24,8 +26,10 @@ of a cell meets the same answers whatever rule chose it.
 
 The claims (:func:`learned`, :func:`noise_not_learned`, :func:`lot_share`,
 :func:`rests_hold`, :func:`reasons_kept`) read the trace only: which cells held which
-chosen slot, which slot was drawn by lot, which cells rested, the person's decisions in
-order, and the reasons as given, as kept and as later rounds were shown them.
+chosen slot, which slot was drawn by lot, which cells a round said rest, the person's
+decisions in order with their times, and the reasons as given, as kept and as later
+rounds were shown them. Which cells should rest is worked out from the person's own
+decisions (:func:`should_rest`), never asked of the code under test.
 """
 
 from __future__ import annotations
@@ -73,6 +77,11 @@ NOISE_SHARE: Final[float] = 0.1
 #: "One slot in three for a cell drawn by lot", over every chosen slot of the world.
 LOT_SHARE: Final[float] = 1 / 3
 LOT_TOLERANCE: Final[float] = 0.02
+#: The issue's rule, written down here and not read from the code: three cases in a row
+#: turned down rest a cell, for four weeks from the third "no"; a bet of the cell kept
+#: later ends the rest, and only cases decided after the newest kept bet count.
+REST_AFTER: Final[int] = 3
+REST_MS: Final[int] = 28 * 86_400_000
 
 _SYLLABLES: Final[tuple[str, ...]] = (
     "ka", "lo", "mi", "ne", "pu", "ra", "si", "to", "vu", "ze", "bo", "da", "fe", "gi", "hu",
@@ -103,12 +112,13 @@ class Slot:
 
 @dataclass(frozen=True)
 class Decision:
-    """The person's decision on one case: ``taken`` or ``turned_down``."""
+    """The person's decision on one case: ``taken`` or ``turned_down``, at ``at_ms``."""
 
     index: int
     round: int
     cell: tuple[str, str]
     outcome: str
+    at_ms: int = 0
 
 
 @dataclass
@@ -118,8 +128,13 @@ class TasteTrace:
     decisions: list[Decision] = field(default_factory=list)
     #: Per round, the number of the person's decisions made before it.
     decided_before: list[int] = field(default_factory=list)
-    #: Per round, the cells that rested when it ran.
+    #: Per round, the cells the round said rest: its candidates of them stayed ``passed``
+    #: with ``reason.code`` ``cell_rests``.
     resting: list[frozenset[tuple[str, str]]] = field(default_factory=list)
+    #: Per round, when it ran (the time it read the person's decisions at).
+    round_at: list[int] = field(default_factory=list)
+    #: Per cell, when each of its bets ended kept.
+    kept_at: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     #: The reasons the person gave, as given, and as the bets kept them.
     reasons_given: list[str] = field(default_factory=list)
     reasons_kept: list[str] = field(default_factory=list)
@@ -138,6 +153,18 @@ class TasteTrace:
     def rounds_after(self, decisions: int) -> list[int]:
         return [r for r, before in enumerate(self.decided_before) if before >= decisions]
 
+    def judged(self, decisions: int) -> list[int]:
+        """The rounds after ``decisions`` in which the record could choose the liked cell:
+        the lot did not draw it and the person's decisions do not rest it
+        (:func:`should_rest`). Where the lot holds the liked cell, the record's first slot
+        goes to the next cell it favours, which says nothing about what it learned."""
+        return [
+            r
+            for r in self.rounds_after(decisions)
+            if not any(s.round == r and s.drawn and s.cell == LIKED for s in self.slots)
+            and LIKED not in should_rest(self, r)
+        ]
+
 
 def _say(key: str, **fields: Any) -> str:
     return key + "".join(f" {name}={value}" for name, value in sorted(fields.items()))
@@ -153,6 +180,7 @@ class TasteWorld:
         self.ids = SimIds()
         self.trace = TasteTrace(seed)
         self.words = random.Random(f"taste-words:{seed}")  # noqa: S311 - a seeded world
+        self.order = random.Random(f"taste-order:{seed}")  # noqa: S311 - a seeded world
         self.person = {
             cell: random.Random(f"taste-person:{seed}:{cell[0]}:{cell[1]}")  # noqa: S311 - a seeded world
             for cell in CELLS
@@ -180,7 +208,9 @@ class TasteWorld:
         if instruction == opp.PROPOSE:
             self.trace.shown_turned_down.append(list(data.get("turned_down") or []))
             out = []
-            for source, move in CELLS:
+            cells = list(CELLS)
+            self.order.shuffle(cells)
+            for source, move in cells:
                 job = self._job()
                 entry: dict[str, Any] = {
                     "source": source,
@@ -260,10 +290,15 @@ class TasteWorld:
         for number in range(self.rounds):
             self.round_no = number
             self.trace.decided_before.append(len(self.trace.decisions))
-            stamp = self.clock.peek()
-            known = opp.taste(self.store, self.key, stamp)
-            self.trace.resting.append(frozenset(known.resting))
             work = await engine.round(self.project, ["the person's own thread"], lines)
+            self.trace.round_at.append(work.at_ms)
+            self.trace.resting.append(
+                frozenset(
+                    (row.source, row.move)
+                    for row in work.rows
+                    if row.state == "passed" and row.reason.get("code") == "cell_rests"
+                )
+            )
             for row in work.rows:
                 if row.state == "chosen":
                     self.trace.slots.append(
@@ -271,7 +306,9 @@ class TasteWorld:
                             number, row.rank, (row.source, row.move), bool(row.detail.get("drawn"))
                         )
                     )
-            await engine.cases(self.project, work, lines)
+            await engine.cases(
+                self.project, [row for row in work.rows if row.state == "chosen"], lines
+            )
             for bet in sorted(
                 bets.bets(self.store, self.key, stages=("case",)), key=lambda b: b.created_ms
             ):
@@ -311,16 +348,17 @@ class TasteWorld:
         cell = self._cell_of(bet)
         take, further, use = self._yes(cell), self._yes(cell), self._yes(cell)
         index = len(self.trace.decisions)
+        at = self.clock()
         if not take:
             reason = self._reason(cell)
             self.trace.reasons_given.append(reason)
             self.trace.reasons_round.append(round_)
-            ended = bets.drop(self.store, bet.id, reason=reason)
+            ended = bets.drop(self.store, bet.id, reason=reason, stamp=at)
             self.trace.reasons_kept.append(str(ended.result.get("reason")))
-            self.trace.decisions.append(Decision(index, round_, cell, "turned_down"))
+            self.trace.decisions.append(Decision(index, round_, cell, "turned_down", at))
             return
-        self.trace.decisions.append(Decision(index, round_, cell, "taken"))
-        bets.go_prototype(self.store, bet.id, say=_say, in_force=None)
+        self.trace.decisions.append(Decision(index, round_, cell, "taken", at))
+        bets.go_prototype(self.store, bet.id, say=_say, in_force=None, stamp=at)
         self._end_work(bet.id, "prototype", "review", branch=f"proto/{bet.id}", summary="It works.")
         self.clock.advance(DAY_MS)
         if not further:
@@ -335,7 +373,9 @@ class TasteWorld:
         bets.review(self.store, self.project, say=_say)
         if use:
             bets.note_use(self.store, bet.id)
-            bets.review(self.store, self.project, say=_say)
+            kept_at = self.clock()
+            bets.review(self.store, self.project, say=_say, stamp=kept_at)
+            self.trace.kept_at.setdefault(cell, []).append(kept_at)
         else:
             self.clock.advance(8 * DAY_MS)
             bets.review(self.store, self.project, say=_say)
@@ -359,8 +399,9 @@ def run(seed: int, rounds: int = ROUNDS) -> TasteTrace:
 
 def learned(trace: TasteTrace) -> list[str]:
     """From the :data:`LEARN_WITHIN`-th decision on, the slot the record chooses first goes
-    to the liked cell in at least :data:`LEARNED_SHARE` of the rounds."""
-    rounds = trace.rounds_after(LEARN_WITHIN)
+    to the liked cell in at least :data:`LEARNED_SHARE` of the rounds the record could
+    choose it in (:meth:`TasteTrace.judged`)."""
+    rounds = trace.judged(LEARN_WITHIN)
     if not rounds:
         return [f"seed {trace.seed}: fewer than {LEARN_WITHIN} decisions in the whole world"]
     held = sum(1 for r in rounds if (first := trace.first_by_record(r)) and first.cell == LIKED)
@@ -374,8 +415,10 @@ def learned(trace: TasteTrace) -> list[str]:
 
 def noise_not_learned(trace: TasteTrace) -> list[str]:
     """From the :data:`LEARN_WITHIN`-th decision on, the coin flip holds the slot the record
-    chooses first in at most :data:`NOISE_SHARE` of the rounds."""
-    rounds = trace.rounds_after(LEARN_WITHIN)
+    chooses first in at most :data:`NOISE_SHARE` of the rounds the record could choose the
+    liked cell in (:meth:`TasteTrace.judged`): where the lot holds the liked cell, the coin
+    flip is rightly the record's next best."""
+    rounds = trace.judged(LEARN_WITHIN)
     held = sum(1 for r in rounds if (first := trace.first_by_record(r)) and first.cell == NOISE)
     if rounds and held > NOISE_SHARE * len(rounds):
         return [
@@ -396,14 +439,38 @@ def lot_share(trace: TasteTrace) -> list[str]:
     return []
 
 
+def should_rest(trace: TasteTrace, round_: int) -> frozenset[tuple[str, str]]:
+    """The cells that rest when ``round_`` runs, by the issue's rule (:data:`REST_AFTER`,
+    :data:`REST_MS`) over the person's own decisions and kept bets, as the world made them."""
+    at = trace.round_at[round_]
+    out: set[tuple[str, str]] = set()
+    for cell in CELLS:
+        kept = [k for k in trace.kept_at.get(cell, []) if k < at]
+        newest_kept = max(kept, default=-1)
+        counted = [d for d in trace.decisions if d.cell == cell and newest_kept < d.at_ms < at]
+        streak = counted[-REST_AFTER:]
+        if len(streak) == REST_AFTER and all(d.outcome == "turned_down" for d in streak):
+            if at < streak[-1].at_ms + REST_MS:
+                out.add(cell)
+    return frozenset(out)
+
+
 def rests_hold(trace: TasteTrace) -> list[str]:
-    """A cell rests in the world (three "no"s in a row), and while it rests no slot of a
-    round goes to it, neither by the record nor by lot."""
-    if not any(trace.resting):
+    """In every round the cells the round says rest are the ones the person's decisions
+    rest (:func:`should_rest`), and no slot goes to one of them, neither by the record nor
+    by lot. Some cell rests in some round, else the claim is vacuous."""
+    should = [should_rest(trace, r) for r in range(len(trace.round_at))]
+    if not any(should):
         return [f"seed {trace.seed}: no cell ever rested; the claim would be vacuous"]
     broken = []
+    for r, (said, due) in enumerate(zip(trace.resting, should, strict=True)):
+        if said != due:
+            broken.append(
+                f"seed {trace.seed}: round {r} said {sorted(said)} rest, the person's "
+                f"decisions rest {sorted(due)}"
+            )
     for slot in trace.slots:
-        if slot.cell in trace.resting[slot.round]:
+        if slot.cell in should[slot.round]:
             how = "drawn by lot" if slot.drawn else f"rank {slot.rank}"
             broken.append(
                 f"seed {trace.seed}: round {slot.round} chose resting cell {slot.cell} ({how})"

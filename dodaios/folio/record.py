@@ -33,11 +33,13 @@ but never rested: they always wait for the person anyway.
 (:func:`bet_cells`). Per cell, in counts: cases shown, taken by the person,
 turned down, prototypes taken further, trials kept, removed, and prototypes
 that later bets built on (fruitful, even if never taken further). A cell whose
-last :data:`BET_REST_AFTER` decided cases were all turned down rests for
-:data:`BET_REST_MS` (:func:`bet_rest`); a bet of the cell kept after that ends
-the rest. The person's reasons for a "no" are kept word for word with the case
-(:func:`turned_down`). :func:`taste` is the order a round of opportunities
-passes cells on in.
+last :data:`BET_REST_AFTER` decided cases since its last kept bet were all
+turned down rests for :data:`BET_REST_MS` (:func:`bet_rest`); a bet of the cell
+kept after that ends the rest, and a kept bet starts the count again, as a
+merge does for a source. The person's reasons for a "no" are kept word for word
+with the case (:func:`turned_down`). :func:`taste` is the order a round of
+opportunities passes cells on in; a trial removed for want of use earns its bet
+no points there.
 """
 
 from __future__ import annotations
@@ -309,6 +311,9 @@ TURNED_DOWN_SHOWN: Final[int] = 6
 UNTRIED_POINTS: Final[int] = 1
 #: Below this many decided cases the page and the API say a cell has too few to say.
 BET_TOO_FEW: Final[int] = 3
+#: The stages of a bet whose trial was removed for want of use (``restoring``: the person
+#: takes the removal back, still a trial that was not used).
+REMOVED_STAGES: Final[tuple[str, ...]] = ("removed", "restoring")
 
 
 def _decision(bet: Bet, *steps: str) -> dict[str, Any] | None:
@@ -353,8 +358,11 @@ class BetCell:
     #: Every case the person decided, the newest first: ``(bet id, outcome, at_ms)`` with
     #: ``taken`` or ``turned_down``.
     decided_cases: tuple[tuple[str, str, int], ...] = ()
-    #: When each of its kept bets ended.
+    #: When each of its kept bets ended, the newest first.
     kept_ms: tuple[int, ...] = ()
+    #: The points its removed trials had earned before their end (their go and their
+    #: further), which their removal takes back.
+    withdrawn: int = 0
 
     @property
     def decided(self) -> int:
@@ -363,8 +371,10 @@ class BetCell:
     @property
     def points(self) -> int:
         """One each for the person's go at a case, a prototype taken further (or built on
-        later) and a kept trial."""
-        return self.taken + self.further + self.fruitful + self.kept
+        later) and a kept trial. A trial removed for want of use earns its bet nothing: the
+        goal is bets the person takes and that survive their trial, so its go and its
+        further are taken back (:attr:`withdrawn`)."""
+        return self.taken + self.further + self.fruitful + self.kept - self.withdrawn
 
 
 def stepping_stones(every: Iterable[Bet]) -> dict[str, list[str]]:
@@ -423,6 +433,7 @@ def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
         key=lambda entry: (entry[2], entry[0]),
         reverse=True,
     )
+    gone = [bet for bet in own if bet.stage in REMOVED_STAGES]
     return BetCell(
         source=key[0],
         move=key[1],
@@ -431,10 +442,15 @@ def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
         turned_down=sum(1 for _id, outcome, _at in decided if outcome == "turned_down"),
         further=sum(1 for bet in own if taken_further(bet)),
         kept=sum(1 for bet in own if bet.stage == "kept"),
-        removed=sum(1 for bet in own if bet.stage in ("removed", "restoring")),
+        removed=len(gone),
         fruitful=sum(1 for bet in own if bet.id in fruitful),
         decided_cases=tuple(decided),
         kept_ms=tuple(sorted((bet.ended_ms for bet in own if bet.stage == "kept"), reverse=True)),
+        withdrawn=sum(
+            (1 if (case_decision(bet) or ("",))[0] == "taken" else 0)
+            + (1 if taken_further(bet) else 0)
+            for bet in gone
+        ),
     )
 
 
@@ -442,15 +458,21 @@ def bet_rest(cell: BetCell, now: int) -> dict[str, Any] | None:
     """The rest of ``cell`` right now, ``None`` when it does not rest.
 
     It rests when its last :data:`BET_REST_AFTER` decided cases were all turned down, from
-    the last of those "no"s for :data:`BET_REST_MS`. A bet of the cell kept after that ends
-    the rest at once. Counted from the bets each time, so the same three cases never
-    begin a second rest."""
-    streak = cell.decided_cases[:BET_REST_AFTER]
+    the last of those "no"s for :data:`BET_REST_MS`. A kept bet of the cell is the newest
+    word on it, as a merged proposal is for a source (:func:`sync_rests`): only cases
+    decided after the newest kept bet count, so a bet kept after the "no"s ends the rest
+    at once, the count starts again from it, and a bet kept before them stops nothing.
+    Counted from the bets each time, so the same three cases never begin a second rest."""
+    newest_kept = cell.kept_ms[0] if cell.kept_ms else None
+    since_kept = [
+        entry for entry in cell.decided_cases if newest_kept is None or entry[2] > newest_kept
+    ]
+    streak = since_kept[:BET_REST_AFTER]
     if len(streak) < BET_REST_AFTER or any(outcome != "turned_down" for _, outcome, _ in streak):
         return None
     since = streak[0][2]
     until = since + BET_REST_MS
-    if now >= until or any(at > since for at in cell.kept_ms):
+    if now >= until:
         return None
     return {
         "since_ms": since,

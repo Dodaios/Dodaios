@@ -514,7 +514,38 @@
         "resting": "En pausa: por ahora {name} no empieza este trabajo por su cuenta."
       },
       "last_one": "Su última ejecución",
-      "last": "Sus últimas {n} ejecuciones, la más reciente primero"
+      "last": "Sus últimas {n} ejecuciones, la más reciente primero",
+      "bets": {
+        "title": "Lo que enseñan tus decisiones sobre las apuestas",
+        "cell": "Apuestas de {source}: {move}",
+        "source": {
+          "need": "una necesidad que mostraste",
+          "adjacent": "dos capacidades que encajan",
+          "outside": "una fuente pública",
+          "transfer": "otro campo"
+        },
+        "move": {
+          "combine": "combinar",
+          "transfer": "trasladar",
+          "invert": "invertir un principio",
+          "remove": "quitar",
+          "automate": "automatizar",
+          "serve": "servir a alguien nuevo"
+        },
+        "row": "{n} de {total} aceptados",
+        "too_few": "Muy pocos casos para decir algo: {n} de {needed} decididos",
+        "count": {
+          "shown": "casos: {n}",
+          "taken": "aceptados: {n}",
+          "turned_down": "rechazados: {n}",
+          "further": "llevados más lejos: {n}",
+          "kept": "conservados: {n}",
+          "removed": "quitados: {n}",
+          "fruitful": "base de otros después: {n}"
+        },
+        "rest": "En reposo desde el {since}: rechazaste sus últimos {n} casos. Hasta el {until} ninguna ronda pasa uno de sus candidatos.",
+        "no_reason": "Sin motivo."
+      }
     },
     "research": {
       "scope": "Delimitando la pregunta",

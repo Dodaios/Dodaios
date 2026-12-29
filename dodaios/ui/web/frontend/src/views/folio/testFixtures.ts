@@ -549,8 +549,53 @@ function record(now: number): FolioRecord[] {
         },
         { source: "scout", proposed: 6, started: 5, declined: 1, discarded: 0, merged: 4, at_ms: now - 4 * MIN, rest: null },
       ],
+      // Two cells of bets: one rests after three "no"s, each with the person's words; one has too few cases.
+      bets: {
+        cells: [
+          {
+            source: "need",
+            move: "automate",
+            shown: 4,
+            taken: 1,
+            turned_down: 3,
+            further: 1,
+            kept: 1,
+            removed: 0,
+            fruitful: 0,
+            decided: 4,
+            too_few: false,
+            needed: 3,
+            at_ms: now - 30 * MIN,
+            rest: {
+              since_ms: now - 30 * MIN,
+              until_ms: now + 28 * DAY,
+              cases: [
+                { id: "b-aloud", title: "Read the board aloud", reason: "We never listen to boards.\nNot even in the car." },
+                { id: "b-mail", title: "Mail the board every Monday", reason: "" },
+                { id: "b-poster", title: "Print the board as a poster", reason: "Paper is gone here." },
+              ],
+            },
+          },
+          {
+            source: "outside",
+            move: "serve",
+            shown: 2,
+            taken: 1,
+            turned_down: 1,
+            further: 0,
+            kept: 0,
+            removed: 0,
+            fruitful: 1,
+            decided: 2,
+            too_few: true,
+            needed: 3,
+            at_ms: now - 3 * DAY,
+            rest: null,
+          },
+        ],
+      },
     },
-    { project: "tide-table", cells: [], sources: [] },
+    { project: "tide-table", cells: [], sources: [], bets: { cells: [] } },
   ];
 }
 
