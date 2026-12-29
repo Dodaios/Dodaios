@@ -65,14 +65,17 @@ DAY_MS: Final[int] = 86_400_000
 
 #: The person's preference is learned within this many of their decisions on cases:
 #: eight rounds of three cases. From then on the slot the record chooses first goes to
-#: the liked cell in at least :data:`LEARNED_SHARE` of the rounds.
+#: the liked cell in at least :data:`LEARNED_SHARE` of the rounds it could choose it in
+#: (:meth:`TasteTrace.judged`: the lot did not draw it and it does not rest).
 LEARN_WITHIN: Final[int] = 24
 #: Most rounds: a run of the person's "no"s on the liked cell (one in ten each) may cost
-#: it the first slot now and then, never for long. Over seeds 1 to 8 it held 38 to 42 of
-#: the 42 rounds after its 24th decision; the bar leaves room for an unlucky seed.
+#: it the first slot now and then, never for long. Over seeds 1 to 8 it held every judged
+#: round (33 to 42 of them); a ranking that ignores the person's decisions holds 17 of 35
+#: and 15 of 35 on seeds 1 and 2. The bar leaves room for an unlucky seed.
 LEARNED_SHARE: Final[float] = 0.85
 #: The coin flip holds the slot the record chooses first in at most one round in ten
 #: from then on: a lucky streak may lift it for a round, never to a standing preference.
+#: Over seeds 1 to 8 it held none.
 NOISE_SHARE: Final[float] = 0.1
 #: "One slot in three for a cell drawn by lot", over every chosen slot of the world.
 LOT_SHARE: Final[float] = 1 / 3
