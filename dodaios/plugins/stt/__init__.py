@@ -513,7 +513,7 @@ def _maybe_hint_no_working_stt() -> None:
         "work. To fix it in-app: add a Groq, OpenRouter, OpenAI, Gemini, or "
         "Vertex AI key in the API-Keys view. Or install the local engine via "
         "the '[full]' or '[local-voice]' extra "
-        "(e.g. pip install 'personal-jarvis[full]')."
+        "(e.g. pip install 'dodaios[full]')."
     )
 
 

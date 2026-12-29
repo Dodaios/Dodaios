@@ -8,7 +8,7 @@ order: 10
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-01
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [costs, tokens, providers, usage]
@@ -27,7 +27,8 @@ ledger, change your provider account, or make a model request to measure usage.
 Before comparing totals, check the selected area, time range, and billing filter.
 They determine which records appear in every panel below them.
 
-1. Open **Spend & Tokens** from the app's navigation or profile menu.
+1. Select your name at the bottom of the sidebar and choose **Spend** in
+   **Settings**. The page is titled **Spend & Tokens**.
 2. Choose the activity area you want to inspect.
 3. Select the last **7**, **30**, or **90** days, or the full available history.
 4. Keep the billing filter on all usage for an overview.
@@ -139,7 +140,7 @@ Input, cached-input, and output tokens have different meanings and may have
 different prices. Cached tokens can contribute to the total while costing less
 than newly processed input.
 
-Open the rates panel to inspect the pricing information available for recorded
+Open the **Rate card** to inspect the pricing information available for recorded
 models. A known rate, an estimate, and an unknown rate should not be interpreted
 as equally precise measurements.
 
@@ -183,5 +184,6 @@ Use `dodaios costs --help` to discover the supported summaries and filters.
 
 ## Next Steps
 
-For recurring work, see the routines on your [Agents](jarvis-agents). To
-create a specific one-off task, see [Tasks and Reminders](tasks-and-reminders).
+For recurring work and reminders, see [Tasks and Reminders](tasks-and-reminders).
+To change which provider your agents run on, see
+[Providers and API Keys](providers-and-api-keys).

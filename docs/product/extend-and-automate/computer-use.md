@@ -25,6 +25,10 @@ action, performs it, and checks the visible result. This makes a run more
 careful than a blind sequence of clicks, but it does not make the result
 infallible. Watch the screen and start with a small, reversible task.
 
+In a live voice call, the model you are talking to operates the screen itself,
+step by step. A request from chat, a schedule, or the CLI starts a separate run
+with its own provider, called the Tool Model below.
+
 ## Before You Start
 
 - Use a real desktop session. Computer Use has Windows, macOS, and Linux X11
@@ -34,9 +38,10 @@ infallible. Watch the screen and start with a small, reversible task.
   they are not a dated live sign-off for every macOS or Linux desktop. Test one
   harmless action on the computer you plan to use, and read [Platform
   Support](platform-support) for the current verification record.
-- Open **API Keys & Providers > Tool Model**. Connect a provider, choose a
-  model that understands images, select **Set active**, and run the card's
-  test. The Tool Model is separate from the model that writes chat replies.
+- Open **Settings > API Keys** and turn on a provider whose model understands
+  images. Dodaios uses your main provider for the Tool Model unless you choose
+  another one; ask your assistant to "switch the computer use provider to" the
+  one you want.
 - On macOS, Computer Use needs **Screen Recording** and **Accessibility**.
   macOS asks the first time Computer Use needs each one. If you said no, use
   **Open System Settings** on the short message Dodaios shows (or start over, see
@@ -50,13 +55,17 @@ infallible. Watch the screen and start with a small, reversible task.
 
 > [!note] Fresh installations enable Computer Use. An existing installation
 > can retain an older disabled setting, and the desktop app still has no
-> on/off control. If Dodaios says the feature is off, run `dodaios config set
-> computer_use.enabled true`, restart Dodaios, and repeat a harmless check.
+> on/off control. If Dodaios says the feature is off, set the environment
+> variable `DODAIOS__COMPUTER_USE__ENABLED=true` or `enabled = true` under
+> `[computer_use]` in the [configuration file](configuration-reference),
+> restart Dodaios, and repeat a harmless check. `dodaios config set` refuses
+> this protected setting.
 
 > [!warning] A captured window can contain private information. Computer Use
 > stores captured frames in the local flight recorder and sends the working
-> screenshot to a compatible Tool Model. If the selected provider is
-> unavailable, a configured compatible fallback may receive it instead. Close
+> screenshot to the Tool Model, or to the live voice provider during a call. If
+> the selected provider is unavailable, a configured compatible fallback may
+> receive it instead. Close
 > unrelated private windows and never include a password, API key, token, or
 > recovery code in the request.
 
@@ -105,10 +114,10 @@ not the device running the browser.
    physical mouse and keyboard at a time. A second run waits for the desktop or
    reaches its own timeout; it does not race the active run.
 
-4. **Watch the screen indicator.** On a supported desktop build, a pulsing gold
-   border appears while Dodaios can send input, with an **Esc to cancel** hint
-   when the global shortcut is available. The capture path tries to keep the
-   border out of Computer Use's own screenshots. If the overlay component or
+4. **Watch the screen indicator.** On a supported desktop build, a thin blue
+   border and a blue pointer appear while Dodaios can send input, with an
+   **Esc to cancel** hint when the global shortcut is available. The capture
+   path tries to keep the border out of Computer Use's own screenshots. If the overlay component or
    shortcut backend is unavailable, the run can continue without the border or
    hint.
 
@@ -148,9 +157,8 @@ queued or active Computer Use run.
 
 Every desktop action passes through Dodaios's safety layer, where a blocked
 policy stops it. The current Computer Use mouse and keyboard actions are
-classified as **safe** or **monitor**. Because the default approval policy asks
-only for **ask** actions, a normal chat or voice run does not show a
-confirmation before each click or typed value. The CLI's `--yes` confirms that
+classified as **safe** or **monitor**, so a normal chat or voice run does not
+show a confirmation before each click or typed value. The CLI's `--yes` confirms that
 you want to start desktop control; it is not a preview of every later step.
 
 If the surrounding request reaches a separate **ask** action, Dodaios waits for
@@ -161,7 +169,7 @@ way to approve purchases, delete data, send messages, or publish content.
 
 ## Stop and Recover a Run
 
-- Press **Esc** while the gold control indicator shows **Esc to cancel**. This
+- Press **Esc** while the control indicator shows **Esc to cancel**. This
   cancels every active Computer Use run through the global shortcut. If no
   hint is shown, do not assume that Escape is registered.
 - During a voice session, say **hang up** or select the visible close control
@@ -193,15 +201,15 @@ way to approve purchases, delete data, send messages, or publish content.
    proposed action before the operating system receives it.
 4. Dodaios performs the action, captures a fresh view, and verifies the visible
    effect. Desktop runs are serialized so two goals do not drive the same
-   pointer at once. A recorded turn can show a **Computer-Use** badge and action
-   evidence in [Sessions and Run Inspector](sessions-and-run-inspector).
+   pointer at once. The tool calls appear in the
+   [Activity log](safety-and-approvals) under **Settings > Trust and privacy**.
 5. A [Dodaios-Agent](jarvis-agents) handles longer work in an isolated project
    workspace; it does not replace Computer Use for the live desktop. Prefer an
    [MCP connection](mcp-connections) or [CLI connection](cli-connections) when
    a service offers a structured action that avoids visual clicking.
 6. A file saved through a desktop app remains an ordinary file in the place
-   that app chose. It does not become an [Outputs](outputs-and-files) card
-   unless a Dodaios-Agent mission created and archived it.
+   that app chose. It does not appear under [Nodes](outputs-and-files) unless a
+   Dodaios-Agent mission created and archived it.
 
 ## Check That It Works
 
@@ -210,10 +218,8 @@ way to approve purchases, delete data, send messages, or publish content.
    100 is visible.
 3. Watch for the calculator to open and show **100** without taking control of
    the keyboard or pointer during the run. On a supported desktop build, the
-   gold border is visible only while Dodaios can control input.
+   blue border is visible only while Dodaios can control input.
 4. Confirm that Dodaios sends a completion message after the visible result.
-   If you started by voice and session recording is active, open **Run
-   Inspector** and look for the **Computer-Use** badge on that turn.
 
 Computer Use is working when the requested visible state is correct and the
 completion message arrives after that state appears, not before it.
@@ -222,8 +228,8 @@ completion message arrives after that state appears, not before it.
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| Dodaios says Computer Use is not active, or reports Wayland or no display | An older installation kept the feature off, desktop components are missing, or the session cannot provide global capture and input | Enable it with `dodaios config set computer_use.enabled true`; otherwise use the full desktop install in a Windows, macOS, or Linux X11 session, then restart Dodaios and repeat the harmless check |
-| Dodaios says no model can see the screen | The Tool Model is missing, text-only, out of credit, rate limited, or unavailable across all compatible fallbacks | Open **API Keys & Providers > Tool Model**, test a connected image-capable model, and activate a healthy option |
+| Dodaios says Computer Use is not active, or reports Wayland or no display | An older installation kept the feature off, desktop components are missing, or the session cannot provide global capture and input | Enable it in the configuration file as described above; otherwise use the full desktop install in a Windows, macOS, or Linux X11 session, then restart Dodaios and repeat the harmless check |
+| Dodaios says no model can see the screen | The Tool Model is missing, text-only, out of credit, rate limited, or unavailable across all compatible fallbacks | Open **Settings > API Keys > Agents**, test a connected provider with an image-capable model, and turn on a healthy one |
 | Dodaios cannot see or control the screen on macOS | Screen Recording or Accessibility is off, denied, or belongs to an older app identity, or a change needs a restart | Use **Open System Settings** on the message Dodaios shows for each item that is off, use **Quit and reopen** when it is offered, or start over with `dodaios permissions reset`, then try again |
 | The pointer, drag, or typed text is wrong | Focus or display layout changed, an elevated Windows window blocked input, or Linux lacks `xdotool` for non-ASCII typing | Bring a normal non-administrator app window forward, keep the layout stable, install `xdotool` on X11 when needed, and retry one named control |
 | Dodaios stops at a sensitive screen, reports no progress, or rejects completion | It needs a human-only login step, the interface changed, or the visible result could not be verified | Complete sensitive input yourself; otherwise check the screen and retry a shorter goal with one visible result |

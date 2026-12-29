@@ -218,11 +218,14 @@ pictures become board files.
 ## Clips
 
 A clip (`motion`) is a short film of scenes on one timeline. The spec holds
-only the scenes: their type (`title`, `text`, `bullets`, `stat`, `bars`,
-`chart`, `steps`, `quote`, `image`, `end`), their words and numbers, their
+the scenes: their type (`title`, `text`, `bullets`, `stat`, `bars`,
+`chart`, `steps`, `quote`, `image`, `video`, `end`), their words and numbers, their
 length in seconds (1.5 to 20) and the transition they come in with (`fade`,
-`slide`, `zoom`, `cut`). The whole clip has a format (`wide`, `square`,
-`tall`), a dark or light background, one accent colour and a loop switch.
+`slide`, `zoom`, `cut`, `wipe`, `dip`, `blur`). It may also hold `tracks` (text,
+overlay and audio) and `captions` beside the scenes
+([clips-editor.md](clips-editor.md) describes the video editor and the `clip`
+tool). The whole clip has a format (`wide`, `square`,
+`tall`, `portrait`), a dark or light background, one accent colour and a loop switch.
 How the scenes move is decided by the renderer
 (`dodaios/nodes/kinds/motion.py`), so every clip has the same calm motion.
 
@@ -782,6 +785,7 @@ The assistant works on nodes through one tool
 | `guide` | Returns the grammar of a type. Without a type it lists the types. |
 | `create` | Makes a node from `type`, `title` and `spec`. With `track` the node is kept current from the start. |
 | `update` | Revises a node: a new `spec`, or `changes`, and/or a new `title`. On a refresh run, `note` records why no source could be read. |
+| `look` | Draws the node's page and returns pictures of it, so the assistant sees what it made. |
 | `get` | Returns a node with its spec. |
 | `list` | Returns all nodes. |
 | `revert` | Puts the previous version back. |
@@ -1002,6 +1006,7 @@ All routes are in `dodaios/ui/web/nodes_routes.py`.
 | `POST /api/nodes/{id}/edit` | Body `{"path", "value", "as"}`. Saves one value the reader typed into the page; answers with the node's state. |
 | `PUT /api/nodes/{id}/spec` | Body `{"spec", "base_version"}`. A type editor's save of the whole spec, made from `base_version` (`null`: whatever the node holds). Answers `{"version", "updated_at", "spec"}` with the spec as the type kept it. `409` `{"detail", "version", "updated_at", "spec"}` when the node is no longer at `base_version`; `422` with the type's sentence when the spec is refused (and for a whiteboard). |
 | `POST /api/nodes/{id}/preview` | Body `{"spec"}`. The node's page drawn from that spec without saving it, served like the node's page (scripts run, network shut, not cached). `422` when the spec is refused. |
+| `POST /api/nodes/{id}/comments` | Body `{"comments": [{"text", "quote"?, "where"?}, ...]}`. Hands the reader's comments to the assistant as one background run. Answers `202` with `{"task_id", "count"}`. |
 | `POST /api/nodes/{id}/revert` | Puts the previous version back and returns the card. |
 | `POST /api/nodes/{id}/upkeep/stop` | Stops the upkeep and returns the node. |
 | `POST /api/nodes/{id}/upkeep/resume` | Body `{"every_minutes"?}`. Starts the upkeep again and returns the node. |
@@ -1066,7 +1071,7 @@ one.
 | Upkeep | `dodaios/nodes/refresh.py` |
 | What an agent left empty | `dodaios/nodes/gaps.py` |
 | The library's cards | `dodaios/nodes/library.py` |
-| The tools | `dodaios/plugins/tool/node.py`, `dodaios/plugins/tool/whiteboard.py` |
+| The tools | `dodaios/plugins/tool/node.py`, `dodaios/plugins/tool/whiteboard.py`, `dodaios/plugins/tool/clip.py` |
 | HTTP API | `dodaios/ui/web/nodes_routes.py` |
 | Card model of the frontend | `dodaios/ui/web/frontend/src/components/nodes/nodeModel.ts` |
 | The node window over a conversation | `dodaios/ui/web/frontend/src/components/nodes/peek/` |

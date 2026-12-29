@@ -60,6 +60,13 @@ OTHER_LANGUAGE_NAMES: dict[str, str] = {
 
 LANGUAGE_NAMES: dict[str, str] = {**SUPPORTED_LANGUAGE_NAMES, **OTHER_LANGUAGE_NAMES}
 
+#: Reply languages without translated system phrases: answers and speech use
+#: them, while fixed phrases (errors, confirmations) stay ``DEFAULT_LOCALE``.
+REPLY_ONLY_LANGUAGES: tuple[str, ...] = ("fr",)
+
+#: Everything a person can choose as reply language; "auto" mirrors theirs.
+REPLY_LANGUAGE_CHOICES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES, *REPLY_ONLY_LANGUAGES)
+
 
 def _primary_subtag(code: object) -> str:
     """Normalise a locale or BCP-47 tag to its lowercase primary language subtag."""

@@ -90,7 +90,7 @@ function installFetchMock() {
         name: "release-scribe",
         version: "1.0.0",
         issue_url: "https://github.com/Dodaios/marketplace/issues/7",
-        install: { cli: "jarvis marketplace install release-scribe", runner: "", prompt: "" },
+        install: { cli: "dodaios marketplace install release-scribe", runner: "", prompt: "" },
       });
     }
     if (url === "/api/marketplace/publish/identity") return ok(identity);
@@ -163,7 +163,7 @@ describe("ShareAgentDialog", () => {
     fireEvent.click(await screen.findByTestId("share-publish"));
     const done = await screen.findByTestId("share-published");
     expect(done.textContent).toContain("release-scribe 1.0.0 submitted");
-    expect(done.textContent).toContain("jarvis marketplace install release-scribe");
+    expect(done.textContent).toContain("dodaios marketplace install release-scribe");
   });
 
   it("lets the agent prepare its own public version through its chat", async () => {

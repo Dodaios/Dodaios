@@ -8,7 +8,9 @@
 #include "Engine/Texture2D.h"
 #include "Materials/Material.h"
 #include "MeshDescription.h"
+#include "MeshDescriptionBuilder.h"
 #include "Misc/PackageName.h"
+#include "StaticMeshAttributes.h"
 #include "UObject/SavePackage.h"
 
 namespace
@@ -28,6 +30,47 @@ bool Store(UObject* Asset)
     FSavePackageArgs Save;
     Save.TopLevelFlags = RF_Public | RF_Standalone;
     return UPackage::SavePackage(Package, Asset, *File, Save);
+}
+
+bool Geometry(FMeshDescription& M, const Canopy::MeshSlice& Slice)
+{
+    const auto* Data = Slice.Data;
+    const int32 Count = Slice.Count, Indices = Slice.Indices;
+    const Canopy::Vertex* Input = reinterpret_cast<const Canopy::Vertex*>(Data);
+    const uint8* Index = Data + Count * sizeof(Canopy::Vertex);
+    FStaticMeshAttributes Attr(M);
+    Attr.Register();
+    FMeshDescriptionBuilder B;
+    B.SetMeshDescription(&M);
+    B.SetNumUVLayers(2);
+    B.ReserveNewVertices(Count);
+    const auto Group = B.AppendPolygonGroup(TEXT("Studio"));
+    TArray<FVertexInstanceID> Instances;
+    Instances.Reserve(Count);
+    for (int I = 0; I < Count; ++I)
+    {
+        const Canopy::Vertex& P = Input[I];
+        const FVector N = Canopy::VertexNormal(P);
+        const FVertexInstanceID Id = B.AppendInstance(B.AppendVertex(FVector(P.X, P.Y, P.Z)));
+        B.SetInstanceTangentSpace(Id, N, Canopy::VertexTangent(N), 1.f);
+        const FLinearColor C = FLinearColor::FromSRGBColor(FColor(P.Red, P.Green, P.Blue));
+        B.SetInstanceColor(Id, FVector4f(C.R, C.G, C.B, 1.f));
+        B.SetInstanceUV(Id, FVector2D(P.Grain / 255., P.Metal / 255.), 0);
+        B.SetInstanceUV(Id, FVector2D(P.Kind, P.Emission), 1);
+        Instances.Add(Id);
+    }
+    for (int I = 0; I < Indices; I += 3)
+    {
+        uint32 Ids[3];
+        FMemory::Memcpy(Ids, Index + I * sizeof(uint32), sizeof(Ids));
+        uint32 A = Ids[0], D = Ids[1], E = Ids[2];
+        if (A >= uint32(Count) || D >= uint32(Count) || E >= uint32(Count))
+            return false;
+        if (A == D || A == E || D == E)
+            continue;
+        B.AppendTriangle(Instances[A], Instances[D], Instances[E], Group);
+    }
+    return M.Triangles().Num() > 0;
 }
 
 bool Tile(const FString& Name, int32 Size)
@@ -76,7 +119,7 @@ bool Shell(const FString& Name, UMaterial* Finish)
             return false;
         Built.Add(Asset);
         FMeshDescription M;
-        if (!Canopy::Geometry(M, Slice))
+        if (!Geometry(M, Slice))
             return false;
         auto* Mesh = NewAsset<UStaticMesh>(Asset);
         Mesh->GetStaticMaterials().Add(FStaticMaterial(Finish, TEXT("Studio"), TEXT("Studio")));

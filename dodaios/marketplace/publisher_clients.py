@@ -60,7 +60,7 @@ ClientSource = Literal["publisher", "own", "catalog", "missing"]
 # Microsoft is one Entra public client named "Personal Jarvis": personal and
 # work/school accounts, loopback PKCE on http://127.0.0.1:43891/oauth/callback,
 # no client secret. One id serves every plugin in the family.
-# GitHub is the "Personal Jarvis" OAuth App owned by the PersonalJarvis
+# GitHub is the "Personal Jarvis" OAuth App owned by the Dodaios
 # organisation: Device Flow enabled, non-expiring user tokens, no client secret
 # (the device flow never sends one).
 # GitLab is the shared non-confidential PKCE application on gitlab.com:
