@@ -51,8 +51,6 @@ CREATE TABLE IF NOT EXISTS society_agents (
     computer_id         TEXT DEFAULT NULL,
     execution_environment TEXT NOT NULL DEFAULT 'local'
                         CHECK (execution_environment IN ('local', 'sandbox')),
-    runtime             TEXT NOT NULL DEFAULT 'jarvis'
-                        CHECK (runtime IN ('jarvis', 'hermes', 'openclaw')),
     created_ms          INTEGER NOT NULL,
     updated_ms          INTEGER NOT NULL
 );

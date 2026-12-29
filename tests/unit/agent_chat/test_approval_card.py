@@ -2,7 +2,7 @@
 
 Every source of an approval (the ToolExecutor bridge behind the brain runner
 and the MCP gateway, the API loop, Claude Code's stdin protocol, ACP
-``session/request_permission`` from Hermes/OpenClaw) ends in
+``session/request_permission`` from Devin) ends in
 ``AgentChatService._ask``. These tests drive each source with fakes and check
 the same card fields arrive and the same decisions resolve it; then the rules a
 card saves, and that ``society.approvals.decide`` keeps its order.
@@ -96,7 +96,7 @@ def _service(tmp_path: Path, *, surface: str = "jarvis", session_id: str | None 
         ("Bash", {"command": "sudo chmod 777 /etc"}, "terminal", "", "security"),
         ("Bash", {"command": "git push origin main"}, "terminal", "", "data_leaves"),
         ("ExitPlanMode", {"plan": "1. x"}, "plan", "", ""),
-        # ACP request_permission (Hermes / OpenClaw): a title-like name.
+        # ACP request_permission (Devin): a title-like name.
         ("execute", {"command": "ls"}, "terminal", "", ""),
         ("society_browser", {"url": "https://example.com/a"}, "browser", "", ""),
         ("click", {"x": 1}, "computer", "", ""),
@@ -919,7 +919,7 @@ def test_the_home_folder_is_never_offered_as_only_this_folder(tmp_path: Path):
 
 
 def test_a_runtime_file_request_reads_inside_the_agents_workspace():
-    """Hermes asks with the tool's own arguments nested; the card stays short."""
+    """An ACP agent asks with the tool's own arguments nested; the card stays short."""
     workspace = "C:/Users/Ada/data/society/agent-1/workspace"
     args = {"tool": "write_file", "arguments": {"path": "qa_note.txt", "content": "hello"}}
     card = describe_call("edit", args, "Approve edit: qa_note.txt", cwd=workspace)

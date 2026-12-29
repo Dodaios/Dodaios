@@ -568,7 +568,6 @@ def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
         runner = resolve_runner(
             session.provider,
             surface=session.surface,
-            runtime=session.runtime,
             account_id=session.account_id or "",
         )
         # Inline agents are already in the store. Separate transcripts have

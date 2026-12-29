@@ -350,12 +350,6 @@ def test_every_listed_path_of_the_lane_classifier_still_exists() -> None:
     assert not gone, f"listed paths that no longer exist: {gone}"
 
 
-def test_every_listed_path_of_the_runtime_suite_still_exists() -> None:
-    suite = _load("agent_runtime_suite")
-    gone = _route_sources.missing_paths(ROOT, suite.FILES, suite.PREFIXES)
-    assert not gone, f"listed paths that no longer exist: {gone}"
-
-
 def test_missing_paths_names_a_vanished_entry(tmp_path: Path) -> None:
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "kept.py").write_text("", encoding="utf-8")
@@ -369,8 +363,7 @@ def test_missing_paths_names_a_vanished_entry(tmp_path: Path) -> None:
 def test_every_file_split_into_a_package_triggers_at_least_its_lanes() -> None:
     """Each package module of a listed file must light every lane the file itself lights."""
     classify, files, _prefixes = _listed()
-    suite = _load("agent_runtime_suite")
-    entries = sorted({e for group in files.values() for e in group} | set(suite.FILES))
+    entries = sorted({e for group in files.values() for e in group})
     checked = 0
     for entry in entries:
         for sibling in _route_sources.split_siblings(entry):

@@ -972,15 +972,11 @@ def step_wake_word_setup() -> str:
 
 
 def step_dependency_check() -> None:
-    """External CLI dependencies — node / npm / claude / openclaw.
+    """External CLI dependencies — node / npm / claude.
 
-    Welle 3 (2026-05-17): before this step the wizard only *announced*
-    that the user should run ``npm i -g openclaw``. Today the worker
-    and critic both go through ``claude --print`` via the user's Claude
-    Max OAuth (BUG-023 + CRIT-1 fixes); ``claude`` is the new
-    mandatory dependency and the wizard now auto-installs it when
-    safe. ``node`` stays manual (UAC required); ``openclaw`` is
-    optional since the default path bypasses it.
+    The worker and critic both go through ``claude --print`` via the user's
+    Claude Max OAuth (BUG-023 + CRIT-1 fixes), so the wizard auto-installs
+    ``claude`` when safe. ``node`` stays manual (UAC required).
     """
     from dodaios.setup import dependencies as deps
 
@@ -1018,14 +1014,6 @@ def step_dependency_check() -> None:
         else:
             _println(f"✗ Auto-install failed: {claude_after.install_hint}")
             _println("   Please install manually: npm i -g @anthropic-ai/claude-code")
-
-    # 3. openclaw — explicitly optional now.
-    openclaw = deps.check_openclaw()
-    if openclaw.present:
-        _println(f"✓ openclaw {openclaw.version} ({openclaw.path})")
-    else:
-        _println("–  openclaw missing (optional).")
-        _println(f"   {openclaw.install_hint}")
 
     _println()
     # End-of-step summary so a human eyeballing the wizard knows what
@@ -1085,7 +1073,6 @@ def step_jarvis_agent_harness_check() -> None:
         _println(f"✓ Worker-harness binary found: {binary}")
     else:
         _println("–  'openclaw' harness binary not on PATH (optional).")
-        _println("   Install it from an agent's Brain settings (OpenClaw 2026.9.8 or newer).")
         _println("   The harness stays inactive until the binary is available — no crash.")
 
     # 2. Show the provider mapping (lazy import — the wizard should also run

@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentRuntimesResponse } from "@/lib/agentRuntimesApi";
 import type { ProviderOption } from "@/store/agentChat";
 import { CreateAgentDialogHost } from "./CreateAgentDialog";
 import { isCreateCancelled, useCreateAgentDialog } from "./createAgentStore";
@@ -31,15 +30,13 @@ const { createAgent, seed, spawn, menu } = vi.hoisted(() => ({
 }));
 vi.mock("../data", async () => {
   class AgentNameTaken extends Error {}
-  class RuntimeProviderUnsupported extends Error {}
   const requestError = (body: { detail?: { reason?: string; detail?: string } | string } | null, fallback: string) => {
     const detail = body?.detail;
     if (typeof detail === "string") return new Error(detail);
-    if (detail?.reason === "runtime_provider_unsupported") return new RuntimeProviderUnsupported(detail.detail ?? fallback);
     return new Error(detail?.detail ?? fallback);
   };
   return {
-    AgentNameTaken, RuntimeProviderUnsupported, requestError, useCreateSocietyAgent: () => createAgent,
+    AgentNameTaken, requestError, useCreateSocietyAgent: () => createAgent,
     rowToAgent: (row: { agent_id: string; name: string; session_id?: string }) => ({
       agentId: row.agent_id, name: row.name, chatSessionId: row.session_id ?? null,
     }),
@@ -53,17 +50,7 @@ vi.mock("../chat/useModelMenuData", () => ({
     loading: false, refreshing: false, failed: false, refresh: () => Promise.resolve(),
   }),
 }));
-const READY: AgentRuntimesResponse = {
-  runtimes: [
-    { runtime: "hermes", label: "Hermes", installed: true, version: "0.21.0", minimum_version: "0.20.6",
-      ready: true, problem: "", problem_kind: "", install_hint: "", job: null },
-  ],
-  supported_providers: ["openai"],
-};
-vi.mock("@/lib/agentRuntimesApi", () => ({
-  fetchAgentRuntimes: () => Promise.resolve(READY),
-  ensureAgentRuntime: vi.fn(),
-}));
+vi.mock("@/lib/modelAccessWays", () => ({ useAccessWays: () => ({ data: {}, isLoading: false, refetch: vi.fn() }) }));
 
 function provider(over: Partial<ProviderOption>): ProviderOption {
   return {
@@ -229,23 +216,9 @@ describe("CreateAgentDialog: starters", () => {
     });
     expect(typeof body.timezone).toBe("string");
     expect(body.seat.companion.shape).toBeTruthy();
-    expect(body.seat.runtime).toBeUndefined();
     expect(spawn).toHaveBeenCalledWith("agent-9");
     expect(seed).toHaveBeenCalledWith(expect.objectContaining({ agentId: "agent-9" }), "Give me a briefing for today.");
     expect(createAgent).not.toHaveBeenCalled();
-  });
-
-  test("a starter on Hermes sends the runtime", async () => {
-    mount();
-    act(() => { useCreateAgentDialog.getState().request({ mode: "starter" }).catch(() => undefined); });
-    await screen.findByTestId("starter-code-reviewer");
-    fireEvent.click(await screen.findByTestId("create-agent-seat-summary").then((el) => within(el).getAllByRole("button")[0]));
-    fireEvent.click(await screen.findByRole("radio", { name: "society.runtime.hermes" }));
-    await waitFor(() => expect((screen.getByTestId("create-agent-submit") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("create-agent-submit"));
-    await waitFor(() => expect(installCalls()).toHaveLength(1));
-    expect(installCalls()[0]).toMatchObject({ starter_id: "code-reviewer", seat: { runtime: "hermes", provider: "openai" } });
-    expect(installCalls()[0].with_routine).toBeUndefined();
   });
 
   test("a routine that could not be set up is said before the chat opens", async () => {
@@ -265,19 +238,6 @@ describe("CreateAgentDialog: starters", () => {
     fireEvent.click(screen.getByTestId("create-agent-submit"));
     await expect(pending).resolves.toMatchObject({ agentId: "agent-3" });
   });
-  test("a runtime that cannot drive the provider is said in the person's language", async () => {
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === "/api/society/starters/install"
-      ? json({ detail: { reason: "runtime_provider_unsupported", detail: "Hermes cannot run this provider" } }, 422)
-      : route(url, init));
-    mount();
-    act(() => { useCreateAgentDialog.getState().request({ mode: "starter" }).catch(() => undefined); });
-    await screen.findByTestId("starter-code-reviewer");
-    await waitFor(() => expect((screen.getByTestId("create-agent-submit") as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByTestId("create-agent-submit"));
-    expect(await screen.findByText("society.runtime.provider_unsupported")).toBeTruthy();
-    expect(useCreateAgentDialog.getState().open).toBe(true);
-  });
-
   test("the three ways in are tabs the arrow keys move through", async () => {
     mount();
     act(() => { useCreateAgentDialog.getState().request().catch(() => undefined); });
@@ -359,17 +319,9 @@ describe("CreateAgentDialog: blank", () => {
     await screen.findByTestId("create-agent-provider");
     fireEvent.click(screen.getByTestId("create-agent-submit"));
     await expect(pending).resolves.toMatchObject({ agentId: "agent-1" });
-    expect(createAgent.mock.calls[0][0]).toMatchObject({ name: "Scout", mission: "Watches my repositories", runtime: "jarvis" });
+    expect(createAgent.mock.calls[0][0]).toMatchObject({ name: "Scout", mission: "Watches my repositories" });
     // The blank path never touches the gallery.
     expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/society/starters"))).toBe(false);
-  });
-
-  test("the runtime note explains what is fixed for life", async () => {
-    mount();
-    act(() => { useCreateAgentDialog.getState().request().catch(() => undefined); });
-    expect((await screen.findByTestId("create-agent-runtime-note")).textContent).toBe("agent_create.runtime_note.jarvis");
-    fireEvent.click(await screen.findByRole("radio", { name: "society.runtime.hermes" }));
-    expect(screen.getByTestId("create-agent-runtime-note").textContent).toBe("agent_create.runtime_note.hermes");
   });
 
   test("closing still rejects with CreateAgentCancelled", async () => {

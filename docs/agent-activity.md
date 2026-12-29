@@ -23,7 +23,7 @@ code paths. Live account verification is a separate step.
 | `kimi-cli` | A shell launch header supplies a task ID, description and PID. A task query or stop receipt can report an outcome. | Call and result |
 | `opencode-cli` | Subagent launch receipts. No separate shell list is inferred. | Shell state output or metadata |
 | `cursor-cli` | Subagent launch receipts. No separate shell list is inferred. | Shell result updates containing stdout |
-| `devin-cli`, `hermes-cli`, `openclaw-cli` | The shared ACP adapter recognizes terminal session handles and process status receipts from compatible tools. | Content or raw text on an in-progress terminal tool |
+| `devin-cli` | The shared ACP adapter recognizes terminal session handles and process status receipts from compatible tools. | Content or raw text on an in-progress terminal tool |
 | `dsh-cli`, `custom-cli` | No structured activity in the text plan | Final answer only |
 
 The desktop and a remote computer use the same event translator for a given
