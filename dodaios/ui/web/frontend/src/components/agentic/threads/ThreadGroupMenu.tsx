@@ -27,7 +27,7 @@ export function ThreadGroupMenu({ anchor, point, group, above, below, onClose, o
   const label = fill(t("ide_threads.groups.actions_for"), { group: group.name });
   const run = (action: () => void) => () => { onClose(); action(); };
   const icon = "h-3.5 w-3.5";
-  return <ThreadPopover anchor={anchor} point={point} open onClose={onClose} label={label} width={230}>
+  return <ThreadPopover anchor={anchor} point={point} open onClose={onClose} label={label} width={264}>
     <div role="menu" aria-label={label} data-testid="thread-group-menu">
       <ThreadMenuItem icon={<SquarePen className={icon} strokeWidth={1.75} />} label={t("ide_threads.groups.new_chat")} onSelect={run(() => onNewThread(group))} />
       <ThreadMenuItem icon={<Pencil className={icon} strokeWidth={1.75} />} label={t("ide_threads.groups.rename")} onSelect={run(() => onRename(group))} />
