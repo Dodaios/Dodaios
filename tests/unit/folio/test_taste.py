@@ -29,7 +29,7 @@ from dodaios.self_build import brain
 from dodaios.ui.web.folio_routes import router
 
 from .test_bets import case, end_work, project_of, say, work_of
-from .test_opportunities import Model, cand, crossing, ready, rows, run
+from .test_opportunities import Model, cand, crossing, gone, ready, rows, run
 from .world import World, make_world
 
 PROJECT = "p1"
@@ -993,3 +993,33 @@ def test_stopping_a_prototype_never_overwrites_a_trial_started_in_between(
         [],
     )
     assert isinstance(stop, tuple)
+
+
+async def test_a_round_that_finishes_ends_the_wait_even_when_its_drafting_then_has_no_seat(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    store = world.store
+    clock = {"now": 10**13}
+    monkeypatch.setattr(opp, "now_ms", lambda: clock["now"])
+    model = Model(monkeypatch)
+    model.propose = gone  # no seat finishes the proposal, twice: the wait doubles
+    for _ in range(2):
+        with pytest.raises(CapacityDeferred):
+            await run(world, project, threads)
+        clock["now"] = opp.deferred(store, project.key)["at_ms"]
+    assert opp.deferred(store, project.key)["times"] == 2
+    # Then a round finishes, and no seat answers its drafting: the round's end began the
+    # count again, so the drafting waits an hour, not four.
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "combine", "merge two boards into one", field="logistics")]
+    }
+    model.draft = gone
+    with pytest.raises(CapacityDeferred):
+        await run(world, project, threads)
+    assert opp.last_round(store, project.key)["written"] == 1
+    assert opp.deferred(store, project.key) == {
+        "at_ms": clock["now"] + opp.RETRY_MS,
+        "times": 1,
+    }
+    assert len(opp.undrafted(store, project.key)) == 1

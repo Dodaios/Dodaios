@@ -749,7 +749,12 @@ MUTANTS: tuple[Mutant, ...] = (
         "opportunities.py",
         'conn.execute("DELETE FROM meta WHERE key = ?", (_META_RETRY + summary["project"],))',
         'conn.execute("SELECT 1")',
-        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        (
+            f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",
+            # With drafting (#2361) a finished pass also ends the wait; the round's own end
+            # still matters when its drafting has no seat: the count begins again.
+            f"{_TASTE}::test_a_round_that_finishes_ends_the_wait_even_when_its_drafting_then_has_no_seat",
+        ),
         "a round that finishes ends the wait",
     ),
     Mutant(
