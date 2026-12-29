@@ -109,6 +109,9 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",
     ".github/workflows/*",
+    # What Folio is measured with: a learner never moves the bar it is judged by.
+    # Every Folio module records or judges Folio's own work, so each one is kernel.
+    "dodaios/folio/*",
 )
 
 #: Settings that decide who is in charge or how the assistant is judged.

@@ -30,10 +30,11 @@ import {
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
-import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
+import { composedSentence, folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
+import { composedTitle, waitingIcon } from "./ComposedGoal";
 import { goalCounted, goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
 import { KIND_ICON } from "./visual";
@@ -266,13 +267,24 @@ function useRowLook(locale: string, page: ProjectPage) {
         const { goal } = item;
         const open = goal.state === "open";
         const state = capital(t(`folio.goals.state.${goal.state}`), locale);
+        const composed = goal.kind === "composed";
         return {
           icon: goalIcon(goal),
           state,
-          title: goalRow(t, goal, locale).title,
-          // Facts, not the sentence of its detail: how it ended, how far its window is counted.
-          meta: joinFacts([!open && state, goalCounted(t, goal)]),
+          title: composed ? composedTitle(t, composedSentence(goal), locale) : goalRow(t, goal, locale).title,
+          // Facts, not the sentence of its detail: how it ended, who composed it, how far its window is counted.
+          meta: joinFacts([!open && state, composed && t("folio.goals.composed.mark"), goalCounted(t, goal)]),
           when: when(item, open ? "created" : "updated"),
+        };
+      }
+      case "waiting_goal": {
+        const waits = t("folio.goals.composed.waiting");
+        return {
+          icon: waitingIcon(),
+          state: waits,
+          title: composedTitle(t, item.waiting.sentence, locale),
+          meta: joinFacts([t("folio.goals.composed.mark"), waits]),
+          when: when(item, "created"),
         };
       }
       case "cell":

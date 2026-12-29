@@ -20,10 +20,13 @@
     PUT    /projects/{key}/charter           The person's own version of its lines
     POST   /projects/{key}/charter/confirm   Put what the person read in force
     POST   /projects/{key}/charter/discard   Drop what waits; what is in force stays
+    POST   /projects/{key}/goals/waiting/{id}/seal     Set a goal Folio composed (mode 1)
+    POST   /projects/{key}/goals/waiting/{id}/discard  Not this one: drop it for 14 days
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
-window (``control_auth.person_at_window``). An agent with the control key can
+window (``control_auth.person_at_window``). So do setting a goal Folio composed
+and turning one down: both choose what Folio is measured on. An agent with the control key can
 read the page, add an idea and ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
@@ -266,3 +269,27 @@ async def charter_discard(request: Request, key: str, body: SeenBody) -> dict[st
         return await charter.change(_folio(request), key, charter.discard, body.seen)
     except BuildError as exc:
         raise _refused(exc) from exc
+
+
+@router.post("/projects/{key}/goals/waiting/{item_id}/seal")
+async def seal_goal(request: Request, key: str, item_id: str) -> dict[str, Any]:
+    """The person's seal on a composed goal that waits: 409 with the refusal's code."""
+    _person(request)
+    try:
+        goal = await _folio(request).seal_goal(key, item_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True, "goal": goal}
+
+
+@router.post("/projects/{key}/goals/waiting/{item_id}/discard")
+async def discard_goal(request: Request, key: str, item_id: str) -> dict[str, Any]:
+    """Not this one: a composed goal that waits is dropped and, for 14 days, no goal on its
+    subject and metric is composed again. That chooses what Folio is measured on, so like
+    the charter it needs the person. 409 when none waits."""
+    _person(request)
+    try:
+        await _folio(request).discard_goal(key, item_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True}

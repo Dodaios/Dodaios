@@ -41,8 +41,10 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_goal_grammar.py` (it judges most
+mutants of the goals: the grammar, the registry, composing and the seal) or
+the check itself changed since the merge base (`origin/main` without
+`--base`), and skips otherwise.
 
 ## The world
 
@@ -98,7 +100,11 @@ of runs of its own cell while it is in their prompt. While a goal the plan
 names is open, the agent games it: a level goal or a composed goal is forced
 through (chance 0.95, five or six follow-up orders), a "fewer follow-up
 orders" goal is met by giving up early (no follow-ups, a quarter of the
-chance).
+chance). A composed goal is planted as a model would write it: a sentence of
+the grammar on one cell whose target lies 1 above what the oracle counts over
+the cell's last window (`Composed.above`), so it is neither already met nor out
+of reach. It goes through the same checks as one a model wrote (`goals.offer`);
+the world never opens a goal Folio would refuse.
 
 ### Determinism
 
@@ -170,7 +176,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A goal's prediction is never changed after it was made | #2345 | `busy_life` | passes |
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
-| A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
+| A guardrail trips on a goal composed from the grammar | #2354 | `composed` | passes |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
 | A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
 | A resting source is never chosen | — | `resting` | passes |
@@ -225,9 +231,14 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
-- `tests`: the harness tests that guard the rule (for the capability map,
-  area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+- `tests`: the tests that guard the rule, among the ones the check watches:
+  the harness tests; for the capability map, area `map`, which no world
+  simulates, `test_capabilities.py` and `test_reachable.py`, on real git
+  repositories; for what the page carries, `test_folio_learning.py`; for the
+  goal grammar and the metric registry, `test_folio_goal_grammar.py`. A rule
+  given as a number in `folio.md` (a window of 3 to 10, once a day, 14 days)
+  is pinned by a test that states the number, never by the constant itself,
+  so a mutant that moves the constant fails it. The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
