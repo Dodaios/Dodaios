@@ -38,6 +38,8 @@ _RECENT_EVENTS: Final[int] = 4000
 #: How often a running call's screen is looked at, and its transcript at most.
 TICK_S: Final[float] = 0.25
 READ_EVERY_S: Final[float] = 1.0
+#: A window that reconnects missed what the call did meanwhile, so it is said again.
+SAY_AGAIN_S: Final[float] = 2.0
 
 #: Threads whose voice pane is being opened, before it has a process.
 _opening: set[str] = set()
@@ -296,14 +298,14 @@ async def _follow(svc: Any, term: Terminal) -> None:
     _following.add(session_id)
     shown: dict[str, Any] | None = None
     mark: Any = None
-    next_read = 0.0
+    next_read = say_again = 0.0
     try:
         while (found := pane_of(session_id)) is not None and found[1] is term:
             call = voice_call.read(term, starting=session_id in _opening)
             if call is None:
                 break
-            if call != shown:
-                shown = call
+            if call != shown or clock() >= say_again:
+                shown, say_again = call, clock() + SAY_AGAIN_S
                 await svc.show_voice_call(session_id, call)
             if clock() >= next_read:
                 # A spoken message is no typed line, so nothing else looks for the

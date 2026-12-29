@@ -9,5 +9,8 @@ export interface VoiceCallState {
 /** Fold a `voice_call` event: never stored, so it only tells an open thread. */
 export function foldVoiceCall<T extends VoiceCallState>(tl: T, kind: string, payload: Record<string, unknown>): T {
   if (kind !== "voice_call") return tl;
-  return { ...tl, voiceCall: payload.phase ? payload as unknown as VoiceCall : null };
+  const call = payload.phase ? payload as unknown as VoiceCall : null;
+  // Said again every other second for a window that just reconnected: no news, no redraw.
+  if (JSON.stringify(call) === JSON.stringify(tl.voiceCall)) return tl;
+  return { ...tl, voiceCall: call };
 }

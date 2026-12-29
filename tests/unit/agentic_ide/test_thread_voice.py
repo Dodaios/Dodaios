@@ -540,6 +540,7 @@ async def test_an_open_thread_follows_its_call(
 ) -> None:
     monkeypatch.setattr(thread_voice, "TICK_S", 0.01)
     monkeypatch.setattr(thread_voice, "READ_EVERY_S", 0.01)
+    monkeypatch.setattr(thread_voice, "SAY_AGAIN_S", 0.05)
     record: list[dict[str, Any]] = []
     monkeypatch.setattr(agent_transcript, "read_events", lambda *_a, **_k: list(record))
     monkeypatch.setattr(agent_transcript, "stamp", lambda *_a, **_k: (len(record), 0))
@@ -548,7 +549,13 @@ async def test_an_open_thread_follows_its_call(
     monkeypatch.setattr(
         registry, "_lookup_after_conversation", lambda _owner, term: looked.append(term.agent)
     )
-    seen = chat.subscribe(sid)
+    phases: list[str] = []
+
+    def hear(_sid: str, event: dict[str, Any]) -> None:
+        if event["kind"] == "voice_call":
+            phases.append(event["payload"].get("phase", "over"))
+
+    chat.add_event_listener(hear)
     await thread_voice.open_pane(chat, sid)
     await _until(lambda: _typed(registry))
     found = thread_voice.pane_of(sid)
@@ -556,13 +563,15 @@ async def test_an_open_thread_follows_its_call(
     record += _turn(found[1].thread_since_ms + 100, "spoken", "answer")[:3]
     # The words are there before the agent is done.
     await _until(lambda: len(chat.store.list_events(sid)) == 3)
+    # Reported idle, the open thread would end the turn on screen while the agent works.
+    assert chat.reports_running(sid)
+    assert not chat.is_running(sid)
+    # Said again, for a window that reconnected meanwhile.
+    await _until(lambda: phases.count("listening") > 1)
     await thread_voice.close_pane(sid)
     await _until(lambda: sid not in thread_voice._following)
-    sent = [seen.get_nowait() for _ in range(seen.qsize())]
-    phases = [e["payload"].get("phase", "over") for e in sent if e["kind"] == "voice_call"]
-    assert phases[0] == "starting"
-    assert "listening" in phases
-    assert phases[-1] == "over"
+    await _until(lambda: not chat.reports_running(sid))
+    assert (phases[0], phases[-1]) == ("starting", "over")
     assert looked  # A conversation that began by voice has an id to find.
 
 

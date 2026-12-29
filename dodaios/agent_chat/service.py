@@ -728,6 +728,8 @@ class AgentChatService(
         # each other's. Voice is NOT held by these locks either.
         self._brain_locks: dict[str, asyncio.Lock] = {}
         self._running: dict[str, _Running] = {}
+        #: Chats with a turn open in their CLI's own terminal (``record_outside_turns``).
+        self._outside_turns: set[str] = set()
         # Reserved before control state is marked running. The runner has not
         # started yet, but a competing send and Stop must both see this owner.
         self._preparing: dict[str, _Running] = {}

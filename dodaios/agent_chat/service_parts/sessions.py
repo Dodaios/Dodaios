@@ -274,8 +274,11 @@ class SessionsMixin(_HostBase):
         """``running`` as the UI reads it: false from the turn's ``turn_finished`` on.
 
         The task still runs its cleanup for a moment after that event; a
-        session list fetched because of the event must not call it running.
+        session list fetched because of the event must not call it running. A
+        turn in the CLI's own terminal counts too, while a call shows it here.
         """
+        if session_id in self._outside_turns:
+            return True
         if not self.is_running(session_id):
             return False
         run = self._running.get(session_id)

@@ -86,6 +86,10 @@ describe("ThreadCallBar", () => {
     })));
     told({ ...LISTENING, phase: "speaking" });
     expect(result.current?.call.phase).toBe("speaking");
+    // Said again for a window that reconnected: nothing to draw anew.
+    const before = useThreadChatStore.getState().timeline;
+    told({ ...LISTENING, phase: "speaking" });
+    expect(useThreadChatStore.getState().timeline).toBe(before);
     told({});
     expect(result.current).toBeNull();
   });

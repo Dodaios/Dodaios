@@ -92,21 +92,28 @@ class EventsMixin(_HostBase):
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
     async def record_outside_turns(self, session_id: str, events: list[dict[str, Any]]) -> None:
-        """Add finished turns the CLI ran on this conversation outside the chat.
+        """Add turns the CLI ran on this conversation outside the chat.
 
         History, not live work: each event keeps the time it happened, and
         nothing that follows a turn ending here (seat health, usage, a file
-        report) runs for it.
+        report) runs for it. A turn may come in parts while the CLI is at it.
         """
         async with self._publish_lock(session_id):
             for event in events:
                 if is_transient(event):
                     continue  # Never stored, so it would keep a number that is not this log's.
+                if event["kind"] == "turn_started":
+                    self._outside_turns.add(session_id)
+                elif event["kind"] == "turn_finished":
+                    self._outside_turns.discard(session_id)
                 stored = await asyncio.to_thread(self.store.append_event, session_id, event)
                 self._deliver_event(session_id, stored)
 
     async def show_voice_call(self, session_id: str, call: dict[str, Any] | None) -> None:
         """Tell the open thread what its voice call does now; ``None``: it is over."""
+        if call is None:
+            # With its terminal gone nothing works there, whatever its record still says.
+            self._outside_turns.discard(session_id)
         self._deliver_event(session_id, _s.make_event("voice_call", call or {}))
 
     async def _event_vault_owner(self, session_id: str) -> str | None:
