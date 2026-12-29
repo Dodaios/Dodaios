@@ -42,7 +42,6 @@
     "dodaios/ui/web/frontend/src/lib/agentChatApi.ts": 1094,
     "dodaios/ui/web/frontend/src/lib/agenticIdeApi.ts": 2211,
     "dodaios/ui/web/frontend/src/lib/appshotEditorModel.ts": 1319,
-    "dodaios/ui/web/frontend/src/lib/deckState.ts": 1286,
     "dodaios/ui/web/frontend/src/lib/realtimeAudio.ts": 1296,
     "dodaios/ui/web/frontend/src/store/agentChat.ts": 1556,
     "dodaios/ui/web/frontend/src/views/AppshotEditor.tsx": 1979,
