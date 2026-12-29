@@ -124,27 +124,10 @@ def test_the_unreachable_backlog_only_shrinks() -> None:
 
 
 def test_the_spawn_skill_author_phantom_stays_removed() -> None:
-    """Regression guard for the specific phantom that motivated this test.
-
-    Re-registering it would ALSO crash: its __init__ requires `runner=`, which
-    the entry-point loader cannot supply.
-    """
+    """Regression guard for the specific phantom that motivated this test."""
     assert "spawn-skill-author" not in _declared_tool_entry_points()
     assert "spawn-skill-author" not in ROUTER_TOOLS
     assert "spawn_skill_author" not in ROUTER_TOOLS
-
-
-def test_the_dead_tool_still_documents_why_it_is_unwired() -> None:
-    """The class is kept for its runner tests — the docstring must say so.
-
-    Without the warning the obvious "fix" is to add the name to ROUTER_TOOLS,
-    which raises TypeError at tool load rather than working.
-    """
-    import dodaios.brain.tools.skill_authoring as module
-
-    doc = module.__doc__ or ""
-    assert "NOT WIRED" in doc
-    assert "TypeError" in doc
 
 
 def test_internal_only_exemptions_all_carry_a_reason() -> None:

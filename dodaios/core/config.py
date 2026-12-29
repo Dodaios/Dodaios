@@ -621,7 +621,6 @@ class BrainProviderConfig(BaseModel):
 
 class BrainPolicyConfig(BaseModel):
     use_routing_model_for_intent: bool = True
-    prompt_cache_heartbeat_seconds: int = 240
     voice_switch_patterns: list[str] = Field(
         default_factory=lambda: ["wechsel auf", "switch to", "wechsle zu"]
     )
@@ -1731,15 +1730,6 @@ CHANNEL_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
-class BoardFederationConfig(BaseModel):
-    """Board backend federation (``board-backend/README.md``); keys live in the vault."""
-
-    enabled: bool = False
-    backend_url: str = ""  # e.g. "https://board.example.com"
-    sync_interval_s: int = 60
-    display_name: str = ""  # empty → user_data_dir owner
-
-
 class BoardBioConfig(BaseModel):
     """Profile generator knobs. No model default on purpose: ``board/bio_brain.py`` picks one."""
 
@@ -1754,7 +1744,6 @@ class BoardBioConfig(BaseModel):
 class BoardConfig(BaseModel):
     """Container for all board subsystems."""
 
-    federation: BoardFederationConfig = Field(default_factory=BoardFederationConfig)
     bio: BoardBioConfig = Field(default_factory=BoardBioConfig)
 
 

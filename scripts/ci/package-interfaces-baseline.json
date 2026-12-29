@@ -42,7 +42,6 @@
     "dodaios/appshot/recording_preview.py::private-name::module::dodaios.cu.indicator.renderer:_poly": 1,
     "dodaios/appshot/region.py::private-name::function::dodaios.screen_context.ports:_input_space": 1,
     "dodaios/artifacts/living_refresh.py::private-name::function::dodaios.society.routines:_tags_of": 1,
-    "dodaios/board/sync.py::private-name::function::dodaios.core.config:_ensure_keyring_backend": 1,
     "dodaios/brain/contact_intent.py::private-name::module::dodaios.core.capabilities:_normalize": 1,
     "dodaios/brain/evidence_gate.py::private-name::module::dodaios.core.capabilities:_normalize": 1,
     "dodaios/brain/local_outcome_gate.py::private-name::module::dodaios.core.capabilities:_normalize": 1,

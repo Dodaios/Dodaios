@@ -159,9 +159,7 @@ ROUTER_TOOLS = frozenset({
     # SkillCreatorService ladder, committed as ``state: draft`` (AP-15, the
     # user activates it in the Skills view). Direct gated action (monitor: an
     # inactive file, instantly deletable), never a spawn — never in a worker
-    # tool set (AP-5/AP-14). Replaces the phantom ``spawn-skill-author`` (see
-    # dodaios/brain/tools/skill_authoring.py) with a tool the entry-point
-    # loader CAN construct: it resolves registry + brain lazily at execute
+    # tool set (AP-5/AP-14). It resolves registry + brain lazily at execute
     # time. Live reason: the 2026-08-18 17:51 voice turn "erstell mir einen
     # neuen Skill …" had no authoring tool at all and died on `jarvisctl
     # --help` rounds. See ADR-0011 amendment "create-skill router tool".

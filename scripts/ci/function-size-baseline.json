@@ -628,7 +628,6 @@
     "dodaios/trigger/hotkey.py::validate_hotkey#complexity": 40,
     "dodaios/trust/audit.py::AuditLog.record#complexity": 24,
     "dodaios/trust/expectations.py::_compare#complexity": 22,
-    "dodaios/ui/browser_profiles.py::read_profiles#complexity": 23,
     "dodaios/ui/designs/store.py::save_design#complexity": 30,
     "dodaios/ui/desktop_app.py::DesktopApp._start_speech_and_orb": 788,
     "dodaios/ui/desktop_app.py::DesktopApp._start_speech_and_orb#complexity": 58,

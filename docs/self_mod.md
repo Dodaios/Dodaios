@@ -167,11 +167,6 @@ The Skills view's creator dialog uses the same service over
 The draft lands in the user skills directory and is visible in the hot-reload
 pool, but is **not active**.
 
-`spawn_skill_author` (`dodaios/brain/tools/skill_authoring.py`), the earlier
-plan for a mission-based author, is **not wired**: it is not in
-`ROUTER_TOOLS` and its constructor needs a runner the tool loader cannot
-supply. Its module docstring explains why it stays unregistered.
-
 Manual activation:
 - Web UI: the Skills view shows the draft; enabling it
   (`POST /api/skills/{name}/enable`) promotes a healthy draft.
@@ -200,8 +195,7 @@ skill-authoring path must keep these:
 - **Discrete tools** (`list_mutable_settings`, `get_config_value`,
   `set_config_value`, `create-skill`), no universal setter (AP-SM8).
   Skill authoring writes only through the skill registry's writer, and only
-  drafts (AP-SM7; the mission-based `spawn_skill_author` route is not wired,
-  see §6).
+  drafts (AP-SM7).
 - **Yes/no confirmation is a deterministic pattern match**, not an LLM call
   (AP-SM12).
 - **Generated skills stay drafts**: the writer forces `state=draft` even if the

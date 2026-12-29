@@ -831,13 +831,6 @@ reminders = "dodaios.plugins.tool.reminders:RemindersTool"
 # clusters (the Knowledge matrix + per-turn system-prompt source). Router-tier,
 # write, monitor. Closes the gap left by the soft-disabled legacy Curator.
 update-profile = "dodaios.plugins.tool.profile_update:UpdateProfileTool"
-# NOTE (2026-07-25): `spawn-skill-author` used to be registered here and was a
-# PHANTOM — a registration that made three docs claim the tool was live while it
-# could never load. It is absent from ROUTER_TOOLS (the only allow-set, so
-# factory.py filtered it out), and its __init__ requires a `runner=` argument
-# the entry-point loader cannot supply, so the tempting one-line "just add it to
-# ROUTER_TOOLS" fix raises TypeError at tool load. Enforced by
-# tests/unit/brain/test_router_tool_entrypoint_parity.py.
 # create-skill (2026-08-18) — the brain-reachable authoring path that note
 # said was unnecessary. It was: the voice turn "erstell mir einen neuen Skill
 # …" (2026-08-18 17:51) had no tool to write a skill and died on three
