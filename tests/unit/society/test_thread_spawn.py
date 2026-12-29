@@ -94,6 +94,19 @@ async def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
         await made.cancel(session_id)
 
 
+async def approval_card(service: Service, caller: str) -> dict[str, Any]:
+    """The card the person is shown, once it is stored.
+
+    ``pending_approvals`` names it a moment earlier, before the event is written.
+    """
+    for _ in range(500):
+        for event in service.store.list_events(caller):
+            if event["kind"] == "approval_required":
+                return event["payload"]
+        await asyncio.sleep(0.01)
+    raise AssertionError("no approval card appeared")
+
+
 def project(tmp_path: Path, name: str = "website") -> Path:
     folder = tmp_path / name
     folder.mkdir()
@@ -197,12 +210,9 @@ async def test_the_person_is_asked_when_an_agent_goes_beyond_its_caller(
     if beyond == "folder":
         entry = {"agent": "codex", "prompt": TASK, "folder": str(project(tmp_path, "private"))}
     call = asyncio.create_task(thread_spawn.open_threads(service, caller, [entry]))
-    for _ in range(300):
-        await asyncio.sleep(0.01)
-        if waiting := service.pending_approvals(caller):
-            break
+    card = await approval_card(service, caller)
     assert not service.opened_by(caller)
-    service.resolve_approval(caller, waiting[0], answer)
+    service.resolve_approval(caller, card["approval_id"], answer)
     if answer == "deny":
         with pytest.raises(ValueError, match="declined"):
             await call
@@ -338,14 +348,9 @@ async def test_the_card_names_the_agent_its_access_and_its_task(
     )
     entry = {"agent": "kimi", "title": "Parser tests", "prompt": TASK}
     call = asyncio.create_task(thread_spawn.open_threads(service, caller, [entry]))
-    for _ in range(300):
-        await asyncio.sleep(0.01)
-        if service.pending_approvals(caller):
-            break
-    card = [e for e in service.store.list_events(caller) if e["kind"] == "approval_required"]
-    summary = card[0]["payload"]["summary"]
-    assert summary == f"Kimi Code [Full access]: Parser tests ({folder})"
-    service.resolve_approval(caller, service.pending_approvals(caller)[0], "deny")
+    card = await approval_card(service, caller)
+    assert card["summary"] == f"Kimi Code [Full access]: Parser tests ({folder})"
+    service.resolve_approval(caller, card["approval_id"], "deny")
     with pytest.raises(ValueError, match="declined"):
         await call
 
