@@ -90,11 +90,3 @@ export function foldRepeatedThreadStatus(items: TimelineItem[]): TimelineItem[] 
   });
   return out.length === items.length ? items : out;
 }
-
-/** What `foldInSidebar` raises; the sidebar's list owns which of its rows are folded. */
-export const SIDEBAR_FOLD_EVENT = "jarvis:sidebar-fold";
-
-/** Open or fold a project or a chat group in the sidebar, by its id. */
-export function foldInSidebar(id: string, open: boolean): void {
-  window.dispatchEvent(new CustomEvent(SIDEBAR_FOLD_EVENT, { detail: { id, open } }));
-}

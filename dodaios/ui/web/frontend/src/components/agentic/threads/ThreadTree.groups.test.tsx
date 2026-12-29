@@ -8,7 +8,7 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadGroupsStore } from "@/store/threadGroups";
 import { ThreadTree } from "./ThreadTree";
-import { foldInSidebar } from "./openCodingThread";
+import { foldInSidebar } from "./sidebarFold";
 import { useThreadChatStore } from "./threadModel";
 
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
@@ -157,6 +157,12 @@ it("folds and opens a project or a group when something else in the app asks for
   act(() => { foldInSidebar("g1", true); foldInSidebar("p2", false); });
   expect(rowsIn("thread-group-g1")).toEqual(["a"]);
   expect(screen.queryByTestId("thread-project-rows-p2")).toBeNull();
+
+  // With the sidebar hidden there is no list to hear it; it shows on its return.
+  cleanup();
+  foldInSidebar("p2", true);
+  render(<ThreadTree />);
+  expect(rowsIn("thread-project-rows-p2")).toEqual(["other"]);
 });
 
 it("takes a chat dropped on a heading, and lets it out beside a loose one", async () => {

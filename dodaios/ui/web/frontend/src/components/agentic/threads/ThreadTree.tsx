@@ -32,7 +32,8 @@ import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useComputerChoices } from "@/hooks/useComputers";
 import { useThreadSearchStore } from "@/store/threadSearch";
-import { SIDEBAR_FOLD_EVENT, showCodingGrid, showCodingThreads } from "./openCodingThread";
+import { showCodingGrid, showCodingThreads } from "./openCodingThread";
+import { SIDEBAR_FOLD_EVENT, readExpansion, saveExpansion } from "./sidebarFold";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { useThreadGroupsFeed } from "./useThreadGroupsFeed";
 import { groupOfThread, useThreadGroupsStore } from "@/store/threadGroups";
@@ -46,13 +47,6 @@ import { TeamThreadIcon } from "./ThreadStartIcons";
 import { ThreadTitleText } from "./ThreadTitleText";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadRowState, threadTitle, threadWorktree, threadsByProject, useThreadChatStore, THREAD_ASKS, asksPerson } from "./threadModel";
 
-/**
- * Which project folders the person opened or shut by hand. A folder nobody
- * touched is open as soon as it has threads: its rows are where a thread is
- * found, and there is no second list of them (a "Recent" group was tried for
- * half a day on 2026-12-01 and taken out again: it said everything twice).
- */
-const EXPANSION_KEY = "jarvis.ide.threadExpansion.v2";
 /** Threads a project shows before "Show more": enough to fill a tall sidebar. */
 const FOLDED_COUNT = 20;
 /** How often the list asks for fresh session rows while a coding view is in the main area. */
@@ -89,19 +83,6 @@ function useReadAhead() {
     },
     stop,
   };
-}
-
-function readExpansion(): Record<string, boolean> {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? "{}");
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
-  } catch { return {}; /* an optional preference: the defaults stay usable */ }
-}
-
-function saveExpansion(value: Record<string, boolean>): void {
-  try { localStorage.setItem(EXPANSION_KEY, JSON.stringify(value)); }
-  catch { /* storage blocked — the choice holds for this session only */ }
 }
 
 /**
