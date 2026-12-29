@@ -1068,7 +1068,7 @@ wheels = [
 
 [[package]]
 name = "dodaios"
-version = "7.4.0"
+version = "7.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
