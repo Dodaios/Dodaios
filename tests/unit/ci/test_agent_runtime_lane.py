@@ -104,8 +104,8 @@ def test_ci_runs_the_lane_on_every_os_and_the_gate_waits_for_it():
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
     assert "agent_runtimes" in jobs["detect"]["outputs"]
     assert LANE_JOBS <= set(jobs["gate"]["needs"])
-    # Every change runs the lane on Linux and Windows: the unit suite, both
-    # real runtimes on Linux, OpenClaw on Windows. On macOS a merge group
+    # Every change runs the unit suite on Linux and Windows and the real
+    # Hermes on Linux. On macOS a merge group
     # runs the suite's tests through the impact selection; the nightly and
     # release runs run the lane itself on all three OSes. ci.yml reads the plan.
     oses = {"ubuntu-latest", "windows-latest", "macos-latest"}
@@ -113,12 +113,10 @@ def test_ci_runs_the_lane_on_every_os_and_the_gate_waits_for_it():
     assert set(queue["lane_os"]) == oses - {"macos-latest"}
     assert {(leg["os"], leg["runtime"]) for leg in queue["e2e_matrix"]} == {
         ("ubuntu-latest", "hermes"),
-        ("ubuntu-latest", "openclaw"),
-        ("windows-latest", "openclaw"),
     }
     assert set(plan_run.plan("schedule")["lane_os"]) == oses
     assert {(leg["os"], leg["runtime"]) for leg in plan_run.plan("schedule")["e2e_matrix"]} == {
-        (os, runtime) for os in oses for runtime in ("hermes", "openclaw")
+        (os, "hermes") for os in oses
     }
     unit = jobs["agent-runtimes-unit"]["strategy"]["matrix"]
     assert unit["os"] == "${{ fromJSON(needs.detect.outputs.lane_os) }}"
