@@ -32,7 +32,7 @@ byte for byte.
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
+python scripts/ci/folio_mutation_check.py --always               # about 4 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 ```
@@ -221,20 +221,21 @@ baseline) and replaced the two mutants that test guarded
 (`mastered-not-skipped`, `most-settled-first`) with mutants of its own rule:
 the lot (its share, its mark, an even draw among all that may start, an open
 goal or not), goal first (also the open goals `_next` reads from the store, of
-every project, and one goal of two enough), the standings (losing ground
-first, mastered work looked at again by the clock of the choice, flat work
-last, flat in either direction and only below a change of two, declined work
-flat and one declined run not, losing ground before due work, of the due work
-the one left alone the longest first), the learning score (progress in either
-direction and as a share of the runs compared, the doubt and the wait, each
-also at another size than the doc gives), the reason the journal names for it
-(the part that chose against the runner-up, only when it is the highest of
-all, another proposal of the same kind no rival, the same kind in another
-project one), the old order (the project before the source, the oldest first,
-and named in the journal only when a rival stands as high), a goal for fewer
-follow-up orders, the order among flat work, the cell rest and the `standing`
-the page is sent at the moment it is read. The lot's share has mutants at one
-in four, six and ten.
+every project, one goal of two enough, and flat work that counts toward one),
+the standings (losing ground first, mastered work looked at again by the clock
+of the choice, flat work last, flat in either direction and only below a
+change of two, declined work flat and one declined run not, losing ground
+before due work, of the due work the one left alone the longest first), the
+learning score (progress in either direction and as a share of the runs
+compared, the doubt and the wait, each also at another size than the doc
+gives), the reason the journal names for it (the part that chose against the
+runner-up, only when it is the highest of all, another proposal of the same
+kind no rival, the same kind in another project, at another level or from
+another source one), the old order (the project before the source, the oldest
+first, and named in the journal only when a rival stands as high), a goal for
+fewer follow-up orders, the order among flat work, the cell rest and the
+`standing` the page is sent at the moment it is read. The lot's share has
+mutants at one in four, six and ten.
 
 ## Adding a mutant
 
@@ -289,12 +290,30 @@ points (the bar is 1):
 Seeds 5 and 6 are not baseline seeds; they show that the bar is not won on
 every world. On seed 5 the lot is unusually strong and neither rule clears
 the bar (the reference rule leads by 0.8). Seed 3 is the narrow one of the
-four: it clears the bar by 0.1 points, and moving one of the choice's
-constants by a step (`TRY_FIRST`,
-`FLAT_AFTER`, `FLAT_GAIN`, `LOOK_AGAIN_MS`, `WAIT_WEIGHT`) moves its lead by
-about 0.3 points either way. The decaying cells keep 0.75 to 0.80 of their
-chance over the second half (the frozen rule, with the rest of a kind of work
-in what may start, lets them fall to 0.38 to 0.55).
+four: it clears the bar by 0.1 points. Folio's lead in points when one of the
+choice's constants moves by one step, the lot and the frozen rule run again
+beside it (the bar is 1):
+
+| Constant | Seed 1 | Seed 2 | Seed 3 | Seed 4 |
+| --- | --- | --- | --- | --- |
+| as built | 2.22 | 2.14 | 1.10 | 3.56 |
+| `TRY_FIRST` 3 (not 2) | 2.65 | 2.11 | 0.48 | 2.80 |
+| `FLAT_AFTER` 9 (not 10) | 2.19 | 1.99 | 1.07 | 3.32 |
+| `FLAT_AFTER` 11 | 2.16 | 2.29 | 1.10 | 3.44 |
+| `FLAT_GAIN` 1 (not 2) | 2.33 | 2.00 | 1.16 | 3.31 |
+| `FLAT_GAIN` 3 | 2.08 | 2.14 | 1.15 | 3.71 |
+| `LOOK_AGAIN_MS` 11 days (not 12) | 1.51 | 2.66 | 1.12 | 3.45 |
+| `LOOK_AGAIN_MS` 13 days | 2.49 | 2.27 | 0.73 | 3.46 |
+| `WAIT_WEIGHT` 0.25 (not 0.5) | 2.17 | 2.55 | 1.05 | 2.95 |
+| `WAIT_WEIGHT` 0.75 | 1.98 | 2.53 | 0.82 | 3.30 |
+
+One step moves a lead by at most 0.76 points down and 0.52 up. On seed 3
+three of the nine steps leave the lead under the bar (`TRY_FIRST` 3,
+`LOOK_AGAIN_MS` 13 days, `WAIT_WEIGHT` 0.75); the other six keep it at 1.05
+to 1.16. `TRY_FIRST` cannot go below 2: the progress divides by half the
+runs, which a single run leaves at none. The decaying cells keep 0.75 to
+0.80 of their chance over the second half (the frozen rule, with the rest of
+a kind of work in what may start, lets them fall to 0.38 to 0.55).
 
 What made the difference, in the order it was found: mastered work looked
 at again (`due`) instead of skipped for good; a kind of work the agent

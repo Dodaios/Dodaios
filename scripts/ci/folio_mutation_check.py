@@ -191,6 +191,16 @@ MUTANTS: tuple[Mutant, ...] = (
         "a proposal that counts toward an open goal goes first",
     ),
     Mutant(
+        "goal-passes-over-flat-work",
+        "choice",
+        "choice.py",
+        "counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)]",
+        "counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)"
+        ' and standing(c, now) != "flat"]',
+        (f"{_LEARNING}::test_a_proposal_that_counts_toward_an_open_goal_goes_first",),
+        "flat work that counts toward an open goal goes first too, not only by lot",
+    ),
+    Mutant(
         "progress-one-way",
         "choice",
         "choice.py",
@@ -452,6 +462,30 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
         ),
         "the same kind of work in another project is a kind of its own there, and a rival",
+    ),
+    Mutant(
+        "kind-ignores-level",
+        "choice",
+        "choice.py",
+        "return candidate.project.key, cell_of(candidate.proposal)",
+        "return candidate.project.key, cell_of(candidate.proposal)[:2]",
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the same kind at another level is a kind of work of its own, and a rival",
+    ),
+    Mutant(
+        "kind-ignores-source",
+        "choice",
+        "choice.py",
+        "return candidate.project.key, cell_of(candidate.proposal)",
+        "return candidate.project.key, candidate.proposal.kind",
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the same kind from another source is a kind of work of its own, and a rival",
     ),
     Mutant(
         "order-only-when-all-tie",

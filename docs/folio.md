@@ -60,10 +60,10 @@ Set per project. Every project starts in mode 1.
 In modes 2 and 3 a proposal still waits for the person's seal when it is above
 the project's level (below), estimated as large, typed in by the person (so
 they see the objection first), taken from team talk, from a source that is
-rested (below), or when the project has no test command yet and
-the proposal is not the one that sets one up. Folio starts at most four runs a
-day per project by itself, and one run at a time. Which of the free proposals
-starts is described under "Which run starts next".
+rested (below), of a kind of work that rests (below), or when the project has
+no test command yet and the proposal is not the one that sets one up. Folio
+starts at most four runs a day per project by itself, and one run at a time.
+Which of the free proposals starts is described under "Which run starts next".
 
 ### Nothing merges unseen (modes 1 and 2)
 
@@ -540,8 +540,9 @@ nothing above the project's level. Among those it chooses:
       the clean merges of its newest 4 runs differ from those of the 4 before
       by fewer than 2 (`FLAT_GAIN`), up or down: a fall of 2 or more keeps it
       *learning* like a rise. The one with the largest share of its runs
-      merged unchanged first. Only the lot reaches it while anything else may
-      start.
+      merged unchanged first. While anything else may start, it starts only
+      by lot, or when it counts toward an open goal (2.) and nothing else that
+      does stands higher.
 4. Then the order it always had: the project, the source, the oldest first.
 
 The first line of every run's journal says why it was started ("Chosen

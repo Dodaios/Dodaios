@@ -1110,6 +1110,15 @@ def test_the_journal_names_the_part_of_the_score_that_chose() -> None:
     assert record.cell_of(elsewhere.proposal) == record.cell_of(waited.proposal)
     rival = _pick([mastered, elsewhere, twin, flat, waited], now=now)
     assert (rival.proposal.id, rival.reason) == ("b", "learning_waited")
+    # So is the same kind at another level, or from another source, in the same project: a
+    # kind of work is the source, the kind and the level of a proposal (docs/folio.md).
+    for other in (
+        _ended("b4", "fffc", now=now, kind="b", level=2),
+        _ended("b5", "fffc", now=now, kind="b", source="idea"),
+    ):
+        assert other.proposal.kind == waited.proposal.kind
+        rival = _pick([mastered, other, twin, flat, waited], now=now)
+        assert (rival.proposal.id, rival.reason) == ("b", "learning_waited"), other.proposal
 
     # Every sentence is true of the choice it names, in every catalog, all fields filled
     # (tests/unit/i18n checks that every catalog has the keys and placeholders of English).
@@ -1159,8 +1168,8 @@ def _is_true(picked: choice.Choice, pool: list[Any], now: int) -> bool:
     best = next(c for c in pool if c.proposal is picked.proposal)
     others = [c for c in pool if c is not best]
 
-    def kind_of(c: Any) -> tuple[str, Any]:
-        return c.project.key, record.cell_of(c.proposal)
+    def kind_of(c: Any) -> tuple[str, str, str, int]:  # in its project
+        return c.project.key, c.proposal.source, c.proposal.kind, c.proposal.level
 
     rivals = [c for c in others if kind_of(c) != kind_of(best)]
     where = {id(c): choice.standing(c, now) for c in pool}
@@ -1205,7 +1214,7 @@ def _is_true(picked: choice.Choice, pool: list[Any], now: int) -> bool:
             and bool(rivals)
             and all(where[id(c)] == "flat" for c in rivals)
         )
-    # Still being learned: {recent} of its last {n}, against {before} of the {n} before.
+    # Still being learned: among its newest runs, {recent} of {n}, against {before} of {n}.
     span = min(4, cell.settled // 2)
     recent, before = (
         cell.outcomes[:span].count("clean"),
@@ -1235,7 +1244,8 @@ def _is_true(picked: choice.Choice, pool: list[Any], now: int) -> bool:
 def _random_pool(luck: random.Random, now: int) -> list[Any]:
     """One to five proposals that may start, of kinds with any record, in two projects:
     sometimes another proposal of a kind already in the pool (the same record), sometimes
-    the same kind of work in the other project (a kind of its own there)."""
+    the same kind of work in the other project, or the same kind name in the same project
+    at another level or from another source (each a kind of its own, with its own record)."""
     pool: list[Any] = []
     for n in range(luck.randint(1, 5)):
         if pool and luck.random() < 0.15:
@@ -1244,26 +1254,42 @@ def _random_pool(luck: random.Random, now: int) -> list[Any]:
                 f"t{n}",
                 kind=twin.proposal.kind,
                 source=twin.proposal.source,
+                level=twin.proposal.level,
                 at=luck.randint(0, 9),
                 project=twin.proposal.project,
             )
             pool.append(choice.Candidate(offered, twin.project, twin.cell, twin.place))
             continue
-        project, source, kind = (
+        project, source, kind, level = (
             luck.choice(["k", "k", "k", "o"]),
             luck.choice(["scout", "idea"]),
             "",
+            luck.choice([1, 1, 2]),
         )
-        if pool and luck.random() < 0.15:
-            mirrored = luck.choice(pool).proposal
-            project = "o" if mirrored.project == "k" else "k"
-            source, kind = mirrored.source, mirrored.kind
+        if pool and luck.random() < 0.3:
+            near = luck.choice(pool).proposal
+            project, source, kind, level = near.project, near.source, near.kind, near.level
+            parts = (luck.random() < 0.5, luck.random() < 0.5, luck.random() < 0.5)
+            if not any(parts):  # always a kind of its own: change one part at least
+                parts = (True, False, False)
+            if parts[0]:
+                project = "o" if project == "k" else "k"
+            if parts[1]:
+                source = "idea" if source == "scout" else "scout"
+            if parts[2]:
+                level = 3 - level
+            taken = {
+                (c.proposal.project, c.proposal.source, c.proposal.kind, c.proposal.level)
+                for c in pool
+            }
+            if (project, source, kind, level) in taken:  # a kind in the pool has one record
+                project, source, kind, level = near.project, near.source, "", near.level
         runs = luck.choice([0, 1, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12])
         marks = luck.choice(["cf", "ccccf", "ccccccf", "d", "cd", "cfxd", "ff"])
         states = "".join(luck.choice(marks) for _ in range(runs))
         ago = luck.choice([0, 0, 13 * DAY, 24 * DAY, luck.randint(0, 40 * DAY)])
         how = {"at": luck.randint(0, 9), "source": source, "project": project, "kind": kind}
-        how["place"] = 0 if project == "k" else 1
+        how.update(level=level, place=0 if project == "k" else 1)
         pool.append(
             _ended(f"c{n}", states, now=now, ago=ago, **how)
             if states
@@ -1307,6 +1333,8 @@ def test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start(
         )
         if reason not in ("only", "new", "losing", "due"):
             assert "right now" in english, reason
+        if reason in choice.LEARNING_REASONS:  # 2 or 3 runs compare 1 run with 1
+            assert " 1 runs" not in english, reason
         for lang in SUPPORTED_LOCALES:
             text = t(
                 f"folio.choice.{reason}", lang, n=1, clean=1, days=12, recent=1, before=0, runs=2
@@ -1376,6 +1404,13 @@ def test_a_proposal_that_counts_toward_an_open_goal_goes_first() -> None:
     rising = _candidate("d", "ffcc", source="idea", at=5)
     picked = _pick([fresh, idea, rising], goals=[_goal("source", "idea")])
     assert picked.proposal.id == "d", "among those that count, where Folio learns the most"
+    # Flat work that counts toward an open goal goes first too, while new work and work
+    # still being learned may start: the lot is not the only way to it (docs/folio.md).
+    falling = _candidate("g", "ccff", source="issue")
+    assert [choice.standing(c, 10) for c in (idea, falling, fresh)] == ["flat", "learning", "new"]
+    picked = _pick([fresh, falling, idea], goals=[_goal("source", "idea")])
+    assert (picked.proposal.id, picked.reason) == ("b", "goal_source")
+    assert _pick([fresh, falling, idea]).proposal.id == "a"
     # With two open goals, counting toward one of them is enough.
     picked = _pick([fresh, idea], goals=[_goal("level", "2"), _goal("source", "idea")])
     assert (picked.proposal.id, picked.reason) == ("b", "goal_source")

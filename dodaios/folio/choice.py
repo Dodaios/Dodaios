@@ -35,8 +35,8 @@ Folio chooses in this order:
       the clean merges of its newest runs differ from those of the runs before
       by fewer than :data:`FLAT_GAIN`, up or down (a fall counts like a rise
       here too). The one with the largest share of its runs merged as built
-      first. Only
-      the lot reaches it while anything else may start;
+      first. While anything else may start, it starts only by lot, or when it
+      counts toward an open goal and nothing else that does stands higher;
 
 4. then the order Folio always had: the project, the source, the oldest first.
 
@@ -64,7 +64,8 @@ LOT_ONE_IN: Final[int] = 5
 #: What the lot is seeded with, besides the number of runs opened so far.
 LOT_SEED: Final[str] = "folio-lot"
 #: Every kind of work is tried this often before any is preferred to another: one run says
-#: nothing about a learning progress.
+#: nothing about a learning progress. Never below 2: the progress (:func:`terms`) divides by
+#: half the runs, which one run leaves at none. Nothing but this line sets it.
 TRY_FIRST: Final[int] = 2
 #: The doubt a kind of work still being learned gets, divided by the square root of its
 #: runs: after 2 runs 0.71, after 4 runs 0.5, after 9 runs a third. Few runs that went
