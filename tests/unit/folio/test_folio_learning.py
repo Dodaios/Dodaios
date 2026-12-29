@@ -1300,7 +1300,12 @@ def _random_pool(luck: random.Random, now: int) -> list[Any]:
 
 #: The plural a count of one would get in the learning lines' old wording, per locale ("its
 #: last 1 runs"): the lines name the runs first and give the count as "x of n".
-_ONE_RUNS = {"en": " 1 runs", "de": " 1 Läufe", "es": " 1 ejecuciones", "pt": " 1 execuções"}
+_ONE_RUNS = {
+    "en": " 1 runs",
+    "de": " 1 Läufe",  # i18n-allow: the German catalog's old wording under test
+    "es": " 1 ejecuciones",
+    "pt": " 1 execuções",
+}
 
 
 def test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start() -> None:
