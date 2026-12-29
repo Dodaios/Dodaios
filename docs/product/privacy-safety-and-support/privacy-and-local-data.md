@@ -24,8 +24,8 @@ This page explains those boundaries. It makes no promise about a provider's own
 storage, training, or deletion rules.
 
 > [!info] **Local** means the Dodaios host. If Dodaios runs on a remote server,
-> its local databases and files are on that server, not automatically on the
-> laptop or phone used to open the app.
+> its local files are on that server, not on the laptop or phone that opens the
+> app.
 
 ## Follow One Request
 
@@ -38,9 +38,9 @@ A normal request can cross several boundaries:
    matching memories.
 3. **The selected capability processes it.** Local providers work on the host.
    Remote providers receive the input and context needed for their part.
-4. **Tools use their own boundary.** A local command can stay on the host, but
-   a plugin or Model Context Protocol (MCP) connection can contact a service.
-   Safety approval does not make that request local.
+4. **Tools use their own boundary.** A local command can stay on the host; a
+   plugin or Model Context Protocol (MCP) connection can contact a service, also
+   when you approved it.
 5. **Dodaios stores the result.** Replies, transcripts, tasks, missions,
    memories, output files, and Board totals can use different local stores.
 
