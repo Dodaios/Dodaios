@@ -205,9 +205,8 @@ def test_fork_up_to_earlier_turn_slices_history_and_skips_native_fork(client):
 
 def test_fork_capability_covers_all_cli_acp_and_api_runners(client):
     from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
-    from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
-    for runner in (*CLI_RUNNERS, *RUNNER_RUNTIMES, "api"):
+    for runner in (*CLI_RUNNERS, "api"):
         cap = thread_sessions.fork_capability_for_runner(runner)
         assert cap["supported"] is True
         assert cap["at_turn"] is True

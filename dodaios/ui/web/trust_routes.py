@@ -107,7 +107,7 @@ def _chat_service(request: Request) -> Any | None:
     return svc if svc is not None and hasattr(svc, "forget_standing_rule") else None
 
 
-@router.delete("/rules/{rule_id}")
+@router.delete("/rules/{rule_id}", summary="Take back an always-allow rule")
 def revoke_rule(rule_id: str, request: Request) -> dict[str, Any]:
     rule = trust_rules().revoke(rule_id)
     if rule is None:
@@ -121,7 +121,7 @@ def revoke_rule(rule_id: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "rule": rule}
 
 
-@router.delete("/agent-rules/{agent_id}")
+@router.delete("/agent-rules/{agent_id}", summary="Take back an agent's always-allow rule")
 async def revoke_agent_rule(
     agent_id: str, pattern: str = Query(min_length=1, max_length=200)
 ) -> dict[str, Any]:
@@ -175,7 +175,7 @@ def list_undo() -> dict[str, Any]:
     return {"entries": undo_ledger().items()}
 
 
-@router.post("/undo/{undo_id}")
+@router.post("/undo/{undo_id}", summary="Undo an action from the undo list")
 async def run_undo(undo_id: str) -> dict[str, Any]:
     ledger = undo_ledger()
     if ledger.get(undo_id) is None:
@@ -269,7 +269,7 @@ def list_recipients() -> dict[str, Any]:
     return {"recipients": known_recipients().items()}
 
 
-@router.delete("/recipients")
+@router.delete("/recipients", summary="Forget a known recipient, so a message to them asks again")
 def forget_recipient(recipient: str = Query(min_length=1, max_length=320)) -> dict[str, Any]:
     if not known_recipients().forget(recipient):
         raise HTTPException(status_code=404, detail="not a known recipient")
@@ -290,7 +290,10 @@ def list_stop_holds() -> dict[str, Any]:
     }
 
 
-@router.post("/stop-everything")
+@router.post(
+    "/stop-everything",
+    summary="Stop everything the app is doing until the person resumes it",
+)
 async def stop_all(request: Request, reason: str = Query("", max_length=300)) -> dict[str, Any]:
     from dodaios.orchestrator.jobs import get_ledger
     from dodaios.safety.stop_everything import stop_everything

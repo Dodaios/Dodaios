@@ -23,6 +23,7 @@ RESERVED_CONTROL_NAMES: frozenset[str] = frozenset(
         # the dynamic, OpenAPI-derived full-coverage surface
         "api",
         # curated groups (present + reserved for later waves)
+        "actions",
         "auth",
         "system",
         "tasks",

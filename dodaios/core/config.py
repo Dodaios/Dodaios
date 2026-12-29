@@ -84,7 +84,6 @@ def log_data_dir_once(log: Any = None) -> bool:
     )
     return True
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
 
 # Guards _resolve_writable_data_dir()'s lazy probe (separate from config_writer's _WRITE_LOCK).
 _data_dir_lock = threading.Lock()
@@ -1823,6 +1822,8 @@ class AppshotConfig(BaseModel):
     recording_fps: Literal[30, 60, 120] = 60
     recording_bitrate_mbps: int = Field(default=12, ge=1, le=100, strict=True)
     recording_system_audio: bool = False
+    #: The app's own microphone ([audio].input_device), mixed into the recording.
+    recording_microphone: bool = True
 
     #: ``auto``: the running voice call, else the next message; ``message``; ``voice``.
     target: Literal["auto", "message", "voice"] = "auto"

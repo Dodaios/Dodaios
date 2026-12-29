@@ -271,6 +271,21 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
             row["title"] = titles[key]
 
 
+def _require_group(svc: Any, group_id: str) -> None:
+    """Refuse an unknown sidebar group before a session is made for it."""
+    if not group_id:
+        return
+    try:
+        svc.store.groups.get(group_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _join_group(svc: Any, group_id: str, session: Any) -> None:
+    if group_id and session.surface == "agent":
+        svc.store.groups.add(group_id, [session.session_id])
+
+
 @router.post(
     "/sessions",
     status_code=201,
@@ -288,6 +303,7 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
     },
 )
 def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
+    """Start a new chat or a new coding thread."""
     svc = _r._service(request)
     if body.account_id:
         from dodaios import agent_accounts
@@ -297,6 +313,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         row = provider_row(body.provider)
         if account is None or row is None or account.platform != row.agent:
             raise HTTPException(400, "This subscription account does not belong to the provider")
+    _require_group(svc, body.group_id)
     if body.surface == "jarvis":
         # Reopening the lead changes its seat only. A cached composer draft
         # can carry an old mode, but the lead keeps its stored permissions.
@@ -370,6 +387,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if vendor:
         session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
+    _join_group(svc, body.group_id, session)
     if session.surface == "jarvis":
         from dodaios.agent_chat.store import ChatSelection
 

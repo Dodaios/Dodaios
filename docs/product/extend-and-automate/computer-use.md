@@ -8,7 +8,7 @@ order: 6
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [computer-use, desktop, vision, permissions, safety, providers]
@@ -26,8 +26,10 @@ careful than a blind sequence of clicks, but it does not make the result
 infallible. Watch the screen and start with a small, reversible task.
 
 In a live voice call, the model you are talking to operates the screen itself,
-step by step. A request from chat, a schedule, or the CLI starts a separate run
-with its own provider, called the Tool Model below.
+step by step. It works from a picture of the whole monitor that holds the front
+window, is instructed to ask before it pays, sends, or deletes, and refuses while a
+separate run is using the desktop. A request from chat, a schedule, or the CLI
+starts such a separate run with its own provider, called the Tool Model below.
 
 ## Before You Start
 
@@ -61,13 +63,12 @@ with its own provider, called the Tool Model below.
 > restart Dodaios, and repeat a harmless check. `dodaios config set` refuses
 > this protected setting.
 
-> [!warning] A captured window can contain private information. Computer Use
-> stores captured frames in the local flight recorder and sends the working
-> screenshot to the Tool Model, or to the live voice provider during a call. If
-> the selected provider is unavailable, a configured compatible fallback may
-> receive it instead. Close
-> unrelated private windows and never include a password, API key, token, or
-> recovery code in the request.
+> [!warning] A captured window can contain private information. A separate run
+> stores its frames in the local flight recorder and sends the working screenshot
+> to the Tool Model; if that provider is unavailable, a configured compatible
+> fallback may receive it instead. A call sends its screenshots to the live voice
+> provider and does not store them. Close unrelated private windows and never
+> include a password, API key, token, or recovery code in the request.
 
 ## What Computer Use Can See and Do
 
@@ -110,9 +111,10 @@ not the device running the browser.
    request.
 
 3. **Wait for the acknowledgement.** Dodaios confirms that it will handle the
-   task on screen, then continues in the background. Only one run controls the
-   physical mouse and keyboard at a time. A second run waits for the desktop or
-   reaches its own timeout; it does not race the active run.
+   task on screen, then continues in the background; in a call it works while you
+   talk. Only one run controls the physical mouse and keyboard at a time. A second
+   run waits for the desktop or reaches its own timeout; it does not race the
+   active run.
 
 4. **Watch the screen indicator.** On a supported desktop build, a thin blue
    border and a blue pointer appear while Dodaios can send input, with an
@@ -148,10 +150,11 @@ dodaios computer-use show <mission-id>
 dodaios computer-use cancel <mission-id> --yes
 ```
 
-The start command prints a mission identifier. `list` includes active and
-recent runs, and `show` reports the selected run's status and result. Use
-`dodaios computer-use cancel-all --yes` only when you intend to stop every
-queued or active Computer Use run.
+The start command prints a mission identifier. A run started this way ends after 120
+seconds unless you set `--timeout-s`. `list` includes active and recent runs, and
+`show` reports the selected run's status and result. Use
+`dodaios computer-use cancel-all --yes` only when you intend to stop every queued or
+active Computer Use run.
 
 ### Understand Confirmations
 

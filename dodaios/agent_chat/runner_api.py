@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat import app_tools
 from dodaios.agent_chat.effort import effort_note, normalize_effort
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
@@ -579,6 +580,28 @@ def _api_system_prompt(
     return system
 
 
+async def _turn_tools(plain: bool, permission_mode: str) -> tuple[tuple[dict[str, Any], ...], str]:
+    """The tools this turn declares, and what the system prompt says about them."""
+    if plain:
+        # A plain chat gets none at all: the answer is the whole turn.
+        return (), ""
+    if permission_mode == "plan":
+        # Plan mode hands the model only the reading tools: it cannot change a
+        # thing, and it is told so in the system prompt.
+        return tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS), ""
+    chat = app_tools.session_for(None)
+    if not chat:
+        return TOOL_SPECS, ""
+    from dodaios.mcp.dodaios_tools_server import tool_rows
+
+    actions = tuple(
+        {"name": r["name"], "description": r["description"], "input_schema": r["inputSchema"]}
+        for r in await tool_rows(chat)
+        if r["name"] in app_tools.APP_ACTION_TOOLS
+    )
+    return TOOL_SPECS + actions, "\n\n" + app_tools.APP_ACTIONS_GUIDE if actions else ""
+
+
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     """Run one turn. Emits events through ``handle.emit``; never raises to the
     caller except ``asyncio.CancelledError``."""
@@ -640,16 +663,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         effort=effort,
         plain=plain,
     )
-    # Plan mode hands the model only the reading tools: it cannot change a
-    # thing, and it is told so in the system prompt.
-    # A plain chat hands it none at all: the answer is the whole turn.
-    tools: tuple[dict[str, Any], ...] = (
-        ()
-        if plain
-        else tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS)
-        if permission_mode == "plan"
-        else TOOL_SPECS
-    )
+    tools, tools_note = await _turn_tools(plain, permission_mode)
+    system += tools_note
     status = "done"
     error_text: str | None = None
     offline_episodes = 0
@@ -1031,6 +1046,11 @@ async def _run_gated_tool(
     cwd: Path,
 ) -> tuple[str, bool]:
     """Ask first when the mode says so; run otherwise."""
+    if name in app_tools.APP_ACTION_TOOLS:
+        # The app's own gate decides these, on the same card, as for a CLI thread.
+        from dodaios.mcp.dodaios_tools_server import call_in_process
+
+        return await call_in_process(app_tools.session_for(None), name, args)
     gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd)
     if gate == "block":
         return reason or "Blocked by safety policy.", True

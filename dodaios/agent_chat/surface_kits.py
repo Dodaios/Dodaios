@@ -120,6 +120,10 @@ class SurfaceKit:
     #: block becomes a question card and a finished plan-mode turn a plan card,
     #: so every CLI can ask and have its plan approved, not only Claude Code.
     turn_prompts: bool = False
+    #: A coding thread's agent may search and run the app's own actions, asking on
+    #: this thread's card (``app_tools``). A surface that runs on the assistant's
+    #: tools has them already, or is kept from them on purpose (society agents).
+    app_actions: bool = False
     #: Standalone drafts are editable text here. Live tool approvals are separate.
     copy_only_drafts: bool = False
     #: A plain conversation: no tool on any seat. The builder writes the whole
@@ -363,6 +367,7 @@ _KITS: Final[dict[str, SurfaceKit]] = {
     "agent": SurfaceKit(
         surface="agent",
         turn_prompts=True,
+        app_actions=True,
         copy_only_drafts=True,
         turn_completed=_person_chat_completed,
     ),

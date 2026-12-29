@@ -1,10 +1,11 @@
 # dodaios/society — Agent Society backend
 
-The substrate of the agent society (`docs/agent-society/MASTERPLAN.md` §3,
-`docs/agent-society/agent-definition.md`). M1 (substrate) and the M2 backend
-(canonical chats, approvals, routines) are built. Since 2026-11-11 named agents
-are no longer part of the product: `retirement.py` archives every agent except
-the lead at each start, and the Agents page cannot be opened. User-started shared meetings
+The backend that carries the assistant's chat, approvals, routines and coding
+threads. It was built for named agents, which left the product on 2026-11-11:
+`retirement.py` archives every agent except the lead at each start, and the
+Agents page cannot be opened. Their design pages are gone too; a comment that
+cites `MASTERPLAN` or `agent-definition` means the
+[last version in the history](https://github.com/Dodaios/Dodaios/tree/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society). User-started shared meetings
 run one bounded round through the existing agent chats; reading a transcript
 or reopening the app never resumes paid discussion.
 
@@ -32,7 +33,7 @@ or reopening the app never resumes paid discussion.
 | `browser/` | the agent's browser: one-click venv install of browser-use, the in-venv runner, per-agent persistent profiles + login sessions, `society_browser` |
 | `learning.py` | automatic learning: turn digest → skill in the agent's own namespace, `society_run_skill`, promotion to the global registry as a draft |
 | `quests.py` | the Quest Board: a job the person posts becomes ONE `ASSIGN` to the agent deterministic routing picks (focus overlap, name/title, description words); nobody fits → the foundry forges the seed teammate for the quest's capability, else the one generalist `Runner`; the lifecycle is read back off the trace (CLAIM → running, RESULT → done/failed, VETO → failed) and pushed as `SocietyQuestChanged` |
-| `team_lead.py` | team leads (`docs/agent-society/team-leads.md`): one member manages a team toward the person's goals; a goal becomes tasks, each task ONE `ASSIGN` on its own trace, and the engine reads the lifecycle off the board, knocks again on a busy member, wakes the lead with every result and pauses a goal at its turn budget, on the kill switch and after a restart; pushed as `SocietyTeamChanged` |
+| `team_lead.py` | team leads: one member manages a team toward the person's goals; a goal becomes tasks, each task ONE `ASSIGN` on its own trace, and the engine reads the lifecycle off the board, knocks again on a busy member, wakes the lead with every result and pauses a goal at its turn budget, on the kill switch and after a restart; pushed as `SocietyTeamChanged` |
 | `team_tools.py` | the lead's tools, offered only while an agent leads a team: `society_team_assign`, `society_team_board`, `society_team_report` |
 | `seeds.py` | the starter team (Scout + Archivist, no longer seeded: `runtime.py` ignores `seed_starter_team`) and proposals from connected capabilities |
 | `retirement.py` | archives every agent except the lead at start and switches its routines off |

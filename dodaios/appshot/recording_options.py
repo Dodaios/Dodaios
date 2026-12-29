@@ -19,6 +19,7 @@ class RecordingOptions(BaseModel):
     fps: FrameRate = 60
     bitrate_mbps: int = Field(default=12, ge=1, le=100, strict=True)
     system_audio: bool = False
+    microphone: bool = True
 
     @classmethod
     def from_config(cls, block: object) -> RecordingOptions:

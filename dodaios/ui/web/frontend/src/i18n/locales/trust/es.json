@@ -216,7 +216,7 @@
     "channels_intro": "Las conversaciones también te llegan aquí.",
     "channels_none": "No hay ningún canal de chat conectado.",
     "screen_title": "Pantalla",
-    "screen_intro": "Una captura de la pantalla bajo tu cursor, solo cuando la pides, y luego se descarta.",
+    "screen_intro": "Una captura de la pantalla bajo tu cursor, solo cuando la pides. Si la pides por escrito en el chat, la imagen se guarda en la carpeta del chat; las copias de más de 7 días se borran cuando se guarda allí el siguiente archivo.",
     "screen_switch": "Puede mirar la pantalla cuando lo pidas",
     "recipients_line": "{count} destinatarios contactados desde aquí",
     "state_on": "Activado",

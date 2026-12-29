@@ -48,7 +48,7 @@ class _SessionStarted(Exception):
 
 def _routine_runtime() -> SimpleNamespace:
     agent = SimpleNamespace(
-        agent_id="scout", state="active", session_id="society:scout", runtime="jarvis",
+        agent_id="scout", state="active", session_id="society:scout",
         provider="gemini", account_id="", name="Scout",
     )
 

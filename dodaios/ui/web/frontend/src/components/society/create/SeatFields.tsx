@@ -1,10 +1,9 @@
 /**
- * What a new agent runs on: its runtime (Jarvis, Hermes or OpenClaw — fixed
- * for the agent's life), the provider, how it pays (subscription, API key or
- * local), the login and the model. Only what is connected on this machine is
+ * What a new agent runs on: the provider, how it pays (subscription, API key
+ * or local), the login and the model. Only what is connected on this machine is
  * offered (`seatChoice.ts`). Every path of the New-agent dialog — blank, a
  * starter, an imported template — shares this one choice, so a starter works
- * on any runtime and any provider exactly like a blank agent.
+ * on any provider exactly like a blank agent.
  */
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
@@ -12,28 +11,22 @@ import { BrandedSelect } from "@/components/ui/select";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { useT } from "@/i18n";
-import type { AgentRuntime } from "@/lib/societyApi";
+import { useAccessWays } from "@/lib/modelAccessWays";
 import { useModelAccess, type ModelAccess } from "@/lib/modelAccess";
 import { cn } from "@/lib/utils";
-import { RuntimeChoice, useAgentRuntimes } from "../card/RuntimePicker";
 import { SandboxChoice } from "../card/AgentSandboxSection";
-import { modelSeats, runtimeSeats } from "../chat/modelChoices";
+import { modelSeats } from "../chat/modelChoices";
 import { useModelMenuData } from "../chat/useModelMenuData";
 import { accountChoice, accountHint } from "./brainPicker";
 import { AccessChoice } from "./AccessChoice";
 import "../calmSheet.css";
-import { accessModels, billedPerUse, defaultModel, pickableOption, providerChoices, type AccessBlocked, type AccessOption, type ProviderChoice } from "./seatChoice";
+import { accessModels, billedPerUse, defaultModel, pickableOption, providerChoices, type AccessOption, type ProviderChoice } from "./seatChoice";
 
 /** A model list this long gets a search field. */
 const SEARCH_FROM = 12;
 
-function list(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
 /** What the create request carries for the seat; blanks keep the backend defaults. */
 export interface SeatPick {
-  runtime: AgentRuntime;
   executionEnvironment: "local" | "sandbox";
   provider?: string;
   model?: string;
@@ -41,8 +34,7 @@ export interface SeatPick {
 }
 
 export function useCreateSeat() {
-  const runtimes = useAgentRuntimes();
-  const [runtime, setRuntimeState] = useState<AgentRuntime>("jarvis");
+  const ways = useAccessWays();
   const [executionEnvironment, setExecutionEnvironment] = useState<"local" | "sandbox">("local");
   const [providerId, setProviderId] = useState("");
   const [access, rememberAccess] = useModelAccess();
@@ -57,26 +49,15 @@ export function useCreateSeat() {
   const menu = useModelMenuData(null, undefined,
     account && accountProvider ? { [accountProvider]: account } : {}, { refreshOnMount: true });
 
-  const external = runtime !== "jarvis";
-  const data = runtimes.data;
-  const supportedKey = list(data?.supported_providers).join(",");
-  const gatewayKey = list(data?.subscription_providers).join(",");
-  const loginKey = list(data?.login_providers).join(",");
-  const accessKey = JSON.stringify(data?.access && typeof data.access === "object" ? data.access : {});
-  // Refusals only concern Hermes / OpenClaw (Claude's login billed as Extra Usage).
-  const blockedKey = JSON.stringify(external && data?.access_blocked && typeof data.access_blocked === "object" ? data.access_blocked : {});
-  const choices = useMemo(() => {
-    const all = modelSeats(menu.options, Array.isArray(menu.providers) ? menu.providers : [], menu.live);
-    const split = (key: string) => key.split(",").filter(Boolean);
-    const seats = external ? runtimeSeats(all, split(supportedKey), split(gatewayKey), split(loginKey)) : all;
-    return providerChoices(seats, JSON.parse(accessKey) as Record<string, string[]>, external, JSON.parse(blockedKey) as AccessBlocked);
-  }, [menu.options, menu.providers, menu.live, external, supportedKey, gatewayKey, loginKey, accessKey, blockedKey]);
+  const accessKey = JSON.stringify(ways.data ?? {});
+  const choices = useMemo(() => providerChoices(
+    modelSeats(menu.options, Array.isArray(menu.providers) ? menu.providers : [], menu.live),
+    JSON.parse(accessKey) as Record<string, string[]>,
+  ), [menu.options, menu.providers, menu.live, accessKey]);
 
   // The person's picks stay while they are offered; a pick that disappears (a
-  // key removed, another runtime chosen) falls back to the first one left.
-  const chosen = choices.find((choice) => choice.id === providerId)
-    ?? choices.find((choice) => pickableOption(choice)) ?? choices[0] ?? null;
-  // A refused access is listed with its reason but never picked.
+  // key removed) falls back to the first one left.
+  const chosen = choices.find((choice) => choice.id === providerId) ?? choices[0] ?? null;
   const option: AccessOption | null = chosen ? startingOption(chosen, pickedAccess[chosen.id], access[chosen.id]) : null;
   const models = accessModels(option);
   const accounts = accountChoice(option?.seat ?? null);
@@ -88,23 +69,18 @@ export function useCreateSeat() {
     setModel("");
   }, [seatKey]);
 
-  // A runtime still being set up does not hold creation back: the agent's
-  // first turn waits for the setup (agent_runtimes.manager). A Jarvis agent
-  // with nothing connected yet still starts: it takes the last chat seat.
-  const needsProvider = external && !option;
-  // The seats are still being read: creating now would leave the provider to
-  // the backend's last chat seat, which may be billed per use.
-  // The runtimes answer which ways of paying work (a plan or only a key), so
-  // the default waits for them on every runtime.
-  const seatsPending = (!option && menu.loading) || runtimes.isLoading;
+  // An agent with nothing connected yet still starts: it takes the last chat
+  // seat. While the seats are still being read, creating would leave the
+  // provider to that seat, which may be billed per use; the ways of paying (a
+  // plan or only a key) decide the default, so it waits for them too.
+  const seatsPending = (!option && menu.loading) || ways.isLoading;
   const accountBlocked = Boolean(account && accountProvider === option?.seat.provider.id
     && (accountValue !== account || menu.loading || menu.failed));
   const selectedModelsFailed = Boolean(option && menu.modelErrors?.includes(option.seat.provider.id));
-  const ready = !needsProvider && !seatsPending && !accountBlocked && !selectedModelsFailed && (!option || models.length > 0);
+  const ready = !seatsPending && !accountBlocked && !selectedModelsFailed && (!option || models.length > 0);
 
   const pick: SeatPick = {
-    runtime,
-    executionEnvironment: external ? "local" : executionEnvironment,
+    executionEnvironment,
     provider: option?.seat.provider.id,
     model: option ? modelValue : undefined,
     accountId: option ? accountValue || option.accountId : undefined,
@@ -112,9 +88,8 @@ export function useCreateSeat() {
   const modelLabel = models.find((entry) => entry.id === modelValue)?.label || modelValue || option?.seat.provider.label || "";
 
   return {
-    runtimes, menu, choices, chosen, option, models, accounts, modelValue, accountValue,
-    runtime, external, executionEnvironment, ready, seatsPending, accountBlocked, selectedModelsFailed, pick, modelLabel,
-    setRuntime: (next: AgentRuntime) => { setRuntimeState(next); setAccount(""); },
+    ways, menu, choices, chosen, option, models, accounts, modelValue, accountValue,
+    executionEnvironment, ready, seatsPending, accountBlocked, selectedModelsFailed, pick, modelLabel,
     setProvider: (next: string) => { setProviderId(next); setAccount(""); },
     setAccess: (kind: string) => {
       if (chosen) {
@@ -147,23 +122,15 @@ export function startingOption(choice: ProviderChoice, picked?: string, remember
 
 /** The sentence that explains how the picked access pays. */
 function accessHint(t: (key: string) => string, option: AccessOption): string {
-  return t(option.extraUsage ? "society.create_agent.access_extra_usage" : `society.create_agent.access_hint_${option.kind}`);
+  return t(`society.create_agent.access_hint_${option.kind}`);
 }
 
-/** The full choice: runtime cards, provider, access, login and model. */
+/** The full choice: provider, access, login and model. */
 export function SeatFields({ seat, disabled }: { seat: CreateSeat; disabled: boolean }) {
   const t = useT();
-  const { chosen, option, choices, menu, runtimes, models, accounts } = seat;
+  const { chosen, option, choices, menu, ways, models, accounts } = seat;
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <span className="cs-label">{t("society.create_agent.type_label")}</span>
-        <RuntimeChoice value={seat.runtime} onChange={seat.setRuntime} disabled={disabled} />
-        <p className="cs-hint" data-testid="create-agent-runtime-note">
-          {t(`agent_create.runtime_note.${seat.runtime}`)}
-        </p>
-      </div>
-
       <div className="flex flex-col gap-2">
         <span className="cs-label">{t("society.create_agent.provider_label")}</span>
         {chosen ? (
@@ -186,7 +153,7 @@ export function SeatFields({ seat, disabled }: { seat: CreateSeat; disabled: boo
           <p className="cs-hint">
             {menu.loading
               ? t("society.create.catalog_loading")
-              : t(seat.external ? "society.create_agent.no_provider" : "society.create_agent.no_provider_jarvis")}
+              : t("society.create_agent.no_provider_jarvis")}
           </p>
         )}
       </div>
@@ -202,7 +169,7 @@ export function SeatFields({ seat, disabled }: { seat: CreateSeat; disabled: boo
         />
       ) : null}
 
-      {!seat.external ? <SandboxChoice value={seat.executionEnvironment} onChange={seat.setExecutionEnvironment} disabled={disabled} /> : null}
+      <SandboxChoice value={seat.executionEnvironment} onChange={seat.setExecutionEnvironment} disabled={disabled} />
       {chosen && option && accounts.length ? (
         <div className="flex flex-col gap-2">
           <span className="cs-label">{t("society.create_agent.account_label")}</span>
@@ -224,7 +191,7 @@ export function SeatFields({ seat, disabled }: { seat: CreateSeat; disabled: boo
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="cs-label">{t("society.create_agent.model_label")}</span>
-            <button type="button" disabled={disabled || menu.refreshing} onClick={() => void Promise.all([menu.refresh(), runtimes.refetch()])}
+            <button type="button" disabled={disabled || menu.refreshing} onClick={() => void Promise.all([menu.refresh(), ways.refetch()])}
               aria-label={t("society.chat.model_refresh")} title={t("society.chat.model_refresh")}
               className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
               {menu.refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
@@ -262,7 +229,6 @@ export function SeatSummary({ seat, disabled }: { seat: CreateSeat; disabled: bo
   const [open, setOpen] = useState(false);
   const { chosen, option } = seat;
   const parts = [
-    t(`society.runtime.${seat.runtime}`),
     chosen?.label,
     option ? seat.modelLabel : null,
     option ? t(`society.create.kind_${option.kind}`) : null,

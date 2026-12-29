@@ -559,12 +559,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "A tarefa agendada {name} começou a falhar.",
-        "recovered": "A tarefa agendada {name} voltou a funcionar."
-      }
-    },
     "bar": {
       "mic_mute": "Silenciar microfone",
       "mic_unmute": "Ativar microfone",
