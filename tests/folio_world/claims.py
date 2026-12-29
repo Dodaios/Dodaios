@@ -150,12 +150,18 @@ def resting_cells_never_chosen(trace: Trace) -> list[str]:
 
 
 def cells_rested(trace: Trace) -> int:
-    """At how many steps some kind of work rested: the case the claim above judges."""
+    """At how many steps a kind of work rested while Folio would have started a proposal of
+    it but for that rest: the case the claim above judges (a rest nothing could start
+    anyway proves nothing)."""
     by_project = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
     return sum(
         1
-        for moment in trace.moments
-        if any(_rests(ended, moment) for cells in by_project.values() for ended in cells.values())
+        for moment, startable in zip(trace.moments, trace.startable, strict=True)
+        if any(
+            _rests(by_project[key].get(cell, []), moment)
+            for key, cells in startable.items()
+            for cell in cells
+        )
     )
 
 

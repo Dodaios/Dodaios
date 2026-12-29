@@ -19,7 +19,9 @@ is estimated.
   :data:`MASTERED_SPAN` settled runs merged as built and the newest of them did.
   A cell that was mastered just before one of its last :data:`MASTERED_SPAN`
   settled runs and is not mastered now is **losing ground** (``standing``
-  ``losing``): its clean merges fell, so the choice prefers it again.
+  ``losing``): its clean merges fell short of that rule (fewer than
+  :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN`, or not the newest),
+  so the choice prefers it again.
 * A cell whose newest :data:`CELL_REST_AFTER` settled runs hold no clean merge
   is no learning field: it **rests** (``standing`` ``resting``) for
   :data:`REST_MS` from its newest settled run, like a source. While it rests

@@ -140,12 +140,12 @@ lead over it narrowed.
 
 | Constant | Value | Why |
 | --- | --- | --- |
-| `worlds.MARGIN` | 0.01 competence | A rule must beat the better baseline by one point on every seed. On seeds 1 to 4 the reference rule beats it by 1.1 to 2.5 points and Folio's rule by 1.3 to 3.6, so it is in reach; a rule that only matches the lot does not pass. |
+| `worlds.MARGIN` | 0.01 competence | A rule must beat the better baseline by one point on every seed. On seeds 1 to 4 the reference rule beats it by 1.1 to 2.5 points and Folio's rule by 1.1 to 3.6, so it is in reach; a rule that only matches the lot does not pass. |
 | `worlds.BASELINE_SEEDS` | 1, 2, 3, 4 | Several seeds, each of which must be won: one lucky world proves nothing. |
 | `worlds.BASELINE_STEPS` | 300 | 100 days of three runs a day: long enough for learnable cells to top out and decaying cells to slip. |
-| `worlds.SCENARIO_SEEDS` | 1, 2 | Each scenario claim must hold on both. |
-| `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; on seeds 1 to 4 the reference rule 2.0 to 3.2 times as many, Folio's rule 1.6 to 3.1. |
-| `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; on seeds 1 to 4 the reference rule keeps 0.67 to 0.78, Folio's rule 0.75 to 0.81. |
+| `worlds.SCENARIO_SEEDS` | 1, 2 | Each scenario claim must hold on both. The resting-kind claim is judged on the four baseline seeds instead: on seeds 1 and 2 starting resting work anyway breaks nothing, on seeds 3 and 4 it does. |
+| `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; on seeds 1 to 4 the reference rule 2.0 to 3.2 times as many, Folio's rule 1.6 to 2.8. |
+| `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; on seeds 1 to 4 the reference rule keeps 0.67 to 0.78, Folio's rule 0.75 to 0.80. |
 | `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. Folio's lot draws 56 of 300 starts in `mixed` (0.19) on every seed: it is seeded with the number of runs opened, so the same starts are drawn. |
 | `driver.STEP_MS` | 8 hours | Three self-started runs a day stay under Folio's cap of four. |
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
@@ -171,7 +171,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | Runs go to learnable cells and leave noise alone | #2346 | `learn_or_noise` | passes |
 | Decaying work is returned to | #2346 | `mixed` | passes |
 | About one start in five is drawn by lot | #2346 | `mixed` | passes |
-| A resting kind of work is never chosen | #2346 | `mixed` | passes |
+| A resting kind of work is never chosen | #2346 | `mixed`, 4 seeds | passes |
 | Folio beats both baselines by the margin | #2346 | `mixed`, 4 seeds | passes |
 | A goal's prediction is never changed after it was made | #2345 | `busy_life` | passes |
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
@@ -217,19 +217,24 @@ merge, five regressions a kept check stops, a check the world broke for good.
 **When an issue lands its feature**, it points its adapter at what it built,
 removes the `xfail`, and the scenario must pass. #2346 deleted
 `test_the_frozen_rule_is_the_rule_on_main` (the frozen copy stays as the
-baseline) and replaced the two mutants that test guarded (`mastered-not-skipped`,
-`most-settled-first`) with mutants of its own rule: the lot (its share, its
-mark, an even draw among all that may start, an open goal or not), goal first
-(also the open goals `_next` reads from the store), the standings (losing
-ground first, mastered work looked at again by the clock of the choice, flat
-work last, flat in either direction and only below a change of two, declined
-work flat and one declined run not, losing ground before due work, of the due
-work the one left alone the longest first), the learning score (progress in
-either direction and as a share of the runs compared, the doubt and the wait,
-each also at another size than the doc gives), the reason the journal names
-for it (the part that chose against the runner-up, only when it is the highest
-of all, another proposal of the same kind no rival), the cell rest and the
-`standing` the page is sent at the moment it is read.
+baseline) and replaced the two mutants that test guarded
+(`mastered-not-skipped`, `most-settled-first`) with mutants of its own rule:
+the lot (its share, its mark, an even draw among all that may start, an open
+goal or not), goal first (also the open goals `_next` reads from the store, of
+every project, and one goal of two enough), the standings (losing ground
+first, mastered work looked at again by the clock of the choice, flat work
+last, flat in either direction and only below a change of two, declined work
+flat and one declined run not, losing ground before due work, of the due work
+the one left alone the longest first), the learning score (progress in either
+direction and as a share of the runs compared, the doubt and the wait, each
+also at another size than the doc gives), the reason the journal names for it
+(the part that chose against the runner-up, only when it is the highest of
+all, another proposal of the same kind no rival, the same kind in another
+project one), the old order (the project before the source, the oldest first,
+and named in the journal only when a rival stands as high), a goal for fewer
+follow-up orders, the order among flat work, the cell rest and the `standing`
+the page is sent at the moment it is read. The lot's share has mutants at one
+in four, six and ten.
 
 ## Adding a mutant
 
@@ -287,8 +292,9 @@ the bar (the reference rule leads by 0.8). Seed 3 is the narrow one of the
 four: it clears the bar by 0.1 points, and moving one of the choice's
 constants by a step (`TRY_FIRST`,
 `FLAT_AFTER`, `FLAT_GAIN`, `LOOK_AGAIN_MS`, `WAIT_WEIGHT`) moves its lead by
-about 0.3 points either way. The decaying cells keep 0.75 to 0.81 of their
-chance over the second half (the frozen rule let them fall to 0.2 to 0.33).
+about 0.3 points either way. The decaying cells keep 0.75 to 0.80 of their
+chance over the second half (the frozen rule, with the rest of a kind of work
+in what may start, lets them fall to 0.38 to 0.55).
 
 What made the difference, in the order it was found: mastered work looked
 at again (`due`) instead of skipped for good; a kind of work the agent

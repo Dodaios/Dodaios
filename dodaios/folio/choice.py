@@ -16,7 +16,8 @@ Folio chooses in this order:
    :func:`standing`, in the order of :data:`STANDINGS`:
 
    a. ``new``: tried fewer than :data:`TRY_FIRST` times, the fewest runs first;
-   b. ``losing``: it was mastered and its clean merges fell (``Cell.losing``);
+   b. ``losing``: losing ground, mastered just before one of its last
+      :data:`~.record.MASTERED_SPAN` settled runs and not now (``Cell.losing``);
    c. ``due``: mastered, and no run of it ended for :data:`LOOK_AGAIN_MS`: a
       skill left alone can slip, and only a run shows it. The one left alone
       the longest first;
@@ -29,18 +30,20 @@ Folio chooses in this order:
       :data:`WAIT_WEIGHT` for every :data:`LOOK_AGAIN_MS` since its newest run
       ended;
    e. ``mastered``: the one left alone the longest first;
-   f. ``flat``: no learning field: every run of it was declined, or it has
-      :data:`FLAT_AFTER` runs or more, is not mastered, and the clean merges
-      of its newest runs differ from those of the runs before by fewer than
-      :data:`FLAT_GAIN`, up or down (a fall counts like a rise here too). Only
+   f. ``flat``: its record moves too little to learn from: every run of it was
+      declined, or it has :data:`FLAT_AFTER` runs or more, is not mastered, and
+      the clean merges of its newest runs differ from those of the runs before
+      by fewer than :data:`FLAT_GAIN`, up or down (a fall counts like a rise
+      here too). The one with the largest share of its runs merged as built
+      first. Only
       the lot reaches it while anything else may start;
 
 4. then the order Folio always had: the project, the source, the oldest first.
 
 Every choice comes with its reason (:attr:`Choice.reason` and
 :attr:`Choice.fields`, a key of the phrase catalog under ``folio.choice``), so
-the run's journal can say why it was started. A kind of work still being
-learned names the part of its score that made the difference (:func:`_learning_reason`).
+the run's journal can say why it was started (:func:`_reason`). Each reason
+compares only with the proposals that may start by themselves right now.
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from .record import MASTERED_SPAN, Cell
+from .record import MASTERED_SPAN, Cell, CellKey, cell_of
 from .store import Goal, Project, Proposal
 
 SOURCE_ORDER: Final[dict[str, int]] = {"issue": 0, "scout": 1, "signal": 2, "idea": 3}
@@ -87,7 +90,7 @@ STANDINGS: Final[tuple[str, ...]] = ("new", "losing", "due", "learning", "master
 #: Why a kind of work still being learned won, by the part of its score (:func:`terms`) that
 #: made the difference: its progress, its few runs (the doubt), or its wait. Then
 #: ``learning_only`` (no other kind still being learned may start) and ``learning_weighed``
-#: (no single part both made the difference and is the highest of them all).
+#: (the part that made the difference is not the highest of every rival).
 LEARNING_REASONS: Final[tuple[str, ...]] = (
     "learning",
     "learning_fewest",
@@ -122,8 +125,8 @@ class Choice:
     #: Why this one, a key under ``folio.choice``: ``sealed`` (the person's seal), ``lot``,
     #: ``goal_level``, ``goal_source``, ``goal_nudges``, ``only``, the standing
     #: that won (:data:`STANDINGS`; ``new`` is ``fewest`` once the kind has a run;
-    #: ``learning`` is one of :data:`LEARNING_REASONS`), or ``order`` when every one stood
-    #: the same.
+    #: ``learning`` is one of :data:`LEARNING_REASONS`), or ``order`` when the old order
+    #: decided (:func:`_reason`).
     reason: str
     fields: dict[str, Any] = field(default_factory=dict)
     #: Drawn by lot (#2346): the run is marked ``explored``.
@@ -242,8 +245,20 @@ def draw(seed: int, candidates: Sequence[Candidate]) -> Candidate | None:
     return ordered[luck.randrange(len(ordered))]
 
 
+def _kind_of(candidate: Candidate) -> tuple[str, CellKey]:
+    """Its kind of work: the record's cell, in its project."""
+    return candidate.project.key, cell_of(candidate.proposal)
+
+
 def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict[str, Any]]:
-    """Why ``best`` won in ``pool`` by its standing."""
+    """Why ``best`` won in ``pool``, the proposals that may start by themselves right now.
+
+    Its rivals are the proposals of another kind of work; another proposal of its own kind
+    has the same record and is none. When a rival stands as high as ``best`` (the same
+    standing, worth as much within it), or there is no rival, the old order decided
+    (``order``). Otherwise ``best`` beat every rival by its standing or within it, and the
+    reason says how, true of every rival.
+    """
     cell = best.cell
     if len(pool) == 1:
         return "only", {}
@@ -251,10 +266,9 @@ def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict
         return "new", {}
     kind = standing(best, now)
     worth = _worth(best, kind, now)
-    if all(
-        standing(other, now) == kind and _worth(other, kind, now) == worth
-        for other in pool
-        if other is not best
+    rivals = [other for other in pool if _kind_of(other) != _kind_of(best)]
+    if not rivals or any(
+        standing(other, now) == kind and _worth(other, kind, now) == worth for other in rivals
     ):
         return "order", {"n": best.settled}
     newest = cell.outcomes[:MASTERED_SPAN].count("clean")
@@ -263,46 +277,38 @@ def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict
     if kind == "losing":
         return "losing", {"clean": newest, "n": MASTERED_SPAN}
     if kind == "learning":
-        return _learning_reason(best, cell, pool, now)
+        return _learning_reason(cell, rivals, now)
     if kind in ("due", "mastered"):
         days = _waited(cell, now) // _DAY_MS
         return kind, {"clean": newest, "n": MASTERED_SPAN, "days": days}
     return "flat", {"clean": cell.clean, "n": cell.settled}
 
 
-def _learning_reason(
-    best: Candidate, cell: Cell, pool: list[Candidate], now: int
-) -> tuple[str, dict[str, Any]]:
-    """Why ``best``, whose kind of work ``cell`` is still being learned, won: one of
-    :data:`LEARNING_REASONS`.
+def _learning_reason(cell: Cell, rivals: list[Candidate], now: int) -> tuple[str, dict[str, Any]]:
+    """Why the kind of work ``cell``, still being learned, won over ``rivals``, each of
+    another kind and each lower: one of :data:`LEARNING_REASONS`.
 
-    Its rivals are the other candidates in ``pool`` of another kind of work still being
-    learned; another proposal of the same kind is none (``best`` beat it by the old order,
-    with the same score). The part of the score (:func:`terms`) with the biggest lead over
-    the runner-up made the difference; it is named only while ``best`` is also the highest
-    of every rival in that part, so the sentence is true of all of them ("moves the most",
-    "the fewest finished runs", "waited the longest"). Otherwise the parts are named
-    together.
+    The part of the score (:func:`terms`) with the biggest lead over the runner-up still
+    being learned made the difference; it is named only while it is also the highest of
+    every rival still being learned, so the sentence is true of all of them ("moves the
+    most", "the fewest finished runs", "waited the longest"). Otherwise the parts are
+    named together.
     """
     gained, span = cell.change()
     recent = cell.outcomes[:span].count("clean")
     fields: dict[str, Any] = {"recent": recent, "before": recent - gained, "n": span}
-    rivals = [
+    learning = [
         other.cell
-        for other in pool
-        if other is not best
-        and other.cell is not None
-        and other.cell != cell
-        and standing(other, now) == "learning"
+        for other in rivals
+        if other.cell is not None and standing(other, now) == "learning"
     ]
-    if not rivals:
+    if not learning:
         return "learning_only", fields
     mine = terms(cell, now)
-    runner_up = max(rivals, key=lambda rival: sum(terms(rival, now)))
+    runner_up = max(learning, key=lambda rival: sum(terms(rival, now)))
     leads = [own - theirs for own, theirs in zip(mine, terms(runner_up, now), strict=True)]
     decided = max(range(len(leads)), key=leads.__getitem__)
-    highest = all(mine[decided] > terms(rival, now)[decided] for rival in rivals)
-    if sum(leads) <= 0 or leads[decided] <= 0 or not highest:
+    if not all(mine[decided] > terms(rival, now)[decided] for rival in learning):
         return "learning_weighed", fields
     if decided == 1:
         fields["runs"] = cell.settled

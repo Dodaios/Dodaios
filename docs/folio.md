@@ -332,7 +332,9 @@ half of them with the half before.
 A cell is **mastered** while 4 of its last 5 settled runs were merged
 unchanged, the newest of them too (and it has 5). A cell that was mastered
 just before one of its last 5 settled runs and is not mastered now is
-**losing ground**: its clean merges fell.
+**losing ground**: its clean merges fell short of that rule (fewer than 4 of
+the last 5, or not the newest), and the choice of the next run prefers it
+again.
 
 A cell whose last 6 settled runs hold no clean merge (`CELL_REST_AFTER`)
 **rests**, like a source: for 14 days from the newest of them Folio starts
@@ -413,8 +415,9 @@ while it rests, since when, why and until when.
 
 "Losing ground" and "resting" are shown only when the backend reports them
 for a cell, as `standing: "losing"` or `standing: "resting"` (`Cell.standing`
-in `record.py`; `""` otherwise, and a rest goes before losing ground). The
-page works neither out by itself.
+in `record.py`; `""` otherwise). The two never hold at once: a rest takes six
+runs without a clean merge, losing ground a clean one among the five before
+the newest. The page works neither out by itself.
 
 ### A source rests
 
@@ -532,24 +535,31 @@ nothing above the project's level. Among those it chooses:
       as many runs, a change of 1 among 2 runs (0.5) goes before a wait of 6
       days (0.25) and after one of 18 days (0.75);
    5. *mastered*: the one left alone the longest first;
-   6. *flat*: every run of it was declined, or it has 10 runs or more
-      (`FLAT_AFTER`), is not mastered, and the clean merges of its newest 4
-      runs differ from those of the 4 before by fewer than 2 (`FLAT_GAIN`), up
-      or down: a fall of 2 or more keeps it *learning* like a rise. Only the
-      lot reaches it while anything else may start.
+   6. *flat*: its record moves too little to learn from. Every run of it was
+      declined, or it has 10 runs or more (`FLAT_AFTER`), is not mastered, and
+      the clean merges of its newest 4 runs differ from those of the 4 before
+      by fewer than 2 (`FLAT_GAIN`), up or down: a fall of 2 or more keeps it
+      *learning* like a rise. The one with the largest share of its runs
+      merged unchanged first. Only the lot reaches it while anything else may
+      start.
 4. Then the order it always had: the project, the source, the oldest first.
 
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.", "Drawn by lot
 among the 3 proposals that may start by themselves right now: ...", "Chosen
-because it counts toward the open goal to reach level 2."). For a kind of
-work still being learned it names the part of the score that made the
-difference against the runner-up, and only while that part is also the
-highest of every kind still being learned: its record moves the most, it has
-the fewest finished runs, or it waited the longest. The only kind still being
-learned says so; otherwise the three parts are named together. Another
-proposal of the same kind of work is no rival. What these numbers do on a
-simulated project, against the lot and the old order:
+because it counts toward the open goal to reach level 2."). A reason compares
+only with the proposals that may start by themselves right now, and only with
+those of another kind of work: another proposal of the same kind has the same
+record and is no rival. When a rival stands as high (as far up the list above,
+and nothing there puts one of the two first), or every proposal is of one
+kind, the old order decided, and the journal says so; of a kind of work no run
+of which has finished yet it says that instead. For a kind of work still being
+learned it names the part of the score that made the difference against the
+runner-up still being learned, and only while that part is also the highest of
+every such rival: its record moves the most, it has the fewest finished runs,
+or it waited the longest. The only kind still being learned that may start
+says so; otherwise the three parts are named together. What these numbers do
+on a simulated project, against the lot and the old order:
 [folio-verification.md](folio-verification.md).
 
 ## The capability map (`capabilities.py`)

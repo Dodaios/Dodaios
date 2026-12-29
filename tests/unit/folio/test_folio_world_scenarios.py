@@ -60,12 +60,14 @@ def test_a_resting_kind_of_work_is_never_chosen() -> None:
     """#2346. A kind of work whose newest 6 runs never merged as built rests for 14 days,
     and nothing of it starts by itself meanwhile, by the rule or by the lot.
 
-    Folio's rule leaves work that shows no progress to the lot, so on a seed it may never
-    run one kind six times in a row without a clean merge (seed 1: no rest at all). The
-    case must occur on the scenario seeds together; the claim is judged on each."""
-    traces = [worlds.run("mixed", seed) for seed in worlds.SCENARIO_SEEDS]
-    rested = sum(claims.cells_rested(trace) for trace in traces)
-    assert rested > 0, "no kind of work ever rested: vacuous"
+    Folio's rule leaves work that shows no progress to the lot, so a resting kind is seldom
+    one it would start: on seed 1 nothing rests, on seed 2 starting resting work anyway
+    breaks nothing, on seeds 3 and 4 it does. So the claim is judged on each of the four
+    baseline seeds, and the case it judges, a resting kind with a proposal Folio would
+    start but for that rest, must occur on them."""
+    traces = [worlds.run("mixed", seed) for seed in worlds.BASELINE_SEEDS]
+    held = sum(claims.cells_rested(trace) for trace in traces)
+    assert held > 0, "no kind of work rested that Folio would have started: vacuous"
     assert _all(claims.resting_cells_never_chosen, traces) == []
 
 
