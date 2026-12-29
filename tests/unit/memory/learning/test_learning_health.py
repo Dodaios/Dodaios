@@ -254,22 +254,6 @@ class _FailingBrain:
             CAUSE_USAGE_LIMIT,
         ),
         (RuntimeError("Not logged in. Please run /login sk-leak-login"), CAUSE_LOGGED_OUT),
-        (
-            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
-            .ProviderRefusal(
-                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
-                .Refusal(429, "usage_limit", "plan allowance used up")
-            ),
-            CAUSE_USAGE_LIMIT,
-        ),
-        (
-            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
-            .ProviderRefusal(
-                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
-                .Refusal(402, "billing", "no credits left")
-            ),
-            CAUSE_BILLING,
-        ),
         (RuntimeError("temporary overload sk-leak-transient"), CAUSE_TRANSIENT),
     ],
 )

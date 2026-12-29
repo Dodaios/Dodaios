@@ -2,7 +2,7 @@
 
 * every field the pane edits round-trips through ``PATCH /api/society/agents/{id}``
   and the roster validators, and a bad value is refused rather than stored;
-* a tool change on a Hermes or OpenClaw agent reaches its very next tool call,
+* a tool change on an agent reaches its very next tool call,
   because the CLI/ACP tool filter re-reads the roster row every time;
 * the review queue lists real proposal, knowledge-share and memory rows, and
   approve / reject act on them through the existing resolve paths.
@@ -117,10 +117,7 @@ def test_a_bad_value_is_refused_and_nothing_is_stored(tmp_path: Path, body: dict
 # ------------------------------------------------- per-turn tool filtering
 
 
-@pytest.mark.parametrize("runtime", ["hermes", "openclaw"])
-async def test_a_tool_change_reaches_the_runtime_on_its_next_call(
-    tmp_path: Path, runtime: str
-) -> None:
+async def test_a_tool_change_reaches_the_agent_on_its_next_call(tmp_path: Path) -> None:
     chat_store = AgentChatStore(tmp_path / "chat.db")
     service = FakeChatService(chat_store)
     cfg = SimpleNamespace(memory=SimpleNamespace(data_dir=str(tmp_path)))
@@ -129,7 +126,7 @@ async def test_a_tool_change_reaches_the_runtime_on_its_next_call(
     )
     await rt.ensure_started()
     try:
-        agent, _ = await rt.roster.create(name="Remote", runtime=runtime, provider="openai")
+        agent, _ = await rt.roster.create(name="Remote", provider="openai")
         chat_store.create_session(
             session_id=agent.session_id,
             surface="society",
@@ -138,7 +135,6 @@ async def test_a_tool_change_reaches_the_runtime_on_its_next_call(
             effort="medium",
             cwd=str(tmp_path / "workspace"),
             permission_mode="bypass",
-            runtime=runtime,
         )
         brain = SimpleNamespace(_tools={}, _config=cfg)
 

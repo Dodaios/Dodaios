@@ -12,26 +12,34 @@
 <h3 align="center">Deja de gestionar tus agentes de programación a mano.</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> es tu agente personal de IA de código abierto para el desarrollo de software.<br>
-  Describe lo que necesitas por texto o por voz. Recupera decisiones anteriores del proyecto, redacta instrucciones basadas en tu repositorio para Claude Code, Codex, Cursor CLI y OpenCode usando tus propios planes, claves o modelos locales, los ejecuta en paralelo y reúne los resultados en un solo chat.
+  <strong>Dodaios</strong> es una aplicación de escritorio de código abierto (Windows, macOS, Linux) con un asistente personal por encima de tus agentes de programación.<br>
+  Describe lo que necesitas por texto o por voz. El asistente recupera decisiones anteriores del proyecto, redacta instrucciones basadas en tu repositorio para Claude Code, Codex, Cursor CLI y OpenCode usando tus propios planes, claves o modelos locales, los ejecuta en paralelo y reúne los resultados en un solo chat.
 </p>
 
 <p align="center">
-  <a href="#instalación"><strong>Instalar</strong></a> ·
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest">Descargar</a> ·
-  <a href="#por-qué-dodaios">Por qué Dodaios</a> ·
-  <a href="#documentación">Docs</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">Sitio web</a>
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&labelColor=0A0A0A&color=FAFAFA" alt="Última versión"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Dodaios/Dodaios?style=flat-square&label=license&labelColor=0A0A0A&color=FAFAFA" alt="Licencia Apache 2.0"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md"><img src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Windows, macOS y Linux"></a>
+  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/Discord-community-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Comunidad en Discord"></a>
 </p>
 
-![Demo de escritorio de Dodaios: el asistente encarga a Codex revisar los ajustes de velocidad en diez ejecutores y a Antigravity añadir citas de respuesta en línea, y luego reúne ambos resultados en el mismo chat.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+<p align="center">
+  <a href="#instalación"><strong>Instalar</strong></a> · <a href="https://github.com/Dodaios/Dodaios/releases/latest">Descargar</a> · <a href="#por-qué-dodaios">Por qué Dodaios</a> · <a href="#documentación">Docs</a> · <a href="https://discord.gg/x7USduHxbc">Discord</a> · <a href="https://dodaios.ai/">Sitio web</a>
+</p>
 
 <p align="center">
-  <sub>Recorrido guionizado en la aplicación de escritorio de Dodaios: un único asistente encarga dos tareas distintas a dos herramientas de programación (comprobaciones de modo de velocidad en diez ejecutores y citas de respuesta en línea) y trae ambos resultados al mismo chat.</sub>
+  <sub><a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> · <strong>Español</strong> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Bahasa Indonesia</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a></sub>
+</p>
+
+![Recorrido guionizado en la aplicación de escritorio de Dodaios: el asistente envía unas instrucciones basadas en el repositorio a un hilo de programación con GPT-6.3 Astra en su propia rama para auditar los modos de velocidad en diez ejecutores, inicia en paralelo un agente Gemini 4 Neon para citas de respuesta en línea y devuelve ambos resúmenes al chat principal.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Recorrido guionizado en la aplicación de escritorio de Dodaios: un asistente orienta a dos agentes de programación en paralelo (aquí con GPT-6.3 Astra y Gemini 4 Neon) en tareas distintas, abre un hilo en directo para inspeccionar las instrucciones generadas y la ejecución de pruebas, y reúne ambos resultados en el chat principal.</sub>
 </p>
 
 ## Instalación
+
+Solo fuentes oficiales: github.com/Dodaios/Dodaios y dodaios.ai — Apache 2.0, gratuito, sin plan de pago ni tokens.
 
 **macOS / Linux**
 
@@ -45,9 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-**Instaladores directos:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
+**Instaladores directos:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Linux .deb (Releases)](https://github.com/Dodaios/Dodaios/releases/latest)
 
-[Código del instalador](https://github.com/Dodaios/Dodaios/tree/main/install) · [Instalación manual](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Linux sin pantalla](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+[Código del instalador](https://github.com/Dodaios/Dodaios/tree/main/install) · [Instalación manual](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Verificar descarga (`SHA256SUMS` y `gh attestation verify`)](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md#verify-a-download) · [Linux sin pantalla](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 Abre Dodaios desde el menú de aplicaciones o inicia la aplicación de escritorio desde una terminal:
 
@@ -55,7 +63,7 @@ Abre Dodaios desde el menú de aplicaciones o inicia la aplicación de escritori
 dodaios
 ```
 
-Requiere un sistema de 64 bits en [Windows, macOS (con Xcode Command Line Tools) o Linux basado en glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14 y Git. Los instaladores de Windows todavía no están firmados ([política de firma de código](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
+Compatible con [Windows, macOS o Linux basado en glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) de 64 bits. Los scripts de instalación descargan automáticamente una copia aislada de Python 3.11–3.14 (y MinGit en Windows) si falta; el lanzador de escritorio de macOS requiere Xcode Command Line Tools. Los instaladores de Windows todavía no están firmados ([política de firma de código](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
 
 ## Por qué Dodaios
 
@@ -83,7 +91,7 @@ El mismo espacio de trabajo también incluye documentos, presentaciones, hojas d
 
 1. **Inicia Dodaios** desde el menú de aplicaciones o ejecuta `dodaios` en una terminal.
 2. **Conecta un modelo y un CLI de programación** en la [configuración inicial](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). Añade una clave de API, inicia sesión en un CLI existente (`claude`, `codex`, etc.) o elige un modelo local de Ollama.
-3. **Abre un repositorio de confianza y dale una tarea real.** Para una primera prueba de solo lectura, elige el modo **Plan** y pide al asistente que rastree un fallo o revise una rama abierta sin editar archivos.
+3. **Abre un repositorio de confianza y dale una tarea real** — o haz clic en **Try safe playground repo** para iniciar **Dodaios Playground**, un repositorio de ejemplo sin conexión en un clic con una prueba que falla para probar sin riesgo y sin conectar tu propio código. Para una prueba de solo lectura en un repositorio existente, elige el modo **Plan** y pide al asistente que rastree un fallo o revise una rama abierta sin editar archivos.
 
 ## Conviene saber
 
@@ -94,7 +102,7 @@ No. Dodaios es gratuito y de código abierto bajo Apache 2.0, sin cuenta de Doda
 Los chats, la memoria, los documentos/presentaciones/hojas de cálculo/pizarras (nodos), los registros de ejecución y los ajustes permanecen como archivos en tu equipo ([datos locales y privacidad](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)). Los modelos en la nube, la transcripción remota y los CLIs conectados reciben el contexto necesario para su parte de la solicitud. Los inicios de sesión opcionales en Google, Slack y Figma pasan por el servicio de tokens OAuth del proyecto. La inferencia totalmente sin conexión funciona con un modelo descargado de Ollama y reconocimiento de voz local.
 
 **¿Qué impide que el asistente o un CLI de programación haga algo destructivo?**  
-Los chats nuevos empiezan en [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md): las ediciones, los comandos de shell y las acciones de alto riesgo (dinero, credenciales, borrado permanente, primer contacto) esperan tu aprobación. En la versión 7.4.0 y anteriores empezaban en **Bypass permissions**, el modo que siguen usando la voz y el trabajo en segundo plano. Ahí casi nada se detiene: entre lo que sí pide permiso están los pagos, las acciones de administrador, los comandos que borrarían tus archivos o leerían contraseñas guardadas y el primer mensaje a alguien nuevo. Las acciones bloqueadas se rechazan en todos los modos. Los hilos de programación que el asistente abre por ti se ejecutan con acceso completo y no piden permiso; puedes reducirlo en el propio hilo. Cada CLI de programación conserva sus propios [ajustes de permisos](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
+Los chats interactivos nuevos empiezan en [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) (las ediciones, los comandos de shell y las acciones de alto riesgo como dinero, credenciales, borrado permanente y primer contacto esperan tu aprobación), y los nuevos hilos de programación que abres comienzan por defecto en un modo seguro de aprobación o en sandbox (los CLIs sin modo de consulta mantienen su propia política), con cambio en un clic a **Auto** o **Bypass permissions**. La voz, la automatización en segundo plano/Society y los chats de la versión 7.4.0 o anteriores usan **Bypass permissions**, donde casi nada se detiene (aun así piden permiso los pagos, las acciones de administrador, los comandos que borrarían tus archivos o leerían contraseñas guardadas y el primer mensaje a alguien nuevo); los hilos de programación delegados por el asistente también se abren con acceso completo hasta que lo reduzcas en el propio hilo. Las acciones bloqueadas se rechazan en todos los modos y cada CLI de programación conserva sus propios [ajustes de permisos](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md).
 
 **¿Qué sigue estando verde?**  
 Dodaios está en beta activa. Los instaladores de Windows todavía no están firmados, por lo que SmartScreen muestra una advertencia en el primer inicio; macOS y Linux tienen menos comprobaciones en vivo registradas que Windows 11; la recuperación en conversaciones largas depende de resúmenes y puede pasar por alto formulaciones antiguas; y solo las ejecuciones delegadas por el asistente pasan por la verificación de diffs.
@@ -108,13 +116,6 @@ Dodaios está en beta activa. Los instaladores de Windows todavía no están fir
 | Inspeccionar instrucciones, memoria y verificación | [Instrucciones de agentes](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Recuperación de conversaciones](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Verificación](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
 | Usar voz, teléfono o traspaso por SSH | [Voz](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Compañero móvil](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [Traspaso de sesión](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
 | Consultar comandos CLI, seguridad o soluciones | [Referencia CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [Solución de problemas](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Seguridad](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
-
-<details>
-<summary>Otros idiomas</summary>
-
-[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
-
-</details>
 
 ## Desarrollo
 

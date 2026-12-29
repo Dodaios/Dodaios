@@ -94,6 +94,14 @@ describe("WSClient", () => {
     client.close();
   });
 
+  it("tells the server when it belongs to a detached window", () => {
+    (window as any).location.search = "?view=memory&solo=1";
+    const client = new WSClient();
+    client.connect();
+    expect(new URL(MockWebSocket.last!.url).search).toBe("?solo=1");
+    client.close();
+  });
+
   it("passes the close code to onClose", async () => {
     const onClose = vi.fn();
     const client = new WSClient({ onClose });

@@ -387,7 +387,7 @@ async def post_credentials(request: Request, body: CredentialsUpdate) -> JSONRes
     )
 
 
-@router.post("/test")
+@router.post("/test", summary="Test the telephone connection")
 async def post_test(request: Request) -> JSONResponse:
     if not is_available():
         return JSONResponse(

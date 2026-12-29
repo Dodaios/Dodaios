@@ -101,9 +101,14 @@ class FindAppActionTool:
             [*catalog.values(), *pointers.values()], str(args.get("area") or "")
         )
         policy = load_policy()
+        query = str(args.get("query") or "")
+        exact = query.strip().casefold()
         descriptors = [
             SupervisorToolDescriptor(
-                name=e.id,
+                # Ranking counts a word in the name three times. The id repeats the
+                # path, the title says what a person would ask for: both count.
+                # A search for the exact id still answers with that action alone.
+                name=e.id if e.id.casefold() == exact else f"{e.id} {e.title}",
                 description=f"{e.title}. {e.description} {e.area} {e.path}",
                 input_schema=getattr(e, "parameters", {}),
                 risk_tier=(  # type: ignore[arg-type]
@@ -112,16 +117,17 @@ class FindAppActionTool:
             )
             for e in entries
         ]
-        found = discover(descriptors, str(args.get("query") or ""))
+        found = discover(descriptors, query)
         actions = []
         # What the search hit that is not an app action: the tool that does it.
         use_instead: dict[str, list[str]] = {}
         for item in found["tools"][:_MAX_RESULTS]:
-            pointer = pointers.get(item["name"])
+            action_id = item["name"].split(" ", 1)[0]
+            pointer = pointers.get(action_id)
             if pointer is not None:
                 use_instead.setdefault(pointer.instead, []).append(pointer.title)
                 continue
-            entry = catalog[item["name"]]
+            entry = catalog[action_id]
             tier = effective_tier(entry, policy)
             actions.append(
                 {
@@ -164,6 +170,37 @@ def _extract_action_body(
     return body, params
 
 
+#: Stands for the id of the chat the call comes from. The model is not told its own
+#: id: a conversation copied into a new chat would go on naming the old one.
+THIS_CHAT = "this_chat"
+
+
+def _name_this_chat(value: Any, chat: str) -> Any:
+    """``value`` with every :data:`THIS_CHAT` in it replaced by ``chat``."""
+    if isinstance(value, dict):
+        return {k: _name_this_chat(v, chat) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_name_this_chat(v, chat) for v in value]
+    if value != THIS_CHAT:
+        return value
+    if not chat:
+        raise ValueError(f"{THIS_CHAT} needs a chat, and this call does not come from one.")
+    return chat
+
+
+def _call_params(entry: Any, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The action's path with its parameters filled in, and the ones left over."""
+    from dodaios.society.inherit import caller_session_id
+
+    params = _name_this_chat(dict((args or {}).get("params") or {}), caller_session_id() or "")
+    path = entry.path
+    for name in entry.path_params:
+        if name not in params:
+            raise ValueError(f"Missing path parameter {name!r}.")
+        path = path.replace("{" + name + "}", quote(str(params.pop(name)), safe=""))
+    return path, params
+
+
 class RunAppActionTool:
     """Run one app action by id, under the person's per-action policy."""
 
@@ -175,7 +212,8 @@ class RunAppActionTool:
         "Run one Dodaios app action found with find-app-action. Pass its action_id and "
         "params: path and query parameters by name, the request body under 'body'. "
         "Report the result the tool returns, never your assumption; a blocked action "
-        "stays blocked — tell the user it is switched off for Dodaios."
+        "stays blocked — tell the user it is switched off for Dodaios. Write this_chat "
+        "as the value where the id of the chat you are in is needed."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -249,14 +287,10 @@ class RunAppActionTool:
             return ToolResult(
                 success=False, output=None, error="The user blocked this action for Dodaios."
             )
-        params = dict((args or {}).get("params") or {})
-        path = entry.path
-        for name in entry.path_params:
-            if name not in params:
-                return ToolResult(
-                    success=False, output=None, error=f"Missing path parameter {name!r}."
-                )
-            path = path.replace("{" + name + "}", quote(str(params.pop(name)), safe=""))
+        try:
+            path, params = _call_params(entry, args)
+        except ValueError as exc:  # the text is the model's answer; nothing ran
+            return ToolResult(success=False, output=None, error=str(exc))
         query = {k: params.pop(k) for k in list(params) if k in entry.query_params}
         body, params = _extract_action_body(entry, params)
         # A misspelled name used to be dropped and the action ran on defaults.

@@ -98,8 +98,8 @@ Some Board services are reachable without being visible in the Board view.
 | Tools and task records | Detailed tool endpoint, plus `dodaios board records` | The detailed per-tool chart and task or tool records |
 
 There is no shared Board. Dodaios does not ship a Board server, and the app
-never starts a Board sync. The `[board.federation]` configuration keys still
-exist, but changing them has no effect.
+never starts a Board sync. An old `[board.federation]` section in the
+configuration file is ignored.
 
 ## Local Data and Network Behavior
 

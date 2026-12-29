@@ -12,13 +12,10 @@ import pytest
 
 from dodaios import devin_auth
 from dodaios.agent_chat import dodaios_harness as harness
-from dodaios.agent_chat import runner_acp
 from dodaios.agent_chat import runner_cli as cli
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli import turn
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
-from dodaios.agent_chat.service import EXTERNAL_RUNTIME_RUNNERS
-from dodaios.agent_runtimes.base import RuntimeLaunch
 from dodaios.workspace import custom_clis
 
 PERSON = "My reference is LANTERN-4837."
@@ -112,22 +109,6 @@ async def test_fresh_chat_input(
     finally:
         cli._release_plan(plan)
         harness.remove_identity_file(identity.path)
-
-
-@pytest.mark.parametrize("runtime", sorted(EXTERNAL_RUNTIME_RUNNERS))
-async def test_runtime_prompt_contains_the_exchange(
-    runtime: str, planners: str, tmp_path: Path
-) -> None:
-    runner = EXTERNAL_RUNTIME_RUNNERS[runtime]
-    session = SimpleNamespace(session_id="society:example", runtime=runtime, permission_mode="ask")
-    plan = runner_acp._plan(
-        SimpleNamespace(turn_id="t", session=session),
-        RuntimeLaunch(argv=["test"], env={}, cwd=tmp_path),
-        SimpleNamespace(auto_approve=False, route=SimpleNamespace(model="m", context_window=0)),
-        None, None, prompt=QUESTION, plan_mode=False, resume=None, client_version="test",
-        identity=await _identity(runner),
-    )
-    _check(_input(plan))
 
 
 async def test_session_placeholder_alone_cannot_resume_a_custom_chat(

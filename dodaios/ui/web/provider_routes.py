@@ -2907,9 +2907,6 @@ async def set_provider_base_url(
     if callable(reactivate):
         reactivate(provider_id)
     await _get_model_catalog(request).invalidate(provider_id)
-    from dodaios.agent_runtimes.gateway import invalidate_provider_metadata
-
-    invalidate_provider_metadata(provider_id)
     _health_ledger.forget_providers([provider_id], modality=_health_ledger.MODALITY_BRAIN)
     _invalidate_section_health_state(request)
     return BaseUrlResponse(

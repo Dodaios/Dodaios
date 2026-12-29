@@ -257,7 +257,7 @@ ritual-update
 Change a ritual: send only what changes. 'steps' replaces the whole list: read it with ritual-list first and keep each step's id that stays.
 
 run-app-action
-Run one Dodaios app action found with find-app-action. Pass its action_id and params: path and query parameters by name, the request body under 'body'. Report the result the tool returns, never your assumption; a blocked action stays blocked — tell the user it is switched off for Dodaios.
+Run one Dodaios app action found with find-app-action. Pass its action_id and params: path and query parameters by name, the request body under 'body'. Report the result the tool returns, never your assumption; a blocked action stays blocked — tell the user it is switched off for Dodaios. Write this_chat as the value where the id of the chat you are in is needed.
 
 run-skill
 Load an installed skill's instructions by name and follow them, when the request matches a skill in AVAILABLE SKILLS. The result holds step-by-step instructions to run with your other tools. 'resource' reads one of the skill's bundled reference files instead.

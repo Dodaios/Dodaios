@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from dodaios.agent_chat import dodaios_harness, launch_models
+from dodaios.agent_chat import app_tools, dodaios_harness, launch_models
 from dodaios.agent_chat import runner_cli as rc
 from dodaios.agent_chat import service as chat_service
 from dodaios.agent_chat.events import make_event
@@ -421,6 +422,21 @@ def test_a_coding_thread_mounts_the_surface_under_its_own_id(
     assert surface in told
     assert "thread42" in told
     assert not list(tmp_path.iterdir()), "nothing is written into the person's project"
+
+
+@pytest.mark.parametrize("runner", sorted(dodaios_harness.THREAD_TOOL_RUNNERS - {"glm-cli"}))
+def test_opening_agents_and_changing_the_app_stand_side_by_side(
+    runner: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_is_up: None
+) -> None:
+    bound = app_tools.bind("thread42")
+    try:
+        with dodaios_harness.use_coding_thread("thread42"):
+            told = _plan(runner, tmp_path, monkeypatch)
+    finally:
+        app_tools.unbind(bound)
+    # The tools surface ends in a slash, so one address is not found inside the other.
+    for path in ("/api/control/mcp/threads", "/api/control/mcp/"):
+        assert re.search(rf"127\.0\.0\.1:47821{path}(?![\w])", told), path
 
 
 def _opened_servers(turn: AcpTurn, *, http: bool) -> list[dict[str, Any]]:

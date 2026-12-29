@@ -20,7 +20,6 @@ import pytest
 
 from dodaios.setup import dependencies as deps
 
-
 # --- DependencyStatus surface ---------------------------------------------
 
 
@@ -159,17 +158,6 @@ def test_check_claude_cli_missing_hint_mentions_npm(
     s = deps.check_claude_cli()
     assert s.present is False
     assert "@anthropic-ai/claude-code" in (s.install_hint or "")
-
-
-def test_check_openclaw_hint_marks_it_optional(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """openclaw is no longer mandatory since BUG-023. The hint must
-    say so explicitly so the user doesn't think they're stuck."""
-    monkeypatch.setattr(deps, "_resolve_binary", lambda _n: None)
-    s = deps.check_openclaw()
-    assert s.present is False
-    assert "Optional" in (s.install_hint or "")
 
 
 def test_check_present_but_broken_shim_classified_missing(

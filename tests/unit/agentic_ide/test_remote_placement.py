@@ -22,6 +22,20 @@ from dodaios.computers import remote_os, remote_terminal
 from tests.fakes.fake_pty_manager import FakePtyManager
 
 
+class LocalPool(FakePtyManager):
+    """This machine's pool: a closed terminal reports its exit, as the real one does.
+
+    A move waits for that report, up to five seconds.
+    """
+
+    def close(self, terminal_id: str) -> bool:
+        callbacks = self._callbacks.get(terminal_id)
+        closed = super().close(terminal_id)
+        if callbacks is not None:
+            asyncio.get_running_loop().create_task(callbacks[1](terminal_id, 0))
+        return closed
+
+
 class RemotePool(FakePtyManager):
     """A computer's pool: a FakePtyManager that also answers ``run``."""
 
@@ -51,7 +65,7 @@ class RemotePool(FakePtyManager):
 def pools(monkeypatch: pytest.MonkeyPatch) -> tuple[FakePtyManager, RemotePool, list[Any]]:
     monkeypatch.setattr(ide, "agent_argv", lambda name: (f"C:/tools/{name}.exe",))
     monkeypatch.setattr(ide, "COLD_START_SETTLE_S", 0.0)
-    local = FakePtyManager()
+    local = LocalPool()
     far = RemotePool()
     moves: list[Any] = []
     monkeypatch.setattr(remote_terminal, "pool_for", lambda computer_id: far)

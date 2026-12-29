@@ -55,26 +55,11 @@ class AppSetupMixin(_HostBase):
 
             install_lazy_feature_routes(self, app)
             return
-        # Sub-agent registry (dashboard feature) — subscribes to the bus immediately.
-        try:
-            from dodaios.agents import JarvisAgentRegistry
-
-            sub_agent_registry = JarvisAgentRegistry(bus=self.bus)
-            sub_agent_registry.attach()
-            app.state.sub_agent_registry = sub_agent_registry
-        except Exception as exc:  # noqa: BLE001
-            logger.opt(exception=exc).warning("JarvisAgentRegistry setup failed")
-            app.state.sub_agent_registry = None
-
-        # Wire in the MCP, tool, provider, profile, task, skills, CLI, and
-        # sub-agents routes — lazy import avoids cycles.
-        from dodaios.runs.routes import router as runs_router
-        from dodaios.runs.runs_ws import router as runs_ws_router
-
+        # Wire in the MCP, tool, provider, profile, task, skills and CLI
+        # routes — lazy import avoids cycles.
         from ..agent_accounts_routes import router as agent_accounts_router
         from ..agent_chat_routes import router as agent_chat_router
         from ..agent_chat_switch_routes import router as agent_chat_switch_router
-        from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_debug_routes import router as agentic_ide_debug_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
@@ -143,9 +128,6 @@ class AppSetupMixin(_HostBase):
         from ..mission_billing_routes import router as mission_billing_router
         from ..missions_auth import router as missions_auth_router
         from ..missions_routes import router as missions_router
-        from ..missions_ws_routes import (
-            router as missions_ws_router,
-        )
         from ..mobile_routes import router as mobile_router
         from ..nodes_routes import router as nodes_router
         from ..notify_routes import router as notify_router
@@ -159,7 +141,6 @@ class AppSetupMixin(_HostBase):
         from ..remote_tunnel_routes import router as remote_tunnel_router
         from ..ritual_routes import router as ritual_router
         from ..routine_hooks_routes import router as routine_hooks_router
-        from ..runtime_gateway_routes import router as runtime_gateway_router
         from ..screen_context_routes import router as screen_context_router
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
@@ -173,13 +154,13 @@ class AppSetupMixin(_HostBase):
         from ..soul_routes import router as soul_router
         from ..starter_plan_routes import router as starter_plan_router
         from ..status_light_routes import router as status_light_router
-        from ..sub_agents_routes import router as sub_agents_router
         from ..tasks_routes import router as tasks_router
         from ..team_thread_routes import router as team_thread_router
         from ..telephony_routes import router as telephony_router
         from ..tools_routes import router as tools_router
         from ..traces_routes import router as traces_router
         from ..trust_routes import router as trust_router
+        from ..ui_command_routes import router as ui_command_router
         from ..update_routes import router as update_router
         from ..voice_call_routes import router as voice_call_router
         from ..wallpaper_routes import router as wallpaper_router
@@ -228,6 +209,7 @@ class AppSetupMixin(_HostBase):
         # Native window chrome and the editor tool windows; headless hosts
         # answer honestly with a fallback URL.
         app.include_router(desktop_router)
+        app.include_router(ui_command_router)
         # The picture behind the tiled section layout.
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)
@@ -281,7 +263,6 @@ class AppSetupMixin(_HostBase):
         from dodaios.browser_voice.route import router as browser_voice_router
 
         app.include_router(browser_voice_router)
-        app.include_router(sub_agents_router)
         app.include_router(outputs_router)
         app.include_router(downloads_router)
         app.include_router(clipboard_router)
@@ -368,8 +349,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(sessions_router)
         # Run Inspector — forensic lens over the same voice sessions. Read-only;
         # 503 until app.state.session_store is set, like sessions_router.
-        app.include_router(runs_router)
-        app.include_router(runs_ws_router)
         # Chats conversation manager — unified text+voice history, resume +
         # "Speak in this conversation". Reuses chat_store + session_store +
         # brain + speech_pipeline from app.state (graceful 503s when absent).
@@ -395,21 +374,17 @@ class AppSetupMixin(_HostBase):
 
         set_society_factory(self._build_society_runtime)
         app.include_router(society_router)
-        app.include_router(agent_runtime_router)
-        app.include_router(runtime_gateway_router)
         app.include_router(society_browser_router)
         app.include_router(browser_profile_router)
         app.include_router(drop_router)
         # Default: no recorder wired up — _init_session_stack() in start()
         # sets this once it succeeds.
         app.state.session_store = None
-        # Phase-6 mission stack — token issuance is behind SurfaceSecurity;
-        # mission WS and PTY then perform their narrower hello-frame auth too.
+        # Phase-6 mission stack — token issuance is behind SurfaceSecurity.
         app.include_router(missions_auth_router)
         app.include_router(missions_router)
         # Paid-API fallback switch for missions (Settings; never voice/agents).
         app.include_router(mission_billing_router)
-        app.include_router(missions_ws_router)
         # Computer-Use run control (deep-dive 2026-07-15, H-09): start/list/
         # inspect/cancel desktop goals — auto-exposed as `jarvis api
         # computer-use <op>` by the dynamic CLI layer.
@@ -437,15 +412,8 @@ class AppSetupMixin(_HostBase):
         from dodaios.api_v1 import bind_app as _bind_api_v1_app
         from dodaios.api_v1.routes import router as _api_v1_router
 
-        from ..missions_ws_routes import (
-            ConnectionManager as _MissionsConnMgr,
-        )
-
         app.include_router(_api_v1_router)
         _bind_api_v1_app(app)
-        # ConnectionManager singleton for the global event stream. Attached
-        # to MissionBus.subscribe_all() in start().
-        app.state.missions_ws_manager = _MissionsConnMgr()
         # MissionManager + Controller are wired lazily in start()
         # (they need a running event loop for aiosqlite). Default is None,
         # so the REST routes return 503 instead of crashing.
@@ -457,17 +425,6 @@ class AppSetupMixin(_HostBase):
         # run as a background task in start(); the store is read-only and
         # available immediately.
         self._setup_board(app)
-
-        # Preview registry — subscribed to PreviewServerStarted/Closed events.
-        try:
-            from dodaios.preview.registry import PreviewRegistry
-
-            preview_registry = PreviewRegistry(bus=self.bus)
-            preview_registry.attach()
-            app.state.preview_registry = preview_registry
-        except Exception as exc:  # noqa: BLE001
-            logger.opt(exception=exc).warning("PreviewRegistry setup failed")
-            app.state.preview_registry = None
 
     def _setup_board(self, app: FastAPI) -> None:
         """Initialize the board store + aggregator + evaluator + BioGenerator.
