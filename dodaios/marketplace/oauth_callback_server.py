@@ -227,15 +227,16 @@ class OAuthCallbackServer:
         self, *, error: str, state: str, code: str
     ) -> tuple[int, str]:
         future = self._future
-        if future is None or future.done():
-            return 200, _SUCCESS_HTML
-
-        if not hmac.compare_digest(state, self._expected_state):
+        # Compared as bytes: a state from a stranger need not be ASCII.
+        if not hmac.compare_digest(state.encode("utf-8"), self._expected_state.encode("utf-8")):
             # Not the redirect this flow is waiting for. Anything on the
             # machine, and any page in the browser, can send a request
             # here; only the provider's own redirect knows the state, so
             # a wrong one is refused and the flow keeps waiting.
             return 400, _ERROR_HTML.format(reason="State parameter mismatch.")
+
+        if future is None or future.done():
+            return 200, _SUCCESS_HTML
 
         if error:
             reason = provider_callback_error(error)

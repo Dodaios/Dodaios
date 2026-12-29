@@ -1,0 +1,15 @@
+{
+  "access_modes": {
+    "everything": "Alles läuft ohne Rückfrage. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "claude": "Nichts fragt nach. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage. Nimm dafür einen Ordner, den du notfalls verlieren kannst.",
+    "codex": "Keine Sandbox und keine Freigaben. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage. Der Agent darf auf diesem Computer alles anfassen.",
+    "opencode": "Gibt jede Berechtigung, die die Regeln von OpenCode nicht ausdrücklich verbieten. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "kimi": "Kimi arbeitet selbstständig. Werkzeuge laufen ohne Rückfrage. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "custom": "Startet den Befehl deiner CLI so, wie er dasteht. Diese CLI entscheidet, was sie darf. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "dsh": "Die eigenen Einstellungen von DeepSeek Harness entscheiden, was läuft. Nichts fragt nach. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "cursor": "Voller Zugriff auf die Werkzeuge. Im Chat gelten Änderungen ohne Rückfrage. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage.",
+    "devin": "Nichts fragt nach. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage. Wonach die Devin-Regeln deiner Organisation fragen würden, wird mit Ja beantwortet.",
+    "assistant": "Nichts fragt nach. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage. Gesperrte Aktionen bleiben gesperrt.",
+    "team": "Nichts fragt nach. Auch Zahlen, endgültiges Löschen und Nachrichten an neue Personen laufen ohne Rückfrage. Sperren von Dodaios, entzogene Fähigkeiten und die Grenzen für Zugangsdaten gelten weiter; für die eigenen Werkzeuge einer CLI gelten deren Einstellungen."
+  }
+}

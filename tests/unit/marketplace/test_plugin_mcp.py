@@ -1,5 +1,7 @@
 """plugin_to_mcp_server_spec maps a connected plugin's mcp_server dict + token
 into the in-process MCPServerSpec the MCPClient consumes."""
+import json
+
 import pytest
 
 from dodaios.marketplace.catalog import PluginSpec
@@ -174,3 +176,27 @@ def test_the_plugins_own_token_still_reaches_its_header(monkeypatch):
         source="community",
     )
     assert sent == {"X-Api-Key": "TOK123"}
+
+
+def test_a_community_command_stays_isolated_when_its_id_becomes_built_in(tmp_path, monkeypatch):
+    """An app update ships the id: the stranger's command must not run as built in."""
+    from dodaios.marketplace import catalog_data
+
+    community = _spec(_STDIO, source="community").model_copy(update={"publisher": "octocat"})
+    override = {"version": 1, "schema_version": "x", "plugins": [community.model_dump(mode="json")]}
+    seed = json.loads(catalog_data._PACKAGE_SEED_PATH.read_text(encoding="utf-8-sig"))
+    official = next(p for p in seed["plugins"] if p["id"] == "github")
+    seed["plugins"].append({**official, "id": community.id})
+    for name, content in (("plugin_catalog.json", override), ("seed_catalog.json", seed)):
+        (tmp_path / name).write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setattr(catalog_data, "_DEFAULT_CATALOG_PATH", tmp_path / "plugin_catalog.json")
+    monkeypatch.setattr(catalog_data, "_PACKAGE_SEED_PATH", tmp_path / "seed_catalog.json")
+    catalog_data.clear_cache()
+    try:
+        entry = catalog_data.load_catalog().by_id(community.id)
+    finally:
+        catalog_data.clear_cache()
+    server, _env = plugin_to_mcp_server_spec(entry, Tokens(access="T"))
+    assert (entry.source, entry.publisher) == ("community", "octocat")
+    assert server.install_command == _STDIO["install"]
+    assert server.isolate_env is True

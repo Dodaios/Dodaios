@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_json
 from dodaios.rsi.bench.first_move import LOADING_TOOLS as _LOADING_TOOLS
 from dodaios.rsi.storage import Db, Schema, open_db
 
@@ -153,9 +154,6 @@ class LeadTurnStore:
     def __init__(self, path: Path | str) -> None:
         self._db: Db = open_db(path, SCHEMA)
         if not self._db.readonly:
-            with self._db.lock:
-                # What is deleted (old rows, a deleted chat) is overwritten, not left in free pages.
-                self._db.conn.execute("PRAGMA secure_delete = ON")
             self.prune()
 
     @property
@@ -167,7 +165,9 @@ class LeadTurnStore:
 
     def append(self, turn: LeadTurn, *, now_ms: int | None = None) -> None:
         """Add one turn, then drop what is past the age or the size limit."""
-        args = _pack(json.dumps(turn.first_args, sort_keys=True, ensure_ascii=False, default=str))
+        args = _pack(
+            redact_json(turn.first_args, labels=False, sort_keys=True, ensure_ascii=False)
+        )
         system, message = _pack(turn.system), _pack(turn.message)
         with self._db.lock:
             self._db.conn.execute(
@@ -220,7 +220,13 @@ class LeadTurnStore:
                 conn.executemany("DELETE FROM turns WHERE seq = ?", doomed)
                 removed += len(doomed)
             conn.commit()
+        self._overwrite(int(removed))
         return int(removed)
+
+    def _overwrite(self, removed: int) -> None:
+        """What is deleted (old rows, a deleted chat) is overwritten on disk."""
+        if removed or self._db.leftover:
+            self._db.erase()
 
     def forget_session(self, session_id: str) -> int:
         """Delete every row of a chat session. Returns how many went."""
@@ -229,6 +235,7 @@ class LeadTurnStore:
         with self._db.lock:
             cur = self._db.conn.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
             self._db.conn.commit()
+        self._overwrite(int(cur.rowcount))
         return int(cur.rowcount)
 
     def turns(self, *, session_id: str = "", limit: int = 100) -> list[LeadTurn]:

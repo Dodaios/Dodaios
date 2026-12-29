@@ -13,11 +13,22 @@ no key or token ever leaves the computer in it (``core.redact``).
 from __future__ import annotations
 
 import html
+from typing import Any, Final
 
 from dodaios.core.hangup_signal import END_CALL_SIGNAL
-from dodaios.core.redact import redact_secrets
+from dodaios.core.redact import redact_request, redact_secrets
 
-__all__ = ["readable_text", "telegram_html", "without_fences"]
+__all__ = [
+    "REQUEST_KEY",
+    "message_text",
+    "readable_text",
+    "request_text",
+    "telegram_html",
+    "without_fences",
+]
+
+#: Set in the metadata of a message that asks for an approval.
+REQUEST_KEY: Final = "approval_request"
 
 #: The line that opens and closes a code block in an approval's text.
 _FENCE = "```"
@@ -30,8 +41,17 @@ def readable_text(text: str) -> str:
     Only the hang-up marker of a call and anything shaped like a key or token
     are removed.
     """
-    out = (text or "").replace(END_CALL_SIGNAL, "")
-    return redact_secrets(out).strip()
+    return redact_secrets((text or "").replace(END_CALL_SIGNAL, "")).strip()
+
+
+def request_text(text: str) -> str:
+    """``text`` of an approval as the person decides on it: whole, only keys taken out."""
+    return redact_request(text or "").strip()
+
+
+def message_text(text: str, metadata: dict[str, Any]) -> str:
+    """An outgoing message as its reader sees it: an approval request or any other."""
+    return request_text(text) if metadata.get(REQUEST_KEY) else readable_text(text)
 
 
 def telegram_html(text: str) -> str:

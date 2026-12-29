@@ -19,7 +19,7 @@ import { folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi"
 export const folioKeys = {
   all: ["folio"] as const,
   overview: () => ["folio", "overview"] as const,
-  diff: (run: string) => ["folio", "diff", run] as const,
+  diff: (run: string, head: string) => ["folio", "diff", run, head] as const,
 };
 
 export const FOLIO_POLL_MS = 30_000;
@@ -36,10 +36,10 @@ export function useFolio() {
   });
 }
 
-/** The changes of one run on a local branch; read when its review is opened. */
-export function useFolioDiff(run: string, enabled: boolean) {
+/** The changes of one run, up to the commit an approval of this page covers (`head`). */
+export function useFolioDiff(run: string, head: string, enabled: boolean) {
   return useQuery({
-    queryKey: folioKeys.diff(run),
+    queryKey: folioKeys.diff(run, head),
     queryFn: ({ signal }) => folioApi.diff(run, signal),
     enabled: enabled && Boolean(run),
     retry: false,

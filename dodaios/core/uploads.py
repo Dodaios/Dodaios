@@ -10,15 +10,17 @@ This module turns that list into a real directory on disk, and it is the ONLY
 place that decides what a legal upload path is. Everything it does is
 fail-closed:
 
-- a path that escapes the destination (``..``, a leading ``/``, a drive
-  letter) rejects the whole upload rather than being silently dropped, because
-  a traversal entry is an attack, not a typo,
+- a path that escapes the destination (``..``, a drive letter in any place)
+  rejects the whole upload rather than being silently dropped, because a
+  traversal entry is an attack, not a typo; that includes the folders and links
+  of an archive, which are never written. A leading ``/`` is taken off,
 - OS clutter (``.git/``, ``__MACOSX/``, ``.DS_Store``, ``Thumbs.db``) is
   removed and REPORTED, so the owner sees why the file count shrank,
 - a shared top-level folder is stripped, so dropping ``my-skill/`` and
   dropping its contents give the same result,
 - size and count ceilings are checked against the archive's own headers
-  BEFORE anything is written, so a zip bomb never reaches the disk.
+  BEFORE anything is written, so a zip bomb never reaches the disk; a tar has to
+  be unpacked to be listed, so its stream has a ceiling of its own.
 
 The caller decides what the staged folder means (a skill or a plugin); this
 module only guarantees that the folder is a faithful, harmless copy of what
@@ -26,10 +28,14 @@ was uploaded.
 """
 from __future__ import annotations
 
+import copy
+import gzip
 import io
 import logging
+import re
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +55,11 @@ MAX_UPLOAD_FILE_COUNT = 2000
 #: Suffixes that make a single uploaded file an archive to expand rather than
 #: a file to store. Ordered longest-first so ``.tar.gz`` wins over ``.gz``.
 ARCHIVE_SUFFIXES: tuple[str, ...] = (".tar.gz", ".zip", ".tgz")
+
+#: Room in an unpacked tar beside the files: each entry's headers and padding.
+_TAR_ENTRY_OVERHEAD = 4096
+#: A Windows drive letter would make pathlib discard the destination on join.
+_DRIVE_LETTER = re.compile(r"[A-Za-z]:")
 
 _METADATA_DIRS = frozenset({".git", "__macosx", ".svn", ".hg"})
 _METADATA_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
@@ -122,20 +133,16 @@ def normalize_upload_path(raw: str) -> str:
     cleaned = raw.replace("\x00", "").replace("\\", "/").strip()
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
-    cleaned = cleaned.lstrip("/")
-    if not cleaned or cleaned.endswith("/"):
-        return ""
-
     segments = [segment for segment in cleaned.split("/") if segment and segment != "."]
     if not segments:
         return ""
     if any(segment == ".." for segment in segments):
         raise UploadRejected(f"Upload path {raw!r} points outside the folder.")
-    # A Windows drive letter survives the slash normalisation above and would
-    # make pathlib discard the destination on join.
-    if ":" in segments[0]:
+    # In every segment: the shared folder is stripped later, and what followed it
+    # becomes the start of the path.
+    if ":" in segments[0] or any(_DRIVE_LETTER.match(segment) for segment in segments):
         raise UploadRejected(f"Upload path {raw!r} is not a relative path.")
-    return "/".join(segments)
+    return "" if cleaned.endswith("/") else "/".join(segments)
 
 
 def strip_shared_root(paths: Sequence[str]) -> tuple[list[str], str | None]:
@@ -159,8 +166,9 @@ def strip_shared_root(paths: Sequence[str]) -> tuple[list[str], str | None]:
 def expand_archive(name: str, data: bytes) -> list[tuple[str, bytes]]:
     """Unpacks a ``.zip`` / ``.tar.gz`` / ``.tgz`` into ``(path, bytes)`` pairs.
 
-    The declared sizes in the archive headers are checked first, so a bomb is
-    refused before a single byte is decompressed.
+    A ZIP is refused on the sizes its directory declares, before a single byte is
+    decompressed. A tar keeps its headers inside the compressed stream, so the
+    stream is cut off once it has grown past what an upload may hold.
     """
     lowered = name.strip().lower()
     if lowered.endswith(".zip"):
@@ -187,6 +195,21 @@ def _read_bounded(stream: Any, path: str, remaining_total: int) -> bytes:
     return b"".join(chunks)
 
 
+def read_zip_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bytes:
+    """The content of ``member``; ``BadZipFile`` when the stream holds more than its header says.
+
+    ``zipfile`` cuts a stream at the declared size and says nothing, and ``read()``
+    inflates all of it first. So the reader is told of a size it does not reach.
+    """
+    probe = copy.copy(member)
+    probe.file_size += 8192
+    with archive.open(probe) as handle:
+        content = handle.read(member.file_size + 1)
+    if len(content) > member.file_size:
+        raise zipfile.BadZipFile(f"file larger than declared: {member.filename}")
+    return content
+
+
 def _expand_zip(name: str, data: bytes) -> list[tuple[str, bytes]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -194,6 +217,8 @@ def _expand_zip(name: str, data: bytes) -> list[tuple[str, bytes]]:
         raise UploadRejected(f"{name!r} is not a readable ZIP archive.") from exc
 
     with archive:
+        for info in archive.infolist():
+            normalize_upload_path(info.filename)
         members = [info for info in archive.infolist() if not info.is_dir()]
         _check_declared_sizes(
             [(info.filename, info.file_size) for info in members], name
@@ -213,18 +238,52 @@ def _expand_zip(name: str, data: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
+class _BoundedGzip(gzip.GzipFile):
+    """A gzip stream that never unpacks more than an upload may hold.
+
+    Long tar headers and skipped members are part of no declared file size, and
+    ``tarfile`` reads a long header in one piece.
+    """
+
+    def _room(self) -> int:
+        limit = MAX_UPLOAD_TOTAL_BYTES + MAX_UPLOAD_FILE_COUNT * _TAR_ENTRY_OVERHEAD
+        return limit - self.tell()
+
+    def read(self, size: int | None = -1) -> bytes:
+        room = self._room()
+        if size is None or size < 0 or size > room:
+            size = room + 1
+        chunk = super().read(size)
+        if len(chunk) > room:
+            raise UploadRejected(_total_too_large_message())
+        return chunk
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET and offset - self.tell() > self._room():
+            raise UploadRejected(_total_too_large_message())
+        return super().seek(offset, whence)
+
+
 def _expand_tar(name: str, data: bytes) -> list[tuple[str, bytes]]:
     try:
-        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
-    except (tarfile.TarError, OSError) as exc:
+        return _read_tar(name, _BoundedGzip(fileobj=io.BytesIO(data)))
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
         raise UploadRejected(f"{name!r} is not a readable tar.gz archive.") from exc
 
-    with archive:
+
+def _read_tar(name: str, stream: _BoundedGzip) -> list[tuple[str, bytes]]:
+    with tarfile.open(fileobj=stream, mode="r:") as archive:
         # Only regular files travel. Links, devices and fifos are dropped
         # rather than rejected: an archive of a real project may legitimately
         # carry a symlink, and refusing the whole upload over one would be
         # useless to the owner. What matters is that none of them is written.
-        members = [member for member in archive.getmembers() if member.isfile()]
+        members: list[tarfile.TarInfo] = []
+        for member in archive:
+            normalize_upload_path(member.name)
+            if member.isfile():
+                members.append(member)
+            if len(members) > MAX_UPLOAD_FILE_COUNT:
+                break
         _check_declared_sizes([(member.name, member.size) for member in members], name)
         out: list[tuple[str, bytes]] = []
         remaining = MAX_UPLOAD_TOTAL_BYTES

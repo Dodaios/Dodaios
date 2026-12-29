@@ -104,12 +104,11 @@ export function PrivacyOverview() {
       </Section>
 
       <Section title={t("privacy.leaves_title")} intro={t("privacy.leaves_intro")} testId="privacy-leaves">
-        {data.providers.length === 0 ? (
-          <p className="text-sm text-foreground-secondary">{t("privacy.all_local")}</p>
-        ) : (
+        {/* No row means nothing could be read, not that nothing leaves. */}
+        {data.providers.length > 0 && (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {data.providers.map((row) => (
-              <li key={row.role} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid={`privacy-provider-${row.role}`}>
+              <li key={`${row.role}-${row.provider}`} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid={`privacy-provider-${row.role}`}>
                 <span className="w-28 shrink-0 text-muted-foreground">{t(`privacy.role_${row.role}`)}</span>
                 <span className="min-w-0 flex-1 truncate text-foreground">{row.label}</span>
                 <span className="flex items-center gap-1 text-xs text-muted-foreground">

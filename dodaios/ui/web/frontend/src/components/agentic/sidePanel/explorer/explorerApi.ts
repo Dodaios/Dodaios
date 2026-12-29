@@ -2,7 +2,26 @@
 
 import { fill, translate } from "@/i18n";
 
-export type ChangeStatus = "modified" | "added" | "deleted" | "untracked" | "conflicted";
+/** `unchecked`: behind a filter of the repository, so Git cannot tell if it was edited. */
+export type ChangeStatus = "modified" | "added" | "deleted" | "untracked" | "conflicted" | "unchecked";
+
+/** Deleted is red; everything an agent added or edited is green. */
+export const STATUS_TONE: Record<ChangeStatus, string> = {
+  modified: "text-success",
+  added: "text-success",
+  untracked: "text-success",
+  deleted: "text-destructive",
+  conflicted: "text-warning",
+  unchecked: "text-muted-foreground",
+};
+export const STATUS_LETTER: Record<ChangeStatus, string> = {
+  modified: "M",
+  added: "A",
+  untracked: "U",
+  deleted: "D",
+  conflicted: "!",
+  unchecked: "?",
+};
 
 /** A pane whose coding agent wrote a changed file, read from that agent's own record. */
 export interface ChangeAuthor {

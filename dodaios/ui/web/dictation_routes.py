@@ -174,12 +174,9 @@ def _restore_stt(pipeline: Any) -> Any:
     builder = getattr(pipeline, "_dictation_stt", None)
     if callable(builder):
         try:
-            instance = builder()
+            return builder()
         except Exception as exc:  # noqa: BLE001 — fall through to the voice one
             log.debug("dictation-specific STT unavailable for restore: %s", exc)
-        else:
-            if instance is not None:
-                return instance
     return getattr(pipeline, "_utterance_stt", None)
 
 
@@ -1029,7 +1026,13 @@ def clear_history() -> dict[str, Any]:
 
     with _LOCK:
         cleared = bool(DictationHistory().clear())
-    return {"ok": cleared}
+    if not cleared:
+        raise HTTPException(
+            status_code=500,
+            detail="Some dictation data is still on this computer: another program may hold a "
+            "recording open. Close it and choose Delete all again.",
+        )
+    return {"ok": True}
 
 
 @router.delete("/history/{entry_id}")
@@ -1085,6 +1088,13 @@ async def _wording_provider_block(dictation: Any) -> dict[str, Any]:
         # reachable — the first that could be, so the card has a concrete
         # credential to ask for instead of a shrug.
         family = chain[0] if chain else None
+        if family is None and any(
+            family_has_key(f) for f in POLISH_FAMILIES if not f.runs_on_device
+        ):
+            # A keyed model is there; the text just stays on this computer until
+            # somebody picks it. No further key would be the right thing to ask for.
+            return {"family": "", "label": "", "spec_id": "", "secret_key": "",
+                    "needs_key": False, "ready": False, "stays_here": True}
         candidates = [f for f in POLISH_FAMILIES if f.needs_key and not family_has_key(f)]
         suggestion = family or (candidates[0] if candidates else None)
         if suggestion is None:

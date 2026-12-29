@@ -406,26 +406,50 @@ def _is_text_bytes(data: bytes) -> bool:
     return b"\x00" not in data[:8192]
 
 
-def pushed_text_files(base: str, head: str) -> list[tuple[str, str]]:
-    """Return (relpath, text) for every added/changed text file in base..head.
+#: One entry of ``--raw -z``: the new blob and the path as git stores it, never quoted.
+_RAW_ENTRY = re.compile(r":\d+ (?!160000)\d+ [0-9a-f]+ ([0-9a-f]+) [AMT]\0([^\0]+)\0")
 
-    Uses `git diff --name-only --diff-filter=ACMR base..head`. Deleted files are
-    excluded by the filter. Each surviving path is read from the working tree;
-    binary files and undecodable files are skipped silently (they can't carry a
-    text-shaped secret we scan for here).
+
+def _blobs(ids: list[str]) -> dict[str, bytes]:
+    """The content of git blobs, all read by one process."""
+    raw = subprocess.run(
+        ["git", "-C", str(_repo_root()), "cat-file", "--batch"],
+        input="".join(f"{oid}\n" for oid in ids).encode("ascii"),
+        check=True,
+        capture_output=True,
+    ).stdout
+    found: dict[str, bytes] = {}
+    at = 0
+    for oid in ids:
+        start = raw.index(b"\n", at) + 1
+        size = int(raw[at:start].split()[-1])
+        found[oid] = raw[start : start + size]
+        at = start + size + 1
+    return found
+
+
+def pushed_text_files(base: str, head: str) -> list[tuple[str, str]]:
+    """Return (relpath, text) for every version of a text file that base..head publishes.
+
+    A push publishes each commit, so a key that one commit adds and the next one
+    deletes counts. Commits of origin/main are published already. The end state is
+    compared as well, for what a merge commit itself adds. Content comes from git,
+    not from the working tree; binary files and undecodable files are skipped
+    silently (they can't carry a text-shaped secret we scan for here).
     """
-    raw = _git("diff", "--name-only", "--diff-filter=ACMR", f"{base}..{head}")
-    rels = [r.strip() for r in raw.splitlines() if r.strip()]
-    root = _repo_root()
+    form = ("--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AMT")
+    span = f"{base}..{head}"
+    try:
+        _git("rev-parse", "--verify", "--quiet", "origin/main^{commit}")
+        known = ("--not", "origin/main")
+    except subprocess.CalledProcessError:  # no such remote branch here
+        known = ()
+    raw = _git("diff", *form, span) + _git("log", "--format=", *form, span, *known)
+    entries = list(dict.fromkeys((m[2], m[1]) for m in _RAW_ENTRY.finditer(raw)))
+    blobs = _blobs(list({oid for _rel, oid in entries}))
     out: list[tuple[str, str]] = []
-    for rel in rels:
-        path = root / rel
-        if not path.exists() or not path.is_file():
-            continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
+    for rel, oid in entries:
+        data = blobs[oid]
         if not _is_text_bytes(data):
             continue
         try:

@@ -189,7 +189,11 @@ def add_to_thread_group(
         raise _refusal(exc) from exc
 
 
-@router.post("/thread-groups/{group_id}/chats/remove", summary="Take chats out of a chat group")
+@router.post(
+    "/thread-groups/{group_id}/chats/remove",
+    summary="Take chats out of a chat group",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def remove_from_thread_group(
     group_id: str, body: ThreadGroupMembersBody, request: Request
 ) -> dict[str, Any]:

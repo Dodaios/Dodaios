@@ -167,6 +167,8 @@ export interface FolioRun {
    * them; `normalizeRun` leaves them empty then.
    */
   tests: string;
+  /** The commit the page shows; an approval covers this one only. */
+  head: string;
   changed: string[];
   summary: string;
   critic: { verdict: "pass" | "object" | ""; findings: string[] };
@@ -648,6 +650,7 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     agent_id: text(raw.agent_id),
     nudges: count(raw.nudges),
     tests: text(raw.tests),
+    head: text(raw.head),
     changed: list<unknown>(raw.changed).map(text).filter(Boolean),
     summary: text(raw.summary),
     critic: {
@@ -964,7 +967,7 @@ export const folioApi = {
   discard: (proposal: string, note = "") =>
     send<unknown>("POST", `/proposals/${id(proposal)}/discard`, note ? { note } : {}),
   /** Merge a run that waits for review. */
-  approve: (run: string) => send<unknown>("POST", `/runs/${id(run)}/approve`),
+  approve: (run: string, head = "") => send<unknown>("POST", `/runs/${id(run)}/approve`, { head }),
   /** A follow-up order to the coding agent. */
   requestChanges: (run: string, order: string) => send<unknown>("POST", `/runs/${id(run)}/changes`, { text: order }),
   /** Close the pull request and delete the branch. */

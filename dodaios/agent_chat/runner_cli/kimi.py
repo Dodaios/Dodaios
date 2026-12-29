@@ -120,7 +120,7 @@ def plan_kimi(
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
-    if chat:
+    if chat and identity is not None:  # a coding thread's config holds the key of its turn
         env = dodaios_harness.apply_env(env)
     return CliPlan(
         argv,

@@ -306,7 +306,10 @@ async def generate_commit_message_route(body: WorkspaceBody, request: Request) -
 
     folder = _folder(body.workspace_id)
     brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
-    result = await generate_commit_message(folder, llm_complete=make_brain_completer(brain))
+    try:
+        result = await generate_commit_message(folder, llm_complete=make_brain_completer(brain))
+    except GitError as exc:
+        raise _fail(exc) from exc
     return result.to_dict()
 
 
@@ -389,7 +392,9 @@ def add_remote(body: RemoteBody) -> dict:
     return _ok()
 
 
-@router.post("/remote/remove", summary="Remove a remote")
+@router.post(
+    "/remote/remove", summary="Remove a remote", openapi_extra={"x-jarvis-dangerous": True}
+)
 def remove_remote(body: RemoteBody) -> dict:
     try:
         scm.remove_remote(_folder(body.workspace_id), body.name)
@@ -427,7 +432,9 @@ def rename_branch(body: RenameBody) -> dict:
         raise _fail(exc) from exc
 
 
-@router.post("/branch/delete", summary="Delete a local branch")
+@router.post(
+    "/branch/delete", summary="Delete a local branch", openapi_extra={"x-jarvis-dangerous": True}
+)
 def delete_branch(body: DeleteBranchBody) -> dict:
     try:
         scm.delete_branch(_folder(body.workspace_id), body.name, force=body.force)
@@ -477,7 +484,7 @@ def create_tag(body: TagBody) -> dict:
     return _ok()
 
 
-@router.post("/tag/delete", summary="Delete a tag")
+@router.post("/tag/delete", summary="Delete a tag", openapi_extra={"x-jarvis-dangerous": True})
 def delete_tag(body: TagBody) -> dict:
     try:
         scm.delete_tag(_folder(body.workspace_id), body.name)

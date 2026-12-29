@@ -90,6 +90,16 @@ def test_expired_pairing_does_not_bind(tmp_path, monkeypatch):
         registry.pair(code, "installation")
 
 
+def test_a_shared_profile_adds_no_subdomain_to_an_exact_limit(tmp_path):
+    """In the managed browser a plain host is that host alone; ``*.`` asks for the rest."""
+    registry = BrowserProfiles(tmp_path)
+    pid = registry.create("Team", "managed", ["mail.example.com"])["id"]
+    registry.assign("lead", "profile", pid)
+    with pytest.raises(ValueError, match="no allowed websites"):
+        registry.resolve(agent(domains=["example.com"]))
+    assert registry.resolve(agent(domains=["*.example.com"])).domains == ("mail.example.com",)
+
+
 def test_profile_domain_grant_cannot_expand_agent_grant(tmp_path):
     registry = BrowserProfiles(tmp_path)
     pid = registry.create("Chrome", "chrome", ["example.com"])["id"]

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any, Final
 
 from ..event import AGENT_SCOPE_PREFIX, TriggerEvent
-from .base import Api, Poll, ProviderError, address_of
+from .base import Api, Poll, ProviderError, address_of, addresses_in, sender_verified
 
 _BASE: Final[str] = "https://gmail.googleapis.com/gmail/v1/users/me"
 MAX_PAGES: Final[int] = 10
@@ -17,6 +17,18 @@ _MACHINE_LABELS: Final[frozenset[str]] = frozenset(
     {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"}
 )
 _NO_REPLY = re.compile(r"(^|[._-])(no-?reply|do-?not-?reply|mailer-daemon|notifications?)@")
+
+
+def _headers(raw: dict[str, Any]) -> dict[str, str]:
+    """A message's headers by lowercase name. Gmail writes its own check of the sender on
+    top, so the first one counts; every ``From`` counts, so a second one cannot hide."""
+    rows = [
+        (str(h.get("name") or "").lower(), str(h.get("value") or ""))
+        for h in (raw.get("payload") or {}).get("headers") or []
+    ]
+    checked = next((v for name, v in rows if name == "authentication-results"), "")
+    senders = ", ".join(v for name, v in rows if name == "from")
+    return {**dict(rows), "authentication-results": checked, "from": senders}
 
 
 class GmailProducer:
@@ -78,7 +90,8 @@ class GmailProducer:
         response = await self._api.get(
             f"{_BASE}/messages/{message_id}",
             {"format": "metadata",
-             "metadataHeaders": ["From", "To", "Subject", "Auto-Submitted", "Precedence"]},
+             "metadataHeaders": ["From", "To", "Subject", "Auto-Submitted", "Precedence",
+                                 "Authentication-Results"]},
         )
         if response.status_code == 404:  # deleted since: nothing to report
             return None
@@ -88,10 +101,7 @@ class GmailProducer:
         labels = [str(label) for label in raw.get("labelIds") or []]
         if "SENT" in labels or "DRAFT" in labels:
             return None
-        headers = {
-            str(h.get("name") or "").lower(): str(h.get("value") or "")
-            for h in (raw.get("payload") or {}).get("headers") or []
-        }
+        headers = _headers(raw)
         sender = address_of(headers.get("from", ""))
         automated = (
             headers.get("auto-submitted", "no").lower() != "no"
@@ -100,7 +110,7 @@ class GmailProducer:
         subject = headers.get("subject", "")
         snippet = str(raw.get("snippet") or "")
         agent = self._agent_address()
-        to_agent = bool(agent) and agent in headers.get("to", "").lower()
+        to_agent = bool(agent) and agent in addresses_in(headers.get("to", ""))
         thread_id = str(raw.get("threadId") or "")
         return TriggerEvent(
             source="mail",
@@ -115,4 +125,5 @@ class GmailProducer:
             or bool(_MACHINE_LABELS & set(labels))
             or bool(_NO_REPLY.search(sender)),
             labels=tuple(labels),
+            sender_verified=sender_verified(headers.get("authentication-results", ""), sender),
         )

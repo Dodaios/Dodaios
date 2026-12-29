@@ -507,3 +507,26 @@ def test_marketplace_disconnect_fails_closed_when_platform_token_becomes_locked(
     assert platform_backend.values == retained_entries
     assert cfg._FILE_BACKEND_ACTIVE is True
     assert cfg._PLATFORM_KEYRING_BACKEND is platform_backend
+
+
+def test_a_locked_store_is_told_from_an_entry_that_is_gone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, _restore_keyring_backend
+) -> None:
+    """``get_secret`` answers ``None`` for both; only a lost entry means nothing is there."""
+    from dodaios.core.secret_reads import secret_reads_refused
+
+    platform_backend = _LockableBackend()
+    keyring.set_keyring(platform_backend)
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(cfg, "_data_dir_cache", None, raising=False)
+    monkeypatch.setattr(cfg, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(cfg, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(cfg, "_PLATFORM_KEYRING_BACKEND", None)
+    platform_backend.set_password(cfg.KEYRING_SERVICE, "kept", "value")
+
+    assert cfg.get_secret("gone", "") is None and not secret_reads_refused(["gone"])
+    platform_backend.locked = True
+    for _ in range(2):  # the second read runs on the file fallback the first one installed
+        assert cfg.get_secret("kept", "") is None and secret_reads_refused(["kept"])
+    platform_backend.locked = False
+    assert not secret_reads_refused(["kept"]) and cfg.get_secret("kept", "") == "value"

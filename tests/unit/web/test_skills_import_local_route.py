@@ -57,7 +57,7 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     registry = SkillRegistry(root=skills_root)
     registry.reload_sync()
     request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(skill_registry=registry))
+        app=SimpleNamespace(state=SimpleNamespace(skill_registry=registry)), headers={}
     )
     return skills_root, registry, request
 

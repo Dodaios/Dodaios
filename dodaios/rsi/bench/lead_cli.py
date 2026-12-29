@@ -9,7 +9,8 @@ changes and the safeguards a replay needs:
   app's tool server, the vendor's web, sub-agent and shell tools removed;
 * the app's tool server replaced by :mod:`replay_tools`, which lists the same
   tools and runs none of them;
-* the CLI's own file-changing tools removed as well (:data:`REPLAY_DENIED`) and
+* the CLI's own tools that change something removed as well (:data:`REPLAY_DENIED`),
+  the person's hooks switched off, and
   the permission mode fixed to ``dontAsk``: the person's settings may put every
   chat in ``bypassPermissions`` and allow ``Edit`` and ``Write``, and a replayed
   first move must never change a file before the CLI is stopped. A replay that
@@ -146,10 +147,28 @@ def _keep_last(stream: IO[bytes], said: collections.deque[str]) -> None:
         log.debug("replay: the CLI's error output closed", exc_info=True)
 
 
-#: The CLI's own tools that change files. A replay never offers them, whatever the
-#: person's settings allow: the first move is taken from the stream, but under
-#: ``bypassPermissions`` the CLI would carry such a call out before it is stopped.
-REPLAY_DENIED: Final[tuple[str, ...]] = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+#: The CLI's own tools that change files or leave something behind (a schedule, a task
+#: list, a message). A replay never offers them, whatever the person's settings allow:
+#: the first move is taken from the stream, but the CLI may carry such a call out
+#: before it is stopped.
+REPLAY_DENIED: Final[tuple[str, ...]] = (
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "CronCreate",
+    "CronDelete",
+    "TaskCreate",
+    "TaskUpdate",
+    "SendMessage",
+    "ScheduleWakeup",
+    "EnterWorktree",
+    "ExitWorktree",
+    "Skill",
+    "Workflow",
+)
+#: The person's hooks are commands: a replay runs none (Codex: ``lead_codex.REPLAY_OFF``).
+REPLAY_SETTINGS: Final[str] = '{"disableAllHooks": true}'
 
 
 class Replay:
@@ -313,7 +332,8 @@ class ClaudeReplay(Replay):
             flags[at] = ",".join([*denied, *(t for t in removed if t not in denied)])
         else:
             flags += ["--disallowedTools", ",".join(removed)]
-        return [*flags, "--permission-mode", "default" if serving else "dontAsk"]
+        mode = "default" if serving else "dontAsk"
+        return [*flags, "--permission-mode", mode, "--settings", REPLAY_SETTINGS]
 
     def _argv(
         self, platform: Platform, work: Path, system_file: Path, answers: Path | None = None

@@ -33,7 +33,7 @@ from .shell import (
     OUTPUT_CAP_CHARS,
     ShellBackend,
     ShellResult,
-    _cap,
+    cap_output,
     default_backend,
 )
 
@@ -170,7 +170,8 @@ class SshShellBackend:
             )
         text = (result.stdout + (("\n" + result.stderr) if result.stderr else "")).rstrip()
         return ShellResult(
-            output=_cap(text, OUTPUT_CAP_CHARS),
+            output=cap_output(text, OUTPUT_CAP_CHARS),
+            uncut=text,
             exit_code=result.exit_status,
             seconds=time.perf_counter() - started,
         )

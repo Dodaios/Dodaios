@@ -32,6 +32,8 @@ from pydantic import ValidationError
 
 from .companion import random_companion, validate_avatar_companion
 from .events import (
+    SCHEDULER_ACTOR,
+    USER_ACTOR,
     AgentApprovalMode,
     AgentState,
     BrowserMode,
@@ -87,6 +89,10 @@ class RosterError(ValueError):
     def __init__(self, reason: FailureReason, message: str) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+#: Ids that mean something else on the board (its actors) or in the vault (``society/shared/``).
+_RESERVED_IDS: Final[frozenset[str]] = frozenset({SCHEDULER_ACTOR, USER_ACTOR, "shared"})
 
 
 def slugify(name: str) -> str:
@@ -558,6 +564,14 @@ class Roster:
             number += 1
         return candidate
 
+    async def _id_is_taken(self, agent_id: str) -> bool:
+        """A deleted agent keeps its slug (and its workspace folder), and some ids are the
+        society's own; the new agent starts clean under its own id."""
+        if agent_id in _RESERVED_IDS:
+            return True
+        held = await self._store.get_agent_row(agent_id)
+        return held is not None and held.get("state") == str(AgentState.ARCHIVED)
+
     async def _fresh_agent_id(self) -> str:
         while True:
             candidate = f"agent-{secrets.token_hex(4)}"
@@ -633,10 +647,7 @@ class Roster:
             if existing is not None:
                 return await self._hydrate(existing), False
             agent_id = slugify(clean_name)
-            held = await self._store.get_agent_row(agent_id)
-            if held is not None and held.get("state") == str(AgentState.ARCHIVED):
-                # A deleted agent keeps its slug (and its workspace folder);
-                # the new one starts clean under its own id.
+            if await self._id_is_taken(agent_id):
                 agent_id = await self._fresh_agent_id()
         if tier_value is Tier.LEAD and agent_id != LEAD_AGENT_ID:
             raise RosterError(

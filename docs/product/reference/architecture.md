@@ -137,8 +137,7 @@ Model-proposed tools run through one supervised executor. It evaluates the
 specific tool and arguments before execution:
 
 - `safe` actions normally run without confirmation.
-- `monitor` actions run with an audit trail, unless a plausibility check asks
-  for confirmation.
+- `monitor` actions run with an audit trail.
 - `ask` actions wait for the user's decision, unless the permission mode in use
   lets them run.
 - `block` actions do not run.

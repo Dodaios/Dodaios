@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dodaios.skills.loader import parse_skill
 from dodaios.skills.portable import adapt_portable_frontmatter
 from dodaios.skills.schema import SkillLifecycleState
@@ -134,6 +136,28 @@ def test_portable_mode_grants_no_behaviour(tmp_path: Path) -> None:
         "intent_verbs",
         "config",
     } <= set(skill.ignored_fields)
+
+
+@pytest.mark.parametrize(
+    ("restriction", "field", "kept"),
+    [
+        ({"risk_policy": {"default_tier": "block"}}, "risk_policy", "block"),
+        ({"risk-policy": {"default_tier": "ask"}}, "risk_policy", "ask"),
+        ({"auto_fire": "never"}, "auto_fire", "never"),
+        ({"auto_fire": False}, "auto_fire", "never"),
+        ({"risk_policy": {"default_tier": "forbidden"}}, "state", "draft"),
+    ],
+)
+def test_a_foreign_key_does_not_lift_what_holds_a_skill_back(
+    restriction: dict[str, object], field: str, kept: str
+) -> None:
+    """Dropping a restriction would be the permissive choice, as for ``state``."""
+    meta = {"name": "focus", "description": "d", "allowed-tools": "Bash", **restriction}
+    adapted = adapt_portable_frontmatter(meta)
+    assert adapted is not None
+    value = adapted.frontmatter.model_dump(mode="json")[field]
+    assert (value["default_tier"] if field == "risk_policy" else value) == kept
+    assert "allowed-tools" in adapted.ignored
 
 
 def test_dashed_keys_are_read_as_the_same_field() -> None:

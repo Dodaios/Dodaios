@@ -28,6 +28,37 @@ from dodaios.agentic_ide.file_editing import (
 from dodaios.ui.web import agentic_ide_routes as routes
 
 
+def test_the_apps_own_records_are_no_workspace_files(tmp_path: Path, monkeypatch) -> None:
+    """Append-only for everyone (docs/self-change.md), also with the data folder opened."""
+    data = tmp_path / "data"
+    records = [data / "trust" / "audit.db", data / "self_mod.log", data / "self_changes.db"]
+    for record in [*records, data / "notes.md"]:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_bytes(b"kept")
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", data)
+
+    version = read_text_file(data, "self_mod.log").version  # reading stays possible
+    refused = [
+        lambda: write_text_file(data, "self_mod.log", "", expected_version=version),
+        lambda: create_entry(data, "trust/audit.db-wal", directory=False),
+        lambda: delete_entry(data, "trust/audit.db", permanent=True),
+        lambda: delete_entry(data, "trust", permanent=True),
+        lambda: delete_entry(tmp_path, "data", permanent=True),
+        lambda: rename_entry(data, "self_changes.db", "old.db"),
+        lambda: rename_entry(data, "notes.md", "trust/notes.md"),
+        lambda: copy_entry(data, "notes.md", "trust/notes.md"),
+    ]
+    for change in refused:
+        with pytest.raises(EditError, match="record Dodaios keeps"):
+            change()
+    assert [record.read_bytes() for record in records] == [b"kept"] * 3
+
+    version = read_text_file(data, "notes.md").version
+    saved = write_text_file(data, "notes.md", "new", expected_version=version)
+    assert saved.path == "notes.md"
+    assert not delete_entry(data, "notes.md", permanent=True)
+
+
 def test_read_keeps_indentation_crlf_and_bom(tmp_path: Path) -> None:
     raw = b"\xef\xbb\xbfdef f():\r\n\t\treturn  1\r\n\r\n\r\n"
     (tmp_path / "a.py").write_bytes(raw)
@@ -206,6 +237,30 @@ def test_git_database_is_refused_by_any_spelling_or_link(tmp_path: Path) -> None
     with pytest.raises(EditError):
         write_text_file(tmp_path, "hooks/pre-commit", "evil", expected_version=None, create=True)
     assert not (hooks / "pre-commit").exists()
+
+
+@pytest.mark.parametrize("name", ["hooks/pre-commit", "out/note.txt", "GIT~1/config"])
+def test_rename_copy_and_delete_reach_nothing_through_a_link(tmp_path: Path, name: str) -> None:
+    root, outside = tmp_path / "ws", tmp_path / "outside"
+    # On Windows ``GIT~1`` can be there by now: it is the short name of ``.git``.
+    for folder in (root / ".git" / "hooks", outside, root / "GIT~1"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (root / "a.txt").write_text("mine", encoding="utf-8")
+    try:
+        os.symlink(root / ".git" / "hooks", root / "hooks", target_is_directory=True)
+        os.symlink(outside, root / "out", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot create symlinks")
+    target = root / name
+    for act in (rename_entry, copy_entry):
+        with pytest.raises(EditError):
+            act(root, "a.txt", name)
+    target.write_text("theirs", encoding="utf-8")
+    with pytest.raises(EditError):
+        rename_entry(root, name, "b.txt")
+    with pytest.raises(EditError):
+        delete_entry(root, name, permanent=True)
+    assert target.read_text(encoding="utf-8") == "theirs"
 
 
 def test_rename_never_replaces_a_hard_linked_sibling(tmp_path: Path) -> None:

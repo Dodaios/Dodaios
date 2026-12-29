@@ -22,7 +22,7 @@ agent desktops have made familiar. Two prior states existed:
    the CU mouse tools on hosts without its manual editable install
    (fix eda6b318). Dead weight with real breakage risk.
 2. **No cancel affordance**: the engine polled its cancel token per step,
-   and the voice hangup / kill hotkey / tray stop could cancel missions,
+   and the voice hangup / tray stop could cancel missions,
    but nothing on the screen told the user a mission was running or how
    to stop it with one key.
 
@@ -74,8 +74,8 @@ agent desktops have made familiar. Two prior states existed:
   mascot/cursor-trail features it bundled would need a fresh design if
   ever wanted again.
 - Wayland gets no border and no global Escape (no always-on-top surface,
-  no global hotkeys there); cancel remains available via voice, tray,
-  and the kill hotkey inside focused apps. Documented degradation.
+  no global hotkeys there); cancel remains available via voice and tray.
+  Documented degradation.
 - The sidecar is fire-and-forget: a crash or broken pipe disables the
   visual for the mission and logs once; CU never waits on it beyond the
   150 ms capture-guard ack timeout.

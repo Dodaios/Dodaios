@@ -45,7 +45,7 @@ context.
 You can ask your assistant in chat or voice to remember a durable fact, such as
 how you prefer to be addressed. Verify important changes in Profile. Temporary
 requests and selected sensitive categories are not saved there; the list is
-under **Memory and privacy > Never recorded**.
+under **Memory and privacy > Only when you ask**.
 
 > [!warning] **Memory and privacy > Profile file** opens an advanced editor for
 > the complete `USER.md` profile. A malformed structured header can make the
@@ -53,9 +53,16 @@ under **Memory and privacy > Never recorded**.
 
 ## Add, Edit, and Delete Contacts
 
-Ask your assistant, for example "save Laura's email address" or "add Christoph's
-phone number". An exact name or alias match is updated; otherwise a contact is
-created. A spoken address is saved as one line.
+The app has no Contacts page. Ask your assistant to save, change, or look up a
+contact, for example "save Laura's email address" or "add Christoph's phone
+number". An exact name or alias match is updated; otherwise a contact is created.
+A contact has a name and, if useful, aliases, a relationship, emails, phones, an
+address, and a README note. A spoken address is saved as one line in the street
+field; `dodaios contacts edit <name> --json-body` can split it.
+
+A lookup needs the full name or an alias, in any letter case. It does not search
+emails, phones, addresses, or README text. When names match, inspect the record
+before editing.
 
 The same address book is available in a terminal while the app is running:
 
@@ -69,8 +76,8 @@ dodaios contacts export --out contacts.vcf
 ```
 
 `list` shows the short name each other command expects. The import reads a vCard
-file, merges it, and never overwrites existing details. There is no CSV import.
-Contacts work without a brain provider in the terminal.
+file, merges it, and never overwrites existing details. There is no CSV or phone
+import. Contacts work without a brain provider in the terminal.
 
 ## Understand the Memory Relationships
 
@@ -78,6 +85,10 @@ Contacts work without a brain provider in the terminal.
 relationships, projects, and decisions. Profile remains authoritative for
 structured fields. If they disagree, correct Profile and review **Memory**
 separately.
+
+Contacts and **Memory** are separate too: saving a contact creates no memory. Wiki
+pages an earlier version created for contacts stay where they are and are not
+updated.
 
 ## Privacy and Provider Processing
 

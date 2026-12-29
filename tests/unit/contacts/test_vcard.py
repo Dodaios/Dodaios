@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.contacts.store import ContactStore
+from dodaios.contacts.store import Contact, ContactStore
 from dodaios.contacts.vcard import (
     _escape,
     _unescape,
@@ -269,3 +269,53 @@ def test_unescape_odd_run_of_backslashes() -> None:
 )
 def test_escape_unescape_roundtrip(value: str) -> None:
     assert _unescape(_escape(value)) == value
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\nidentity:\n  name: Bob\n  aliases: [B: x\n"
+        "contact:\n  emails: [bob@example.com]\n---\n",
+        "\ufeff---\nidentity:\n  name: Bob\ncontact:\n  emails: [bob@example.com]\n---\n",
+    ],
+    ids=["broken header", "byte order mark"],
+)
+def test_import_keeps_the_address_of_a_file_it_cannot_parse(tmp_path: Path, text: str) -> None:
+    store = ContactStore(base_dir=tmp_path / "contacts")
+    path = tmp_path / "contacts" / "bob.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+    import_records(
+        store, parse_vcf("BEGIN:VCARD\r\nFN:Bob\r\nEMAIL:other@example.com\r\nEND:VCARD")
+    )
+
+    after = store.get("bob")
+    assert "bob@example.com" in path.read_text(encoding="utf-8")
+    assert after is not None and after.primary_email != "other@example.com"
+
+
+def test_a_card_with_an_endless_name_does_not_end_the_import(tmp_path: Path) -> None:
+    store = ContactStore(base_dir=tmp_path / "contacts")
+    cards = "".join(f"BEGIN:VCARD\r\nFN:{n}\r\nEND:VCARD\r\n" for n in ("x" * 400, "Eve"))
+    stats = import_records(store, parse_vcf(cards))
+    assert (stats["created"], stats["skipped"]) == (1, 1)
+
+
+def test_the_same_address_book_again_reads_each_contact_a_few_times_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Names without Latin letters share one file slug, so each took a look at the whole book."""
+    store = ContactStore(base_dir=tmp_path / "contacts")
+    names = [f"{first} {i}" for i in range(20) for first in ("Eve", "\u0410\u043d\u043d\u0430")]
+    cards = parse_vcf("".join(f"BEGIN:VCARD\r\nFN:{n}\r\nEND:VCARD\r\n" for n in names))
+    assert import_records(store, cards)["created"] == 40
+
+    loads: list[Path] = []
+    load = Contact.load
+    monkeypatch.setattr(Contact, "load", lambda path: loads.append(path) or load(path))
+    assert import_records(store, cards)["updated"] == 40
+    assert len(loads) <= 5 * 40
+
+    loads.clear()
+    assert store.find_by_alias("eve 7") is not None and len(loads) == 1

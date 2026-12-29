@@ -30,7 +30,9 @@ from typing import Any, Final
 
 from loguru import logger
 
-from dodaios.self_build.code import gitcmd
+from dodaios.agentic_ide.github_link import GitHubError
+from dodaios.self_build.code import builder as code_builder
+from dodaios.self_build.code import gitcmd, judge
 
 from . import builder, established
 from .context import BuildError, Deps
@@ -40,6 +42,8 @@ MAX_CI_FIXES: Final[int] = 2
 #: A pull request with no check at all after this long is landed on its local proof,
 #: when the project has no CI of its own.
 NO_CI_GRACE_MS: Final[int] = 15 * 60_000
+#: Between two looks at whether GitHub has worked out that it may merge.
+MERGE_STATE_WAIT_S: Final[float] = 2.0
 PATCH_CHARS: Final[int] = 400_000
 _STATUS: Final[dict[str, str]] = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed"}
 
@@ -128,7 +132,6 @@ def refusal_reason(exc: Exception) -> str:
     type only: its text may hold paths or internals.
     """
     from dodaios.agentic_ide.git_ops import GitError
-    from dodaios.agentic_ide.github_link import GitHubError
 
     if isinstance(exc, GitHubError | GitError):
         return " ".join(str(exc).split())[:240] or type(exc).__name__
@@ -145,6 +148,24 @@ def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
     return reason
 
 
+def _seen(run: Run) -> str:
+    """The head of the pull request the person's page is about."""
+    data = run.data
+    return str(data.get("seen_head") or data.get("pr_head") or data.get("head") or "")
+
+
+async def _moved(deps: Deps, run: Run, pull: Any) -> None:
+    """An approval covers one commit. This is another: it waits for one of its own."""
+    folder = str(run.data.get("folder") or "")
+    files = await asyncio.to_thread(code_builder.pull_files, folder, pull.base, pull.head_oid)
+    deps.store.save_run(run, released="", stage="review")
+    if files is None:  # the page cannot show it: no approval until a later pass has read it
+        _note_refusal(deps, run, GitHubError(deps.say("unmerged.unread")))
+        return
+    deps.store.save_run(run, seen_head=pull.head_oid, changed=files[:60], merge_refused="")
+    builder._note(deps, run, "review", deps.say("journal.pull_moved"))
+
+
 async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
     """Hold a pull request that may not merge yet, and keep the page's copy current.
     ``None`` when the run left review while GitHub was asked: then nothing is written."""
@@ -155,6 +176,8 @@ async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool)
             if not store.save_run_in(run, _LOOKED_AT, hold_noted=True):
                 return None
             builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    if pull.checks != "none" and run.data.get("ci") is not True:
+        deps.store.save_run(run, ci=True)  # whatever the files of the project say
     if builder.pull_json(pull) != run.data.get("pr"):
         if not store.save_run_in(run, _LOOKED_AT, pr=builder.pull_json(pull)):
             return None
@@ -174,22 +197,61 @@ def _ci_follow_up(deps: Deps, run: Run, pull: Any) -> str:
     return ci_order(pull.failing)
 
 
+def _waited(run: Run) -> bool:
+    """Has a check had the time to start?"""
+    return now_ms() - int(run.data.get("opened_ms") or run.updated_ms) >= NO_CI_GRACE_MS
+
+
 def _no_ci(run: Run, pull: Any) -> bool:
-    """No check at all, in a project without CI: its local proof is all there is."""
-    return pull.checks == "none" and not run.data.get("ci")
+    """No check to wait for once the person approved it (unknown counts as has CI). The file
+    of a CI service may be left over: then only checks on the base branch are worth a wait."""
+    if pull.checks != "none":
+        return False
+    ci = run.data.get("ci")
+    return ci is False or (ci == "file" and (not pull.base_checked or _waited(run)))
 
 
-def _green(run: Run, pull: Any) -> bool:
-    if pull.passing:
+def _green(deps: Deps, run: Run, pull: Any, approved: bool) -> bool:
+    if pull.passing or approved and _no_ci(run, pull):
         return True
-    age = now_ms() - int(run.data.get("opened_ms") or run.updated_ms)
-    return _no_ci(run, pull) and age >= NO_CI_GRACE_MS
+    ci = run.data.get("ci")
+    if approved or pull.checks != "none" or ci not in (False, "file") or not _waited(run):
+        return False
+    if ci:  # nobody but the person can tell
+        _note_refusal(deps, run, GitHubError(deps.say("unmerged.unchecked")))
+        return False
+    # Its local proof is all there is then; one the agent landed itself has none.
+    return _tested(deps, run, pull.head_oid)
+
+
+def _tested(deps: Deps, run: Run, head: str) -> bool:
+    """Did the project's tests pass here on this very commit? If not, the page says so."""
+    if head and run.data.get("tested") == head:
+        return True
+    _note_refusal(deps, run, GitHubError(deps.say("unmerged.untested")))
+    return False
+
+
+async def _judge_head(deps: Deps, run: Run, pull: Any) -> None:
+    """Raise unless the head Folio merges by itself is judged: nobody looks at it in mode 3."""
+    if pull.head_oid == run.data.get("judged"):
+        return
+    files = await asyncio.to_thread(
+        code_builder.pull_files, str(run.data.get("folder") or ""), pull.base, pull.head_oid
+    )
+    if files is None:
+        raise GitHubError(deps.say("unmerged.unread"))
+    blocked = judge.guard(files)
+    if blocked:
+        raise GitHubError(deps.say("unmerged.protected", files=", ".join(blocked[:5])))
+    deps.store.save_run(run, judged=pull.head_oid)
 
 
 async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
     """Mark the pull request ready and merge it; a refusal is written down, never bypassed."""
     try:
         await asyncio.to_thread(host.release, pull)
+        pull = await _settled(host, run, pull)
         await asyncio.to_thread(host.merge, pull)
     except Exception as exc:  # noqa: BLE001  # broad-except: a repository rule refuses: wait
         _note_refusal(deps, run, exc)
@@ -209,13 +271,22 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     if pull.state == "CLOSED":
         await settle(deps, run, "closed")
         return ""
-    released = bool(run.data.get("released")) or run.mode >= 3
+    approved = run.data.get("released") == pull.head_oid
+    if run.mode < 3 and not approved and (run.data.get("released") or pull.head_oid != _seen(run)):
+        await _moved(deps, run, pull)
+    released = approved or run.mode >= 3
     pull = await _keep_held(deps, run, host, pull, released)
     if pull is None:
         return ""
     if pull.checks == "failing":
         return _ci_follow_up(deps, run, pull)
-    if released and _green(run, pull):
+    if released and _green(deps, run, pull, approved):
+        try:
+            if not approved:
+                await _judge_head(deps, run, pull)
+        except GitHubError as exc:  # said on the page; the next pass looks again
+            _note_refusal(deps, run, exc)
+            return ""
         await _land(deps, run, host, pull)
     return ""
 
@@ -238,7 +309,7 @@ async def _look_local(deps: Deps, run: Run) -> None:
         head = str(run.data.get("head") or "")
         await settle(deps, run, "merged", corrected=bool(head) and tip != head)
     elif run.mode >= 3:
-        await merge_local(deps, run)
+        await land_local(deps, run)
 
 
 async def hold_building(deps: Deps, run: Run) -> None:
@@ -254,9 +325,16 @@ async def hold_building(deps: Deps, run: Run) -> None:
     if pull is not None and pull.state == "OPEN" and pull.auto_merge:
         await asyncio.to_thread(host.hold, pull)
         builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    await builder.hold_others(deps, run)
 
 
 # ------------------------------------------------------------------ the person's actions
+
+
+async def land_local(deps: Deps, run: Run) -> None:
+    """Mode 3 merges a local branch by itself, on the tests that passed here."""
+    if _tested(deps, run, str(run.data.get("head") or "")):
+        await merge_local(deps, run)
 
 
 async def merge_local(deps: Deps, run: Run) -> bool:
@@ -268,6 +346,8 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     def merge() -> None:
         if not worktree or not Path(worktree).is_dir():
             raise git_ops.GitError("the run's worktree is gone")
+        if gitcmd.out(["rev-parse", "HEAD"], worktree) != run.data.get("head"):
+            raise git_ops.GitError(deps.say("unmerged.not_shown"))
         git_ops.merge_back(worktree, into=str(run.data.get("base") or ""))
 
     try:
@@ -279,8 +359,22 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     return True
 
 
-async def approve(deps: Deps, run: Run) -> str:
-    """The person approves a run in review.
+async def _settled(host: Any, run: Run, pull: Any) -> Any:
+    """GitHub works out whether it may merge after each change, a draft made ready included:
+    read it again for a few seconds while it has not."""
+    for _ in range(2):
+        if pull.merge_state not in ("UNKNOWN", "DRAFT"):
+            break
+        await asyncio.sleep(MERGE_STATE_WAIT_S)
+        again = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), pull.number)
+        if again.head_oid != pull.head_oid:
+            break  # another commit: the next look sees that this one is not approved
+        pull = again
+    return pull
+
+
+async def approve(deps: Deps, run: Run, head: str = "") -> str:
+    """The person approves a run in review; ``head`` is the commit their page showed.
 
     Returns ``""`` when it is merged, else why not yet: ``waits_for_checks``
     (its checks have not passed on the head yet; the loop merges it once they have)
@@ -288,19 +382,25 @@ async def approve(deps: Deps, run: Run) -> str:
     """
     if run.state != "review":
         raise BuildError("this run is not waiting for a review")
+    if head and head != _seen(run):  # the page was read before the journal told of new commits
+        return "refused"
     if run.data.get("host") != "github":
         return "" if await merge_local(deps, run) else "refused"
     host = deps.host()
     if host is None:
         raise BuildError("GitHub is not connected")
-    store = deps.store
-    store.save_run(run, released=True, stage="landing")
-    builder._note(deps, run, "review", deps.say("journal.approved"))
     number = int((run.data.get("pr") or {}).get("number") or 0)
     pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
+    if pull.head_oid != _seen(run):
+        await _moved(deps, run, pull)
+        return "refused"
+    deps.store.save_run(run, released=pull.head_oid, stage="landing")
+    builder._note(deps, run, "review", deps.say("journal.approved"))
     try:
         await asyncio.to_thread(host.release, pull)
-        if pull.passing or _no_ci(run, pull):
+        pull = await _settled(host, run, pull)
+        ready = pull.merge_state not in ("UNKNOWN", "DRAFT")
+        if ready and (pull.passing or _no_ci(run, pull)):
             await asyncio.to_thread(host.merge, pull)
             head = str(run.data.get("pr_head") or run.data.get("head") or "")
             await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
@@ -366,6 +466,11 @@ def diff(run: Run) -> dict[str, Any]:
     where = worktree if worktree and Path(worktree).is_dir() else folder
     if not where or not base:
         return {"files": [], "patch": "", "truncated": False, "base": "", "head": "", "commits": []}
+    now = _seen(run)
+    if now != head and gitcmd.git(["cat-file", "-e", f"{now}^{{commit}}"], where).ok:
+        # Commits that came after the run; what was merged in from the base is not among them.
+        fork = ["merge-base", f"refs/remotes/origin/{run.data.get('base')}", now]
+        base, head = gitcmd.out(fork, where) or base, now
     span = f"{base}..{head or 'HEAD'}"
     files: dict[str, dict[str, Any]] = {}
     for line in gitcmd.out(["diff", "--numstat", span, "--"], where).splitlines():

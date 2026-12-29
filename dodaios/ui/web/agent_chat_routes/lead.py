@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Final
 
 from fastapi import (
     APIRouter,
@@ -118,7 +118,7 @@ def get_thread_link(ref: str, request: Request) -> dict[str, Any]:
     thread (or more than one) answers to it; the chat then draws plain text.
     """
     from dodaios.agent_chat.catalog import provider_row
-    from dodaios.society.coding_threads import _label_of
+    from dodaios.society.coding_threads import _label_of, access_label
     from dodaios.ui.web.agent_chat_routes.sessions import _STATES
 
     svc = _r._service(request)
@@ -164,6 +164,7 @@ def get_thread_link(ref: str, request: Request) -> dict[str, Any]:
         "cwd": session.cwd,
         "running": running,
         "state": state,
+        "access": access_label(session),
     }
 
 
@@ -448,15 +449,32 @@ async def get_lead_standing(ended: bool = False) -> dict[str, Any]:
     return view
 
 
-@router.post("/lead/standing", status_code=201, summary="The owner hands over a standing task")
-async def post_lead_standing(body: LeadStandingBody) -> dict[str, Any]:
+#: The owner's own clicks. The assistant sets up, changes and accepts a standing task
+#: with its tool, which needs the owner's words for it (docs/standing-tasks.md).
+_OWNERS_CLICK: Final[dict[str, Any]] = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": "standing_task",
+}
+
+
+@router.post(
+    "/lead/standing",
+    status_code=201,
+    summary="The owner hands over a standing task",
+    openapi_extra=_OWNERS_CLICK,
+)
+async def post_lead_standing(body: LeadStandingBody, request: Request) -> dict[str, Any]:
     from dodaios.standing_tasks import service
     from dodaios.standing_tasks.models import StandingError
 
     # Written in the panel, not said in a chat: no ``origin_session``, so the service
-    # gives it what a task set up outside a chat gets.
+    # gives it what a task set up outside a chat gets. A call that names an agent's
+    # chat gets no more than that chat's mode.
     try:
-        task = await service.take_on(**body.model_dump(exclude_none=True), origin="owner")
+        task = await service.take_on(
+            **body.model_dump(exclude_none=True), origin="owner",
+            origin_session=request.headers.get("x-jarvis-chat-session", "").strip(),
+        )
     except StandingError as exc:
         raise _r._standing_refused(exc) from exc
     return {"task": task.to_dict()}
@@ -479,7 +497,11 @@ async def get_lead_standing_task(
     return {"task": task.to_dict(), "runs": [run.to_dict() for run in log_rows]}
 
 
-@router.patch("/lead/standing/{standing_id}", summary="Change a standing task's wording or pace")
+@router.patch(
+    "/lead/standing/{standing_id}",
+    summary="Change a standing task's wording or pace",
+    openapi_extra=_OWNERS_CLICK,
+)
 async def patch_lead_standing(standing_id: str, body: LeadStandingPatchBody) -> dict[str, Any]:
     from dodaios.standing_tasks import service
     from dodaios.standing_tasks.models import StandingError
@@ -497,6 +519,7 @@ async def patch_lead_standing(standing_id: str, body: LeadStandingPatchBody) -> 
 @router.post(
     "/lead/standing/{standing_id}/{action}",
     summary="Accept, decline, pause, resume, end or run a standing task now",
+    openapi_extra=_OWNERS_CLICK,
 )
 async def act_on_lead_standing(standing_id: str, action: str, request: Request) -> dict[str, Any]:
     from dodaios.core.protocols import started_by_user
@@ -547,11 +570,14 @@ async def get_lead_triggers() -> dict[str, Any]:
     return await _r._trigger_view()
 
 
+#: The owner's switches: an agent that calls one for them asks first.
+_OWNER_SWITCH: Final[dict[str, Any]] = {"x-jarvis-dangerous": True}
+
+
 @router.put(
     "/lead/triggers",
     summary="Set the accept mode, source rules and policies",
-    # The accept mode decides what the assistant does without being asked.
-    openapi_extra={"x-jarvis-dangerous": True},
+    openapi_extra=_OWNER_SWITCH,
 )
 async def put_lead_triggers(body: dict[str, Any]) -> dict[str, Any]:
     from dodaios.lead_triggers import TriggerSettings
@@ -561,7 +587,11 @@ async def put_lead_triggers(body: dict[str, Any]) -> dict[str, Any]:
     return await _r._trigger_view()
 
 
-@router.post("/lead/triggers/policies/{policy_id}/promote", summary="Let one policy act")
+@router.post(
+    "/lead/triggers/policies/{policy_id}/promote",
+    summary="Let one policy act",
+    openapi_extra=_OWNER_SWITCH,
+)
 async def promote_lead_trigger_policy(policy_id: str) -> dict[str, Any]:
     service = _r._trigger_service()
     if await service.promote(policy_id) is None:
@@ -582,7 +612,11 @@ async def get_lead_prepared(thread_key: str = "") -> dict[str, Any]:
     }
 
 
-@router.put("/lead/prepared/settings", summary="Switch the kinds of preparation on or off")
+@router.put(
+    "/lead/prepared/settings",
+    summary="Switch the kinds of preparation on or off",
+    openapi_extra=_OWNER_SWITCH,
+)
 async def put_lead_prepared_settings(body: dict[str, Any]) -> dict[str, Any]:
     from dodaios.lead_triggers.prepare import PrepareSettings
 

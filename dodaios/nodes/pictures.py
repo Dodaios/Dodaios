@@ -29,6 +29,11 @@ log = logging.getLogger(__name__)
 
 #: File endings taken as pictures.
 SUFFIXES: Final[frozenset[str]] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+#: What Pillow may read a picture file as, whatever its name says. Left open, it
+#: also takes PostScript and starts Ghostscript on it.
+RASTER_FORMATS: Final[tuple[str, ...]] = tuple(
+    "PNG JPEG WEBP GIF BMP TIFF AVIF JPEG2000 ICO TGA PPM PCX DDS QOI SGI".split()
+)
 #: A file larger than this is not read at all.
 MAX_FILE_BYTES: Final[int] = 25 * 1024 * 1024
 #: The longest side a picture is scaled to (a slide is 1280 x 720).
@@ -69,7 +74,7 @@ def data_url(path: Path) -> str:
     if size > MAX_FILE_BYTES:
         raise ValueError(f"{path} is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     try:
-        with Image.open(path) as opened:
+        with Image.open(path, formats=RASTER_FORMATS) as opened:
             opened.load()
             picture = opened.copy()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:

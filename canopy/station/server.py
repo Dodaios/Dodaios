@@ -32,6 +32,7 @@ from station.ledger import Checkpoints, checkpoint
 from station.linked import linked_workspaces
 from station.observation import StudioFeed
 from station.outputs import Deliveries
+from station.peer_owner import SOCKET_SCOPE_KEY, peer_is_local_user
 from station.photos import PhotoError, Photos
 from station.process import DIMENSIONS, PROFILES, Game, ample_memory
 from station.production import MEDIA, SOLIDS, Production
@@ -152,7 +153,15 @@ class Station:
 
     @web.middleware
     async def guard(self, request, handler):
-        if request.remote != "127.0.0.1":
+        if request.remote != "127.0.0.1" or request.transport is None:
+            raise web.HTTPForbidden()
+        # Every account on the computer can connect here, with any header it likes.
+        ends = {
+            SOCKET_SCOPE_KEY: True,
+            "client": request.transport.get_extra_info("peername"),
+            "server": request.transport.get_extra_info("sockname"),
+        }
+        if not await asyncio.to_thread(peer_is_local_user, ends):
             raise web.HTTPForbidden()
         own = "http://" + request.headers.get("Host", "").lower()
         if own not in self.origins:

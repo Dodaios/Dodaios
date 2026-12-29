@@ -166,6 +166,21 @@ def test_safety_path_is_forbidden_for_read_and_write(client) -> None:
     assert write.status_code == 403
 
 
+def test_a_parent_table_never_returns_a_protected_value(client) -> None:
+    tc, config_file, _ = client
+    config_file.write_text(
+        '[brain.providers.openai]\nmodel = "m"\napiKey = "CANARY"\n'
+        'headers = { Authorization = "CANARY", X-Trace = "on" }\n'
+        '[[brain.fallbacks]]\nname = "a"\ntoken = "CANARY"\n',
+        encoding="utf-8",
+    )
+    value = tc.get("/api/control/config", params={"path": "brain"}, headers=AUTH).json()["value"]
+    assert value == {
+        "providers": {"openai": {"model": "m", "headers": {"X-Trace": "on"}}},
+        "fallbacks": [{"name": "a"}],
+    }
+
+
 def test_language_rejects_invalid_code(client) -> None:
     # A bad language code is rejected at the boundary (422), never written.
     tc, _, _ = client
@@ -371,3 +386,50 @@ def test_providers_snapshot(client) -> None:
     res = tc.get("/api/control/providers", headers=AUTH)
     assert res.status_code == 200
     assert "providers" in res.json() and "settings" in res.json()
+
+
+def test_both_steps_of_a_config_change_are_marked_dangerous() -> None:
+    """``dodaiosctl api control ...`` asks for ``--yes`` where the route carries the flag."""
+    from fastapi import FastAPI
+
+    from dodaios.ui.web import control_routes
+
+    app = FastAPI()
+    app.include_router(control_routes.router)
+    paths = app.openapi()["paths"]
+    assert paths["/api/control/config"]["put"]["x-jarvis-dangerous"] is True
+    assert paths["/api/control/config/confirm"]["post"]["x-jarvis-dangerous"] is True
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "done"),
+    [
+        ("GET", "/api/control/api-key", None, "revealed"),
+        ("PUT", "/api/control/api-key", {"value": "my-own-key-123456", "confirm": True},
+         "replaced"),
+        ("POST", "/api/control/api-key/rotate", {"confirm": True}, "regenerated"),
+    ],
+)  # fmt: skip
+def test_every_key_action_is_recorded_without_the_key(
+    client, caplog, method, path, body, done
+) -> None:
+    tc, _, _ = client
+    caplog.set_level("INFO", logger="dodaios.control")
+    assert tc.request(method, path, json=body, headers=AUTH).status_code == 200
+    [line] = [r.getMessage() for r in caplog.records if r.name == "dodaios.control"]
+    assert done in line and "testclient" in line
+    assert not any(key in line for key in (KEY, "my-own-key-123456", "jctl_rotated"))
+
+
+@pytest.mark.parametrize(
+    "body", [{"key": KEY, "confirm": True}, KEY, {"value": {"x": KEY}, "confirm": True}]
+)
+def test_a_malformed_key_replacement_never_echoes_the_key(client, body) -> None:
+    from dodaios.ui.web.internal_error import install_internal_error_answer
+
+    tc, _, _ = client
+    install_internal_error_answer(tc.app)  # as the server does for the whole app
+    res = tc.put("/api/control/api-key", json=body, headers=AUTH)
+    assert res.status_code == 422
+    assert KEY not in res.text
+    assert res.json()["detail"][0]["loc"][0] == "body"

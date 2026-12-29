@@ -444,6 +444,16 @@ def build_stt_from_config(stt_cfg: Any, *, dictionary_bias: bool = True) -> Any:
     return _build_local_fallback(stt_cfg, language)
 
 
+def hosted_stt_ready(configured: str = "") -> bool:
+    """Whether any hosted recognizer, or the ``configured`` one, has a usable key."""
+    return any(_stt_family_has_key(name) for name in {*_STT_SECRET_CANDIDATES, configured} - {""})
+
+
+def stt_secret_slots() -> list[str]:
+    """Every credential slot a hosted recognizer reads."""
+    return [slot for pairs in _STT_SECRET_CANDIDATES.values() for slot, _env in pairs]
+
+
 def available_stt_provider_names() -> list[str]:
     """Providers this host could transcribe with now: keyed and registered, then local."""
     names: list[str] = []
@@ -781,10 +791,12 @@ __all__ = [
     "available_stt_provider_names",
     "build_named_stt_provider",
     "build_stt_from_config",
+    "hosted_stt_ready",
     "mark_wake_gpu_bad",
     "provider_runs_on_device",
     "resolve_keyed_stt_fallback",
     "resolve_stt_model",
     "stt_family_id",
+    "stt_secret_slots",
     "wake_gpu_probe_cached",
 ]

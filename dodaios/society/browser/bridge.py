@@ -5,24 +5,32 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from dodaios.core.protocols import BrainMessage, BrainRequest, ImageBlock, ToolResult
-from dodaios.safety.action_policy import host_risk
+from dodaios.safety.action_policy import commit_category, host_risk
+from dodaios.safety.bypass import bypass_counts, follows_chat
+from dodaios.safety.reversibility import unattended_origin
 
 from ..approval_cards import close_card, note_blocked, open_card
+from ..parked_calls import park, step_said_yes_to, step_taken
 from .commit_gate import (
     COMMIT_VERB,
+    PAYMENT_KIND,
     CommitMemory,
     CommitStep,
     blocker_hint,
     commit_step,
+    link_address,
     payment_step,
+    unreadable_press,
 )
 
 log = logging.getLogger(__name__)
@@ -44,6 +52,12 @@ def _not_approved(step: CommitStep, outcome: str) -> str:
             "themselves; nothing was clicked by you. Do not continue the task in the "
             "browser or another way; say that the browser is theirs now."
         )
+    if outcome == "queued":
+        return (
+            f"Nobody is watching this run, so this was not done: {step.summary}. It waits in the "
+            "person's approval queue; if they approve it, the app starts this browser task again "
+            "for them. Do not retry it; say in your final reply what is waiting."
+        )
     if outcome == "timeout":
         return (
             f"Nobody answered the approval for: {step.summary}. Nothing was clicked and the "
@@ -54,6 +68,65 @@ def _not_approved(step: CommitStep, outcome: str) -> str:
         f"The person declined: {step.summary}. Nothing was clicked. Do not try another "
         "way to do it; report that it was not done."
     )
+
+
+def _who_watches(ctx: Any, args: dict) -> tuple[bool, str, bool]:
+    """Whether the run is unattended, the step the person said yes to when an earlier run of
+    this task stopped at it, and whether nobody is around for a card: after a yes they are."""
+    unattended = bool(unattended_origin(getattr(ctx, "config", None)))
+    yes = step_said_yes_to(args)
+    return unattended, yes, unattended and not yes
+
+
+def _page_mode(agent: Any) -> str | None:
+    """The mode that judges plain page work: the agent's own, in Bypass its ceiling alone."""
+    return "" if str(agent.approval_mode) == "bypass" and not bypass_counts() else None
+
+
+def _asked_in_bypass(
+    name: str, page_url: str, steps: list[CommitStep], commits: CommitMemory, *, unnamed: bool
+) -> tuple[str, str] | None:
+    """What Bypass answered for this step and the step in words, for the activity log.
+    ``unnamed``: it answered for a step without a control that commits something (an upload)."""
+    if steps and commits.record[-1]["by"] == "bypass":
+        return commit_category(steps[-1].kind), "; ".join(step.summary for step in steps)
+    if unnamed and not steps:
+        return name, f"Browser: {name} on {urlsplit(page_url).hostname or ''}"
+    return None
+
+
+def _step_mode(mode: str | None, *, asks_alone: bool) -> str | None:
+    """The mode that judges one browser step (``approvals.decide``).
+
+    ``asks_alone``: outside Bypass a step that commits something in a run nobody watches asks,
+    unless a rule the person saved on the agent covers it.
+    """
+    return "ask" if asks_alone and mode != "always_ask" else mode
+
+
+class _LaterYes:
+    """The person's yes to the step an earlier run of this task stopped at. It counts once in
+    the whole run, however often that starts the task."""
+
+    def __init__(self, step: str) -> None:
+        self.left = step
+        self._taken: CommitStep | None = None
+
+    def use(self, step: CommitStep) -> bool:
+        """Whether ``step`` is the one they said yes to; the yes is used up then."""
+        if step.summary != self.left:
+            return False
+        self.left, self._taken = "", step
+        step_taken()
+        return True
+
+    def covers(self, commits: CommitMemory, step: CommitStep, now: float) -> bool:
+        """After that step only the question it opened is covered: the next "Send" can be
+        another message, whatever its button says."""
+        first = commits.last(step)
+        if first is None or not commits.covers(step, now):
+            return False
+        return first is not self._taken or step.answers(first)
 
 
 def _refusal(commits: CommitMemory, result: dict | None = None) -> ToolResult | None:
@@ -109,17 +182,60 @@ def brain_messages(rows: list[dict[str, Any]]) -> tuple[BrainMessage, ...]:
     return tuple(messages)
 
 
+#: Browser actions that only read or move around; a read-only run has no others.
+READ_ACTIONS = frozenset(
+    {
+        "search",
+        "navigate",
+        "go_back",
+        "scroll",
+        "switch",
+        "close",
+        "extract",
+        "find_elements",
+        "search_page",
+        "screenshot",
+        "get_dropdown_options",
+        "dropdown_options",
+        "find_text",
+        "read_file",
+        "done",
+        "wait",
+    }
+)
+_OUTSIDE_WORKSPACE = "Browser file access stays in the agent workspace"
+
+
+def _stays_inside(workspace: Path, parameters: dict[str, Any]) -> bool:
+    """Every file an action names lies in the workspace, also behind a symlink."""
+    return all(
+        (workspace / str(parameters[field])).resolve().is_relative_to(workspace)
+        for field in ("file_name", "file_path", "path")
+        if field in parameters
+    )
+
+
 class ApprovedBrowserAction:
     """One already-policy-checked action; the executor issues its permit."""
 
     name = "society_browser_action"
     risk_tier = "monitor"
+    #: Judged before it got here: ``execute_live`` asked wherever the step commits something.
+    reversibility = "reversible"
     description = "Apply one policy-checked browser action in the current agent session."
     schema = {"type": "object", "properties": {"action": {"type": "object"}}}
     is_action_tool = True
 
-    def __init__(self, apply: Any, *, read_only: bool = False) -> None:
+    def __init__(
+        self, apply: Any, *, read_only: bool = False, private: bool = False,
+        settled_in_bypass: tuple[str, str] | None = None,
+    ) -> None:
         self._apply = apply
+        #: What Bypass answered before the step got here, and the step in words: for the
+        #: activity log, where the click itself is only a number.
+        self.settled_in_bypass = settled_in_bypass
+        #: The browser's answer repeats what it typed: no event keeps it then.
+        self.private_output = private
         if read_only:
             self.risk_tier = "safe"
             self.is_action_tool = False
@@ -134,26 +250,99 @@ class ApprovedBrowserAction:
 def _hands_over_files_or_code(action: str) -> bool:
     """Uploads a file, writes one, or runs script: each still needs a person."""
     lowered = action.lower()
-    return any(part in lowered for part in ("upload", "file", "evaluate", "javascript", "script"))
+    parts = ("upload", "file", "pdf", "evaluate", "javascript", "script")
+    return any(part in lowered for part in parts)
 
 
-def _fallback_browser_tier(
-    name: str, parameters: dict[str, Any], payload: dict[str, Any]
+def _browser_tier(
+    name: str, parameters: dict[str, Any], target: Any, url: str, *, read_only: bool = False
 ) -> str:
-    """Return 'ask' for file/script transfers and opaque live-page click/submit/Enter actions."""
-    if _hands_over_files_or_code(name):
-        return "ask"
-    if not ("target" in payload and payload.get("target") is None and payload.get("url")):
-        return "monitor"
-    if name in {"click", "click_element", "click_element_by_index", "submit"}:
-        return "ask"
-    if name == "send_keys" and "enter" in str(parameters.get("keys") or "").lower():
+    """The tier of a step that commits nothing by its label.
+
+    'ask' for file/script transfers and presses of a control nobody can name.
+    """
+    if name in READ_ACTIONS:
+        return "safe" if read_only else "monitor"
+    if _hands_over_files_or_code(name) or unreadable_press(name, parameters, target, url):
         return "ask"
     return "monitor"
 
 
-async def wait_for_browser_approval(runtime: Any, approval_id: str, session: Any) -> bool:
-    """A one-shot approval belongs to this task and is cancelled with it."""
+_USERNAME = re.compile(r"<secret>\w+_username</secret>")
+
+
+def _holds_a_login(value: Any) -> bool:
+    """A stored login's placeholder anywhere in an action's parameters."""
+    if isinstance(value, dict):
+        return any(_holds_a_login(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_holds_a_login(item) for item in value)
+    return "<secret>" in str(value)
+
+
+def _refused_outright(
+    name: str, parameters: dict[str, Any], workspace: Path, *, read_only: bool
+) -> str:
+    """Why this step never runs, whatever the person's rules say, or ``""``."""
+    address = parameters.get("url")
+    if address and urlsplit(str(address)).scheme not in {"http", "https"}:
+        return "Browser actions only navigate HTTP(S) websites"
+    if address and "\\" in urlsplit(str(address)).netloc:
+        # Chrome ends the site name there: another site than the one checked here.
+        return "This address names two websites; navigate to the plain address"
+    carried = parameters
+    if name == "navigate":
+        # A user name in the path of its own site is allowed; the worker checks the site.
+        path, _, query = str(address or "").partition("?")
+        carried = {**parameters, "url": _USERNAME.sub("", path) + query}
+    if name not in {"input", "input_text", "done"} and _holds_a_login(carried):
+        # The browser library would fill the value into any action: an
+        # address, a search or a file would carry it off its own site.
+        return "A stored login is only typed into a field of its site"
+    if not _stays_inside(workspace, parameters):
+        return _OUTSIDE_WORKSPACE
+    writes = name == "screenshot" and parameters.get("file_name")
+    if read_only and (name not in READ_ACTIONS or writes):
+        return "This browser task is read-only; writing actions are blocked."
+    return ""
+
+
+def _commits(name: str, parameters: dict[str, Any], target: Any, url: str) -> list[CommitStep]:
+    """What this step commits for the person: payment details typed, a control pressed."""
+    if name in READ_ACTIONS:
+        return []
+    found = (
+        payment_step(name, parameters, target, url), commit_step(name, parameters, target, url)
+    )
+    return [step for step in found if step is not None]
+
+
+def _as_kept(proposal: dict[str, Any], steps: list[CommitStep]) -> dict[str, Any]:
+    """The action as the approval row, the events and the audit log keep it: payment details
+    it types into the page are left out."""
+    if all(step.kind != PAYMENT_KIND for step in steps):
+        return proposal
+    return {
+        name: {
+            key: "(not shown)" if key in {"text", "keys"} else value
+            for key, value in parameters.items()
+        }
+        for name, parameters in proposal.items()
+    }
+
+
+#: How often an open card looks for its answer.
+_CARD_POLL_S: Final = 0.5
+#: The note of a card that the switch to Bypass answered.
+_BY_BYPASS: Final = "answered by the switch to Bypass"
+
+
+async def wait_for_browser_approval(
+    runtime: Any, approval_id: str, session: Any,
+    *, in_bypass: Callable[[], Awaitable[bool]] | None = None,
+) -> bool:
+    """A one-shot approval belongs to this task and is cancelled with it. The person's switch
+    of the chat to Bypass (``in_bypass``) answers it as it does every open card."""
     try:
         async with asyncio.timeout(600):
             while True:
@@ -162,7 +351,10 @@ async def wait_for_browser_approval(runtime: Any, approval_id: str, session: Any
                     return True
                 if not row or str(row.state) in {"denied", "blocked"}:
                     return False
-                await asyncio.sleep(0.5)
+                if in_bypass is not None and await in_bypass():
+                    await runtime.approvals.resolve(approval_id, approve=True, note=_BY_BYPASS)
+                    continue
+                await asyncio.sleep(_CARD_POLL_S)
     except TimeoutError:
         # The caller reports a declined action; the finally block clears the UI card.
         return False
@@ -176,17 +368,19 @@ async def wait_for_browser_approval(runtime: Any, approval_id: str, session: Any
 
 async def ask_commit(
     runtime: Any, caller: Any, session: Any, step: Any, proposal: dict, *, trace_id: str,
-    chat_session_id: str,
+    chat_session_id: str, in_bypass: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
     """Ask the person about one committing click.
 
-    The outcome is ``approved``, ``declined``, ``taken_over`` (the person does
-    the step in the browser themselves) or ``timeout``.
+    The outcome is ``approved``, ``bypass`` (the chat was switched to it while the card was
+    open), ``declined``, ``taken_over`` (the person does the step in the browser themselves)
+    or ``timeout``.
 
     The row in the approvals table is the truth; the browser panel, the
     needs-you list and the chat that started the task each show it. The card
     says what is about to be clicked, where, and what the page says about it.
     """
+    name = next(iter(proposal), "click")
     approval = await runtime.approvals.enqueue(
         agent_id=caller.agent_id,
         trace_id=trace_id,
@@ -204,7 +398,7 @@ async def ask_commit(
             {
                 "kind": "approval",
                 "id": approval.id,
-                "action": next(iter(proposal), "click"),
+                "action": name,
                 "summary": step.summary,
                 "commit": step.to_dict(),
             }
@@ -217,8 +411,9 @@ async def ask_commit(
     )
     outcome = "declined"
     try:
-        if await wait_for_browser_approval(runtime, approval.id, session):
-            outcome = "approved"
+        if await wait_for_browser_approval(runtime, approval.id, session, in_bypass=in_bypass):
+            row = await runtime.approvals.get(approval.id)
+            outcome = "bypass" if row is not None and row.note == _BY_BYPASS else "approved"
         else:
             row = await runtime.approvals.get(approval.id)
             # ``wait_for_browser_approval`` closes an unanswered row with this note.
@@ -227,10 +422,102 @@ async def ask_commit(
             elif row is not None and str(row.note) == TAKEN_OVER_NOTE:
                 outcome = TAKEN_OVER_NOTE
     finally:
-        await close_card(
-            runtime, caller, approval.id, "expired" if outcome == "timeout" else outcome
-        )
+        shown = {"timeout": "expired", "bypass": "approved"}.get(outcome, outcome)
+        await close_card(runtime, caller, approval.id, shown)
     return outcome
+
+
+async def ask_step(
+    runtime: Any, caller: Any, session: Any, proposal: dict, url: str, *, trace_id: str,
+    in_bypass: Callable[[], Awaitable[bool]] | None = None,
+) -> bool:
+    """Ask the person about a step without a label of its own (a file, an unnamed control)."""
+    name = next(iter(proposal))
+    approval = await runtime.approvals.enqueue(
+        agent_id=caller.agent_id,
+        trace_id=trace_id,
+        capability="core:browser",
+        action={"action": proposal, "resume_in_place": True},
+        summary=f"Browser: {name} on {url}"[:300],
+    )
+    if session:
+        session.publish({"kind": "approval", "id": approval.id, "action": name})
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    await open_card(
+        runtime, caller, approval.id,
+        what=f"Browser: {name}" + (f" on {host}" if host else ""),
+        where=host, browser=True,
+    )
+    allowed = False
+    try:
+        allowed = await wait_for_browser_approval(
+            runtime, approval.id, session, in_bypass=in_bypass
+        )
+    finally:
+        await close_card(runtime, caller, approval.id, "approved" if allowed else "declined")
+    return allowed
+
+
+def _one_site(name: str, other: str) -> bool:
+    """The same host name, or one below the other."""
+    return f".{name}".endswith(f".{other}") or f".{other}".endswith(f".{name}")
+
+
+class RunLogins:
+    """The logins of one run: what the browser may type and what no answer may show."""
+
+    def __init__(
+        self, agent_id: str, stored: dict[str, dict[str, str]], broker: Any,
+        declined: Iterable[str] = (),
+    ) -> None:
+        self._agent_id, self._broker, self._has_stored = agent_id, broker, bool(stored)
+        # The owner said no to signing in there: the agent's own copy stays out too,
+        # whether it is stored for that name, one below it or the site above it. A
+        # login's own site has the "*."; the platform page it also works on is no site of it.
+        sites: dict[str, str] = {}
+        for pattern in sorted(stored, key=lambda one: not one.startswith("*.")):
+            for name in stored[pattern]:
+                sites.setdefault(name, pattern.removeprefix("*."))
+        gone = {
+            name for name, site in sites.items()
+            if any(_one_site(site, domain) for domain in declined)
+        }
+        self.typed = {
+            pattern: {name: value for name, value in scoped.items() if name not in gone}
+            for pattern, scoped in stored.items() if not gone.issuperset(scoped)
+        }
+        if broker is not None:
+            for pattern, scoped in broker.sensitive_data.items():
+                self.typed.setdefault(pattern, {}).update(scoped)
+
+    async def masked(self, value: Any) -> Any:
+        """``value`` without any login value, for the calling agent.
+
+        The runner already swaps typed values for placeholders; this also
+        catches a value a page or an error echoed in a form it did not know.
+        """
+        from ..credentials import current_vault
+
+        if self._broker is not None:
+            value = self._broker.redact(value)
+        vault = current_vault() if self._has_stored else None
+        if vault is not None:
+            value = await asyncio.to_thread(vault.redact_payload, self._agent_id, value)
+        return value
+
+    async def refusal(self, commits: CommitMemory, done: dict | None = None) -> ToolResult | None:
+        refused = _refusal(commits, done)
+        if refused is None:
+            return None
+        return replace(
+            refused,
+            output=await self.masked(refused.output),
+            error=await self.masked(refused.error),
+        )
+
+    def release(self) -> None:
+        if self._broker is not None:
+            self._broker.release()
 
 
 async def stored_logins(agent_id: str) -> dict[str, dict[str, str]]:
@@ -249,11 +536,13 @@ async def stored_logins(agent_id: str) -> dict[str, dict[str, str]]:
 
 async def prepare_broker_logins(
     runtime: Any, caller: Any, live: Any, task: str, *, trace_id: str, session_id: str,
+    in_bypass: bool = False,
 ) -> Any:
     """Resolve the ``cred:`` handles a browser task names (credential_broker/broker.py).
 
-    The first login on a site asks the owner through an approval card; the
-    values reach the browser runner only, never the model or this task text.
+    Outside Bypass the first login on a site asks the owner through an approval card. The
+    password, a one-time code and an email address reach the browser runner only,
+    never the model or this task text; a public username is named in the task.
     """
     from dodaios.credential_broker import broker_for, find_handles
 
@@ -275,6 +564,7 @@ async def prepare_broker_logins(
 
     return await broker_for(runtime.data_dir).prepare_browser(
         caller.agent_id, task, authorize, session_id=session_id, trace_id=trace_id,
+        in_bypass=in_bypass,
     )
 
 
@@ -284,9 +574,11 @@ async def execute_live(
     from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
 
     from ..approvals import Verdict, decide
+    from ..surface import chat_approval_mode
     from .tool import _default_provider
 
     live = jobs.live
+    unattended, approved_step, nobody_answers = _who_watches(ctx, args)
     turn_trace = str(getattr(ctx, "trace_id", "") or "")
     approval_ref = str((getattr(ctx, "config", {}) or {}).get("approval_ref", ""))
     chat_session_id = (
@@ -387,11 +679,70 @@ async def execute_live(
 
     denied = False
     commits = CommitMemory()
+    later_yes = _LaterYes(approved_step)
+
+    async def leave_waiting(step: CommitStep, what: str) -> str:
+        """Nobody answers a card now, and the page is gone when somebody does: the whole task
+        waits in the approval queue, with the step it stopped at."""
+        await park(
+            runtime, caller, "society_browser", args,
+            session_id=chat_session_id, what=what, step=what,
+        )
+        commits.note(step, approved=False, now=time.monotonic(), by="queued")
+        return _not_approved(step, "queued")
+
+    async def effective_mode(current: Any) -> str | None:
+        """The chat's mode as it is now; Bypass only for the work it answers for."""
+        mode = await chat_approval_mode(runtime, current, chat_session_id)
+        counts = bypass_counts(getattr(ctx, "config", None), in_chat=chat_session_id)
+        return "ask" if mode == "bypass" and not counts else mode
+
+    async def switched() -> bool:
+        return await effective_mode(caller) == "bypass"
+
+    async def settle(
+        step: CommitStep, proposal: dict, trace_id: str, *, asks: bool, in_bypass: bool
+    ) -> str:
+        """Let one committing step pass, or say why it may not: asked, covered or by rule."""
+        now = time.monotonic()
+        # Money and the person's account ask in every mode but Bypass: a standing
+        # "always allow" and an earlier yes remove the other cards, never these.
+        if step.severity != "confirm" or in_bypass:
+            if later_yes.use(step):
+                commits.note(step, approved=True, now=now)
+                return ""
+            if not asks:
+                # The agent's own rules let this run, a standing "always allow" or its
+                # Bypass mode. The result still names what was committed.
+                commits.note(step, approved=True, now=now, by="bypass" if in_bypass else "rule")
+                return ""
+        covered = later_yes.covers(commits, step, now)
+        if not covered and nobody_answers:
+            return await leave_waiting(step, step.summary)
+        if not covered:
+            outcome = await ask_commit(
+                runtime, caller, live.sessions.get(caller.agent_id), step, proposal,
+                trace_id=trace_id, chat_session_id=chat_session_id, in_bypass=switched,
+            )
+            if outcome == "bypass":
+                commits.note(step, approved=True, now=time.monotonic(), by="bypass")
+                return ""
+            if outcome != "approved":
+                commits.note(step, approved=False, now=now, by=outcome)
+                if outcome in {"declined", TAKEN_OVER_NOTE}:
+                    live.stop_turn(caller.agent_id, turn_trace)
+                return _not_approved(step, outcome)
+        commits.note(step, approved=True, now=time.monotonic(), covered=covered)
+        return ""
 
     async def action(payload: dict) -> dict:
         nonlocal denied
         if denied or await runtime.store.kill_switch():
             return {"ok": False, "error": "Browser action cancelled or denied"}
+        if (caller.agent_id, turn_trace) in live.stopped_turns:
+            # A second call of the turn was still starting when the person said no.
+            denied = True
+            return {"ok": False, "error": stopped_message}
         current = await runtime.roster.get(caller.agent_id)
         if current is None or str(current.state) != "active":
             return {"ok": False, "error": "Agent is not active"}
@@ -417,52 +768,22 @@ async def execute_live(
         parameters = proposal[name]
         if not isinstance(parameters, dict):
             return {"ok": False, "error": "Invalid browser action parameters"}
-        target_url = parameters.get("url")
-        if target_url and urlsplit(str(target_url)).scheme not in {"http", "https"}:
-            denied = True
-            return {"ok": False, "error": "Browser actions only navigate HTTP(S) websites"}
+        target = payload.get("target")
+        page_url = str(payload.get("url") or "")
         # The dark web never opens, in any mode and under any rule (``action_policy``):
-        # neither as a destination nor as the page the browser already stands on.
-        for where in (target_url, payload.get("url")):
+        # not as a destination, behind a link, or as the page the browser stands on.
+        href = target.get("href") if isinstance(target, dict) else ""
+        for where in (parameters.get("url"), link_address(page_url, str(href or "")), page_url):
             blocked = host_risk(str(where or ""))
             if blocked is not None:
                 denied = True
                 live.stop_turn(caller.agent_id, turn_trace)
                 await note_blocked(runtime, caller, blocked, str(where))
                 return {"ok": False, "error": f"Blocked: {blocked.reason} Do not try another way."}
-        for field in ("file_name", "file_path", "path"):
-            if field in parameters:
-                target = (workspace / str(parameters[field])).resolve()
-                if not target.is_relative_to(workspace):
-                    denied = True
-                    return {
-                        "ok": False,
-                        "error": "Browser file access stays in the agent workspace",
-                    }
-        read_actions = {
-            "search",
-            "navigate",
-            "go_back",
-            "scroll",
-            "switch",
-            "close",
-            "extract",
-            "find_elements",
-            "search_page",
-            "screenshot",
-            "get_dropdown_options",
-            "dropdown_options",
-            "find_text",
-            "read_file",
-            "done",
-            "wait",
-        }
-        if read_only and name not in read_actions:
+        refusal = _refused_outright(name, parameters, workspace, read_only=read_only)
+        if refusal:
             denied = True
-            return {
-                "ok": False,
-                "error": "This browser task is read-only; writing actions are blocked.",
-            }
+            return {"ok": False, "error": refusal}
         # Working a page (click, type, choose, press a key) is the browser's
         # job and runs without a card: one card per click made the browser
         # unusable (the person, 2026-11-13). What asks is the one control that
@@ -470,78 +791,61 @@ async def execute_live(
         # run works up to it and the card names exactly that click
         # (``commit_gate``). What hands the person's own files or code to a
         # website still asks.
-        page_url = str(payload.get("url") or "")
-        step = (
-            None
-            if name in read_actions
-            else commit_step(name, parameters, payload.get("target"), page_url)
-            or payment_step(name, parameters, payload.get("target"), page_url)
+        steps = _commits(name, parameters, target, page_url)
+        kept = _as_kept(proposal, steps)
+        verb = COMMIT_VERB if steps else name
+        tier = "ask" if steps else _browser_tier(
+            name, parameters, target, page_url, read_only=read_only
         )
-        verb = name
-        if name in read_actions:
-            tier = "safe" if read_only else "monitor"
-        elif step is not None:
-            tier, verb = "ask", COMMIT_VERB
-        else:
-            tier = _fallback_browser_tier(name, parameters, payload)
-        verdict = decide(current, "core:browser", tier, verb=verb)
+        # A chat set to ask is asked at the committing click, also when the
+        # agent itself works in Bypass. Plain page work stays without cards.
+        said_yes = any(step.summary == later_yes.left for step in steps)
+        mode = await effective_mode(current) if tier == "ask" else _page_mode(current)
+        in_bypass = mode == "bypass"
+        mode = _step_mode(
+            mode, asks_alone=unattended and tier == "ask" and not said_yes and not in_bypass
+        )
+        with follows_chat(chat_session_id, mode or ""):
+            verdict = decide(current, "core:browser", tier, verb=verb, approval_mode=mode)
         if verdict is Verdict.BLOCK:
             denied = True
             return {"ok": False, "error": "Browser action blocked by agent policy"}
-        if step is not None and step.severity == "confirm":
-            # Money and the person's account ask in every mode: Bypass and a
-            # standing "always allow" remove the other cards, never these.
-            verdict = Verdict.QUEUE
         trace = getattr(ctx, "trace_id", uuid4())
-        if step is not None and verdict is Verdict.QUEUE:
-            now = time.monotonic()
-            if not commits.covers(step, now):
-                outcome = await ask_commit(
-                    runtime, caller, live.sessions.get(caller.agent_id), step, proposal,
-                    trace_id=str(trace), chat_session_id=chat_session_id,
-                )
-                if outcome != "approved":
-                    denied = True
-                    commits.note(step, approved=False, now=now, by=outcome)
-                    if outcome in {"declined", TAKEN_OVER_NOTE}:
-                        live.stop_turn(caller.agent_id, turn_trace)
-                    return {"ok": False, "error": _not_approved(step, outcome)}
-            commits.note(step, approved=True, now=time.monotonic())
-        elif step is not None:
-            # The agent's own rules let this run: a standing "always allow" or
-            # its Bypass mode. The result still names what was committed.
-            commits.note(step, approved=True, now=time.monotonic(), by="rule")
-        elif verdict is Verdict.QUEUE:
-            approval = await runtime.approvals.enqueue(
-                agent_id=caller.agent_id,
-                trace_id=str(trace),
-                capability="core:browser",
-                action={"action": proposal, "resume_in_place": True},
-                summary=f"Browser: {name} on {payload.get('url', '')}"[:300],
+        for step in steps:
+            error = await settle(
+                step, kept, str(trace), asks=verdict is Verdict.QUEUE, in_bypass=in_bypass
             )
+            if error:
+                denied = True
+                return {"ok": False, "error": error}
+        if not steps and verdict is Verdict.QUEUE:
+            if nobody_answers:  # it hands the page a file or code (``_browser_tier``)
+                denied = True
+                host = urlsplit(page_url).hostname or ""
+                what = f"Browser: {name} on {host}"
+                step = CommitStep("", name, host, page_url, "")
+                return {"ok": False, "error": await leave_waiting(step, what)}
             session = live.sessions.get(caller.agent_id)
-            if session:
-                session.publish({"kind": "approval", "id": approval.id, "action": name})
-            host = (urlsplit(str(payload.get("url") or "")).hostname or "").removeprefix("www.")
-            await open_card(
-                runtime, caller, approval.id,
-                what=f"Browser: {name}" + (f" on {host}" if host else ""),
-                where=host, browser=True,
-            )
-            allowed = False
-            try:
-                allowed = await wait_for_browser_approval(runtime, approval.id, session)
-            finally:
-                await close_card(
-                    runtime, caller, approval.id, "approved" if allowed else "declined"
-                )
-            if not allowed:
+            if not await ask_step(
+                runtime, caller, session, proposal, page_url, trace_id=str(trace),
+                in_bypass=switched,
+            ):
                 denied = True
                 live.stop_turn(caller.agent_id, turn_trace)
                 return {"ok": False, "error": stopped_message}
+            if not _stays_inside(workspace, parameters):
+                denied = True  # The file was swapped while the card waited.
+                return {"ok": False, "error": _OUTSIDE_WORKSPACE}
+        if not steps:
+            commits.moved_on(name, target)
         result = await executor.execute(
-            ApprovedBrowserAction(payload["apply"], read_only=read_only),
-            {"action": proposal},
+            ApprovedBrowserAction(
+                payload["apply"], read_only=read_only, private=kept is not proposal,
+                settled_in_bypass=_asked_in_bypass(
+                    name, page_url, steps, commits, unnamed=tier == "ask" and in_bypass
+                ),
+            ),
+            {"action": kept},
             user_utterance=getattr(ctx, "user_utterance", ""),
             trace_id=trace if isinstance(trace, UUID) else uuid4(),
             config_snapshot=getattr(ctx, "config", {}),
@@ -563,18 +867,21 @@ async def execute_live(
         files.append(str(path))
     if args.get("url"):
         task = f"Start at {args['url']}. " + task
-    logins = await stored_logins(caller.agent_id)
+    stored = await stored_logins(caller.agent_id)
     broker_logins = await prepare_broker_logins(
         runtime, caller, live, task, trace_id=turn_trace, session_id=chat_session_id,
+        in_bypass=await effective_mode(caller) == "bypass",
     )
-    if broker_logins is not None:
-        task = broker_logins.task
-        for pattern, scoped in broker_logins.sensitive_data.items():
-            logins.setdefault(pattern, {}).update(scoped)
+    declined = live.decline_logins(
+        caller.agent_id, turn_trace, broker_logins.declined if broker_logins else set()
+    )
+    logins = RunLogins(caller.agent_id, stored, broker_logins, declined)
     try:
+        if (caller.agent_id, turn_trace) in live.stopped_turns:
+            return ToolResult(False, None, stopped_message)
         result = await live.run(
             caller,
-            task=task,
+            task=task if broker_logins is None else broker_logins.task,
             max_steps=max(1, min(int(args.get("max_steps") or 25), 60)),
             llm=llm,
             action=action,
@@ -582,48 +889,29 @@ async def execute_live(
             files=files,
             trace_id=turn_trace,
             chat_session_id=chat_session_id,
-            sensitive_data=logins,
+            sensitive_data=logins.typed,
+            read_only=read_only,
         )
-    except asyncio.CancelledError:
-        if broker_logins is not None:
-            broker_logins.release()
-        raise
+        if commits.record:
+            result["consequential"] = list(commits.record)
+        hint = blocker_hint(result, takeover_tool=_TAKEOVER_TOOL, login_tool=_LOGIN_TOOL)
+        if hint is not None:
+            result.update(hint)
+        result = await logins.masked(result)
+        result["usage"] = usage_total
+        result["provider"] = provider
+        result["model"] = caller.model
+        # A run that ended on a declined or unanswered commit is not a success,
+        # whatever the browser model wrote: say which click was not made.
+        refused = await logins.refusal(commits, result)
     except Exception as exc:
         # The tool result reports the failure to both the chat and the planner.
-        message = str(exc)
-        if broker_logins is not None:
-            message = broker_logins.redact(message)
-            broker_logins.release()
-        refused = _refusal(commits)
-        if refused is not None:
-            return refused
-        return ToolResult(
-            False,
-            None,
-            stopped_message if (caller.agent_id, turn_trace) in live.stopped_turns else message,
+        stopped = (caller.agent_id, turn_trace) in live.stopped_turns
+        return await logins.refusal(commits) or ToolResult(
+            False, None, stopped_message if stopped else await logins.masked(str(exc))
         )
-    if commits.record:
-        result["consequential"] = list(commits.record)
-    hint = blocker_hint(result, takeover_tool=_TAKEOVER_TOOL, login_tool=_LOGIN_TOOL)
-    if hint is not None:
-        result.update(hint)
-    if broker_logins is not None:
-        result = broker_logins.redact(result)
-        broker_logins.release()
-    if logins:
-        from ..credentials import current_vault
-
-        vault = current_vault()
-        if vault is not None:
-            # The runner already swaps typed values for placeholders; this also
-            # catches a value a page echoed in a form the runner did not know.
-            result = await asyncio.to_thread(vault.redact_payload, caller.agent_id, result)
-    result["usage"] = usage_total
-    result["provider"] = provider
-    result["model"] = caller.model
-    # A run that ended on a declined or unanswered commit is not a success,
-    # whatever the browser model wrote: say which click was not made.
-    refused = _refusal(commits, result)
+    finally:
+        logins.release()
     if refused is not None:
         return refused
 

@@ -15,13 +15,14 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from dodaios.core.protocols import ChatTurn, ToolResult
-from dodaios.tasks.schema import RetryPolicy
+from dodaios.tasks.schema import RetryPolicy, TaskSpec
 
 from .proposals import ProposalRefused, validate
 from .routines import (
     MAX_ROUTINES_PER_AGENT,
     build_task_spec,
     count_routines,
+    event_tags,
     manage_routine,
     next_run_readback,
 )
@@ -53,6 +54,55 @@ _INFORMATION = re.compile(
     r"wenn\s+ich\b[^.!?]{0,80}\b(?:würde|wollte|könnte)|explica|traduce)\b",  # i18n-allow
     re.I,
 )
+
+
+def origin_tags(runtime: Any, session_id: str) -> tuple[str, ...]:
+    """The chat a routine was asked for in, and its permission mode at that moment.
+
+    ``routine_runner._origin_mode`` never lets the routine do more than that. A chat that
+    is gone grants ``ask``. A run's own chat stands for its agent's: it may be cleaned up.
+    What an event from outside started keeps that mark in everything it sets up or changes.
+    """
+    from dodaios.agent_chat.service import in_bypass
+
+    event = event_tags()
+    service = runtime.chat_service() if runtime is not None else None
+    session = service.store.get_session(session_id) if service is not None else None
+    if session is None:
+        return (ORIGIN_PERMISSION_TAG + "ask", *event)
+    mode = "bypass" if in_bypass(session) else str(getattr(session, "permission_mode", "") or "")
+    chat = session_id.partition(":routine:")[0]
+    return (ORIGIN_SESSION_TAG + chat, ORIGIN_PERMISSION_TAG + mode, *event)
+
+
+def origin_of_request(runtime: Any, request: Any = None) -> tuple[str, ...]:
+    """:func:`origin_tags` of the chat whose tool call runs right now or makes this HTTP request:
+    a routine an agent sets up or changes gets no more than that chat. Empty for the UI and
+    the CLI."""
+    from .inherit import caller_chat
+
+    chat = caller_chat(request)
+    return origin_tags(runtime, chat) if chat else event_tags()
+
+
+def asked_through(runtime: Any, request: Any, spec: TaskSpec) -> TaskSpec:
+    """``spec`` with the limits of the chat it is created from (:func:`origin_of_request`)."""
+    origin = origin_of_request(runtime, request)
+    return spec.model_copy(update={"tags": tuple(dict.fromkeys((*spec.tags, *origin)))})
+
+
+def as_asked_in(runtime: Any, session_id: str, spec: TaskSpec) -> TaskSpec:
+    """A task an agent hands in ready-made, from the chat ``session_id``.
+
+    The tags it wrote stay as labels. One that steers the runner (another routine's origin, a
+    standing task, a trigger, the lead's own checks) is dropped: only the app sets those.
+    """
+    tags = tuple(
+        tag for tag in spec.tags
+        if tag.startswith("agent:")
+        or not (":" in tag or tag.startswith("lead-") or tag in (AUTONOMOUS_TAG, "thread-loop"))
+    )
+    return spec.model_copy(update={"tags": (*tags, *origin_tags(runtime, session_id))})
 
 
 def is_informational_request(text: str) -> bool:
@@ -146,7 +196,9 @@ async def apply_autonomous_routine(
         # Corrections and cancellations apply to existing owned work, even when
         # the new message says not to schedule anything else.
         try:
-            await manage_routine(agent, payload, store, scheduler)
+            await manage_routine(
+                agent, payload, store, scheduler, origin=origin_tags(runtime, turn.session_id)
+            )
         except (ValueError, KeyError, RuntimeError) as exc:
             log.info("Autonomous routine update refused (%s)", type(exc).__name__)
             return ToolResult(False, {}, str(exc))

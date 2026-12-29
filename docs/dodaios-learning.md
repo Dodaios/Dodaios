@@ -49,6 +49,22 @@ Dodaios itself, tuned for a voice assistant.
    receipt is kept per utterance), so the fallback still saves the request.
    Only a bare "remember that" with nothing before it in
    the turn is reviewed right away with the turn before it.
+   Such a fallback save is judged once afterwards, because no model has said
+   whether it is private and it would be always in mind (the same goes for a tool
+   save in which the model did not say it): one tiny call with that
+   sentence alone, on the same seat as a review, with a `review` line in the
+   ledger. It is skipped when the word list has marked the sentence already or
+   the owner has said "Not private". Without an answer, and while learning is
+   paused, the list of "Do Not Record" terms decides.
+   A private request leaves the always-on part, so an outdated sentence it
+   corrects would stand there alone. While anything is in mind, a review of that
+   request alone therefore follows (step 4, with its retries): it sees the
+   nearest memories and those always in mind, and may only update or end ones
+   stored before the request. An ended one becomes the request's earliest
+   version, so its timeline and Forget reach it. A rewritten one is private when
+   the review calls it that or says nothing. It runs while learning is paused
+   too: the request is the user's own. A memory the owner called "Not private"
+   stays in mind in its new version.
 4. **Review (one small call per conversation).** When a call ends
    (`VoiceSessionEnded`), the conversation has been quiet for
    `idle_review_seconds` (default 300), or after `review_every_turns`
@@ -74,13 +90,20 @@ Dodaios itself, tuned for a voice assistant.
      assistant, a web page, an email or a tool said proves nothing;
    - the quote is about the change: it shares a content word with the new
      text, or, for a `remove`, with the entry being removed;
-   - every link, e-mail address or long number in the text was said by the
-     user or is already in the notebooks (dates the
-     reviewer derived from "next Friday" are allowed);
+   - every link, host, e-mail address or long number in the text was said by
+     the user or is already in the notebooks (dates the reviewer derived from
+     "next Friday" are allowed, and so is a number the user said in words when
+     those words can stand for that many digits; ten digits and more must have
+     been said as they are). This is a check of spellings and best effort, like
+     the phrase lists below;
    - its text passes `guard.refusal`: no credentials, no instruction-like or
      injected text (English, German and Spanish patterns), no orders phrased
      as entries, no invisible, private-use or unassigned characters, at most
      300 characters;
+   - it tells nothing private of a person (health, religion, politics,
+     sexuality), unless the user asked to remember it or it replaces an entry
+     (`core/profile_vocabulary.private_topic`, a word list for the shipped
+     languages that knows the plain cases only);
    - a `replace`/`remove` names an existing entry that has not changed since
      the review read it (an edit in the UI or Obsidian wins), and an `add` is
      not an exact duplicate. At most eight changes per review.
@@ -114,7 +137,16 @@ while it runs it is the store, for every write of this loop:
 - a review does not read or write the notebooks of steps 4 to 6. One
   reconcile call (`dodaios/memory/vault/reconcile.py`) sees the marked turns
   and the nearest stored memories, and its operations (add, update,
-  invalidate) are applied to the vault under the same evidence rule;
+  invalidate) are applied to the vault under the same rules: a verbatim quote
+  of the user, no link, mail address or account number the user never said, no
+  instruction to the model, no invisible characters, nothing private without a
+  request except in an update (else the outdated sentence would stay in every
+  prompt; the new version is a private entry, unless the owner has said "Not
+  private" of this memory). Three differ: the quote
+  need not share a word with the text (people reverse a preference in other
+  words), a standing rule may be phrased as one, and a mere host or a shorter
+  number is refused only when it stands in what the assistant or a tool said
+  and not in the user's words (people speak numbers, the model writes them);
 - an explicit "remember X" goes into the vault as well (step 3);
 - the prompt carries the vault's profile block first, then whatever the
   notebooks still hold (`notebook.snapshot_block`);
@@ -280,7 +312,10 @@ to the explicit `[memory.learning]` override; the loop adds no new vendor. `enab
 ## Cost
 
 - An ordinary conversation (requests, questions, small talk): no model call.
-- "Remember that X": no model call.
+- "Remember that X": no model call of its own when the voice model saves it with its
+  tool. When the loop saves it (the typed chat), one tiny call asks whether X is
+  private, unless the word list has marked it. In both cases one review call follows a
+  private X, to end what it corrects.
 - A conversation with a personal fact, preference, correction or plan: one
   call of roughly 1,300 input tokens and at most 800 output tokens, on the
   default provider's subscription when it is signed in, else on its key.

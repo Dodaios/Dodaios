@@ -11,6 +11,7 @@ import dataclasses
 import hmac
 import itertools
 import json
+import os
 import queue
 import secrets
 import shutil
@@ -49,6 +50,8 @@ _VENV_BINARIES = (("Scripts", "python.exe"), ("bin", "python"))
 
 def _runs(candidate: str) -> bool:
     """Does this command start a Python 3? The Windows Store placeholder does not."""
+    from dodaios.safety.bypass import callers_env
+
     try:
         done = subprocess.run(
             [candidate, "-c", "import sys; print(sys.version_info[0])"],
@@ -58,6 +61,7 @@ def _runs(candidate: str) -> bool:
             errors="replace",
             timeout=10,
             check=False,
+            env=callers_env(os.environ),
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except (OSError, subprocess.TimeoutExpired):

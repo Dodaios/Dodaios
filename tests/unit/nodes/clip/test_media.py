@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.nodes.clip import media
 from dodaios.nodes.kinds import motion_media
 
@@ -141,3 +144,54 @@ def test_read_audio_cuts_the_range_exactly(tmp_path: Path) -> None:
 
     assert loud.shape == (1, 8_000) and quiet.shape == (1, 8_000)
     assert abs(loud).max() > 0.3 and abs(quiet).max() < 0.05
+
+
+@pytest.mark.parametrize("name", ["take.m3u8", "take.mp4"])
+def test_a_playlist_pulls_no_other_file_into_the_library(
+    node_dir: Path, tmp_path: Path, name: str
+) -> None:
+    other = write_video(tmp_path / "private.ts", codec="mpeg4")
+    playlist = tmp_path / name
+    playlist.write_text(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        f"#EXTINF:2.0,\n{other}\n#EXT-X-ENDLIST\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(media.MediaError):
+        media.import_media(node_dir, playlist)
+
+
+@pytest.mark.parametrize(("name", "codec"), [("tape.mpg", "mpeg2video"), ("old.flv", "flv")])
+def test_a_video_whose_streams_turn_up_late_does_not_end_the_app(
+    node_dir: Path, tmp_path: Path, name: str, codec: str
+) -> None:
+    """PyAV frees memory twice when it gets stream options for such a file."""
+    source = write_video(tmp_path / name, seconds=1.0, tone=False, codec=codec)
+    script = (
+        "import pathlib, sys\n"
+        "from dodaios.nodes.clip import media\n"
+        "print(media.import_media(*map(pathlib.Path, sys.argv[1:]))[1]['kind'])\n"
+    )
+    done = subprocess.run(  # a crash would take the test run with it
+        [sys.executable, "-c", script, str(node_dir), str(source)],
+        cwd=Path(media.__file__).parents[3],
+        capture_output=True,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "video"), done.stderr
+
+
+@pytest.mark.parametrize("ending", ["ico", "jp2", "tga", "ppm", "pcx", "dds"])
+def test_a_picture_in_a_less_common_format_becomes_a_png(
+    node_dir: Path, tmp_path: Path, ending: str
+) -> None:
+    from PIL import Image
+
+    source = tmp_path / f"logo.{ending}"
+    Image.new("RGB", (32, 32), (200, 30, 30)).save(source)
+
+    media_id, entry = media.import_media(node_dir, source)
+
+    assert (entry["kind"], entry["file"]) == ("image", f"{media_id}.png")

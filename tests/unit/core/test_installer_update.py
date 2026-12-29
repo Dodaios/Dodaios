@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1151,6 +1152,26 @@ def test_handover_env_drops_a_library_path_only_the_bundle_set() -> None:
 def test_handover_env_leaves_a_source_install_library_path_alone() -> None:
     env = handover_env({"LD_LIBRARY_PATH": "/opt/lib"}, frozen=False)
     assert env["LD_LIBRARY_PATH"] == "/opt/lib"
+
+
+def test_only_what_starts_the_new_version_gets_the_control_key_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.core import control_key
+
+    envs: list[dict[str, str]] = []
+
+    def record(_cmd: list[str], *, env: dict[str, str], **_kw: object) -> SimpleNamespace:
+        envs.append(env)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.delenv(control_key.ENV_VAR, raising=False)  # as the start left it
+    monkeypatch.setattr(control_key, "_env_seed", "operators-own-key")
+    monkeypatch.setattr(iu.subprocess, "Popen", record)
+    monkeypatch.setattr(iu.subprocess, "run", record)
+    iu.SubprocessCommandRunner().spawn_detached(["installer"])
+    iu.SubprocessCommandRunner().run(["hdiutil"], timeout_s=1.0)
+    assert [env.get(control_key.ENV_VAR) for env in envs] == ["operators-own-key", None]
 
 
 # --------------------------------------------------------------------------- #

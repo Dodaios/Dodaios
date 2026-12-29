@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from dodaios.core.protocols import AudioChunk
+from dodaios.core.trigger_context import current_from_outside
 from dodaios.telephony import call as call_mod
 from dodaios.telephony import decision_calls
 from dodaios.telephony.audio import TWILIO_SAMPLE_RATE, pcm16_to_ulaw, ulaw_to_pcm16
@@ -42,10 +44,13 @@ class Line:
         self.session: FakePhoneSession | None = None
         self.briefs: list[str] = []
         self.build_returns_none = False
+        self.call: PhoneCall | None = None  # set to play everything at once
         self._session_options = session_options
 
     async def send(self, msg: dict[str, Any]) -> None:
         self.sent.append(msg)
+        if self.call is not None and msg.get("event") == "mark":
+            self.call.handle_mark(msg["mark"]["name"])
 
     async def hang_up(self) -> None:
         self.hung_up += 1
@@ -97,6 +102,9 @@ def _fast(monkeypatch):
     monkeypatch.setattr(call_mod, "_LINE_RETRY_S", 0.001)
     monkeypatch.setattr(call_mod, "_REPLY_PLAYBACK_TIMEOUT_S", 0.05)
     monkeypatch.setattr(call_mod, "_ANSWER_QUIET_S", 0.01)
+    monkeypatch.setattr(call_mod, "_LETTER_S", 0)
+    monkeypatch.setattr(decision_calls, "_WORDS_FOLLOW_S", 0.1)
+    monkeypatch.setattr(decision_calls, "_AFTER_EARLY_YES_S", 0.05)
     decision_calls.clear()
     yield
     decision_calls.clear()
@@ -133,6 +141,22 @@ def test_inbound_brief_names_the_owner_and_the_call_language():
     brief = _call(line, language_code="de-DE").call_brief()
     assert "The owner called you" in brief
     assert "de-DE" in brief
+
+
+@pytest.mark.parametrize(("direction", "outside"), [("inbound", False), ("outbound", True)])
+async def test_only_the_owners_call_speaks_for_the_owner(direction: str, outside: bool):
+    """What a call we placed says, in captions and turns, starts no routine in Bypass."""
+    line, marks = Line(), []
+
+    def build(**given: Any) -> Any:
+        marks.append(current_from_outside.get())  # what every task of the session inherits
+        return line.build(**given)
+
+    call = _call(line, direction=direction, build_session=build)
+    await asyncio.create_task(call.start())
+    await _settle(call)
+    assert marks == [outside]
+    assert current_from_outside.get() is False, "and nothing beside the call"
 
 
 async def test_opening_waits_until_the_model_is_free():
@@ -395,6 +419,13 @@ def _decision(resolved: list[str], *, accepts_yes: bool = True) -> decision_call
     )
 
 
+def _decision_line(**kw: Any) -> tuple[Line, PhoneCall]:
+    """A decision call whose question is played."""
+    line = Line()
+    line.call = _call(line, direction="outbound", **kw)
+    return line, line.call
+
+
 async def _say_to_call(line: Line, text: str) -> None:
     assert line.session is not None
     await line.session.emit({"type": "transcript", "role": "user", "text": text, "is_final": True})
@@ -411,8 +442,7 @@ async def test_decision_brief_forbids_claiming_the_result():
 async def test_spoken_answer_settles_the_decision_and_hangs_up(said, answer):
     resolved: list[str] = []
     decision_calls.register("CA1", _decision(resolved))
-    line = Line()
-    call = _call(line, direction="outbound", opening="May I send the mail?")
+    line, call = _decision_line(opening="May I send the mail?")
     await call.start()
     await _settle(call)
     await _say_to_call(line, said)
@@ -428,8 +458,7 @@ async def test_spoken_answer_settles_the_decision_and_hangs_up(said, answer):
 async def test_an_unclear_answer_is_asked_once_more_then_left_open():
     resolved: list[str] = []
     decision_calls.register("CA1", _decision(resolved))
-    line = Line()
-    call = _call(line, direction="outbound", opening="May I send the mail?")
+    line, call = _decision_line(opening="May I send the mail?")
     await call.start()
     await _settle(call)
     await _say_to_call(line, "blorp")
@@ -447,8 +476,7 @@ async def test_an_unclear_answer_is_asked_once_more_then_left_open():
 async def test_a_yes_that_cannot_be_taken_counts_as_later():
     resolved: list[str] = []
     decision_calls.register("CA1", _decision(resolved, accepts_yes=False))
-    line = Line()
-    call = _call(line, direction="outbound", opening="Which name?")
+    line, call = _decision_line(opening="Which name?")
     await call.start()
     await _settle(call)
     await _say_to_call(line, "yes")
@@ -463,8 +491,7 @@ async def test_a_decision_that_fails_to_apply_says_it_stays_open():
     decision_calls.register(
         "CA1", decision_calls.DecisionCall(resolve=resolve, later_reply="It stays open.")
     )
-    line = Line()
-    call = _call(line, direction="outbound", opening="May I?")
+    line, call = _decision_line(opening="May I?")
     await call.start()
     await _settle(call)
     await _say_to_call(line, "yes")
@@ -472,6 +499,255 @@ async def test_a_decision_that_fails_to_apply_says_it_stays_open():
     assert line.session is not None
     assert ("call_decision", "It stays open.") in line.session.spoken
     assert call.end_reason == "decision_yes"
+
+
+async def _hears(line: Line, *steps: str) -> None:
+    """The person: "<" is a reported start of speech, "...x" words still coming, else a sentence."""
+    assert line.session is not None
+    for step in steps:
+        if step == "<":
+            await line.session.emit({"type": "tts_cancel"})
+        elif step.startswith("..."):
+            await line.session.emit(
+                {"type": "transcript", "role": "user", "text": step[3:], "is_final": False}
+            )
+        else:
+            await _say_to_call(line, step)
+
+
+async def _asked(resolved: list[str], **kw: Any) -> tuple[Line, PhoneCall]:
+    decision_calls.register("CA1", _decision(resolved, **kw))
+    line, call = _decision_line(opening="May I send the mail?")
+    await call.start()
+    await _settle(call)
+    return line, call
+
+
+def _lines(line: Line) -> list[str]:
+    assert line.session is not None
+    return [text for _kind, text in line.session.spoken]
+
+
+async def test_the_app_asks_itself_and_the_model_is_not_heard():
+    line, call = await _asked([])
+    assert line.session is not None
+    assert line.session.line_offers == []  # nothing was left to the model
+    assert _lines(line) == ["May I send the mail?"]
+    assert line.session.bridge_reads_answers
+    await call.end(reason="test")
+
+
+@pytest.mark.parametrize("steps", [
+    ("Yes,", "<", "but only tomorrow, I am in a meeting"),
+    ("<", "Okay,", "<", "wait, not before I have a backup"),
+    ("Yes", "...Yes but"),  # the rest never arrives
+    ("Yes", "<"),
+    ("Yes, and send me a copy",),
+    ("What is that about?",),
+    ("Yes?",),
+])
+async def test_a_yes_that_is_not_the_whole_answer_asks_once_more(steps):
+    resolved: list[str] = []
+    line, call = await _asked(resolved)
+    await _hears(line, *steps)
+    await _settle(call)
+    assert resolved == [] and not call.ended
+    # Who asks back gets the whole question again.
+    again = "May I send the mail?" if "?" in steps[-1] else "Yes, no or later?"
+    assert _lines(line) == ["May I send the mail?", again]
+    await _hears(line, *steps)
+    await _settle(call)
+    assert resolved == [] and call.end_reason == "decision_later"
+    assert _lines(line)[-1] == "It stays open."
+
+
+async def test_the_silence_after_a_yes_starts_anew_with_every_word():
+    resolved: list[str] = []
+    line, call = await _asked(resolved)
+    await _hears(line, "Yes,")
+    await asyncio.sleep(0.01)
+    await _hears(line, "<")
+    await asyncio.sleep(0.05)  # longer than the silence that settles a yes
+    assert resolved == []
+    await _hears(line, "yes, go ahead")
+    await _settle(call)
+    assert resolved == ["yes"]
+
+
+@pytest.mark.parametrize("early", [("Hello?",), ("<", "Yes"), ("...Yes",), ("<",)])
+async def test_nothing_said_into_the_question_is_a_yes_to_it(early):
+    """People pick up with "Ja?" and talk into the first words; the question goes on."""
+    resolved: list[str] = []
+    decision_calls.register("CA1", _decision(resolved))
+    line, call = _decision_line(opening="May I send the mail?")
+    line.call = None  # Twilio is still playing it
+    await call.start()
+    await asyncio.sleep(0.01)
+    await _hears(line, *early)
+    line.call = call
+    call.handle_mark(line.events("mark")[-1]["mark"]["name"])
+    if early[-1].startswith("..."):
+        await _hears(line, "Yes")  # begun before the end, committed after it
+    await asyncio.sleep(0.1)
+    await _settle(call)
+    assert resolved == [] and not call.ended and line.events("clear") == []
+    # Who said yes too soon thinks it counted, and is asked in short.
+    assert ("Yes, no or later?" in _lines(line)) is ("Yes" in early[-1])
+    await _hears(line, "<", "Yes")
+    await _settle(call)
+    assert resolved == ["yes"]
+
+
+async def test_a_line_nobody_answers_on_is_not_held_for_ever(monkeypatch):
+    """A voicemail, or a phone put aside."""
+    monkeypatch.setattr(decision_calls, "_NO_ANSWER_S", 0.1)
+    resolved: list[str] = []
+    line, call = await _asked(resolved)
+    await asyncio.sleep(0.07)
+    await _hears(line, "<")  # a noise: perhaps they are about to speak
+    await asyncio.sleep(0.07)
+    assert _lines(line) == ["May I send the mail?"]
+    await asyncio.sleep(0.07)
+    assert _lines(line)[1:] == ["Yes, no or later?"]
+    await asyncio.sleep(0.1)
+    await _settle(call)
+    assert resolved == [] and call.end_reason == "decision_later"
+
+
+async def test_a_yes_the_call_ends_on_still_counts():
+    resolved: list[str] = []
+    line, call = await _asked(resolved)
+    await _hears(line, "Yes")
+    await call.end(reason="session_ended", hang_up=True)  # the model hung up at once
+    assert resolved == ["yes"] and line.hung_up == 1
+
+
+async def test_a_no_into_a_question_still_being_sent_counts_when_the_caller_hangs_up():
+    resolved: list[str] = []
+    decision_calls.register("CA1", _decision(resolved))
+    line, call = _decision_line(opening="May I send the mail?")
+    closed = asyncio.Event()
+
+    async def app_speech(_text: str, **_kw: Any) -> Any:
+        yield AudioChunk(pcm=b"\x00\x10" * 2_400, sample_rate=24_000, timestamp_ns=0)
+        await closed.wait()
+        raise RuntimeError("the socket is gone")
+
+    await call.start()
+    assert line.session is not None
+    line.session.app_speech = app_speech
+    await asyncio.sleep(0.01)
+    await _hears(line, "No")
+    ending = asyncio.create_task(call.end(reason="twilio_stop"))
+    await asyncio.sleep(0)
+    closed.set()
+    await ending
+    assert resolved == ["no"]
+
+
+async def test_an_answer_that_cannot_be_applied_ends_the_call_all_the_same(monkeypatch):
+    line, call = await _asked([])
+
+    async def broken(*_a: Any) -> None:
+        raise RuntimeError("no card")
+
+    call._answered = broken
+    await call.end(reason="twilio_stop")
+    assert line.session is not None and line.session.ended_with is not None
+
+
+async def test_a_no_into_the_question_ends_it():
+    resolved: list[str] = []
+    decision_calls.register("CA1", _decision(resolved))
+    line, call = _decision_line(opening="May I send the mail?")
+    line.call = None
+    await call.start()
+    await asyncio.sleep(0.01)
+    line.call = call
+    await _hears(line, "No")
+    await _settle(call)
+    assert resolved == ["no"] and line.events("clear")
+
+
+@pytest.mark.parametrize("why", ["no voice", "never played"])
+async def test_a_question_the_app_could_not_ask_is_told_by_the_model_and_stays_open(why):
+    resolved: list[str] = []
+    decision = _decision(resolved)
+    decision.notice = "Please open the app to answer."
+    decision_calls.register("CA1", decision)
+    line = Line(has_app_voice=why != "no voice")
+    call = _call(line, direction="outbound", opening="May I send the mail?")
+    await call.start()
+    await asyncio.sleep(0.01)
+    await _hears(line, "Yes")
+    await _settle(call)
+    assert resolved == [] and call.end_reason == "decision_later"
+    assert line.session is not None
+    assert line.session.line_offers == [("call_decision", "Please open the app to answer.")]
+    assert not line.session.bridge_reads_answers  # the model is heard again
+
+
+async def test_a_long_question_gets_the_time_it_takes_to_say_it(monkeypatch):
+    monkeypatch.setattr(call_mod, "_LETTER_S", 1.0)
+    decision_calls.register("CA1", _decision([]))
+    line, call = _decision_line(opening="May I send the mail?")
+    line.call = None
+    await call.start()
+    await asyncio.sleep(call_mod._REPLY_PLAYBACK_TIMEOUT_S * 4)
+    assert _lines(line) == ["May I send the mail?"] and not call.ended
+    await call.end(reason="test")
+
+
+async def test_an_inbound_call_asks_for_an_approval_itself_one_after_the_other(monkeypatch):
+    monkeypatch.setattr(call_mod, "_PAUSE_POLL_S", 0.001)
+    line = Line()
+    call = line.call = _call(line, assistant_name="Nova")
+    await call.start()
+    await _settle(call)
+    session = line.session
+    assert session is not None
+    session.spoken.clear()
+    session.ready_for_report = False  # the model is still speaking
+    session.ask_approval("a1", "Pay: 9 EUR", "en")
+    session.ask_approval("a2", "Delete: x.txt", "en")
+    await asyncio.sleep(0.01)
+    assert _lines(line) == []
+    session.ready_for_report = True
+    await _settle(call)
+    assert len(_lines(line)) == 1 and "Nova" in _lines(line)[0] and "Pay: 9 EUR" in _lines(line)[0]
+    assert session.bridge_reads_answers
+    await _hears(line, "Yes")
+    await _settle(call)
+    assert session.approval_answers == [("a1", "yes", "Yes")]
+    assert "Delete: x.txt" in _lines(line)[-1]
+    await _hears(line, "Is that the old one?")
+    await _settle(call)
+    assert "Delete: x.txt" in _lines(line)[-1] and len(_lines(line)) == 3
+    await _hears(line, "Leave it, what's the weather?")
+    await _settle(call)
+    assert session.approval_answers[-1] == (
+        "a2", "later", "Is that the old one? Leave it, what's the weather?")
+    assert not session.bridge_reads_answers and not call.ended
+
+
+async def test_a_hung_session_never_keeps_the_line_open_past_the_cap(monkeypatch):
+    """A voice engine that is alive but no longer reads its pipe."""
+
+    class Hung(FakePhoneSession):
+        async def handle_audio_frame(self, pcm):
+            await asyncio.Event().wait()
+
+        async def end(self, *, reason=""):
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(call_mod, "_SESSION_END_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(call_mod, "_AUDIO_SEND_TIMEOUT_S", 0.05)
+    line = Line()
+    call = _call(line, build_session=lambda **kw: Hung(**kw), max_call_seconds=1)
+    await call.start()
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(call.handle_media(_media_b64()), 2)
+    assert line.hung_up == 1 and call.ended
 
 
 async def test_without_a_decision_the_transcript_only_feeds_the_record():

@@ -230,7 +230,7 @@ export function LocalPrView({
   const [promptOpen, setPromptOpen] = useState(false);
   const fileRefs = useRef<Record<string, HTMLElement | null>>({});
 
-  const diff = useFolioDiff(run.id, true);
+  const diff = useFolioDiff(run.id, run.head, true);
   const parsed = useMemo(() => parsePatch(diff.data?.patch ?? ""), [diff.data?.patch]);
 
   const files: FolioDiffFile[] = useMemo(() => {

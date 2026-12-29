@@ -327,7 +327,7 @@ def save(
             source["file"] = file[:200]
         try:
             result = vault.remember(
-                text,
+                str(item["text"]),  # as given: its line breaks tell a header with a key
                 kind,
                 origin="imported",
                 source=source,

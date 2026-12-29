@@ -1,12 +1,11 @@
 """``UsageLog`` — SQLite backend for CLI invocation history.
 
-**Privacy-first:** stdout/stderr are not persisted. Only lengths +
-the first part of stderr (500 characters, secret-scrubbed) are stored.
+**Privacy-first:** stdout/stderr are not persisted. Only lengths, the command line
+and the first part of stderr (500 characters) are stored, both with secrets masked.
 """
 from __future__ import annotations
 
 import logging
-import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -16,31 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.core.paths import cli_usage_db_path, ensure_user_dirs
+from dodaios.core.redact import redact_error
 
 log = logging.getLogger(__name__)
-
-
-_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{36}"),
-    re.compile(r"gho_[A-Za-z0-9]{36}"),
-    re.compile(r"github_pat_[A-Za-z0-9_]{80,}"),
-    re.compile(r"AIza[0-9A-Za-z_-]{35}"),
-    re.compile(r"ya29\.[0-9A-Za-z_-]{50,}"),
-    re.compile(r"xox[bpoa]-[A-Za-z0-9-]{20,}"),
-    re.compile(r"sk_(live|test)_[A-Za-z0-9]{20,}"),
-    re.compile(r"rk_(live|test)_[A-Za-z0-9]{20,}"),
-    re.compile(r"(?i)(?:authorization|api[_-]?key|bearer)[\s:=]+[A-Za-z0-9._-]{16,}"),
-)
-
-
-def scrub_secrets(text: str) -> str:
-    """Replaces known secret patterns with ``<REDACTED>``."""
-    if not text:
-        return ""
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub("<REDACTED>", text)
-    return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +65,7 @@ class UsageLog:
         cwd: str | None = None,
         started_at_ms: int,
     ) -> int:
+        full_command = redact_error(full_command)
         args_preview = full_command[:200]
         with self._write_cursor() as cur:
             cur.execute(
@@ -108,7 +86,7 @@ class UsageLog:
     ) -> None:
         stdout_len = len(stdout or "")
         stderr_len = len(stderr or "")
-        stderr_preview = scrub_secrets(stderr or "")[:500] if stderr_len else None
+        stderr_preview = redact_error(stderr or "")[:500] if stderr_len else None
         with self._write_cursor() as cur:
             cur.execute(
                 """
@@ -123,7 +101,7 @@ class UsageLog:
             )
 
     def record_failure(self, row_id: int, *, error: str, finished_at_ms: int) -> None:
-        preview = scrub_secrets(error or "")[:500]
+        preview = redact_error(error or "")[:500]
         with self._write_cursor() as cur:
             cur.execute(
                 """
@@ -330,4 +308,4 @@ def _row_from_tuple(r: tuple[Any, ...]) -> UsageRow:
     )
 
 
-__all__ = ["UsageLog", "UsageRow", "UsageStats", "scrub_secrets"]
+__all__ = ["UsageLog", "UsageRow", "UsageStats"]

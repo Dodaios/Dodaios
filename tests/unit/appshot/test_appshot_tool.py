@@ -9,13 +9,19 @@ from __future__ import annotations
 
 import base64
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from dodaios.appshot import service as appshot_service
 from dodaios.appshot.store import get_store
+from dodaios.core.bus import EventBus
+from dodaios.core.config import SafetyConfig
+from dodaios.core.events import ActionExecuted
 from dodaios.plugins.tool.appshot import AppshotTool
+from dodaios.plugins.tool.live_screen import LiveScreenTool
+from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
 from dodaios.screen_context.models import (
     CaptureTarget,
     ScreenContext,
@@ -191,3 +197,28 @@ def test_schema_offers_window_and_screen_and_nothing_wider() -> None:
     assert schema["additionalProperties"] is False
     assert schema["properties"]["scope"]["enum"] == ["window", "screen"]
     assert "scope" not in schema.get("required", []), "the window stays the default"
+
+
+@pytest.mark.parametrize("tool_class", [AppshotTool, LiveScreenTool])
+async def test_the_tool_event_of_a_look_names_no_app_and_no_title(wired, tool_class) -> None:
+    """docs/screen-context.md 4.3: the event ends up in the flight recorder on disk."""
+    service, _bus, _state = wired
+
+    async def capture(*, verdict=None, trace_id=None, **_kwargs):
+        service.handles["h1"] = replace(_context(VisualIntent.WINDOW), ui_text="CANARY severance")
+        return CaptureOutcome(status="captured", verdict=verdict, handle_id="h1",
+                              context=service.handles["h1"])
+
+    service.capture = capture
+    bus, seen = EventBus(), []
+
+    async def keep(event) -> None:
+        seen.append(event)
+
+    bus.subscribe(ActionExecuted, keep)
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    result = await executor.execute(tool_class(), {})
+    assert "CANARY severance" in str(result.output), "the model still gets it"
+    assert "active window" in seen[0].output_preview
+    for private in ("Editor", "notes.md", "CANARY severance"):
+        assert private not in seen[0].output_preview

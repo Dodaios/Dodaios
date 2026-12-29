@@ -136,7 +136,7 @@ yields nothing.
 |---|---|
 | `install/keys/offline-ceremony.pub` | Ed25519 public key in PEM format. Committed in plain. Its SHA-256(DER(SPKI)) fingerprint `1e8f2fa590e6454daff34e88e7bde8ffcf04b1eb235f0ca11ff9ebc65e2d1d3a` is inlined into both verifier scripts and cross-checked at stage `[3/13]`. |
 | `WAVE2_OFFLINE_KEY_B64` (GitHub Actions secret) | Ed25519 private key, base64 of the PKCS#8 PEM. **Never committed** — held only in GitHub's encrypted secret store plus a local backup in the maintainer's password manager. |
-| `install/tuf/1.root.json` | TUF root metadata version 1: lists both trust axes (`fulcio_oidc` + `offline_ceremony`) with `threshold=2` on every role. Expires 365 days from generation (2027-05-26). |
+| `install/tuf/1.root.json` | TUF root metadata version 1: lists both trust axes (`fulcio_oidc` + `offline_ceremony`) with `threshold=2` on every role. Expires 365 days from generation (2027-05-26). A draft: no client reads it. |
 | `docs/supply-chain/wave2-key-ceremony.md` | Step-by-step ceremony log: how the key was generated, why 2-of-2 closes xz-utils, production-deployment migration path. |
 
 ### 3.3 Key custody — private key only in a GitHub Actions secret
@@ -468,7 +468,9 @@ The PQ public key fingerprint is pinned in three places:
 Stage `[12/13]` of both verifiers downloads the released pubkey and
 asserts SHA-256(DER(SPKI)) equality against the inlined heredoc — a
 release-asset-only swap is caught BEFORE any signature math runs (same
-defense pattern as the Wave-2 offline key at stage `[3/13]`).
+defense pattern as the Wave-2 offline key at stage `[3/13]`). With an OpenSSL
+older than 3.5, which cannot read the key, the shell verifier compares the
+key's base64 text instead.
 
 ### 5.3 Transition strategy — PQ runs IN PARALLEL with classical
 
@@ -478,6 +480,9 @@ TRANSITION MODE:
 
 - **OpenSSL ≥ 3.5 present:** axis D is enforced hard-closed. A failed
   ML-DSA verify aborts the install, same as a failed axis A/B/C.
+- **No `.mldsa.sig` in the release**, for the installer, `payload-commit.txt` or
+  `requirements.txt`: refused with any OpenSSL, unless the operator sets
+  `JARVIS_INSTALL_ALLOW_NO_PQ=1` for a tag from before Wave 5.1.
 - **OpenSSL < 3.5 OR openssl absent:** axis D is SKIPPED with an
   explicit `WARNING: PQ verification SKIPPED (OpenSSL 3.5+ not available)`
   log line. The classical axes A+B+C have already validated, so the
@@ -686,6 +691,10 @@ and compares it BYTE-FOR-BYTE against the resolved `$TAG`. Drift => fail-
 closed with: `axis A: SAN tag <X> does not match requested tag <Y> —
 refusing (possible downgrade replay)`.
 
+The files checked after that stage, `payload-commit.txt` and
+`requirements.txt`, have to carry a certificate with exactly this identity
+(`--certificate-identity`), not one of any tag.
+
 This closes the freshness-only barrier. An attacker who serves
 `v0.5.0` bytes under a fresh URL while the operator asked for `v0.6.0`
 is rejected at stage [7/13] regardless of Rekor age.
@@ -805,8 +814,8 @@ malicious **even though the verifier accepts them**:
 
 1. **Immediately publish a GitHub Security Advisory** marking the affected
    tag as malicious. This is the only "kill-switch" Wave 1 has.
-2. **Yank the GitHub Release** (this does not retroactively unverify
-   already-installed clients — Wave 2's TUF metadata refresh will).
+2. **Yank the GitHub Release and delete its tag** (this does not reach
+   already-installed clients; nothing does that automatically).
 3. **Search Rekor for the malicious entry**:
    `https://search.sigstore.dev/?logIndex=...` or via the cosign CLI
    `cosign tree --remote ...`. Confirm whether the malicious release was
@@ -816,6 +825,5 @@ malicious **even though the verifier accepts them**:
    `docs/supply-chain/red-team-log.md`. Update this document's §9 with
    the rotation if any pins changed in response.
 
-There is no automated revocation in Wave 1. Wave 2 introduces TUF root
-metadata which gives every installed client a way to check for a
-revocation announcement at install/upgrade time.
+There is no automated revocation. The TUF metadata in `install/tuf/` was
+designed for it, but no client reads it (`install/tuf/SIGNING.md`).

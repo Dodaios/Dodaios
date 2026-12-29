@@ -18,6 +18,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from dodaios.core.profile_vocabulary import private_topic
+
 from ..people import PersonStore
 from ..user_profile import UserProfile
 from .extractor import Candidate
@@ -50,6 +52,13 @@ DO_NOT_RECORD_KEYWORDS = {
     "intp", "intj", "infp", "enfp", "entj", "entp", "estj", "estp",
     "istp", "istj", "isfj", "isfp", "esfj", "esfp", "infj",
 }
+
+
+def _not_to_record(text: str) -> str:
+    for kw in DO_NOT_RECORD_KEYWORDS:
+        if kw in text.lower():
+            return f"do-not-record keyword: '{kw}'"
+    return "do-not-record topic" if private_topic(text) else ""
 
 
 # German personal pronouns that must NEVER be accepted as a person name
@@ -99,10 +108,9 @@ class Validator:
             return "reject", f"confidence {cand.confidence:.2f} < {CONFIDENCE_REVIEW}"
 
         # 2. Do-Not-Record: keyword scan in evidence + value
-        haystack = f"{cand.evidence} {cand.value}".lower()
-        for kw in DO_NOT_RECORD_KEYWORDS:
-            if kw in haystack:
-                return "reject", f"do-not-record keyword: '{kw}'"
+        why = _not_to_record(f"{cand.evidence} {cand.value}")
+        if why:
+            return "reject", why
 
         # 3. Subject sanity
         if cand.is_person:

@@ -20,6 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.core import runtime_refs
 from dodaios.skills import prefs
 from dodaios.skills.registry import SkillRegistry
 from dodaios.skills.schema import SkillLifecycleState
@@ -28,6 +29,8 @@ from dodaios.skills.schema import SkillLifecycleState
 @pytest.fixture(autouse=True)
 def _isolate_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    # No app runs here; one an earlier test started would want its self-change check.
+    monkeypatch.setattr(runtime_refs, "_WEB_APP", [])
 
 
 def _make_skill(root: Path, name: str, *, state: str | None = None) -> None:
@@ -483,3 +486,24 @@ def test_brief_listing_carries_state_and_starts_only(skills_root: Path) -> None:
     assert set(by_name["alpha"]) == {"name", "state", "is_builtin", "description", "starts"}
     # /{name} still resolves real names, and "brief" is not one of them.
     assert client.get("/api/skills/alpha").status_code == 200
+
+
+@pytest.mark.parametrize("taken", ["skill-creator", "other-notes"])
+def test_an_edit_cannot_take_another_skills_name(skills_root: Path, taken: str) -> None:
+    """The registry files a skill under the name in its text: a taken one replaces the other."""
+    for name in ("skill-creator", "my-notes", "other-notes"):
+        _make_skill(skills_root, name)
+    client, _ = _client(skills_root)
+    text = (skills_root / "my-notes" / "SKILL.md").read_text(encoding="utf-8")
+
+    refused = client.put(
+        "/api/skills/my-notes", json={"content": text.replace("my-notes", taken) + "CANARY"}
+    )
+    assert refused.status_code == 409, refused.text
+    assert (skills_root / "my-notes" / "SKILL.md").read_text(encoding="utf-8") == text
+    assert [p.name for p in (skills_root / "my-notes").iterdir()] == ["SKILL.md"]
+
+    renamed = client.put(
+        "/api/skills/my-notes", json={"content": text.replace("my-notes", "new-notes")}
+    )
+    assert renamed.status_code == 200, renamed.text

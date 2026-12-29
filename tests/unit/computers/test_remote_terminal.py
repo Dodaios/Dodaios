@@ -9,10 +9,17 @@ session that really ended reports the pane closed.
 from __future__ import annotations
 
 import asyncio
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 
 import pytest
 
-from dodaios.computers import identity, remote_os, remote_terminal
+from dodaios.computers import github_access, identity, remote_os, remote_terminal
 from dodaios.computers.remote_terminal import SshPtyPool, tmux_session_name
 from dodaios.computers.service import ComputerService
 from tests.fakes.fake_tmux_server import FakeTmuxServer
@@ -181,6 +188,80 @@ def test_pane_launcher_is_create_or_attach_quiet_and_runs_the_agent_itself() -> 
     assert remote_terminal.tmux_session_name("a/b c") == "jv-a-b-c"
 
 
+def _launcher(cwd: str, path: str = "/usr/bin:/bin") -> str:
+    return remote_os.pane_launcher_script(
+        remote_os.RemoteHost(path=path),
+        name="jv-x",
+        self_path="pane.sh",
+        cwd=cwd,
+        argv=("sleep", "2"),
+        cols=80,
+        rows=24,
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX computers")
+def test_the_tmux_server_never_receives_the_shared_login(tmp_path) -> None:  # noqa: ANN001
+    """It would hand it to every later pane, also after the login was withdrawn."""
+    env_file = tmp_path / remote_os.GITHUB_ENV_FILE
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text(github_access.env_file_body("gho_CANARY"), encoding="utf-8")
+    tmux = tmp_path / "bin" / "tmux"
+    tmux.parent.mkdir()
+    tmux.write_text('#!/bin/sh\nenv > "$HOME/tmux-env"\n', encoding="utf-8")
+    tmux.chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    script = _launcher(str(tmp_path), f"{tmux.parent}:/usr/bin:/bin")
+    script = script.replace("exec sleep 2", 'env > "$HOME/agent-env"')
+
+    subprocess.run(["/bin/sh", "-s"], input=script, text=True, check=True, timeout=30, env=env)
+    assert "gho_CANARY" not in (tmp_path / "tmux-env").read_text(encoding="utf-8")
+    subprocess.run(
+        ["/bin/sh", "-s", "run"], input=script, text=True, check=True, timeout=30, env=env
+    )
+    assert "GH_TOKEN=gho_CANARY" in (tmp_path / "agent-env").read_text(encoding="utf-8")
+
+
+def test_a_folder_name_is_no_tmux_format() -> None:
+    """tmux runs ``#(...)`` in ``new-session -c``; ``##`` is a plain ``#``."""
+    line = next(row for row in _launcher("/srv/#(touch MARKER)").splitlines() if "tmux" in row)
+    assert not re.search(r"(?<!#)(?:##)*#\(", line)
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="needs a real tmux")
+def test_opening_a_pane_does_not_run_its_folder_name(tmp_path) -> None:  # noqa: ANN001
+    import pty
+
+    folder = tmp_path / "#(touch MARKER)"
+    folder.mkdir()
+    (tmp_path / "pane.sh").write_text(_launcher(str(folder)), encoding="utf-8")
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm",
+        "TMUX_TMPDIR": tempfile.mkdtemp(dir="/tmp"),  # noqa: S108 - a socket path must be short
+    }
+    leader, follower = pty.openpty()
+    pane = subprocess.Popen(
+        ["/bin/sh", "pane.sh"], cwd=tmp_path, env=env, start_new_session=True,
+        stdin=follower, stdout=follower, stderr=follower,
+    )  # fmt: skip
+    try:
+        time.sleep(1.5)
+        where = subprocess.run(
+            ["tmux", "display-message", "-p", "-t", "jv-x", "#{pane_current_path}"],
+            env=env, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert where.stdout.strip() == str(folder), "the pane is open, in that folder"
+        assert not list(tmp_path.rglob("MARKER"))
+    finally:
+        subprocess.run(["tmux", "kill-server"], env=env, capture_output=True, check=False)
+        shutil.rmtree(env["TMUX_TMPDIR"], ignore_errors=True)
+        pane.wait(timeout=10)
+        os.close(leader)
+        os.close(follower)
+
+
 def test_a_plain_terminal_is_the_computers_own_shell() -> None:
     mac = remote_os.RemoteHost(login_shell="/bin/zsh", system="Darwin")
     assert remote_terminal.pane_argv(mac, ("bash", "-l")) == ("/bin/zsh", "-l")
@@ -245,11 +326,27 @@ async def test_read_only_file_browser_over_real_sftp(pool, tmux_server):
     (root / "sub").mkdir()
     (root / ".env").write_text("hidden", encoding="utf-8")
     (root / "sub" / "file.txt").write_text("read this", encoding="utf-8")
+    (root / "sub" / "docker.env").write_text("and this", encoding="utf-8")
     found = await remote_inspect.inspect_copy(pool, folder, "list")
     assert found["entries"] == [{"name":"sub", "directory":True}]
     data = await remote_inspect.inspect_copy(pool, folder, "file", "sub/file.txt")
     assert data == {"text":"read this", "truncated":False}
-    for path in ["../other", "/absolute", ".git/config", ".env", "sub/../file", "C:/file"]:
+    # A folder is no credential file for its name; what lies in it is judged on its own.
+    (root / "sub" / "credentials").mkdir()
+    (root / "sub" / "credentials" / "list.ts").write_text("code", encoding="utf-8")
+    (root / "sub" / "credentials" / ".envrc").write_text("hidden", encoding="utf-8")
+    (root / "sub" / ".ssh").mkdir()
+    found = await remote_inspect.inspect_copy(pool, folder, "list", "sub")
+    assert [row["name"] for row in found["entries"]] == ["credentials", "file.txt"]
+    found = await remote_inspect.inspect_copy(pool, folder, "list", "sub/credentials")
+    assert found["entries"] == [{"name": "list.ts", "directory": False}]
+    data = await remote_inspect.inspect_copy(pool, folder, "file", "sub/credentials/list.ts")
+    assert data["text"] == "code"
+    with pytest.raises(ValueError):
+        await remote_inspect.inspect_copy(pool, folder, "list", "sub/.ssh")
+    for path in [
+        "../other", "/absolute", ".git/config", ".env", "sub/../file", "C:/file", "sub/docker.env",
+    ]:
         with pytest.raises(ValueError):
             await remote_inspect.inspect_copy(pool, folder, "file", path)
 

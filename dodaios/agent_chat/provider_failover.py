@@ -39,6 +39,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,6 +49,7 @@ from uuid import uuid4
 from dodaios.agent_chat import model_fallback as mf
 from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -757,6 +759,16 @@ def effective_order() -> list[str]:
     return ordered
 
 
+def _any_runner(_runner: str) -> bool:
+    return True
+
+
+def _order_of(takes_over: Callable[[str], bool]) -> list[str]:
+    """:func:`effective_order` of the platforms whose runner can take the turn over."""
+    runners = ((platform, runner_for_platform(platform)) for platform in effective_order())
+    return [platform for platform, runner in runners if runner and takes_over(runner)]
+
+
 def _exceeds_threshold(
     platform: str,
     overall_pct: float | None,
@@ -871,15 +883,17 @@ def check_preemptive_switch(
     current_runner: str,
     usage_by_platform: dict[str, list[Any]] | None = None,
     now: float | None = None,
+    takes_over: Callable[[str], bool] = _any_runner,
 ) -> FailoverDecision | None:
-    """Decide before starting a turn whether to switch provider preemptively."""
+    """Decide before starting a turn whether to switch provider preemptively. A runner that
+    ``takes_over`` refuses is passed over."""
     session_id = _session_eligible(session)
     current_platform = platform_for_id(current_runner)
     if not session_id or not current_platform:
         return None
 
     moment = _now() if now is None else now
-    order = effective_order()
+    order = _order_of(takes_over)
     usages = (
         usage_by_platform
         if usage_by_platform is not None
@@ -894,7 +908,7 @@ def check_preemptive_switch(
         usages=usages,
         moment=moment,
     )
-    if home_decision is not None:
+    if home_decision is not None and takes_over(home_decision.to_runner):
         return home_decision
 
     overall, weekly, earliest_reset = evaluate_platform_usage(
@@ -962,8 +976,10 @@ def choose_reactive_target(
     visited_runners: set[str] | None = None,
     usage_by_platform: dict[str, list[Any]] | None = None,
     now: float | None = None,
+    takes_over: Callable[[str], bool] = _any_runner,
 ) -> FailoverDecision | None:
-    """Decide how to recover when *current_runner* fails mid-turn with a usage limit."""
+    """Decide how to recover when *current_runner* fails mid-turn with a usage limit. A runner
+    that ``takes_over`` refuses is passed over."""
     if not _session_eligible(session):
         return None
     hit = mf.detect(error, signal, model=str(getattr(session, "model", "") or ""))
@@ -984,7 +1000,7 @@ def choose_reactive_target(
         return None
 
     exclude_platforms = {platform_for_id(r) for r in visited if platform_for_id(r)}
-    order = effective_order()
+    order = _order_of(takes_over)
     usages = (
         usage_by_platform
         if usage_by_platform is not None
@@ -1020,7 +1036,9 @@ def capture_git_checkpoint(cwd: str | Path | None, session_id: str) -> str:
     """Create a silent git snapshot ref (``git stash create``) without touching the worktree.
 
     Returns the created ref name (``refs/dodaios/failover/...``) or ``""`` when
-    *cwd* is not a git repo, has no uncommitted changes, or git is unavailable.
+    *cwd* is not a git repo, has no uncommitted changes, or git is unavailable. Also
+    when files are behind a content filter only the repository defines: it must not
+    run here, and without it the text it keeps back would be stored.
     """
     if not cwd:
         return ""
@@ -1028,9 +1046,11 @@ def capture_git_checkpoint(cwd: str | Path | None, session_id: str) -> str:
     if not folder.is_dir():
         return ""
     try:
+        argv, env = passive_git(folder, ["stash", "create"], exact=True)
         created = subprocess.run(
-            ["git", "stash", "create"],
+            argv,
             cwd=str(folder),
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1040,7 +1060,7 @@ def capture_git_checkpoint(cwd: str | Path | None, session_id: str) -> str:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("provider_failover: git stash create skipped (%s)", exc)
+        log.warning("provider_failover: no git snapshot before the switch (%s)", exc)
         return ""
     commit = (created.stdout or "").strip()
     if created.returncode != 0 or not commit:
@@ -1048,9 +1068,11 @@ def capture_git_checkpoint(cwd: str | Path | None, session_id: str) -> str:
     safe_id = _SAFE_REF_RE.sub("-", session_id or "session")[:32].strip("-") or "session"
     ref_name = f"refs/dodaios/failover/{safe_id}/{int(_now())}"
     try:
+        argv, env = passive_git(folder, ["update-ref", ref_name, commit])
         updated = subprocess.run(
-            ["git", "update-ref", ref_name, commit],
+            argv,
             cwd=str(folder),
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",

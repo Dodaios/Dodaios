@@ -9,7 +9,8 @@ the raw text only as redacted ``details`` (the card folds them behind a
 "Technical details" disclosure; the log gets the same redacted text).
 
 Short, deliberate reasons a runner already wrote (a usage limit, a context
-window, a missing key) pass through unchanged: other code matches on them.
+window, a missing key) pass through unchanged, except for a key in them: other
+code matches on them.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from __future__ import annotations
 import os
 import re
 from typing import Final
+
+from dodaios.core.redact import redact_error
 
 #: What a turn cut off by an app restart says.
 APP_RESTARTED: Final = "The app restarted while this turn was running. Send it again."
@@ -73,9 +76,6 @@ _PROMPT_BLOCK = re.compile(
 #: A one-line prompt preview a runtime logs (``msg='<jarvis_identity> ...'``).
 _PROMPT_PREVIEW = re.compile(r"msg='[^'\n]*'?")
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>)]+", re.IGNORECASE)
-_SECRET = re.compile(
-    r"(?i)\b(?:sk|pk|rk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"
-)
 #: A spent plan allowance, in the words the card recognises
 #: (``turnError.ts`` USAGE_LIMIT); a dump that carries one keeps that meaning.
 _USAGE_LIMIT = re.compile(
@@ -185,7 +185,7 @@ def redact(text: str) -> str:
     """``text`` without prompt blocks, URLs, secrets or the person's home folder."""
     out = _PROMPT_PREVIEW.sub("msg=[removed]", text)
     out = _PROMPT_BLOCK.sub("[agent instructions removed]", out)
-    out = _SECRET.sub("[redacted]", out)
+    out = redact_error(out)
     out = _URL.sub("[url]", out)
     for home in _home_dirs():
         out = re.sub(re.escape(home), "~", out, flags=re.IGNORECASE)
@@ -266,6 +266,8 @@ def readable_turn_error(
         return APP_RESTARTED, None
     if looks_raw(text):
         return f"{label} stopped with an error. Try again.", redact(text) or None
+    # A provider's own sentence can quote the key it refused.
+    text = redact_error(text)
     # "devin-cli exited with code 1." names the runtime as the person knows it.
     head, sep, rest = text.partition(" ")
     if sep and head in _RUNNER_LABELS and head.endswith("-cli"):

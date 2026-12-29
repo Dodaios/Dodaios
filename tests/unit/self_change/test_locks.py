@@ -776,3 +776,22 @@ def test_a_refused_proposal_keeps_no_handler_of_its_own(lab: Lab) -> None:
     )
     assert blocked.state is State.BLOCKED
     assert lab.registry._overrides == {}
+
+
+def test_a_locked_cell_keeps_the_policy_it_took_over_from_an_earlier_one(tmp_path: Path) -> None:
+    from dodaios.rsi.bind import active_policy
+
+    older, newer = CELL, CELL.replace("2.1", "2.2")
+    lab = Lab(tmp_path)
+    try:
+        lab.policy(f"{older}#active", POLICY)
+        lab.policy(f"{newer}#candidate", OTHER)
+        assert lab.registry.lock(Surface.CODING_POLICY, newer)
+        before = active_policy(lab.policies, newer)
+        moved = lab.policy(f"{older}#active", OTHER)  # the trainer: this cell is not locked
+        assert moved.state is State.TRIAL
+        assert active_policy(lab.policies, newer) == before
+        lab.registry.rollback(moved.id)
+        assert active_policy(lab.policies, newer) == before
+    finally:
+        lab.close()

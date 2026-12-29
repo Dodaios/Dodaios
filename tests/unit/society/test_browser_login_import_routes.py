@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.society.browser import login_import
 from dodaios.society.browser.login_import import LoginImportError, LoginSource
+from dodaios.ui.web import surface_security
 from dodaios.ui.web.society_browser_routes import router
 from dodaios.ui.web.surface_security import COOKIE_NAME, SurfaceSecurity
 from tests.fakes.fake_browser_profiles import ProfileRoster, already_started
@@ -170,3 +171,34 @@ def test_open_status_names_the_remembered_source(api):
         "sites": 2,
         "status": "ok",
     }
+
+
+@pytest.mark.parametrize(
+    ("lock", "headers"),
+    [
+        (False, {"Origin": "http://127.0.0.1:8765"}),  # curl from an agent's shell, default setup
+        (True, {"Authorization": "Bearer ck"}),  # an agent that holds the control key
+    ],
+)
+def test_only_the_person_starts_an_import(api, monkeypatch, lock, headers):
+    app, person, live, _tmp = api
+    url, body = IMPORT.replace("{agent_id}", "lead"), {"browser": "chrome", "profile": "Default"}
+    monkeypatch.setattr(surface_security, "_BROWSER_LOGIN_REQUIRED", lock)
+    agent = TestClient(
+        SurfaceSecurity(app, control_key_validator=lambda sent: sent == "ck"),
+        base_url="http://127.0.0.1:8765",
+        client=("127.0.0.1", 40000),
+        headers=headers,
+    )
+    assert agent.post(url, json=body).status_code == 403
+    assert live.calls == []
+    assert person.post(url, json=body).status_code == 200
+
+
+def test_a_damaged_cookie_file_is_not_quoted(api):
+    _app, client, live, _tmp = api
+    live.error = ValueError("could not convert string to float: 'cell-of-the-file'")
+    body = {"browser": "firefox", "profile": "Default"}
+    response = client.post(IMPORT.replace("{agent_id}", "lead"), json=body)
+    assert response.status_code == 422
+    assert "cell-of-the-file" not in response.text

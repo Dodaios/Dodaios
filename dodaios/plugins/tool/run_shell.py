@@ -23,6 +23,8 @@ blind reformulation retry.
 - macOS/Linux: ``/bin/sh -c`` so pipes, ``&&`` and redirects work — the
   historical no-shell exec could not run ``ls | grep foo`` at all. Safety is
   unaffected: pattern matching happens upstream on the raw string.
+- A plain git reading (``git status``) runs without the shell, so that it starts
+  nothing the folder's own config names; only then is it rated as reading.
 """
 from __future__ import annotations
 
@@ -37,7 +39,10 @@ from typing import Any
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.safety.command_impact import DESTRUCTIVE, classify_command
+from dodaios.safety.command_limits import process_folder
 from dodaios.safety.explicit_intent import command_confirms_destruction
+from dodaios.safety.shell_git import passive_call
+from dodaios.safety.tool_executor import runs_in_bypass, shell_env
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +158,11 @@ class RunShellTool:
         "required": ["command"],
     }
 
+    @property
+    def cwd(self) -> str:
+        """Where a command starts when the call names no folder."""
+        return process_folder()
+
     def risk_tier_for_args(self, args: dict[str, Any]) -> str | None:
         """Escalate destructive commands to the ``ask`` tier.
 
@@ -196,7 +206,7 @@ class RunShellTool:
         command = (args.get("command") or "").strip()
         if not command:
             return None
-        impact = classify_command(command)
+        impact = classify_command(command, passive_git=True)
         commands = ", ".join(dict.fromkeys(impact.commands))
         return {"level": impact.level, "commands": commands}
 
@@ -207,7 +217,8 @@ class RunShellTool:
         *,
         extra_env: Mapping[str, str] | None = None,
     ) -> ToolResult:
-        """Run the command; ``extra_env`` adds variables to its environment only.
+        """Run the command; ``extra_env`` adds variables to its environment only,
+        and none to a plain git reading.
 
         The lead's chat passes the owner's stored secrets here
         (``dodaios/society/lead_shell.py``); nothing else sets them.
@@ -218,27 +229,30 @@ class RunShellTool:
         if not command:
             return ToolResult(success=False, output=None, error="command is missing")
 
+        note = ""
         try:
-            if sys.platform == "win32":
-                proc = await asyncio.create_subprocess_exec(
-                    *_powershell_argv(command),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=cwd,
-                    creationflags=NO_WINDOW_CREATIONFLAGS,
-                    env={**_windows_subprocess_env(), **(extra_env or {})},
-                )
+            git_call = await asyncio.to_thread(passive_call, command, cwd or ".")
+            if git_call:
+                argv, env, note = git_call
             else:
-                proc = await asyncio.create_subprocess_exec(
-                    "/bin/sh",
-                    "-c",
-                    command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=cwd,
-                    creationflags=NO_WINDOW_CREATIONFLAGS,
-                    env={**os.environ, **extra_env} if extra_env else None,
+                windows = sys.platform == "win32"
+                argv = _powershell_argv(command) if windows else ["/bin/sh", "-c", command]
+                env = shell_env(
+                    {
+                        **(_windows_subprocess_env() if windows else os.environ),
+                        **(extra_env or {}),
+                    },
+                    command, cwd or process_folder(),
+                    in_bypass=runs_in_bypass(getattr(ctx, "config", None)),
                 )
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=cwd,
+                creationflags=NO_WINDOW_CREATIONFLAGS,
+                env=env,
+            )
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
             except TimeoutError:
@@ -256,7 +270,7 @@ class RunShellTool:
             return ToolResult(success=False, output=None, error=str(exc))
 
         stdout = stdout_b.decode("utf-8", errors="replace") if stdout_b else ""
-        stderr = stderr_b.decode("utf-8", errors="replace") if stderr_b else ""
+        stderr = (stderr_b.decode("utf-8", errors="replace") if stderr_b else "") + note
         success = proc.returncode == 0
         return ToolResult(
             success=success,
