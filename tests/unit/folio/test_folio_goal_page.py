@@ -320,6 +320,22 @@ def test_a_missed_goal_names_its_lesson_by_id(tmp_path: Path) -> None:
     assert found is not None and found["text"].endswith("Why: the plan was badly cut.")
 
 
+def test_an_end_that_cannot_be_written_keeps_neither_the_end_nor_its_lesson(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    goal = store.open_goal(_bare("g", kind="level", subject="1"))
+    with pytest.raises(TypeError):
+        store.settle_goal(
+            goal, "missed", {"counted": 5, "value": 0}, 400, reason={"x": {1, 2}}, lesson="Kept?"
+        )
+    assert store.goal(goal.id).state == "open"  # type: ignore[union-attr]
+    assert store.lessons("k") == [], "the lesson goes with the end it belonged to"
+    # The next write on the connection does not carry the refused lesson along.
+    store.add_lesson("k", "Another lesson.")
+    assert [known["text"] for known in store.lessons("k")] == ["Another lesson."]
+
+
 def test_a_source_goal_counts_proposals_and_opens_their_runs(tmp_path: Path) -> None:
     store = _store(tmp_path)
     decided = [

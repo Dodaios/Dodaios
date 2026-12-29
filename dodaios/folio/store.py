@@ -1225,6 +1225,7 @@ class FolioStore:
             raise ValueError(f"not an end of a goal: {state!r}")
         said = dict(reason or {})
         taught = " ".join(lesson.split())[: _LESSON_CHARS["warning"]]
+        numbers = json.dumps(result)
         with self._lock:
             try:
                 if taught:
@@ -1242,9 +1243,9 @@ class FolioStore:
                 done = self._conn.execute(
                     "UPDATE goals SET state = ?, result = ?, reason = ?, settled_ms = ?"
                     " WHERE id = ? AND state = 'open'",
-                    (state, json.dumps(result), json.dumps(said), stamp, goal.id),
+                    (state, numbers, json.dumps(said), stamp, goal.id),
                 )
-            except BaseException:
+            except (sqlite3.Error, TypeError, ValueError):  # a write, or a reason JSON refuses
                 self._conn.rollback()  # neither the lesson nor the end is kept
                 raise
             if done.rowcount:

@@ -658,13 +658,10 @@ def to_json(
     }
 
 
-def page(
-    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal]
-) -> list[dict[str, Any]]:
-    """The project's goals for the page: the pinned ones first, then the open ones, then the
-    newest settled up to :data:`PAGE_GOALS` goals. Neither a pinned goal, however old, nor
-    an open goal is ever cut from the page, however many goals are pinned."""
-    marks = store.goal_marks(project)
+def _page_goals(store: FolioStore, project: str, marks: dict[str, dict[str, bool]]) -> list[Goal]:
+    """The goals the page shows, in its order: the pinned ones first, then the open ones,
+    then the newest settled up to :data:`PAGE_GOALS` goals. Neither a pinned goal, however
+    old, nor an open goal is ever cut, however many goals are pinned."""
     found = store.goals(project, limit=60)
     held = {goal.id for goal in found}
     found += [goal for goal in store.goals(project, states=("open",)) if goal.id not in held]
@@ -686,6 +683,16 @@ def page(
     opened = sorted((g for g in found if g.state == "open" and not pin(g)), key=newest)
     settled = sorted((g for g in found if g.state != "open" and not pin(g)), key=newest)
     chosen = [*pins, *opened, *settled[: max(0, PAGE_GOALS - len(pins) - len(opened))]]
+    return chosen
+
+
+def page(
+    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal]
+) -> list[dict[str, Any]]:
+    """The project's goals for the page (:func:`_page_goals`), each with what it counted,
+    what led to it and the lesson it left."""
+    marks = store.goal_marks(project)
+    chosen = _page_goals(store, project, marks)
     titles = {p.id: p.title for p in proposals}
     missed = any(goal.state == "missed" for goal in chosen)
     lessons = store.lessons(project, limit=200, kind="warning") if missed else []
