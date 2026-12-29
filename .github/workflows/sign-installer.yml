@@ -29,7 +29,8 @@
 #      the base64-subjects produced by `sign`. The generator runs in an
 #      ISOLATED job — its OIDC token is never exposed to user-controlled
 #      steps in the `sign` job — and produces a Sigstore-signed in-toto v1.0
-#      provenance file `personal-jarvis.intoto.jsonl`.
+#      provenance file `personal-jarvis.intoto.jsonl` (which `release` also
+#      publishes with identical bytes as `dodaios.intoto.jsonl`).
 #      It produces a workflow artifact and never changes release visibility.
 #   3. Job `release`:
 #      Downloads the signed bundle and provenance, checks the complete asset
@@ -827,7 +828,8 @@ jobs:
   #
   # Calls the slsa-framework/slsa-github-generator reusable workflow at a
   # 40-char commit SHA pin. Produces a Sigstore-signed in-toto v1.0
-  # provenance file `personal-jarvis.intoto.jsonl` listing the five
+  # provenance file `personal-jarvis.intoto.jsonl` (copied to the
+  # byte-identical `dodaios.intoto.jsonl` by `release`) listing the five
   # install/* artifacts and their SHA-256s as subjects, with the builder
   # identity bound to this workflow.
   #
@@ -889,8 +891,9 @@ jobs:
       # private. The workflow has halted …") to avoid publishing the repo name
       # to the public Sigstore/Rekor transparency log — which failed the
       # `provenance / final` check (the red X) on every release while the repo
-      # was private. The name `PersonalJarvis/PersonalJarvis` is not secret and
-      # the repo is destined to be public, so recording it in Rekor is accepted.
+      # was private. The name `Dodaios/Dodaios` (formerly
+      # `PersonalJarvis/PersonalJarvis`) is public and not secret, so recording it
+      # in Rekor is accepted.
       private-repository: true
 
   # ----------------------------------------------------------------------
@@ -934,6 +937,11 @@ jobs:
         with:
           name: personal-jarvis.intoto.jsonl
           path: bundle/out
+
+      - name: Stage Dodaios-named provenance copy
+        run: |
+          set -euo pipefail
+          cp bundle/out/personal-jarvis.intoto.jsonl bundle/out/dodaios.intoto.jsonl
 
       - name: Upload signatures and provenance without replacing published files
         env:

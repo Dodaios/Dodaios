@@ -8,7 +8,7 @@ order: 2
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [audio, microphone, speaker, wake-word, voice, realtime]
@@ -22,7 +22,7 @@ it are required only when you use a voice feature.
 
 ## Choose and Test Audio Devices
 
-1. Open **Settings > Audio devices**.
+1. Open **Settings > Voice & wake word** and find **Audio devices**.
 2. Keep **Voice output** and **Microphone** on **Automatic (recommended)** when
    possible. Automatic prefers a practical headset or microphone and adapts as
    devices appear or disappear.
@@ -32,9 +32,7 @@ it are required only when you use a voice feature.
    app says the change applies on the next start, restart before testing.
 5. Use **Check model and microphone** to check that the host can hear a useful microphone
    level. Then test the actual selected route by saying the phrase end to end.
-6. Test the speaker with **Preview voice** when your selected read-aloud voice
-   card offers it, or ask one short question in a call and listen for the
-   reply.
+6. Test the speaker: ask one short question in a call and listen for the reply.
 
 A disconnected named device remains saved. While it is absent, the audio
 resolver can use an automatic fallback; reconnect it or select Automatic if
@@ -56,13 +54,14 @@ Change Call and the dictation shortcuts under **Settings > Keyboard
 shortcuts**; see [Dictate Into Any App](dictation).
 
 Dictation owns the microphone while it runs, so wake and Call activation pause.
-If a conversation is still open when you start Dictation, the deliberate
-Dictation action ends that conversation, waits for the microphone, and then
-records. This prevents two audio sessions from competing for one device.
+If a conversation is still open when you start Dictation, a call whose audio runs
+in the app window, such as GPT-Live, stays open. It does not hear the dictated
+words and listens again once the text is delivered. Any other call ends first, so
+that Dictation gets the microphone.
 
 ## Enable the Wake Word
 
-1. Open **Settings > Wake Word** and turn on **Listen for “Dodaios”**.
+1. Open **Settings > Voice & wake word** and turn on **Listen for “Dodaios”**.
 2. Allow microphone access if your operating system asks.
 3. Select **Check model and microphone** and speak at your normal volume.
    This checks the installed model and microphone level. To test recognition,

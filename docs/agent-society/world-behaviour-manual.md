@@ -1,5 +1,8 @@
 # World Behaviour Manual — how agents live on the island
 
+> **Status since 2026-11-11: design record.** Named agents are no longer part of the
+> product; see the note at the top of [`MASTERPLAN.md`](MASTERPLAN.md). The island described here is no longer in the tree; the checkpoint rules live on in `dodaios/society/checkpoints.py`.
+
 Status: **binding for M3c/M3d, written 2026-09-02.** Subordinate to [`MASTERPLAN.md`](MASTERPLAN.md)
 §2 (the world is a projection; idle is LLM-free; dispatch is the scheduler's privilege) and to
 [`world-masterplan-v2.md`](world-masterplan-v2.md) §5–6, which this manual turns into rules a
@@ -70,7 +73,7 @@ sees. Rules, in priority order; the first that matches wins:
 7. Being created / avatar change → `foundry`.
 8. Otherwise → `wander`.
 
-The rule set is pure and unit-tested (`tests/unit/society/test_checkpoint_rules.py`, M3d): given a
+The rule set is pure and unit-tested (`tests/unit/society/test_checkpoints.py`): given a
 list of events with timestamps, it returns one checkpoint. The world never runs it.
 
 ## 4. What the agent itself knows — the "world card"

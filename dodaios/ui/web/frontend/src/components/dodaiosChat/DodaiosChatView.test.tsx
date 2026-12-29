@@ -131,6 +131,19 @@ describe("DodaiosMessageRow", () => {
     expect(screen.queryByTestId("dodaios-user-expand")).toBeNull();
   });
 
+  it("draws a picked plugin and a node request in a sent message as chips", () => {
+    const figma = {
+      id: "plugin:figma", label: "Figma", description: "", category: "plugins" as const, group: "", brand: "figma",
+      available: true, tool_names: [], skill: "",
+    };
+    const item: TimelineItem = {
+      type: "user", id: "u-chips", text: "[node: slides]\nfrom @figma please", attachments: [], toolChoices: [figma], tsMs: 1_000,
+    };
+    render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
+    expect(screen.getByTestId("node-request-chip").textContent).toBe("Dodaios Slides");
+    expect(screen.getByTestId("dodaios-user-text").textContent).toBe("Dodaios Slidesfrom Figma please");
+  });
+
   it("renders assistant replies as separate chat bubbles with zero reasoning or activity traces", () => {
     const item: TimelineItem = {
       type: "turn",
@@ -242,9 +255,9 @@ describe("DodaiosMessageRow", () => {
       agentName: "", agentId: "", status: "", tsMs: 1, data: {}, resolved: "",
     };
     const view = render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
-    expect(screen.getByRole("status").textContent).toContain("waiting for internet");
+    expect(screen.getByRole("status").textContent).toContain("waiting for network");
     view.rerender(<DodaiosMessageRow item={{ ...item, kind: "network_resumed" }} onDecide={vi.fn()} />);
-    expect(screen.getByRole("status").textContent).toContain("continuing automatically");
+    expect(screen.getByRole("status").textContent).toContain("Reconnected");
   });
 
   it("renders side-thread notices as normal user and assistant bubbles instead of raw notice text", () => {

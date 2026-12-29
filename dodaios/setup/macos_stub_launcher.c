@@ -5,7 +5,7 @@
  * The bundle's CFBundleExecutable must stay a real Mach-O process: a shell
  * script that execs an external virtual-environment Python loses the app's
  * NSBundle identity, so TCC grants attach to "Python" or a terminal instead
- * of Personal Jarvis. This stub embeds CPython inside the app process itself
+ * of Dodaios. This stub embeds CPython inside the app process itself
  * (libpython is linked at build time) and runs the managed entry script, so
  * the stable TCC identity is the app bundle across ordinary source updates.
  *

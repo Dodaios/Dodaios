@@ -98,8 +98,9 @@ export function useOnboarding(opts?: { retryDelaysMs?: number[] }) {
     () => post("/api/onboarding/acknowledge-wake-word"),
     [],
   );
-  const complete = useCallback(async () => {
-    await post("/api/onboarding/complete");
+  const complete = useCallback(async (opts?: { restartRequired?: boolean }) => {
+    const restartRequired = Boolean(opts?.restartRequired);
+    await post("/api/onboarding/complete", { restart_required: restartRequired });
     window.dispatchEvent(new CustomEvent("jarvis:onboarding-changed"));
   }, []);
 

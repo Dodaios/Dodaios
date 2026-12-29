@@ -2,59 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
-import io
 import locale
 import re
 from pathlib import Path
 
+from dodaios.core.preview_screens import MAX_SIZE, check_png, folder, read
 from scripts.previews import runtime
 
-MAX_SIZE = 10 * 1024 * 1024
 MAX_SHOTS = 5
 UI_ROOTS = ("dodaios/ui/", "scripts/previews/review", "scripts/previews/locales/")
 
 
 def needs_images(files: list[str]) -> bool:
     return any(name.startswith(UI_ROOTS) for name in files)
-
-
-def folder(root: Path, key: str) -> Path:
-    if not re.fullmatch(r"[1-9][0-9]{0,9}-[0-9a-f]{40}", key):
-        raise ValueError("invalid")
-    return root / "screens" / key
-
-
-def check_png(data: bytes) -> str:
-    from PIL import Image
-
-    if not data or len(data) > MAX_SIZE:
-        raise ValueError("invalid")
-    try:
-        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
-            if image.width * image.height > 16000000 or image.is_animated:
-                raise ValueError("invalid")
-            image.verify()
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError("invalid") from exc
-    return hashlib.sha256(data).hexdigest()
-
-
-def read(root: Path, key: str, digest: str) -> bytes:
-    if not re.fullmatch("[0-9a-f]{64}", digest):
-        raise ValueError("invalid")
-    directory = folder(root, key)
-    path = directory / (digest + ".png")
-    if (
-        path.resolve().parent != directory.resolve()
-        or path.is_symlink()
-        or path.stat().st_size > MAX_SIZE
-    ):
-        raise ValueError("invalid")
-    data = path.read_bytes()
-    if check_png(data) != digest:
-        raise ValueError("invalid")
-    return data
 
 
 def attach(repo: Path, key: str, files: list[list[str]]) -> list[dict]:

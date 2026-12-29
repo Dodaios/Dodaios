@@ -1,6 +1,6 @@
 # Wake word
 
-Use **Settings > Wake Word** to enable listening for **Dodaios** or turn it off.
+Use **Settings > Voice & wake word** to enable listening for **Dodaios** or turn it off.
 The local model is included on every platform. The microphone check verifies
 the file and input level. Test detection by saying the word after the check.
 The Call shortcut remains available even when listening is off.

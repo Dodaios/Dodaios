@@ -168,6 +168,7 @@ def handover_suggestion() -> Any:
         hint="Hand over this thread's context to another agent/model or a fresh session",
         kind="command",
         group=GROUP_CLI,
+        localize_hint=True,
         argument_hint="[agent or model]",
         aliases=("handoff",),
     )
@@ -242,6 +243,7 @@ def suggestions_for(runner: str) -> list[Any]:
             hint=clear_row.hint,
             kind=clear_row.kind,
             group=clear_row.group,
+            localize_hint=clear_row.localize_hint,
             argument_hint=clear_row.argument_hint,
             aliases=(*clear_row.aliases, "new-chat", "newchat"),
         )
@@ -256,6 +258,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or switch the active model for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[model]",
                 aliases=("models",),
             )
@@ -268,6 +271,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or set reasoning effort for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[low|medium|high|max]",
             )
         )
@@ -279,6 +283,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Switch to plan mode, or run a task in plan mode",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[task]",
             )
         )
@@ -290,6 +295,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or change the permission mode for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[mode]",
             )
         )
@@ -301,6 +307,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Switch to read-only Ask mode, or run a question in Ask mode",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[prompt]",
             )
         )
@@ -312,6 +319,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show Grok Build plan and token usage",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             )
         )
     rows.extend(
@@ -322,6 +330,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Rename this coding thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="<name>",
                 aliases=("title",),
             ),
@@ -331,6 +340,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show active provider, model, effort, permissions and folder",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
             Suggestion(
                 value="diff",
@@ -338,6 +348,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show git status and diff summary for the working folder",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
         ]
     )

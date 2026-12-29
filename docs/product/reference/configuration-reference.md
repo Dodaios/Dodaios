@@ -8,7 +8,7 @@ order: 3
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [configuration, settings, defaults, environment, restart, reference]
@@ -28,11 +28,11 @@ an app-saved value on the next start.
 
 | Surface | Use it for | Important behavior |
 |---|---|---|
-| **Settings** and feature setup screens | Languages, voice, audio, startup, shortcuts, permissions, prompts, integrations, and appearance | Uses feature-owned routes with field-specific validation and live-apply behavior |
-| **API Keys & Providers** | Brain, Tool Model, speech, Realtime, Wiki, and Dodaios-Agent provider choices | Keeps provider selection separate from private credentials and shows only registered provider options |
+| **Settings** and feature setup screens | Languages, voice, audio, startup, shortcuts, permission modes, integrations, and appearance | Uses feature-owned routes with field-specific validation and live-apply behavior |
+| **API Keys & Providers** | The providers your agents may use, the live-call provider, and the read-aloud voice | Keeps provider selection separate from private credentials and shows only registered provider options |
 | Dodaios CLI and dynamic API commands | Headless use and automation | Calls mounted server routes; run `dodaios refresh` if an upgraded route is missing |
 | `dodaios config` and `/api/control/config` | Allowlisted scalar settings without a dedicated control | Requires authentication and uses the validating, backed-up config mutation path |
-| `jarvis.toml`, profile YAML, and `DODAIOS__...` | Managed deployments and advanced settings without a supported control | Bypasses feature-specific option discovery and live-apply logic |
+| The configuration file, profile YAML, and `DODAIOS__...` | Managed deployments and advanced settings without a supported control | Bypasses feature-specific option discovery and live-apply logic |
 
 A setting is supported only when the current schema defines it and an installed
 feature uses it. A similar source-code name or retained compatibility key does
@@ -46,7 +46,7 @@ highest priority:
 | Priority | Source | Scope |
 |---|---|---|
 | 1 | Built-in schema default | Used when no higher source supplies the value |
-| 2 | Active `jarvis.toml` | Persistent base for the installation |
+| 2 | Active configuration file, `dodaios.toml` or `jarvis.toml` | Persistent base for the installation |
 | 3 | Selected profile in `<project-folder>/profiles/` | Recursively replaces matching file values; lists are replaced rather than combined |
 | 4 | `DODAIOS__SECTION__KEY` environment value | Overrides the matching value for that process |
 
@@ -56,25 +56,23 @@ read-only installation. They control loading and are not nested settings.
 Changing `DODAIOS_CONFIG` does not relocate profiles; a missing profile file
 produces no overlay.
 
-Every variable on this page can also be written with the `DODAIOS_` prefix:
-`DODAIOS__SECTION__KEY`, `DODAIOS_CONFIG`, `DODAIOS_PROFILE`, and so on (and
-`DODAIOSCTL_` for the command-line client's `JARVISCTL_` variables). The
-`JARVIS_` spelling keeps working. When both are set to different values, the
-`DODAIOS_` one is used and a log line names the variable. Dodaios reads the
-value under the `JARVIS_` name, and that is the name a program it starts sees.
+The earlier `JARVIS_` spelling of every variable on this page keeps working, as
+does `JARVISCTL_` for the command-line client. When both are set to different
+values, the `DODAIOS_` one is used and a log line names the variable. A program
+that Dodaios starts sees the `JARVIS_` name.
 
 | Location | Resolution |
 |---|---|
-| Active configuration | Non-blank `DODAIOS_CONFIG`; otherwise `<project-folder>/jarvis.toml` |
+| Active configuration | Non-blank `DODAIOS_CONFIG`; otherwise `<project-folder>/jarvis.toml` when that file exists, as on older installations; otherwise `<project-folder>/dodaios.toml` |
 | Named profiles | `<project-folder>/profiles/<profile>.yaml` |
 | Data directory | Non-blank `DODAIOS_DATA_DIR`; otherwise `<project-folder>/data` (`data-dev` for the dev instance) |
-| Local credential fallback | `DODAIOS_DATA_DIR/credentials.json` when set; otherwise the writable project data directory, with a per-user fallback such as `%LOCALAPPDATA%\Jarvis` on Windows or `~/.jarvis` elsewhere |
+| Local credential fallback | `DODAIOS_DATA_DIR/credentials.json` when set; otherwise the writable project data directory, with a per-user fallback such as `%LOCALAPPDATA%\Dodaios` on Windows or `~/.dodaios-data` elsewhere. Older installations keep `%LOCALAPPDATA%\Jarvis` or `~/.jarvis` while that folder exists |
 
 The data directory holds the saved agents, chats, memory and other runtime
 state. Pointing `DODAIOS_DATA_DIR` at a different folder starts the app on that
-folder's state: a new or empty folder shows only the default agent, while the
-agents and chats in the previous folder stay where they were. Point the
-variable back to see them again. Each start logs
+folder's state: a new or empty folder starts without your chats and memory,
+while everything in the previous folder stays where it was. Point the variable
+back to see it again. Each start logs
 `Data directory: <path> (source: JARVIS_DATA_DIR)` or `(source: default)`, and
 `GET /api/diagnostics/data-dir` returns the same `path` and `source`.
 
@@ -140,17 +138,22 @@ The current product-owned groups are smaller than the full schema.
 
 | Group | Current controls |
 |---|---|
-| **Settings > Languages** | Interface language, voice-recognition language, and reply language |
-| Voice panels in **Settings** | Wake word, thinking pause, volume, audio devices, and Call or Hangup keybinds |
-| App and personalization controls | Launch at login, operating-system permissions, Bar and Overlay behavior, System Prompt, and Agent Instructions |
-| **API Keys & Providers** | Brain, Realtime voice provider and Read-aloud voice (**Live calls**), Tool Model, Dodaios-Agent, and advanced Wiki or team-provider choices |
+| **Settings > Language & app** | Interface, voice-recognition, and reply language; appearance; where links open; launch at login; keeping the computer awake during runs; and remote access |
+| **Settings > Voice & wake word** | Volume, audio devices, and wake listening |
+| **Settings > Keyboard shortcuts** and **Appshots** | Call, dictation, and capture keys, and whether the assistant may look at your screen |
+| **Settings > Trust and privacy** | Permission modes for app actions and new agents, standing rules, and the vault |
+| **Settings > API Keys** | Agent providers and the Control Key under **Agents**, the realtime provider and read-aloud voice under **Live calls** |
 | **Voice > API Keys** | Voice Input (speech to text) and wording providers for dictation |
-| Feature-owned setup | Wiki location, Marketplace plugins, channels, telephony, and other integration-specific values |
+| Feature-owned setup | Plugins, channels, and other integration-specific values |
 
-Safety, security, MCP server, harness, and review sections are protected from
-the generic Control API. Many operational, performance, routing, retention, and
-path fields are advanced only. Configuration cannot install a plugin or create
-a missing host capability.
+The thinking pause, the on-screen overlay style, and the Tool Model have no
+control in the app at the moment.
+
+Safety, security, MCP server, harness, review, memory, marketplace, telemetry,
+and startup sections, credentials, and single switches such as
+`computer_use.enabled` are protected from the generic Control API. Many other
+fields are advanced only. Configuration cannot install a plugin or create a
+missing host capability.
 
 ## Apply and Restart Behavior
 
@@ -172,8 +175,8 @@ Typical timing is:
 
 | Timing | Common examples |
 |---|---|
-| **Immediately when running** | Interface language, volume, thinking pause, sound effects, supported audio-device swaps, and several Bar controls |
-| **Next message** | Reply-language policy, System Prompt, and Agent Instructions |
+| **Immediately when running** | Interface language, volume, sound effects, supported audio-device swaps, and several Bar controls |
+| **Next message** | Reply-language policy, System Prompt, and assistant instructions |
 | **Next call or reconnect** | A realtime provider, model, or voice change reconnects an active call or applies to the next one; STT changes apply to the next dictation; the read-aloud voice can switch live when it is running |
 | **Next action or mission** | Tool Model and Dodaios-Agent provider choices are resolved for new work |
 | **After restart** | Environment overrides, route-reported restart changes, and values saved while their component was unavailable |
@@ -207,7 +210,7 @@ verify after restarting. Restore the copy if an edit prevents startup.
 ## Credentials Are Separate
 
 API keys, tokens, passwords, and private connection material are not ordinary
-configuration values and must never be placed in `jarvis.toml`, a profile,
+configuration values and must never be placed in the configuration file, a profile,
 documentation, chat, or voice input. Save them only through the protected field
 or sign-in flow owned by the feature.
 
@@ -260,10 +263,10 @@ that backs the desktop controls.
 
 ## Check That It Works
 
-On a desktop, open **Settings > Languages**, note the interface language, and
-choose another supported language. Labels should change immediately. Reopen
-Settings, use the app's Restart action, and confirm the selection again. Wait
-if active missions block restart, then restore the original language.
+On a desktop, open **Settings > Language & app**, note the interface language, and
+choose another supported language. Labels should change immediately. Quit and
+reopen the app, and confirm the selection again. Wait for active missions to
+finish first, then restore the original language.
 
 This checks live update, persistence, and next-start loading. A reverted value
 points to the save result or a higher-priority source.
@@ -282,7 +285,7 @@ after restart. Restore the original value. Do not test a desktop-only setting.
 | Dodaios rejects the configuration on start | An advanced TOML or YAML edit has invalid syntax or a typed value is invalid | Restore your known-good copy; generic Control API writes roll back automatically when their reload test fails |
 | A desktop or audio setting persists but does nothing | The host lacks the required session, device, permission, or optional component | Check the operation's `available` or `supported` result and read [Platform Support](platform-support) |
 | A removed credential still appears configured | It comes from an operator environment variable or another external login | Remove it from the original source, restart, and follow [Credentials and Secrets](credentials-and-secrets) |
-| `[voice] mode` or `[voice] profile` from an older guide disappears from the file | Voice calls run only on realtime providers. Both keys are retired and removed at start; an old ChatGPT-plan voice moves to GPT-Live on the ChatGPT subscription | Pick the realtime provider under **API Keys & Providers > Live calls**; do not add the keys back |
+| `[voice] mode` or `[voice] profile` from an older guide disappears from the file | Voice calls run only on realtime providers. Both keys are retired and removed at start; an old ChatGPT-plan voice moves to GPT-Live on the ChatGPT subscription | Pick the realtime provider under **Settings > API Keys > Live calls**; do not add the keys back |
 | A current API setting is missing from CLI help | The dynamic OpenAPI cache describes an older server | Run `dodaios refresh`, reconnect to the intended server, then open `dodaios api --help` again |
 
 ## Next Steps
