@@ -952,6 +952,13 @@ The sign-installer workflow:
    before any signing work. `--strict` upgrades osv.dev / PyPI advisory-
    lookup failures to exit-non-zero in addition to CVE matches —
    fail-closed posture. A CVE in any transitive dep blocks the release.
+   When an advisory has no upstream PyPI fix release yet and the
+   affected code path is proven unused (currently `CVE-2026-137940` /
+   `GHSA-rr9w-vmjp-9cg9` in `pillow==13.0.0`, `PIL.ImageMath`), the
+   workflow may carry a single `--ignore-vuln` only alongside two
+   fail-closed pre-checks in the same step: the exact affected version
+   is still pinned (forcing removal on upgrade) and the affected module
+   is absent from the codebase.
 2. **Job `cross-runner-hash`** now hashes `requirements.txt` alongside
    the five `install/*` artifacts on ubuntu+macos+windows runners. Any
    byte divergence between runners aborts the release.

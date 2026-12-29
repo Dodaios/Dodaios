@@ -160,8 +160,22 @@ jobs:
           # outage) to exit-non-zero. Without it, a transient lookup
           # failure could silently pass the gate. We want the workflow
           # to fail when the audit cannot be completed for any reason.
-          pip-audit -r requirements.txt --strict --progress-spinner=off --disable-pip
-          echo "pip-audit: no known vulnerabilities in requirements.txt"
+          #
+          # Temporary bounded exception: CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9)
+          # affects Pillow ImageMath integer division/modulo (INT32_MIN / -1).
+          # Upstream fixed it in python-pillow/Pillow#10641 (f1d7ae17), but no
+          # PyPI release > 13.0.0 exists yet. Remove this ignore as soon as a
+          # patched Pillow release ships.
+          if ! grep -Eq '^pillow==13\.0\.0(\b| )' requirements.txt; then
+            echo "ERROR: requirements.txt no longer pins pillow==13.0.0; remove the temporary CVE-2026-137940 ignore." >&2
+            exit 1
+          fi
+          if grep -Rn --include='*.py' '\bImageMath\b' dodaios scripts; then
+            echo "ERROR: PIL.ImageMath is referenced; CVE-2026-137940 ignore is no longer valid." >&2
+            exit 1
+          fi
+          pip-audit -r requirements.txt --strict --progress-spinner=off --disable-pip --ignore-vuln CVE-2026-137940
+          echo "pip-audit: no unexempted vulnerabilities in requirements.txt"
 
   # ----------------------------------------------------------------------
   # Job 0: cross-runner-hash (Wave 3 SA-5 wiring)
