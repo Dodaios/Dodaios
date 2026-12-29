@@ -18,6 +18,8 @@ LABELS = {
         "stop": "Stop and save",
         "starting": "Starting recording…",
         "recording": "Recording",
+        "microphone_on": "Microphone on",
+        "microphone_unavailable": "No microphone",
         "saving": "Saving recording…",
     },
     "de": {
@@ -37,6 +39,8 @@ LABELS = {
         "stop": "Stoppen und speichern",  # i18n-allow: product UI
         "starting": "Aufnahme startet…",  # i18n-allow: product UI
         "recording": "Aufnahme läuft",  # i18n-allow: product UI
+        "microphone_on": "Mikrofon an",  # i18n-allow: product UI
+        "microphone_unavailable": "Kein Mikrofon",  # i18n-allow: product UI
         "saving": "Aufnahme wird gespeichert…",  # i18n-allow: product UI
     },
     "es": {
@@ -56,6 +60,8 @@ LABELS = {
         "stop": "Detener y guardar",
         "starting": "Iniciando grabación…",
         "recording": "Grabando",
+        "microphone_on": "Micrófono activado",
+        "microphone_unavailable": "Sin micrófono",
         "saving": "Guardando grabación…",
     },
     "zh": {
@@ -75,6 +81,8 @@ LABELS = {
         "stop": "停止并保存",  # i18n-allow: product UI
         "starting": "正在开始录制…",  # i18n-allow: product UI
         "recording": "正在录制",  # i18n-allow: product UI
+        "microphone_on": "麦克风已开启",  # i18n-allow: product UI
+        "microphone_unavailable": "无麦克风",  # i18n-allow: product UI
         "saving": "正在保存录制…",  # i18n-allow: product UI
     },
     "pt": {
@@ -96,6 +104,8 @@ LABELS = {
         "stop": "Parar e guardar",  # i18n-allow: product UI
         "starting": "A iniciar a gravação…",  # i18n-allow: product UI
         "recording": "A gravar",  # i18n-allow: product UI
+        "microphone_on": "Microfone ligado",  # i18n-allow: product UI
+        "microphone_unavailable": "Sem microfone",  # i18n-allow: product UI
         "saving": "A guardar a gravação…",  # i18n-allow: product UI
     },
 }

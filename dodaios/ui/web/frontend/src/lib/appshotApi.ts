@@ -63,6 +63,7 @@ export interface AppshotSettings {
   recording_fps?: 30 | 60 | 120;
   recording_bitrate_mbps?: number;
   recording_system_audio?: boolean;
+  recording_microphone?: boolean;
   recording_shortcut?: AppshotShortcutStatus;
   target: AppshotTarget;
   sound: boolean;
@@ -104,7 +105,7 @@ export type AppshotSettingsPatch = Partial<
     AppshotSettings,
     "enabled" | "hotkey" | "region_hotkey" | "recording_hotkey" | "target" | "sound" | "effect" | "card_seconds" | "library"
     | "copy_to_clipboard" | "keep_newest"
-    | "recording_resolution" | "recording_fps" | "recording_bitrate_mbps" | "recording_system_audio"
+    | "recording_resolution" | "recording_fps" | "recording_bitrate_mbps" | "recording_system_audio" | "recording_microphone"
   >
 >;
 
@@ -303,12 +304,15 @@ export interface AppshotRecording {
   fps?: number;
   bitrate_mbps?: number;
   system_audio?: boolean;
+  /** Absent on an older backend; `unavailable` = the video has no microphone sound right now. */
+  microphone?: "off" | "starting" | "on" | "unavailable";
   display_name?: string;
   refresh_hz?: number;
   dropped_frames?: number;
   capability?: {
     available: boolean; detail: string; permission_required: boolean;
     system_audio?: { available: boolean; detail: string };
+    microphone?: { available: boolean; detail: string };
   };
   recent?: { id: string; created_at: number }[];
 }

@@ -752,6 +752,10 @@ _CLAUDE_CODE_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "glm-cli"
 def _cli_tool_summary(name: str, args: Any) -> str:
     if not isinstance(args, dict):
         return ""
+    from dodaios.agent_chat.approval_card import opened_agents
+
+    if opened := opened_agents(name, args):
+        return opened
     for key in (
         "command",
         "file_path",
