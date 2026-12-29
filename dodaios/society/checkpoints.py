@@ -137,7 +137,6 @@ _WORK_FAMILY: Final[dict[str, str]] = {
     # Reading the world outside.
     "search-web": FAMILY_WEB,
     "search-backends": FAMILY_WEB,
-    "verify-via-curl": FAMILY_WEB,
     "society_browser": FAMILY_WEB,
 }
 

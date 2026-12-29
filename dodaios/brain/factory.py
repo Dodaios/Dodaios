@@ -509,10 +509,6 @@ def _load_tools_for_tier(
                         None,
                     ),
                 )
-            elif ep.name in ("verify-via-curl", "verify-localhost"):
-                inst = cls()
-            elif ep.name == "start-preview-server":
-                inst = cls(bus=bus)
             elif ep.name == "navigate":
                 # UI navigation: publishes NavigateSidebar on the shared bus,
                 # which the WS forwarder streams to the frontend (event_name

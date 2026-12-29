@@ -1973,68 +1973,6 @@ class LatencyConfig(BaseModel):
     log_path: str = "state/latency_log.jsonl"
 
 
-class ReviewRubricConfig(BaseModel):
-    """A review rubric: the criteria the reviewer works through for a task class."""
-
-    items: list[str] = Field(default_factory=list, min_length=1)
-
-
-def _default_rubrics() -> dict[str, ReviewRubricConfig]:
-    """Default rubrics from plan §6.4."""
-    return {
-        "default": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "tool_output_fidelity",
-                "completeness",
-                "voice_friendliness",
-                "tool_use_efficiency",
-            ]
-        ),
-        "code_generation": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "no_stub_code",
-                "tests_pass_locally",
-                "no_secret_leakage",
-                "voice_friendliness",
-            ]
-        ),
-        "skill_authoring": ReviewRubricConfig(
-            items=[
-                "frontmatter_valid",
-                "trigger_keywords_unique",
-                "instructions_actionable",
-                "no_malicious_bash",
-            ]
-        ),
-        "research": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "factual_accuracy",
-                "source_citation",
-                "voice_friendliness",
-            ]
-        ),
-    }
-
-
-class ReviewConfig(BaseModel):
-    """``[review]`` quality-gate config. Not self-mod-writable (plan §AD-1): sets cost/latency."""
-
-    enabled: bool = True
-    max_iterations: int = Field(default=3, ge=1, le=5)
-    hard_ceiling: int = Field(default=5, ge=1, le=5)
-    worker_model: str = "sonnet"
-    reviewer_model: str = "opus"
-    reviewer_provider: str = "claude-subscription"
-    output_dir: str = "data/review/runs"
-    audit_log: str = "data/review.log"
-    gc_after_days: int = Field(default=30, ge=1)
-    default_rubric: str = "default"
-    rubrics: dict[str, ReviewRubricConfig] = Field(default_factory=_default_rubrics)
-
-
 class WikiIntegrationConfig(BaseModel):
     """``[wiki_integration]``: retired wiki vault path (ADR-0044), read by legacy import only."""
 
@@ -2898,8 +2836,6 @@ class JarvisConfig(BaseModel):
     # Low-latency local-action gate. Hidden tools only; never exposed in the
     # router LLM schema.
     local_action: LocalActionConfig = Field(default_factory=LocalActionConfig)
-    # Phase 8.4 — review pipeline configuration.
-    review: ReviewConfig = Field(default_factory=ReviewConfig)
     # Phase 6 — mission subsystem ([phase6.safety] typed; rest raw, AP-16).
     phase6: Phase6Config = Field(default_factory=Phase6Config)
     # [missions] — paid API fallback switch for missions (capacity policy).

@@ -22,8 +22,6 @@
     "output_dir_mirror_desktop": "JarvisAgentsOutputConfig",
     "prompt_cache_heartbeat_seconds": "BrainPolicyConfig",
     "retention_days_recall": "MemoryConfig",
-    "reviewer_model": "ReviewConfig",
-    "reviewer_provider": "ReviewConfig",
     "rubrics": "ReviewConfig",
     "startup_chime": "UIConfig",
     "tray_enabled": "UIConfig",

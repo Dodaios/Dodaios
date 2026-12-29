@@ -75,17 +75,9 @@ KNOWN_UNREACHABLE: frozenset[str] = frozenset({
     "switch-window",
     "wait-for-element",
     "wait-for-ui-state",
-    # Mission / review vocabulary from earlier waves.
-    "dispatch-to-admin",
-    "dispatch-with-review",
-    "multi-spawn",
     # Superseded by the wiki tools.
     "remember",
     "whoami",
-    # Dev-loop helpers, plausibly worker-only by design.
-    "start-preview-server",
-    "verify-localhost",
-    "verify-via-curl",
 })
 
 

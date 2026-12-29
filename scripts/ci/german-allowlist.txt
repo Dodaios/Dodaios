@@ -242,8 +242,6 @@ dodaios/board/prompts.py
 dodaios/missions/critic/prompts.py
 # German voice-intent vocabulary in the skill/intent catalog (bucket 3, JSON)
 dodaios/clis/catalog/seed_catalog.json
-# German user-request fixtures fed to the review-quality eval (bucket 4, JSON)
-tests/eval/review_quality/queries.json
 # desired-state config: German file name + verbatim forensic reason quotes (config data, JSON)
 scripts/config-soll.json
 # glob pattern references the German-named config-soll.json (matching data)
