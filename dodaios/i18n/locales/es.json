@@ -122,11 +122,6 @@
         "Un momento, echo un vistazo.",
         "Dame un momento para reunir los datos."
       ],
-      "multi_spawn_ack": [
-        "Vale, hago {n} cosas en paralelo.",
-        "Me pongo con las {n} tareas a la vez.",
-        "{n} cosas en paralelo — voy."
-      ],
       "open_app_ack": [
         "Vale, abro {app}.",
         "Un segundo, lanzo {app}.",
@@ -153,16 +148,6 @@
         "Vale, lo apunto.",
         "Entendido, lo recordaré.",
         "Me lo apunto."
-      ],
-      "verify_ack": [
-        "Vale, lo compruebo.",
-        "Un momento, lo pruebo.",
-        "Déjame verificarlo."
-      ],
-      "server_ack": [
-        "Vale, inicio el servidor.",
-        "Un momento, arranco el servidor.",
-        "Levanto el servidor."
       ],
       "set_config_ack": [
         "Vale, lo cambio.",

@@ -122,11 +122,6 @@
         "Moment, ich schaue mich um.",
         "Einen Moment, ich sammle die Fakten."
       ],
-      "multi_spawn_ack": [
-        "Okay, ich erledige {n} Sachen parallel.",
-        "Ich nehme mir die {n} Aufgaben gleichzeitig vor.",
-        "{n} Dinge parallel — läuft."
-      ],
       "open_app_ack": [
         "Okay, ich öffne {app}.",
         "Moment, {app} kommt.",
@@ -153,16 +148,6 @@
         "Okay, ich merke mir das.",
         "Geht klar, das behalte ich.",
         "Ich schreibe es mir auf."
-      ],
-      "verify_ack": [
-        "Okay, ich prüfe das.",
-        "Moment, ich teste das kurz.",
-        "Ich checke das eben."
-      ],
-      "server_ack": [
-        "Okay, ich starte den Server.",
-        "Moment, der Server fährt hoch.",
-        "Ich fahre den Server hoch."
       ],
       "set_config_ack": [
         "Okay, ich ändere das.",

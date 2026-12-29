@@ -1,4 +1,4 @@
-import type { Say } from "@/components/factory/line/plateArt";
+import type { Say } from "@/components/factory/say";
 import type { AlpineOutput } from "./evidence";
 
 function isOpaqueLine(text: string): boolean {

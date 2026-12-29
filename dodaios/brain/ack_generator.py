@@ -269,10 +269,6 @@ _SEARCH_GENERIC_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table(
     "brain.ack.search_generic_ack"
 )
 
-_MULTI_SPAWN_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table(
-    "brain.ack.multi_spawn_ack"
-)
-
 _OPEN_APP_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.open_app_ack")
 
 _RUN_SKILL_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.run_skill_ack")
@@ -282,10 +278,6 @@ _GMAIL_READ_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.
 _CALENDAR_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.calendar_ack")
 
 _REMEMBER_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.remember_ack")
-
-_VERIFY_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.verify_ack")
-
-_SERVER_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.server_ack")
 
 _SET_CONFIG_ACK: dict[str, tuple[str, ...]] = i18n_catalog.variant_table("brain.ack.set_config_ack")
 
@@ -328,14 +320,6 @@ def _ack_spawn_sub_jarvis(args: Mapping[str, Any], lang: str) -> tuple[str, ...]
     return _HARNESS_ACK[lang]
 
 
-def _ack_multi_spawn(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
-    tasks = args.get("tasks") or args.get("jobs") or []
-    n = len(tasks) if isinstance(tasks, (list, tuple)) else 0
-    if n >= 2:
-        return _interpolate(_MULTI_SPAWN_ACK[lang], n=n)
-    return _GENERIC_ACK[lang]
-
-
 def _ack_open_app(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
     app = str(
         args.get("app") or args.get("app_name") or args.get("name") or ""
@@ -373,14 +357,6 @@ def _ack_remember(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
     return _REMEMBER_ACK[lang]
 
 
-def _ack_verify(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
-    return _VERIFY_ACK[lang]
-
-
-def _ack_start_preview_server(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
-    return _SERVER_ACK[lang]
-
-
 def _ack_set_config(args: Mapping[str, Any], lang: str) -> tuple[str, ...]:
     return _SET_CONFIG_ACK[lang]
 
@@ -389,19 +365,14 @@ _TemplateFn = Callable[[Mapping[str, Any], str], tuple[str, ...]]
 
 _TEMPLATES: dict[str, _TemplateFn] = {
     "dispatch_to_harness": _ack_dispatch_harness,
-    "dispatch_with_review": _ack_dispatch_harness,
     "run_shell": _ack_run_shell,
     "search_web": _ack_search_web,
     "spawn_sub_jarvis": _ack_spawn_sub_jarvis,
-    "multi_spawn": _ack_multi_spawn,
     "open_app": _ack_open_app,
     "run_skill": _ack_run_skill,
     "gmail": _ack_gmail,
     "google_calendar": _ack_google_calendar,
     "remember": _ack_remember,
-    "verify_via_curl": _ack_verify,
-    "verify_localhost": _ack_verify,
-    "start_preview_server": _ack_start_preview_server,
     "set_config_value": _ack_set_config,
     # the generic CLI entry shares the shell-like content-free pool
     "cli_tools": _ack_run_shell,
@@ -509,16 +480,8 @@ def describe_tool_action(
             )
         if norm in ("run_shell", "cli_tools"):
             return "running a quick check on the computer"
-        if norm in ("dispatch_to_harness", "dispatch_with_review",
-                    "spawn_sub_jarvis", "spawn_worker"):
+        if norm in ("dispatch_to_harness", "spawn_sub_jarvis", "spawn_worker"):
             return "handing the task to a background helper"
-        if norm == "multi_spawn":
-            tasks = args.get("tasks") or args.get("jobs") or []
-            n = len(tasks) if isinstance(tasks, (list, tuple)) else 0
-            return (
-                f"starting {n} tasks in parallel" if n >= 2
-                else "starting background tasks"
-            )
         if norm == "open_app":
             app = _arg("app", "app_name", "name", max_len=30)
             return f"opening {app}" if app else "opening an application"
@@ -534,10 +497,6 @@ def describe_tool_action(
             return "checking the user's calendar"
         if norm == "remember":
             return "saving a note to memory"
-        if norm in ("verify_via_curl", "verify_localhost"):
-            return "verifying the result"
-        if norm == "start_preview_server":
-            return "starting the preview server"
         if norm == "set_config_value":
             return "updating a setting"
     except Exception:  # noqa: BLE001 — a description bug must not mute the ack

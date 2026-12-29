@@ -939,8 +939,6 @@ def _clip_media_request(path: str, method: str) -> bool:
 
 
 def _mission_inner_auth_socket(path: str) -> bool:
-    if path == "/api/missions/ws":
-        return True
     prefix = "/api/missions/pty/"
     worker_id = path[len(prefix) :] if path.startswith(prefix) else ""
     return bool(worker_id) and "/" not in worker_id

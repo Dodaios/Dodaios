@@ -107,7 +107,6 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         # Consumers that capture, type or relay: tools, appshot, routes, CLI, bundle ids.
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
-        "dodaios/plugins/tool/verify_localhost.py",
         "dodaios/plugins/harness/computer_use.py",
         "dodaios/appshot/gesture.py",
         "dodaios/ui/web/screen_context_routes.py",
@@ -159,7 +158,6 @@ def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
-        "dodaios/plugins/tool/verify_localhost.py",
         "dodaios/plugins/wake/macos_output.py",
         "dodaios/speech/diagnose.py",
         "dodaios/ui/web/screen_context_routes.py",

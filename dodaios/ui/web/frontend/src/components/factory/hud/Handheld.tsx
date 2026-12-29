@@ -8,9 +8,9 @@ import { cn } from "@/lib/utils";
 
 import { clock, revisionDiff, verdictOf, type FactoryOrder } from "../data/orders";
 import type { NewOrder, OrderSource, QuestionAnswer } from "../data/source";
-import type { Say } from "../line/plateArt";
+import type { Say } from "../say";
 import type { Quality } from "../world/engine";
-import { hashUnit as hueOfId } from "../world/textures";
+import { hashUnit as hueOfId } from "../hash";
 
 /**
  * The handheld: the person's control of the works, wherever they stand.

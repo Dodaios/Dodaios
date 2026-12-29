@@ -177,7 +177,6 @@ TOOL_NAMES: tuple[str, ...] = (
     "run_shell", "screen_snapshot", "multi_spawn",
     "search_web", "open_app", "type_text", "click", "hotkey",
     "remember", "whoami", "execute_multi_action",
-    "verify_via_curl", "verify_localhost", "start_preview_server",
 )
 
 # 2026-08-18 audit OF-06: this used to be ``\b\w+\s*\(\s*\{…\}\s*\)`` — ANY word

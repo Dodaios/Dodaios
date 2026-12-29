@@ -3,7 +3,7 @@ import { Mic } from "lucide-react";
 import { SectionTabBar, type SectionTab } from "@/components/layout/SectionTabBar";
 import { useStageSection } from "@/components/layout/tiling/tileSection";
 import { useLocaleChunk, useT } from "@/i18n";
-import { ViewHeader } from "@/views/ChatsView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { ApiKeysTab } from "@/views/voice/ApiKeysTab";
 import { DictationTab } from "@/views/voice/DictationTab";
 import { DictionaryTab } from "@/views/voice/DictionaryTab";
