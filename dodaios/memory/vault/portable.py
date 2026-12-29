@@ -2,15 +2,20 @@
 
 Two outputs:
 
-- **Bundle** (lossless, re-importable), an open folder layout:
-  ``manifest.json``, ``items/<kind>.jsonl``,
-  ``entities.jsonl``, ``audit/log.jsonl``, ``audit/tombstones.jsonl`` and
-  ``CHECKSUMS``. As a folder or a zip file.
+- **Bundle** (lossless, re-importable), a Portable Memory (``.mem``) bundle,
+  an open format for AI memory: ``manifest.json``, ``CHECKSUMS``,
+  ``audit/tombstones.jsonl`` and one file per record type under ``items/``.
+  As a folder or a zip file. The vault's own rows are in the files named
+  ``items/dodaios.*.jsonl``, which a reader of the format carries along
+  unchanged.
 - **Markdown** (readable): ``MEMORY.md`` plus one file per kind, which opens in
   any Markdown editor, Obsidian included.
 
-Import applies tombstones first, then inserts every memory whose id and
-content are unknown, so importing the same bundle twice changes nothing.
+Import holds the files against the manifest, then applies the deletions (the
+vault's own rows and the format's tombstones that name a memory), then inserts
+every memory whose id and content are unknown, so importing the same bundle
+twice changes nothing. A bundle written before the ``.mem`` layout
+(``"format": "portable-memory"``) imports as it always did.
 """
 
 from __future__ import annotations
@@ -18,20 +23,41 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dodaios import __version__
 from dodaios.memory.vault.models import KINDS, Memory
-from dodaios.memory.vault.store import MemoryVault
+from dodaios.memory.vault.store import SCHEMA_VERSION, MemoryVault
 
+log = logging.getLogger(__name__)
+
+#: The layout written before the ``.mem`` one. It is still read.
 FORMAT = "portable-memory"
 FORMAT_VERSION = "1.0"
 APP = "dodaios"
 
-# A bundle is text: one list per kind of memory and a few small files. The
+#: The version of the Portable Memory format the export writes, and its
+#: specification.
+MEM_FORMAT = "1.2.0"
+MEM_SPEC = "https://github.com/MacPaw/portable-memory/blob/main/Spec/portable-memory-spec.md"
+
+# The vault's own record types. The names carry the app as a prefix because the
+# format has kinds of its own called ``episode`` and ``preference``, and rows
+# under those names would be read as those kinds.
+_OWN = "items/dodaios."
+_MEMORIES = f"{_OWN}memory.jsonl"
+_ENTITIES = f"{_OWN}entity.jsonl"
+_AUDIT = f"{_OWN}audit.jsonl"
+_FORGOTTEN = f"{_OWN}tombstone.jsonl"
+_TOMBSTONES = "audit/tombstones.jsonl"
+
+# A bundle is text: the list of memories and a few small files. The
 # limits below are far above any real vault. They keep a crafted archive from
 # filling memory or keeping the import busy for minutes.
 MAX_BUNDLE_FILE_BYTES = 200 * 1024 * 1024
@@ -54,7 +80,10 @@ _BUNDLE_FILES = frozenset(
         "audit/tombstones.jsonl",
     }
 )
-_ITEMS_FILE = re.compile(r"items/[a-z0-9_-]{1,64}\.jsonl")
+# Not a name that starts with a dot: ``._name`` is what macOS writes next to a
+# file on a volume of another kind, and an archive tool packs it along.
+_ITEMS_FILE = re.compile(r"items/(?!\.)[a-z0-9_.-]{1,64}\.jsonl")
+_MEM_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 _KIND_TITLES = {
     "profile": "About me",
@@ -93,38 +122,104 @@ class ImportReport:
 
 def bundle_files(vault: MemoryVault) -> dict[str, bytes]:
     """Every file of a bundle, keyed by its path inside the bundle."""
-    memories = vault.list(include_closed=True)
-    files: dict[str, bytes] = {}
-    for kind in KINDS:
-        rows = [m.to_dict() for m in memories if m.kind == kind]
-        if rows:
-            files[f"items/{kind}.jsonl"] = _jsonl(rows)
-    entities = [
-        {"id": e["id"], "name": e["name"], "created_at": e["created_at"]} for e in vault.entities()
-    ]
-    files["entities.jsonl"] = _jsonl(entities)
-    files["audit/log.jsonl"] = _jsonl(vault.audit_log())
-    files["audit/tombstones.jsonl"] = _jsonl(vault.tombstones())
-    stats = vault.stats()
-    manifest = {
-        "format": FORMAT,
-        "version": FORMAT_VERSION,
-        "app": APP,
-        "vault_id": vault.vault_id,
-        "created_at": vault.now(),
-        "counts": {
-            "memories": len(memories),
-            "current": stats["current"],
-            "entities": stats["entities"],
-            "tombstones": stats["forgotten"],
-        },
-        "kinds": list(KINDS),
+    now = vault.now()
+    forgotten = vault.tombstones()
+    streams: dict[str, list[dict[str, Any]]] = {
+        _MEMORIES: [m.to_dict() for m in vault.list(include_closed=True)],
+        _ENTITIES: [
+            {"id": e["id"], "name": e["name"], "created_at": e["created_at"]}
+            for e in vault.entities()
+        ],
+        _AUDIT: vault.audit_log(),
+        # A forgotten memory is written twice: as the tombstone every reader of
+        # the format applies, and as the vault's own row, whose content hash is
+        # what keeps the same sentence from being learned again.
+        _TOMBSTONES: [_tombstone(row, now) for row in forgotten],
+        _FORGOTTEN: forgotten,
     }
-    files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
-    files["CHECKSUMS"] = "".join(
+    # The format writes no empty file: a missing one means no records.
+    files = {name: _jsonl(rows) for name, rows in streams.items() if rows}
+    # CHECKSUMS lists the data files. The manifest is not one of them: it holds
+    # the hash of CHECKSUMS.
+    checksums = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(files.items())
     ).encode()
+    manifest = {
+        "format": MEM_FORMAT,
+        "specURL": MEM_SPEC,
+        "generator": f"{APP}/{__version__}",
+        "conformanceLevel": "L0",
+        "createdAt": _utc(now),
+        "exportMode": "full",
+        "schemaVersion": SCHEMA_VERSION,
+        "embeddingModel": "",
+        "embeddingDim": 0,
+        "embeddingsIncluded": False,
+        "capabilities": [],
+        "counts": {_kind(name): len(rows) for name, rows in streams.items() if rows},
+        "files": [
+            {"path": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+            for name, data in sorted(files.items())
+        ],
+        "bundleDigest": hashlib.sha256(checksums).hexdigest(),
+        # The format lets an app add keys of its own.
+        "app": APP,
+        "vault_id": vault.vault_id,
+        "kinds": list(KINDS),
+    }
+    files["manifest.json"] = _json(manifest).encode()
+    files["CHECKSUMS"] = checksums
     return files
+
+
+def _kind(name: str) -> str:
+    """What the format calls the records of a file: its name under ``items/``."""
+    if name == _TOMBSTONES:
+        return "tombstone"
+    return name.removeprefix("items/").removesuffix(".jsonl")
+
+
+def _tombstone(row: dict[str, Any], now: str) -> dict[str, Any]:
+    """A forgotten memory as the format's tombstone, which names its target by id."""
+    try:
+        deleted_at = _utc(row["forgotten_at"])
+    except (ValueError, OverflowError):
+        # An import stores the time its bundle gave, which can be anything: no
+        # time at all, or one that leaves the calendar once it is moved to UTC.
+        # The format needs a time, and one bad row must not stop every later
+        # export.
+        log.warning("memory export: tombstone %.80r has no usable time", row["id"])
+        deleted_at = _utc(now)
+    return {
+        "id": f"tomb_{row['id']}",
+        "op": "delete",
+        "targetKind": _kind(_MEMORIES),
+        "targetID": row["id"],
+        "deletedAt": deleted_at,
+        "actor": APP,
+        "reason": row["reason"],
+        # The ids of what was erased along with the target. The vault keeps no
+        # such list: a forgotten memory is erased together with its versions.
+        "derived": {
+            "sentenceIDs": [],
+            "factIDs": [],
+            "edgeIDs": [],
+            "entityIDs": [],
+            "chunkIDs": [],
+            "episodeLinkCount": 0,
+            "embeddingCacheKeys": [],
+        },
+    }
+
+
+def _utc(stamp: str) -> str:
+    """``stamp`` as the format writes a time: UTC, whole seconds, ending in ``Z``."""
+    moment = datetime.fromisoformat(stamp)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    # ``isoformat`` and not ``strftime``, which writes a year before 1000
+    # without its leading zeros on some systems.
+    return moment.astimezone(UTC).replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def export_bundle(vault: MemoryVault, dest: str | Path) -> Path:
@@ -194,7 +289,15 @@ def read_bundle(src: str | Path | bytes) -> dict[str, bytes]:
 def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
     files = read_bundle(src)
     report = ImportReport()
-    for row in _rows(files.get("audit/tombstones.jsonl", b"")):
+    legacy = json.loads(files["manifest.json"]).get("format") == FORMAT
+    # Everything is read before the first change to the vault, so that a
+    # ``.mem`` bundle with a deletion that cannot be applied is refused whole.
+    rows = _memory_rows(files, legacy)
+    if legacy:
+        forgotten = _rows(files.get(_TOMBSTONES, b""))
+    else:
+        forgotten = _deletions(vault, files, rows[_MEMORIES])
+    for row in forgotten:
         try:
             vault.apply_tombstone(
                 str(row["id"]),
@@ -206,19 +309,23 @@ def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
         except (KeyError, TypeError) as exc:
             report.errors.append(f"tombstone: {exc}")
     memories: list[Memory] = []
-    for name in sorted(files):
-        if name.startswith("items/") and name.endswith(".jsonl"):
-            for row in _rows(files[name]):
-                try:
-                    memories.append(Memory.from_dict(row))
-                except (TypeError, ValueError) as exc:
-                    report.errors.append(f"{name}: {exc}")
+    for name, found in rows.items():
+        for row in found:
+            try:
+                memories.append(Memory.from_dict(row))
+            except (TypeError, ValueError) as exc:
+                report.errors.append(f"{name}: {exc}")
     # Older versions first, so a row is inserted after the one it replaces.
     memories.sort(key=lambda m: (m.recorded_at, m.id))
+    gone = {row["id"] for row in vault.tombstones()}
     for memory in memories:
         if vault.has(memory.id) or vault.has_hash_version(memory):
             report.skipped += 1
             continue
+        if isinstance(memory.supersedes_id, str) and memory.supersedes_id in gone:
+            # The version it replaced is forgotten. As in a vault that held
+            # both when that happened, it points at nothing from here on.
+            memory = replace(memory, supersedes_id=None)
         try:
             if vault.insert_imported(memory):
                 report.added += 1
@@ -227,6 +334,94 @@ def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
         except ValueError as exc:
             report.errors.append(f"{memory.id}: {exc}")
     return report
+
+
+def _memory_rows(files: dict[str, bytes], legacy: bool) -> dict[str, list[dict[str, Any]]]:
+    """The rows of every file of memories, by file.
+
+    Before the ``.mem`` layout every file under ``items/`` held memories. In it
+    only one does; the others are not memories.
+    """
+    if legacy:
+        return {name: _rows(files[name]) for name in sorted(files) if name.startswith("items/")}
+    return {_MEMORIES: _objects(files, _MEMORIES)}
+
+
+def _deletions(
+    vault: MemoryVault, files: dict[str, bytes], memories: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Every memory a ``.mem`` bundle says is forgotten, once, as the vault's own row.
+
+    A deletion can be in two places. The vault's own rows carry the content
+    hash. The format's tombstones are where another tool records a deletion,
+    and such a tool keeps the file of memories as it found it: the row it
+    deleted is still among ``memories`` and would come back if only our own
+    rows were read.
+
+    A row that does not say what it deletes, or that this version cannot
+    apply, refuses the bundle.
+    """
+    forgotten: dict[str, dict[str, Any]] = {}
+    for row in _objects(files, _FORGOTTEN):
+        if not isinstance(row.get("content_hash"), str):
+            raise BundleError(f"{_FORGOTTEN}: a deletion without its content_hash")
+        forgotten[_named(row, "id", _FORGOTTEN)] = _storable(row, _FORGOTTEN)
+    for row in _objects(files, _TOMBSTONES):
+        kind = _named(row, "targetKind", _TOMBSTONES)
+        if not kind.startswith(f"{APP}."):
+            continue  # a record of another app; none of those is read here
+        memory_id = _named(row, "targetID", _TOMBSTONES)
+        # Of the vault's records only a memory can be deleted by an import, and
+        # only in the two ways the format has: with ``redact`` the text goes as
+        # well, which is what forgetting does here anyway.
+        if kind != _kind(_MEMORIES) or row.get("op") not in ("delete", "redact"):
+            raise BundleError(
+                f"{_TOMBSTONES}: a deletion this version cannot apply "
+                f"({kind!r:.40}, op {row.get('op')!r:.40})"
+            )
+        deletion = {
+            "id": memory_id,
+            "content_hash": "",
+            "forgotten_at": row.get("deletedAt"),
+            "reason": row.get("reason"),
+        }
+        forgotten.setdefault(memory_id, _storable(deletion, _TOMBSTONES))
+    # The content hash is what keeps the sentence from being learned again. The
+    # row a tool deleted still has it, in the bundle or in this vault. A
+    # deletion whose row is in neither is applied by its id alone.
+    stale = {
+        row["id"]: row["content_hash"]
+        for row in memories
+        if isinstance(row.get("id"), str) and isinstance(row.get("content_hash"), str)
+    }
+    for row in forgotten.values():
+        if not row["content_hash"]:
+            held = vault.get(row["id"])
+            row["content_hash"] = stale.get(row["id"]) or (held.content_hash if held else "")
+    return list(forgotten.values())
+
+
+def _named(row: dict[str, Any], key: str, name: str) -> str:
+    """What a deletion has to say: without it there is no telling what must stay out."""
+    value = row.get(key)
+    if not isinstance(value, str) or not value:
+        raise BundleError(f"{name}: a deletion without its {key}")
+    return value
+
+
+def _storable(row: dict[str, Any], name: str) -> dict[str, Any]:
+    """``row`` when the vault can store what it says.
+
+    JSON can spell half of a character (a lone surrogate, written as an
+    escape). SQLite takes no such text, and it would say so only after earlier
+    deletions were applied.
+    """
+    try:
+        for key in ("id", "content_hash", "forgotten_at", "reason"):
+            str(row.get(key) or "").encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise BundleError(f"{name}: a deletion with text that is not valid Unicode") from exc
+    return row
 
 
 # -- markdown ------------------------------------------------------------
@@ -289,12 +484,31 @@ def export_markdown(vault: MemoryVault, dest: str | Path) -> Path:
 # -- helpers -------------------------------------------------------------
 
 
+def _json(value: dict[str, Any]) -> str:
+    """One object on one line as the format writes it: keys sorted, no spaces."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def _jsonl(rows: list[dict[str, Any]]) -> bytes:
-    return "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows).encode()
+    return "".join(_json(r) + "\n" for r in rows).encode()
 
 
 def _rows(data: bytes) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+    # A record ends at a line feed and nowhere else. ``splitlines`` would also
+    # cut at U+2028, U+2029 and U+0085, which JSON may hold unescaped inside a
+    # string and a tool of the format writes that way.
+    return [json.loads(line) for line in data.decode("utf-8").split("\n") if line.strip()]
+
+
+def _objects(files: dict[str, bytes], name: str) -> list[dict[str, Any]]:
+    """The rows of one file of a bundle, which has to be one JSON object per line."""
+    try:
+        rows = _rows(files.get(name, b""))
+    except (ValueError, RecursionError) as exc:  # not UTF-8, not JSON, or nested too deep
+        raise BundleError(f"{name}: not one JSON object per line") from exc
+    if not all(isinstance(row, dict) for row in rows):
+        raise BundleError(f"{name}: not one JSON object per line")
+    return rows
 
 
 def _zip(files: dict[str, bytes]) -> bytes:
@@ -402,10 +616,28 @@ def _verify(files: dict[str, bytes]) -> None:
         manifest = json.loads(files["manifest.json"])
     except json.JSONDecodeError as exc:
         raise BundleError("manifest.json is not JSON") from exc
-    if manifest.get("format") != FORMAT:
-        raise BundleError(f"unknown bundle format {manifest.get('format')!r}")
-    if str(manifest.get("version", "")).split(".")[0] != FORMAT_VERSION.split(".")[0]:
-        raise BundleError(f"unsupported bundle version {manifest.get('version')!r}")
+    # A ``.mem`` manifest gives the version of the format as its ``format``; the
+    # layout before it gave a name there and the version next to it.
+    declared = manifest.get("format")
+    if declared == FORMAT:
+        version = str(manifest.get("version", ""))
+    elif isinstance(declared, str) and _MEM_VERSION.fullmatch(declared):
+        version = declared
+    else:
+        raise BundleError(f"unknown bundle format {declared!r}")
+    if version.split(".")[0] != FORMAT_VERSION.split(".")[0]:
+        raise BundleError(f"unsupported bundle version {version!r}")
+    ours = manifest.get("app") == APP or any(name.startswith(_OWN) for name in files)
+    if declared != FORMAT and not ours:
+        # Another app's ``.mem`` bundle. Its records are in the format's own
+        # kinds, which this version does not read yet. Refusing it says so;
+        # importing nothing from it would look like a success.
+        raise BundleError(
+            f"a bundle from another app ({manifest.get('generator')!r}): "
+            "only this app's own bundles are read so far"
+        )
+    if declared != FORMAT:
+        _check_against_manifest(manifest, files)
     checksums = files.get("CHECKSUMS")
     if checksums is None:
         return
@@ -420,4 +652,41 @@ def _verify(files: dict[str, bytes]) -> None:
         if name not in files:
             raise BundleError(f"missing file listed in CHECKSUMS: {name}")
         if hashlib.sha256(files[name]).hexdigest() != digest:
+            raise BundleError(f"checksum mismatch: {name}")
+
+
+def _check_against_manifest(manifest: dict[str, Any], files: dict[str, bytes]) -> None:
+    """Hold what was read against the manifest of a ``.mem`` bundle.
+
+    The manifest names every data file with its hash and gives the hash of
+    ``CHECKSUMS``. The checksum lines alone say that the files fit
+    ``CHECKSUMS``; they do not say that ``CHECKSUMS`` is the one that was
+    exported, or that a file it leaves out belongs to the bundle.
+    """
+    digest = manifest.get("bundleDigest")
+    if digest is not None:
+        checksums = files.get("CHECKSUMS")
+        if checksums is None:
+            raise BundleError("missing CHECKSUMS: the manifest gives its hash")
+        if hashlib.sha256(checksums).hexdigest() != digest:
+            raise BundleError("checksum mismatch: CHECKSUMS")
+    listed = manifest.get("files")
+    if not isinstance(listed, list):
+        raise BundleError("manifest.json does not list the files of the bundle")
+    hashes = {
+        entry["path"]: entry.get("sha256")
+        for entry in listed
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+    }
+    for name in hashes:
+        # As with a line of CHECKSUMS: a later format may list files that are
+        # not read here, and of those there is nothing to check.
+        if _is_bundle_file(name) and name not in files:
+            raise BundleError(f"missing file listed in manifest.json: {name}")
+    for name, data in files.items():
+        if name in ("manifest.json", "CHECKSUMS"):
+            continue
+        if name not in hashes:
+            raise BundleError(f"file not listed in manifest.json: {name}")
+        if hashlib.sha256(data).hexdigest() != hashes[name]:
             raise BundleError(f"checksum mismatch: {name}")

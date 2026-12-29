@@ -1,5 +1,10 @@
 # Agent code sandbox
 
+**Status:** named agents are no longer part of the product (2026-11-11). Every
+start archives all agents except the assistant
+(`dodaios/society/retirement.py`), and the agent card this page describes is no
+longer reachable in the app. The sandbox code and its routes are still there.
+
 Choose **Code sandbox** when creating a Dodaios agent, or change its execution
 environment in the agent card while it is idle. Use an API or local model.
 Native coding CLIs and external agent runtimes are refused in this mode.

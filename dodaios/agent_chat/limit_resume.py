@@ -234,9 +234,12 @@ def _refused_again(service: Any, session_id: str, stopped: _Stopped) -> int | No
     """Which try this was, when the turn was a continuation the provider refused outright."""
     if stopped.worked or stopped.message.get("origin") != BACKGROUND_ORIGIN:
         return None
-    steps = service.store.list_events_of(session_id, (KIND,))
-    last = steps[-1]["payload"] if steps else {}
-    return int(last.get("attempt") or 0) if last.get("state") == "started" else None
+    # An approved call or a finished sign-in continues in the background as well.
+    # Only the message right after a ``started`` step is a continuation of ours.
+    before = service.store.list_events_of(session_id, (KIND, "user_message"))[-2:-1]
+    if not before or before[0]["kind"] != KIND or before[0]["payload"].get("state") != "started":
+        return None
+    return int(before[0]["payload"].get("attempt") or 0)
 
 
 async def _after_limit(service: Any, app_state: Any, session_id: str, turn_id: str) -> None:

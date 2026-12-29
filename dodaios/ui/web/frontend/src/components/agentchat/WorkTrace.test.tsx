@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { groupTrace, groupActivityTrace, livePetState, ReasoningTrace, splitConversationTurn, WorkTrace, traceDuration } from "./WorkTrace";
+import { groupTrace, groupActivityTrace, livePetState, ReasoningTrace, splitConversationTurn, TurnTrace, WorkTrace, traceDuration } from "./WorkTrace";
 import { traceToolIdentity } from "./traceActivity";
 import { failureReason } from "./traceEntries";
 import { EMPTY_TIMELINE, reduceEvents, type ReasoningBlock, type TextBlock, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "./reduce";
@@ -23,6 +23,21 @@ const openWork = () => {
 };
 
 describe("work trace", () => {
+  it.each(["running", "done"])("draws no bar that counts commands under a turn (%s)", status => {
+    const events = [
+      { kind: "turn_started", payload: { model: "m", provider: "p" } },
+      { kind: "tool_call", payload: { call_id: "a", name: "Bash", input: { command: "npm test" } } },
+      { kind: "tool_result", payload: { call_id: "a", output: "no", is_error: true } },
+      { kind: "tool_call", payload: { call_id: "b", name: "Bash", input: { command: "npm run build" } } },
+      { kind: "background_tasks", payload: { tasks: [{ id: "s", text: "Watch", kind: "shell" }] } },
+      ...(status === "done" ? [{ kind: "turn_finished", payload: { status } }] : []),
+    ].map((event, i) => ({ ...event, seq: i + 1, ts_ms: 1000 + i, payload: { turn_id: "t", ...event.payload } }));
+    const turn = reduceEvents(EMPTY_TIMELINE, events).items.find(item => item.type === "turn") as TurnItem;
+    const { container } = render(<TurnTrace turn={turn} look="classic" />);
+    expect(container.textContent).not.toMatch(/\d+ (shells?|Failed|Finished|Unknown)/);
+    expect(container.querySelectorAll("[data-trace-tool]").length).toBeGreaterThan(0);
+  });
+
   it("summarizes integrations and mutations in first-use order with original logos", () => {
     const blocks = [tool("linear", {name:"mcp__codex_apps__linear_list_issues"}), tool("edit", {name:"apply_patch"}), tool("shell", {name:"exec_command"}), tool("again", {name:"linear/get_issue"})];
     const {container} = render(<WorkTrace {...rows} blocks={blocks} />);

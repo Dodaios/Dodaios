@@ -50,9 +50,54 @@ function canopyBounds(screen, main, current = null) {
   };
 }
 
+function focusOrReopenMainWindow({
+  app,
+  getMainWindow,
+  createMainWindow,
+  layoutMainView,
+  isQuitting,
+  platform = process.platform,
+}) {
+  if (typeof isQuitting === "function" && isQuitting()) {
+    return { ok: false, focused: false, reason: "quitting" };
+  }
+  let win = typeof getMainWindow === "function" ? getMainWindow() : null;
+  let reopened = false;
+  if (!win || win.isDestroyed()) {
+    if (typeof createMainWindow !== "function") {
+      return { ok: false, focused: false, reason: "no_window" };
+    }
+    createMainWindow();
+    win = typeof getMainWindow === "function" ? getMainWindow() : null;
+    reopened = true;
+    if (!win || win.isDestroyed()) {
+      return { ok: false, focused: false, reason: "no_window" };
+    }
+  }
+  if (platform === "darwin" && app && typeof app.show === "function") {
+    app.show();
+  }
+  if (typeof win.isMinimized === "function" && win.isMinimized()) {
+    win.restore();
+  }
+  win.show();
+  if (platform === "darwin" && app && typeof app.focus === "function") {
+    app.focus({ steal: true });
+  }
+  if (typeof win.focus === "function") {
+    win.focus();
+  }
+  if (typeof layoutMainView === "function") {
+    layoutMainView();
+  }
+  return reopened
+    ? { ok: true, focused: true, reopened: true }
+    : { ok: true, focused: true };
+}
+
 function watchLauncher(app, input) {
   input.once("end", () => app.quit());
   input.resume();
 }
 
-module.exports = { canopyBounds, closeHiddenWindows, watchLauncher };
+module.exports = { canopyBounds, closeHiddenWindows, focusOrReopenMainWindow, watchLauncher };

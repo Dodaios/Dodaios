@@ -28,6 +28,12 @@ export function choiceLookup(choices: readonly ToolChoice[]): Map<string, ToolCh
   return tags;
 }
 
+/** The picked rows whose `@tag` still stands in `text`; deleting the tag drops the pick. */
+export function choicesInText(text: string, choices: readonly ToolChoice[]): ToolChoice[] {
+  const words = new Set((text.toLowerCase().match(CHIP_RE) ?? []).map((word) => word.replace(/[.,;:!?)\]]+$/, "")));
+  return choices.filter((row) => words.has(choiceToken(row).toLowerCase()));
+}
+
 /** Split a stored message into text runs and the chips those `@tags` name. */
 export function splitMessageChips(
   text: string,

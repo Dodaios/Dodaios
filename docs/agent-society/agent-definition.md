@@ -1,5 +1,8 @@
 # Agent Definition — what a society agent IS and how it plugs into Dodaios
 
+> **Status since 2026-11-11: design record.** Named agents are no longer part of the
+> product; see the note at the top of [`MASTERPLAN.md`](MASTERPLAN.md). What still applies is the lead (§3.5), the capability catalog, the approval rules and the coding threads (§3.1).
+
 Status: **binding design, 2026-09-01.** Subordinate to [`MASTERPLAN.md`](MASTERPLAN.md); it
 refines §3.1 (roster), §3.2 (runners), §4.2 (model card), §6 (safety) and answers the questions
 the build plan left open: how an agent gets its hands (plugins, CLIs, MCPs, skills), how it knows

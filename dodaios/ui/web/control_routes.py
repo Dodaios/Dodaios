@@ -155,7 +155,7 @@ class PendingIdBody(BaseModel):
 class LanguageBody(BaseModel):
     # Constrained so a bad value (e.g. "zh") is rejected with 422 at the boundary
     # instead of being written to jarvis.toml and silently normalised to "auto".
-    reply_language: Literal["auto", "de", "en", "es", "pt"]
+    reply_language: Literal["auto", "de", "en", "es", "pt", "fr"]
 
 
 class SecretBody(BaseModel):
@@ -333,7 +333,7 @@ async def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
     sees) so the whole experience switches; "auto" only affects replies (it
     mirrors the input language). Both are SAFE -> applied immediately, and the
     interface switches live in the open UI via the ConfigReloaded/UiLanguageChanged
-    broadcast."""
+    broadcast. "fr" has no translated interface, so it only affects replies too."""
     store = _pending_store(request)
     reason = "control-api language switch"
     switch_ui = body.reply_language in ("de", "en", "es", "pt")

@@ -153,9 +153,13 @@ class Suggestion:
     argument_hint: str = ""
     #: Other names the CLI accepts for the same command.
     aliases: tuple[str, ...] = ()
+    #: Only app-defined hints have translations. Never infer this from a reported name.
+    localize_hint: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         row = asdict(self)
+        if not self.localize_hint:
+            row.pop("localize_hint")
         row["aliases"] = list(self.aliases)
         return row
 
@@ -1181,6 +1185,7 @@ def codex_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Sugge
                 hint="Compact conversation context via Codex app-server",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
             Suggestion(
                 value="review",
@@ -1188,6 +1193,7 @@ def codex_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Sugge
                 hint="Review uncommitted changes, a branch, or custom instructions",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[--base <branch>|--commit <sha>|instructions]",
             ),
             Suggestion(
@@ -1196,6 +1202,7 @@ def codex_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Sugge
                 hint="Create or update AGENTS.md with repository instructions",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
         ]
         seen: set[str] = {r.value for r in builtins}

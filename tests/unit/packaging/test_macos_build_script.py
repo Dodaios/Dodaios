@@ -97,6 +97,15 @@ def test_without_secrets_the_build_is_ad_hoc_and_touches_no_keychain(layout: Pat
     assert "notarytool" not in result.stdout
 
 
+def test_ad_hoc_notice_uses_sequoia_system_settings_guidance(layout: Path) -> None:
+    result = _rehearse(layout)
+
+    assert result.returncode == 0, result.stderr
+    assert "macOS 15 Sequoia" in result.stdout
+    assert "System Settings > Privacy & Security > Open Anyway" in result.stdout
+    assert "right-click" not in result.stdout.lower()
+
+
 def test_the_certificate_secrets_are_imported_and_the_app_is_signed_with_it(
     layout: Path,
 ) -> None:

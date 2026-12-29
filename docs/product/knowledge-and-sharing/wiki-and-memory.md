@@ -8,7 +8,7 @@ order: 1
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-09
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [memory, context, profile, privacy, export]
@@ -57,8 +57,9 @@ without a replacement.
 
 ## Forget
 
-**Forget** erases a memory and every earlier version of it. Dodaios will not
-learn it again on its own; only you can save it again.
+**Forget** erases a memory and every earlier version of it. You can undo it for
+one minute. Dodaios will not learn it again on its own; only you can save it
+again.
 
 ## Export and import
 
@@ -85,8 +86,9 @@ the old folder is left on disk untouched and is no longer read or written.
   profile, people or private entries, and they cannot change your memory.
 - **Profile and Contacts** stay separate: the Profile keeps settings about
   you, Contacts keep phone numbers and addresses. Memory keeps sentences.
-- **Calendar**, when connected, adds the next two weeks of appointments as
-  short-lived memories that disappear after the event.
+- **Calendar**, when a Google Calendar connection exists, adds the next two
+  weeks of appointments as short-lived memories that disappear after the event.
+  The built-in plugin catalog has not offered that connection since version 7.0.
 
 ## Check That It Works
 

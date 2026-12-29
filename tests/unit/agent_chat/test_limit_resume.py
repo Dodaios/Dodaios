@@ -230,6 +230,16 @@ async def test_a_refused_continuation_is_tried_a_few_times_and_then_left(world: 
     assert len(world.prompts()) == 5 and world.steps()[-1] == "started"
 
 
+async def test_other_background_work_is_never_taken_for_a_continuation(world: World) -> None:
+    world.outcomes = [(limited(), True), ("", True), ("", True), (limited(), False)]
+    await world.ask("schedule", await world.say())
+    await world.reset_comes()
+    await world.say("and now the docs")
+    # An approved call runs, and the provider refuses it. The setting is off.
+    await world.say("[The person approved it]", background_result=True)
+    assert world.steps() == ["scheduled", "started"] and world.due() == []
+
+
 async def test_other_failures_and_surfaces_never_wait(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

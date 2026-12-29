@@ -99,7 +99,7 @@ Dodaios itself, tuned for a voice assistant.
    Nothing is ever lost: a replaced or removed entry stays in the ledger.
 7. **Use.** A cached snapshot of both notebooks is added to the classic brain
    prompt (`BrainManager._build_system_prompt`, right after the user profile)
-   and to the realtime voice instructions (`_session_instructions`, right
+   and to the live voice instructions (`dodaios/live/identity.py`, right
    after the user's standing instructions). It is framed as background
    knowledge, never as instructions; the user's current words always win. The
    snapshot is re-read only when a notebook file changes, so an edit made in

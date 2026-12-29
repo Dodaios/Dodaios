@@ -78,6 +78,8 @@ export function ThreadBranchBar({
   draft,
   checkout,
   onCheckout,
+  worktreeOnly = false,
+  onRepo,
   base,
   onBase,
   locked,
@@ -107,6 +109,10 @@ export function ThreadBranchBar({
   draft: boolean;
   checkout: ThreadCheckout;
   onCheckout: (next: ThreadCheckout) => void;
+  /** Several models are picked: each works in a worktree, so it cannot be switched off. */
+  worktreeOnly?: boolean;
+  /** Whether the folder is a Git repository, told whenever that is read. */
+  onRepo?: (repo: boolean) => void;
   /** The branch a new worktree starts from; "" = the current branch. */
   base: string;
   onBase: (branch: string) => void;
@@ -143,6 +149,7 @@ export function ThreadBranchBar({
   const branchAnchor = useRef<HTMLButtonElement | null>(null);
 
   const repo = Boolean(info?.is_repo);
+  useEffect(() => onRepo?.(repo), [repo, onRepo]);
   const isCloud = isCloudTarget(computerId);
   const [review, setReview] = useState(false);
   useEffect(() => setReview(false), [remoteSessionId, computerId]);
@@ -264,9 +271,9 @@ export function ThreadBranchBar({
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
     {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} breakdownSupported={contextBreakdownSupported} className={BUTTON} />}
-    {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
+    {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle" disabled={worktreeOnly}
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
-      title={t("ide_threads.worktree_toggle_title")}
+      title={t(worktreeOnly ? "ide_threads.also.hint" : "ide_threads.worktree_toggle_title")}
       onClick={() => onCheckout(checkout === "worktree" ? "current" : "worktree")}>
       <FolderGit2 aria-hidden className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{t("ide_git.new_worktree")}</span>

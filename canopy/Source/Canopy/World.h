@@ -17,10 +17,10 @@ class Workshop;
 class Freight;
 struct Setting
 {
-    explicit Setting(UWorld* Space, Film& Camera, int32 Id);
+    explicit Setting(UWorld* Space);
     ~Setting();
     void Build(UWorld* Space, Film& Camera, int32 Id);
-    void Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds);
+    void Arrange(UWorld* Space, Film& Camera, int32 Id, double Seconds);
     double Arrived = 0., ShuttleDelay = 0., LastShuttleTime = 0.;
     void Step(double Seconds, Film& Camera);
     bool Model(const FString& Code, double Seconds);
@@ -71,7 +71,6 @@ public:
 
 private:
     void Change(int32 Id);
-    void PrepareTravel();
     void SelectTeam(int32 Seat, bool Cut, bool Refresh);
     void Control(const J& Message);
     void Report();
@@ -86,14 +85,14 @@ private:
     int32 Map = -1;
     int32 Wanted = 0;
     double SceneTime = 0., Time = 15.12, Rate = 1., Pulse = 0., FPS = 0., Average = 0., LastFrame = 0.;
-    double LoadTime = 0., Cycle = 0.;
-    double FirstDisplayDeadline = 0.;
+    double LoadTime = 0., Cycle = 0., Shown = 0.;
     double GameMs = 0., RenderMs = 0., GpuMs = 0.;
     int32 Frames = 0;
     int32 CameraReceipt = 0;
     int32 Limit = 60;
-    int32 TravelLoaded = 0, TravelTotal = 0;
-    bool Paused = false, Ready = false, CustomLight = false;
+    // Frames of the current district that the renderer still has to draw.
+    int32 Unseen = 0;
+    bool Paused = false, Ready = false, CustomLight = false, Painted = false;
     J Latest;
 };
 } // namespace Canopy

@@ -108,34 +108,26 @@ state or second tool-selection pipeline.
 | Service | Catalog ID | Native tool, when present |
 | --- | --- | --- |
 | GitHub | `github` | `MCP/channel connector` |
-| Vercel | `vercel` | `vercel` |
+| Vercel | `vercel` | `MCP/channel connector` |
 | Supabase | `supabase` | `MCP/channel connector` |
 | Notion | `notion` | `MCP/channel connector` |
-| Slack | `slack` | `MCP/channel connector` |
+| Slack | `slack` | `slack` |
 | Linear | `linear` | `MCP/channel connector` |
 | Stripe | `stripe` | `MCP/channel connector` |
 | Cloudflare | `cloudflare` | `MCP/channel connector` |
 | Discord | `discord` | `MCP/channel connector` |
 | Telegram | `telegram` | `MCP/channel connector` |
-| Asana | `asana` | `MCP/channel connector` |
-| Google Drive | `google_drive` | `google_drive` |
-| Gmail | `gmail` | `gmail` |
-| Google Calendar | `google_calendar` | `google_calendar` |
-| Todoist | `todoist` | `MCP/channel connector` |
-| ClickUp | `clickup` | `MCP/channel connector` |
-| Dropbox | `dropbox` | `MCP/channel connector` |
-| Canva | `canva` | `MCP/channel connector` |
-| Airtable | `airtable` | `MCP/channel connector` |
-| Cal.com | `cal_com` | `MCP/channel connector` |
-| Home Assistant | `home_assistant` | `home_assistant` |
-| Spotify | `spotify` | `spotify` |
-| YouTube Music | `youtube_music` | `youtube_music` |
-| Higgsfield | `higgsfield` | `MCP/channel connector` |
-| Shopify | `shopify` | `MCP/channel connector` |
+| Atlassian (Jira & Confluence) | `atlassian` | `MCP/channel connector` |
+| AWS | `aws` | `MCP/channel connector` |
+| Microsoft Azure | `azure` | `MCP/channel connector` |
+| Google Cloud | `google_cloud` | `MCP/channel connector` |
+| GitLab | `gitlab` | `MCP/channel connector` |
+| Figma | `figma` | `MCP/channel connector` |
+| AMD GPU Status | `amd_gpu` | `MCP/channel connector` |
 
 ## Registered tool entry points
 
-`open-app`, `type-text`, `hotkey`, `click`, `run-shell`, `search-web`, `gmail`, `vercel`, `home_assistant`, `google_calendar`, `google_drive`, `spotify`, `youtube_music`, `screen-snapshot`, `move-mouse`, `switch-window`, `read-visible-ui-state`, `wait-for-ui-state`, `click-element`, `scroll`, `wait-for-element`, `remember`, `dispatch-to-harness`, `computer-use`, `whoami`, `dispatch-to-admin`, `multi-spawn`, `spawn-worker`, `dispatch-with-review`, `cli-tools`, `plugin-tools`, `mcp-tools`, `verify-via-curl`, `verify-localhost`, `start-preview-server`, `inspect-pointer`, `navigate`, `create-artifact`, `app-command`, `awareness-snapshot`, `awareness-recall`, `delegate-to-agent`, `society-status`, `message-agent`, `run-skill`, `wiki-recall`, `wiki-page-read`, `wiki-list`, `wiki-ingest`, `update-profile`, `create-skill`, `describe-app-settings`, `switch-provider`, `manage-mcp-server`, `reveal-key-preview`, `contact-lookup`, `contact-upsert`, `call-contact`.
+`live-screen-snapshot`, `open-app`, `type-text`, `hotkey`, `click`, `run-shell`, `search-web`, `gmail`, `vercel`, `home_assistant`, `google_calendar`, `google_drive`, `spotify`, `youtube_music`, `slack`, `screen-snapshot`, `move-mouse`, `switch-window`, `read-visible-ui-state`, `wait-for-ui-state`, `click-element`, `scroll`, `wait-for-element`, `remember`, `dispatch-to-harness`, `computer-use`, `whoami`, `dispatch-to-admin`, `multi-spawn`, `spawn-worker`, `dispatch-with-review`, `cli-tools`, `plugin-tools`, `mcp-tools`, `verify-via-curl`, `verify-localhost`, `start-preview-server`, `inspect-pointer`, `navigate`, `create-artifact`, `living-page`, `show-result-card`, `write-report`, `node`, `whiteboard`, `clip`, `job-status`, `await-jobs`, `trace-explain`, `job-stop`, `recall`, `verify-delegate`, `watchdog-status`, `watchdog-act`, `follow-thread`, `handback-event`, `app-command`, `find-app-action`, `run-app-action`, `delegate-to-agent`, `society-status`, `message-agent`, `run-skill`, `memory-search`, `memory-forget`, `reminders`, `update-profile`, `create-skill`, `describe-app-settings`, `switch-provider`, `manage-mcp-server`, `reveal-key-preview`, `contact-lookup`, `contact-upsert`, `call-contact`.
 
 ## Chat folder tools
 

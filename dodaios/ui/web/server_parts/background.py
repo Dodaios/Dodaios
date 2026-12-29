@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -519,3 +520,10 @@ class BackgroundServicesMixin(_HostBase):
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         self._refresh_registry_tasks.clear()
+
+        dcr_prewarm = sys.modules.get("dodaios.marketplace.dcr_prewarm")
+        if dcr_prewarm is not None:
+            try:
+                await dcr_prewarm.clear_prepared_dcr_flows()
+            except Exception as exc:  # noqa: BLE001  # broad-except: shutdown stays best-effort
+                logger.opt(exception=exc).debug("Prepared OAuth flow cleanup failed")

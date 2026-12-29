@@ -16,7 +16,7 @@ def test_only_dodaios_model_is_shipped() -> None:
     assert not list(path.parent.glob("*.onnx"))
     assert path.stat().st_size < 200_000
     assert hashlib.sha256(path.read_bytes()).hexdigest() == (
-        "b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e"
+        "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76"
     )
 
 

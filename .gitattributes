@@ -36,11 +36,6 @@ dodaios/assets/browser/bootstrap.in text eol=lf
 # Git hooks run through a POSIX shell and must never be checked out as CRLF.
 .githooks/*                  text eol=lf
 
-# POSIX launcher (parity twin of run.bat) — CRLF breaks the shebang.
-run.sh                       text eol=lf
-# Every POSIX script must parse after a Windows checkout as well.
-*.sh                         text eol=lf
-
 # The supply-chain documentation, workflows, and in-toto layout are
 # also pinned to LF so any future inclusion in the signed-artifact
 # set does not require revisiting this file.
@@ -56,24 +51,14 @@ install/tuf/*.json           text eol=lf
 # every inserted line and fail the result hash. Pin them to LF everywhere.
 *.patch                      text eol=lf
 
-# The shipped web bundle is BUILD OUTPUT that has to stay tracked: install.sh
-# clones this repository (`git clone --depth 1`) and the wheel ships dist/ as
-# package data, so a user needs no Node toolchain to run Personal Jarvis.
-# Marking it generated keeps it out of pull-request diffs and out of GitHub's
-# language statistics. Contributors never commit it; the maintainer rebuilds
-# the bundle from HEAD's sources (see CONTRIBUTING.md, "Opening your PR").
-dodaios/ui/web/dist/**        linguist-generated=true
-
-# The bundle is committed byte for byte as `npm run build` writes it (LF). Left
-# to `core.autocrlf=true`, a Windows checkout writes CRLF copies, so every
-# rebuild makes hundreds of files look modified (line endings only) and that
-# noise blocks the fast-forward of anyone following main. No eol conversion.
-dodaios/ui/web/dist/**        -text
+# The web bundle is build output. `main` does not carry it; a release tag does,
+# so a user needs no Node toolchain (docs/ci-pipeline.md, "Frontend bundle").
+# Marking it generated keeps it out of diffs and out of GitHub's language
+# statistics. No eol conversion: a release tag must hold exactly the bytes the
+# bundle job hashed.
+dodaios/ui/web/dist/**        linguist-generated=true -text
 
 # Stable notice digests and line endings across release platforms.
 external-licenses/** text eol=lf
 external-licenses/THIRD_PARTY_NOTICES.txt linguist-generated=true
 external-licenses/inventory.json linguist-generated=true
-
-# Generated files on release tags must retain exactly the bytes hashed by the bundle job.
-dodaios/ui/web/dist/** -text

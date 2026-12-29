@@ -8,7 +8,7 @@ order: 1
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [cli, terminal, api, automation, reference]
@@ -26,7 +26,8 @@ Start with a curated command such as `dodaios system status`. Use the dynamic
 ## Before You Start
 
 - Install Dodaios so the `dodaios`, `dodaiosctl`, and `jctl` commands are
-  available. The earlier names `jarvis` and `jarvisctl` still work as aliases.
+  available. The earlier names `jarvis`, `personal-jarvis`, and `jarvisctl`
+  still work as aliases.
 - Start the desktop app or headless server for any command that reads or
   changes Dodaios. Curated help, version, and schema-cache maintenance work
   without a running server.
@@ -56,7 +57,7 @@ external CLI**.
 |---|---|---|
 | Curated commands | `dodaios <group> <command>` | Short, human-oriented names for common operations |
 | Dynamic API commands | `dodaios api <tag> <operation>` | Built from the target server's OpenAPI description for mounted `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` operations |
-| Launcher commands | bare `dodaios`, `dodaios serve`, and launcher flags | Starts or diagnoses the app rather than calling the control CLI |
+| Launcher commands | bare `dodaios`, `dodaios serve`, `dodaios update`, and launcher flags | Starts, updates, or diagnoses the app rather than calling the control CLI |
 
 `dodaiosctl` and `jctl` are control-only aliases. They are especially useful for
 top-level help because `dodaios --help` intentionally shows launcher help, while
@@ -145,6 +146,8 @@ depends on capabilities of the Dodaios host. A command can exist even when its
 feature is unavailable there. For example, desktop privacy prompts require the
 matching desktop operating system, audio commands require host audio devices,
 and some app-opening actions do not work on a headless server.
+`dodaios system restart` always refuses, even with `--yes`: quit and reopen the
+app instead.
 
 The curated command tree never needs the server merely to display help. The
 dynamic `api` tree needs either a reachable server or an existing schema cache.

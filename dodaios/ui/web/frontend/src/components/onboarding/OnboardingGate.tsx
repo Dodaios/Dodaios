@@ -117,16 +117,18 @@ export function OnboardingGate({ activeSection }: { activeSection?: string } = {
   const isPreview = asked && onb.state.completed;
   const showSetup = (asked || !onb.state.completed) && !dismissed && (asked || !inIde);
 
-  // A real first run is recorded as done (the walk included) and gets its
-  // one completion restart; a replay just closes.
-  const completeFirstRun = () => {
+  // A real first run records the tour as done (no forced spotlight overlay on
+  // fast-track completion) and only requests a desktop restart when a
+  // restart-requiring setting (such as wake-word or UI language) changed.
+  const completeFirstRun = (restartRequired: boolean) => {
+    setTourDone(true);
     void (async () => {
       await onb.completeTour();
       try {
-        await onb.complete();
+        await onb.complete({ restartRequired });
       } catch (e) {
         // The next start resumes setup at its last step, so nothing is lost.
-        console.warn("onboarding: completing after the walk failed", e);
+        console.warn("onboarding: completing first run failed", e);
       }
     })();
   };
@@ -138,11 +140,11 @@ export function OnboardingGate({ activeSection }: { activeSection?: string } = {
           key={setupReplay}
           onb={onb}
           preview={isPreview}
-          onFinished={() => {
+          onFinished={(opts) => {
             setSetupReplay(0);
             setDismissed(true);
             if (isPreview) return;
-            completeFirstRun();
+            completeFirstRun(Boolean(opts?.restartRequired));
           }}
         />
       </Suspense>

@@ -429,3 +429,34 @@ class NativeLaunchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(game.state, "missing")
             link.reopen.assert_not_awaited()
             start.assert_not_awaited()
+
+    async def test_untouched_game_starts_at_once_and_a_failed_check_stops_it(self):
+        target = installer.host_target()
+        cooked, scene, _ = make_cook(self.work, target, machine=machine_type())
+        base = self.work / "base"
+        build_package(cooked, scene, base / "Station", "1", target=target)
+        args = server.options(["--base", str(base), "--no-open"])
+        link = SimpleNamespace(
+            reopen=AsyncMock(), port=10000, nonce="unused", send=lambda _: None, reset=lambda: None
+        )
+        game = process.Game(args, link)
+        game.installer.install()
+        renderer = SimpleNamespace(pid=1, returncode=None, wait=AsyncMock())
+        with patch.object(
+            process.asyncio, "create_subprocess_exec", AsyncMock(return_value=renderer)
+        ) as start:
+            await game.launch()
+            self.assertFalse(game.unverified, "The first start hashes every file")
+            await game.stop()
+
+            with patch.object(game.installer, "verify") as full:
+                await game.launch()
+                full.assert_not_called()
+            self.assertTrue(game.unverified)
+            self.assertEqual(start.await_count, 2)
+
+            (game.installer.scene / "garden.cny").write_bytes(b"other bytes in there")
+            await game.verify_running()
+        self.assertEqual(renderer.wait.await_count, 2)
+        self.assertFalse(game.alive)
+        self.assertEqual(game.state, "damaged")
