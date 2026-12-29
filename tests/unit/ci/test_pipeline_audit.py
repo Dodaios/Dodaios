@@ -428,7 +428,6 @@ def test_a_pull_request_never_takes_a_macos_runner():
     assert "macos" not in json.dumps(matrices)
     # The slowest real-runtime leg never runs per change.
     assert {"os": "windows-latest", "runtime": "hermes"} not in sized["e2e_matrix"]
-    assert {"os": "windows-latest", "runtime": "openclaw"} in sized["e2e_matrix"]
     # The real Inno upgrade of a running install stays on the pull request.
     assert {"os": "windows-latest", "python": "3.12"} in sized["updater_matrix"]
 
@@ -466,9 +465,7 @@ def test_a_merge_group_takes_at_most_two_macos_runners():
     assert {"os": "windows-latest", "python": "3.11"} in sized["updater_matrix"]
     wide = plan_run.plan("schedule")
     assert {(leg["os"], leg["runtime"]) for leg in wide["e2e_matrix"]} == {
-        (os, runtime)
-        for os in ("ubuntu-latest", "windows-latest", "macos-latest")
-        for runtime in ("hermes", "openclaw")
+        (os, "hermes") for os in ("ubuntu-latest", "windows-latest", "macos-latest")
     }
     # jarvisctl, dragdrop and the installer smoke have no macOS-specific code.
     assert sized["os_matrix"] == ["ubuntu-latest", "windows-latest"]
@@ -652,7 +649,7 @@ def test_a_red_nightly_reaches_someone_and_only_a_nightly_on_main_can_write_issu
     # The legs that left the per-change tiers are exactly what the nightly keeps.
     nightly, queue = plan_run.plan("schedule"), plan_run.plan("merge_group")
     only_nightly = [leg for leg in nightly["e2e_matrix"] if leg not in queue["e2e_matrix"]]
-    assert {"os": "windows-latest", "runtime": "hermes"} in only_nightly and len(only_nightly) == 3
+    assert {"os": "windows-latest", "runtime": "hermes"} in only_nightly and len(only_nightly) == 2
 
 
 def test_the_nightly_run_never_queues_its_macos_legs_ahead_of_a_merge_group():

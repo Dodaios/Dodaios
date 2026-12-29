@@ -152,18 +152,13 @@ def matrices(tier: str, *, macos: bool) -> dict[str, Any]:
             {"runner": WINDOWS_ARM, "architecture": "arm64", "python": "3.14"},
         ]
 
-    # Every change proves both real runtimes on Linux and OpenClaw on Windows.
-    # The long legs wait for the nightly and release runs: both runtimes on
-    # macOS (10 and 7 minutes of a macOS slot each) and the Hermes install on
-    # Windows (13 minutes of upstream installer before the first turn, 14 to
-    # 23 minutes a job).
-    e2e = [
-        {"os": LINUX, "runtime": "hermes"},
-        {"os": LINUX, "runtime": "openclaw"},
-        {"os": WINDOWS, "runtime": "openclaw"},
-    ]
+    # Every change proves the real Hermes on Linux. The long legs wait for the
+    # nightly and release runs: Hermes on macOS (10 minutes of a macOS slot)
+    # and on Windows (13 minutes of upstream installer before the first turn,
+    # 14 to 23 minutes a job). OpenClaw has no leg: the app no longer offers it.
+    e2e = [{"os": LINUX, "runtime": "hermes"}]
     if mac_lanes:
-        e2e += [{"os": MACOS, "runtime": "hermes"}, {"os": MACOS, "runtime": "openclaw"}]
+        e2e.append({"os": MACOS, "runtime": "hermes"})
     if macos:
         e2e.append({"os": WINDOWS, "runtime": "hermes"})
 

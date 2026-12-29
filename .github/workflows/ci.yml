@@ -1281,7 +1281,7 @@ jobs:
       - name: Setup without curl fails with a plain reason
         run: python scripts/ci/agent_runtime_e2e.py hermes --timeout 600 --expect-setup-failure "Setup needs curl"
 
-  # The REAL runtimes, installed the way the desktop app installs them: the
+  # The REAL Hermes, installed the way the desktop app installs it: the
   # app's own setup job (manager.wait_ready) at the pinned release from
   # dodaios/agent_runtimes/runtime-versions.json, with a desktop app's PATH,
   # never npm or a manual installer. Then two turns per model-gateway protocol
@@ -1289,10 +1289,11 @@ jobs:
   # budgets, the runtime unit tests on the same machine, and proof that the
   # user PATH and shell profiles stayed put (scripts/ci/agent_runtime_e2e.py).
   # No key, no network to a model. The weekly canary does the same at
-  # upstream latest and raises the pin. Every change runs both runtimes on
-  # Linux and OpenClaw on Windows; nightly and release runs add both
-  # runtimes on macOS and the Hermes install on Windows (14-23 minutes)
-  # (scripts/ci/plan_run.py).
+  # upstream latest and raises the pin. Every change runs it on Linux;
+  # nightly and release runs add macOS and Windows (14-23 minutes)
+  # (scripts/ci/plan_run.py). OpenClaw has no leg here: the app no longer
+  # offers it, and its Windows leg was the last job of every pull request run
+  # of this lane that was measured (12 to 17 minutes, 2026-12-29).
   agent-runtimes-e2e:
     needs: detect
     if: needs.detect.outputs.agent_runtimes == 'true'
@@ -1314,14 +1315,12 @@ jobs:
         run: |
           python scripts/pip_install.py -e "."
           python -m pip install pytest pytest-asyncio
-      # Downloads only: the private OpenClaw copy and uv's cache. Never Hermes'
-      # own home, so its install and prepare run for real on every pin.
+      # Downloads only: uv's cache. Never Hermes' own home, so its install and
+      # prepare run for real on every pin.
       - name: Reuse the pinned runtime downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.jarvis/agent_runtimes/openclaw-cli
-            ~/AppData/Local/Jarvis/agent_runtimes/openclaw-cli
             ~/.cache/uv
             ~/Library/Caches/uv
             ~/AppData/Local/uv/cache
