@@ -72,7 +72,8 @@ export interface FolioProject {
  * Where a proposal came from. `signal` is an idea taken from what the team said
  * in the connected team chat; it always waits for the person's seal.
  */
-export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal";
+/** `bet`: a piece of a feature bet the person decided (its prototype, trial, removal or restore). */
+export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal" | "bet";
 export type ProposalKind = "fix" | "test" | "feature" | "prototype" | "exploration" | "chore";
 export type ProposalSize = "small" | "medium" | "large";
 export type ProposalState =

@@ -23,6 +23,7 @@ import {
   CircleCheck,
   CircleX,
   Compass,
+  Dices,
   FileSearch,
   FlaskConical,
   FolderGit2,
@@ -154,6 +155,7 @@ export const SOURCE_ICON: Record<string, ReactNode> = {
   idea: <Lightbulb aria-hidden="true" />,
   person: <User aria-hidden="true" />,
   signal: <MessagesSquare aria-hidden="true" />,
+  bet: <Dices aria-hidden="true" />,
 };
 
 const SIZE_STEPS: Record<string, number> = { small: 1, medium: 2, large: 3 };

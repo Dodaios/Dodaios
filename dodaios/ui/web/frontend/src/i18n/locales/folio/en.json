@@ -105,7 +105,8 @@
       "reject_confirm": "Reject this work? The pull request is closed and its branch is deleted.",
       "reject_confirm_local": "Reject this work? Its branch is deleted.",
       "reject_yes": "Yes, reject it",
-      "keep": "Keep it"
+      "keep": "Keep it",
+      "never_merged": "A prototype is never merged."
     },
     "critic": {
       "title": "The critic",
@@ -190,7 +191,8 @@
       "scout": "found while reading the code",
       "idea": "an idea of {name}",
       "person": "your own idea",
-      "signal": "from team talk"
+      "signal": "from team talk",
+      "bet": "from a feature bet you decided"
     },
     "size": {
       "small": "small change",
