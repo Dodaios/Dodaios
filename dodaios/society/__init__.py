@@ -1,7 +1,7 @@
 """Agent Society — durable named agents that message each other under Jarvis.
 
-The package is the substrate described in ``docs/agent-society/MASTERPLAN.md``
-(§3) and ``docs/agent-society/agent-definition.md``:
+Named agents left the product on 2026-11-11; the package still carries the
+assistant (see ``README.md``):
 
 * ``events``            the typed envelope and every enum that crosses layers
 * ``failure_reasons``   the typed vocabulary every refusal and error speaks

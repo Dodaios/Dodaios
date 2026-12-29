@@ -22,7 +22,6 @@ from dodaios.missions.ids import uuid7_str
 
 __all__ = [
     "AgentApprovalMode",
-    "AgentRuntime",
     "AgentState",
     "ApprovalState",
     "BrowserMode",
@@ -98,7 +97,7 @@ class Checkpoint(StrEnum):
     IDLE = "idle"
     #: A RESULT was just delivered: the figure carries it to the Gallery.
     GALLERY = "gallery"
-    #: The hub shops of the island (world-behaviour-manual.md §2): a running
+    #: The hub shops of the island: a running
     #: agent stands at the shop of the capability family it is using.
     HUB_PLUGINS = "hub:plugins"
     HUB_SKILLS = "hub:skills"
@@ -136,19 +135,6 @@ class ExecutionEnvironment(StrEnum):
 
     LOCAL = "local"
     SANDBOX = "sandbox"
-
-
-class AgentRuntime(StrEnum):
-    """The agent loop that executes an agent's turns (``docs/agent-runtimes.md``).
-
-    ``jarvis`` = Jarvis' own brain or the CLI seat the model picks; ``hermes``
-    and ``openclaw`` = those external agents, driven over ACP with the same
-    briefing, memory and Jarvis tools.
-    """
-
-    JARVIS = "jarvis"
-    HERMES = "hermes"
-    OPENCLAW = "openclaw"
 
 
 class BrowserMode(StrEnum):

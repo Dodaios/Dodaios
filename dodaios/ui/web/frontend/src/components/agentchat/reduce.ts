@@ -804,7 +804,7 @@ export function settleApproval(tl: Timeline, approvalId: string, decision: strin
 /**
  * Runners that answer on a vendor subscription seat, the same set as
  * `dodaios.costs.model.SUBSCRIPTION_RUNNERS`. Every other CLI (Grok Build,
- * Hermes, OpenClaw, OpenCode, ...) runs on a key and its cost is real money.
+ * OpenCode, ...) runs on a key and its cost is real money.
  */
 const SUBSCRIPTION_RUNNERS: ReadonlySet<string> = new Set(["claude-cli", "codex-cli", "agy-cli", "kimi-cli"]);
 

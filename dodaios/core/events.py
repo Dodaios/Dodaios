@@ -1019,29 +1019,6 @@ class TaskInterrupted(Event):
 
 
 @dataclass(frozen=True, slots=True)
-class AdminOperationRequested(Event):
-    op_id: str = ""                     # UUID des Requests
-    op_type: str = ""                   # "install_winget" | ...
-    destructive: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationCompleted(Event):
-    op_id: str = ""
-    op_type: str = ""
-    success: bool = False
-    duration_ms: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class AdminOperationRejected(Event):
-    """The destructive prompt was declined, HMAC validation failed, or the op is not allowlisted."""
-    op_id: str = ""
-    op_type: str = ""
-    reason: str = ""                    # "user_declined" | "hmac_invalid" | "not_whitelisted" | ...
-
-
-@dataclass(frozen=True, slots=True)
 class CliStatusChanged(Event):
     """The status of a CLI changed (installed/connected/error)."""
     cli_name: str = ""

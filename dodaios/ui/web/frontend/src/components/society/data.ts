@@ -16,7 +16,7 @@ import { useCallback, useContext, useEffect, useSyncExternalStore } from "react"
 import { QueryClientContext, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { MentionPlugin } from "./chat/mentionItems";
 
-import type { AgentApprovalMode, AgentRuntime, BrowserMode, Checkpoint, SocietyAgentRow } from "@/lib/societyApi";
+import type { AgentApprovalMode, BrowserMode, Checkpoint, SocietyAgentRow } from "@/lib/societyApi";
 import type { CompanionAppearance } from "./companion/appearance";
 import type { WaitingReason } from "./roster/rosterPreview";
 import { useCreateAgentDialog } from "./create/createAgentStore";
@@ -39,24 +39,13 @@ export class AgentNameTaken extends Error {
   }
 }
 
-/** Hermes / OpenClaw cannot drive the chosen provider (422
- *  `runtime_provider_unsupported`); the UI shows its own translated sentence. */
-export class RuntimeProviderUnsupported extends Error {
-  constructor(detail: string) {
-    super(detail);
-    this.name = "RuntimeProviderUnsupported";
-  }
-}
-
-/** The error a failed society request stands for: a typed one when the
- *  backend names a reason the UI explains itself, else its detail text. */
+/** The error a failed society request stands for: the backend's detail text. */
 export function requestError(body: { detail?: unknown } | null, fallback: string): Error {
   const reason = body?.detail;
   if (typeof reason === "string") return new Error(reason);
   if (reason && typeof reason === "object") {
-    const typed = reason as { reason?: unknown; detail?: unknown };
-    const text = typeof typed.detail === "string" ? typed.detail : fallback;
-    return typed.reason === "runtime_provider_unsupported" ? new RuntimeProviderUnsupported(text) : new Error(text);
+    const { detail } = reason as { detail?: unknown };
+    return new Error(typeof detail === "string" ? detail : fallback);
   }
   return new Error(fallback);
 }
@@ -146,8 +135,6 @@ export interface SocietyAgent {
   browserMode?: BrowserMode;
   /** Sites its browser may open; empty = no restriction. */
   browserAllowedDomains?: string[];
-  /** The agent loop that runs its turns (docs/agent-runtimes.md); absent = Jarvis. */
-  runtime?: AgentRuntime;
   /** The character: archetype, base, parts, palette. null = the palette tile. */
   figure: FigureRecipe | null;
   palette: AgentPalette;
@@ -279,7 +266,6 @@ export function rowToAgent(row: SocietyAgentRow): SocietyAgent {
     executionEnvironment: row.execution_environment ?? "local",
     browserMode: row.browser_mode ?? "own",
     browserAllowedDomains: row.browser_allowed_domains ?? [],
-    runtime: row.runtime ?? "jarvis",
     effort: row.effort,
     figure,
     palette: paletteFor(figure),
@@ -492,9 +478,7 @@ export interface NewAgentChoice {
   executionEnvironment?: "local" | "sandbox";
   /** Empty = a placeholder name; the agent proposes its own in its first chat. */
   name?: string;
-  /** Fixed for the agent's life (docs/agent-runtimes.md). */
-  runtime?: AgentRuntime;
-  /** Required for Hermes / OpenClaw; empty on Jarvis = the last chat seat. */
+  /** Empty = the last chat seat. */
   provider?: string;
   model?: string;
   /** The subscription login, or a reserved access value on a dual row
@@ -518,7 +502,6 @@ export function useCreateSocietyAgent() {
     const body: Record<string, unknown> = { tier: "specialist" };
     if (choice.executionEnvironment) body.execution_environment = choice.executionEnvironment;
     if (choice.name?.trim()) body.name = choice.name.trim();
-    if (choice.runtime && choice.runtime !== "jarvis") body.runtime = choice.runtime;
     if (choice.provider) {
       body.provider = choice.provider;
       if (choice.model) body.model = choice.model;
@@ -627,8 +610,6 @@ export function useUpdateAgentModel() {
   const client = useQueryClient();
   return useCallback(async (agentId: string, choice: {
     provider: string; model: string; effort: string; account_id: string;
-    /** Switch the agent loop with the model; omitted keeps the current one. */
-    runtime?: AgentRuntime;
   }) => {
     const res = await fetch(`/api/society/agents/${encodeURIComponent(agentId)}/model`, {
       method: "POST",
@@ -636,7 +617,7 @@ export function useUpdateAgentModel() {
       body: JSON.stringify(choice),
     });
     if (!res.ok) {
-      // A 422 explains itself; a runtime that cannot drive the provider is typed.
+      // A 422 explains itself.
       throw requestError((await res.json().catch(() => null)) as { detail?: unknown } | null, `HTTP ${res.status}`);
     }
     const body = await res.json() as { agent: SocietyAgentRow };

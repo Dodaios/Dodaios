@@ -99,7 +99,7 @@ class _Tasks:
 def _lead() -> Any:
     return SimpleNamespace(
         agent_id=LEAD_AGENT_ID, state="active", session_id=f"society:{LEAD_AGENT_ID}",
-        runtime="jarvis", provider="claude-cli", account_id="", name="Jarvis", tier="lead",
+        provider="claude-cli", account_id="", name="Jarvis", tier="lead",
     )
 
 
@@ -159,7 +159,6 @@ def _seat(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(routine_runner, "_hold_unattended_run_off_keys", passes)
     monkeypatch.setattr(routine_runner, "_gate_on_seat_health", passes)
     monkeypatch.setattr(routine_runner, "_billed_via_api", lambda *_a, **_k: False)
-    monkeypatch.setattr(routine_runner, "_run_runtime", lambda agent, provider: "")
     monkeypatch.setattr(routine_runner, "_workspace", lambda cfg, agent: "workspace")
 
 
@@ -225,7 +224,7 @@ async def test_nothing_to_report_posts_nothing(answer: str) -> None:
 async def test_nothing_to_report_posts_nothing_for_any_owner() -> None:
     runtime = _Runtime(_Chat(answer=NOTHING))
     runtime.agent = SimpleNamespace(
-        agent_id="scout", state="active", session_id="society:scout", runtime="jarvis",
+        agent_id="scout", state="active", session_id="society:scout",
         provider="claude-cli", account_id="", name="Scout",
     )
     await _run(runtime, ("society", "agent:scout"))

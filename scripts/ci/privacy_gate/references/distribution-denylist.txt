@@ -163,9 +163,8 @@ video/**
 #   - keyproxy/  : standalone LLM-key reverse proxy ("zero dependency on jarvis")
 #   - src/       : orphaned duplicate of the web-search skill; the LIVE tool is
 #                  dodaios/plugins/tool/search_web.py (no sys.path/loader points here)
-# DELIBERATELY KEPT (verified load-bearing, do NOT add): board-backend/
-# (dodaios/board/sync.py + federation_proxy_routes.py import board_backend.crypto),
-# ui/ (the Orb overlay is imported at runtime), conductor/ (3 import sites).
+# DELIBERATELY KEPT (verified load-bearing, do NOT add): ui/ (the Orb overlay is
+# imported at runtime).
 # (OS-Level/ was removed from the repo in 2026-07 — the CU screen indicator
 # in dodaios/cu/indicator replaced its edge-glow.)
 skillbook/**

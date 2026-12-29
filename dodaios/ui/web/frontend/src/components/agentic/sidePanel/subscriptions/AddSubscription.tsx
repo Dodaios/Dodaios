@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
-import { LoginFlowBox } from "@/components/AgentAccountsPanel";
+import { LoginFlowBox } from "@/components/LoginFlowBox";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { useSubscriptionWaiting } from "@/components/providers/SubscriptionConnectButton";
 import { fill, useLocaleChunk, useT } from "@/i18n";

@@ -16,8 +16,6 @@ import computersEn from "./locales/computers/en.json";
 import computersPt from "./locales/computers/pt.json";
 import folioEn from "./locales/folio/en.json";
 import folioPt from "./locales/folio/pt.json";
-import localModelsEn from "./locales/local_models/en.json";
-import localModelsPt from "./locales/local_models/pt.json";
 import marketplaceEn from "./locales/marketplace/en.json";
 import marketplacePt from "./locales/marketplace/pt.json";
 import onboardingEn from "./locales/onboarding/en.json";
@@ -44,7 +42,6 @@ const PAIRS: [string, Tree, Tree][] = [
   ["appshot_editor", appshotEditorEn, appshotEditorPt],
   ["node_editors", nodeEditorsEn, nodeEditorsPt],
   ["computers", computersEn, computersPt],
-  ["local_models", localModelsEn, localModelsPt],
   ["marketplace", marketplaceEn, marketplacePt],
   ["onboarding", onboardingEn, onboardingPt],
   ["pane_review", paneReviewEn, paneReviewPt],
