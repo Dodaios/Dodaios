@@ -232,7 +232,8 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   `test_reachable.py`, on real git repositories; for the opportunity round,
   area `opportunities`: `test_opportunities.py`; for the feature bets, area
   `bets`: `test_bets.py`, on `folio.db` and once end to end with real git and
-  the scripted coding agent). The check runs them, with
+  the scripted coding agent, and `test_bets_page_routes.py` for what the bets
+  page reads through the real routes: a kept reason, a candidate by its id). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
