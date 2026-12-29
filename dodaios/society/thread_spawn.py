@@ -44,13 +44,13 @@ from dodaios.agent_chat.permissions import (
     permission_modes,
 )
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
+from dodaios.core.mcp_names import OPEN_AGENTS_TOOL
 
 from . import coding_threads as ct
 
 log = logging.getLogger(__name__)
 
-#: Not one of ``subagent_events.SPAWN_TOOLS``: those calls draw a sub-agent.
-TOOL_NAME: Final[str] = "create_agent_threads"
+TOOL_NAME: Final[str] = OPEN_AGENTS_TOOL
 MAX_AGENTS_PER_CALL: Final[int] = 8
 #: How many receipts are kept for a repeated call.
 _RECEIPTS_KEPT: Final[int] = 64
@@ -194,7 +194,7 @@ async def _open(
 
     # Everything is checked first: a mistake in one entry opens nothing.
     launches = [await _prepare(service, caller, entry) for entry in agents]
-    await _ask_when_wider(service, caller, launches, agents)
+    await _ask_when_wider(service, caller, launches)
     if service.running_turn_id(caller.session_id) != turn_id:
         raise ValueError("The turn that asked has ended. Nothing was opened.")
     author = {"agent_id": thread_ref(caller.session_id), "name": ct._label_of(caller.provider)}
@@ -357,9 +357,7 @@ def _call_was_asked(caller: Any) -> bool:
     return (session_runner(caller), caller.permission_mode) in _CALL_WAS_ASKED
 
 
-async def _ask_when_wider(
-    service: Any, caller: Any, launches: list[_Launch], agents: list[Any]
-) -> None:
+async def _ask_when_wider(service: Any, caller: Any, launches: list[_Launch]) -> None:
     """One card in the calling thread before an agent goes beyond what that thread may do.
 
     An agent does when its mode allows more unasked, or when its folder is not
@@ -380,13 +378,16 @@ async def _ask_when_wider(
     ]
     if not wider:
         return
-    rows = "; ".join(
-        f"{launch.row.label} ({_mode_label(launch)}) in {launch.folder}" for launch in wider
-    )
-    decision = await service.ask_in_turn(
-        caller.session_id, TOOL_NAME, {"agents": agents},
-        f"Open {rows}. This goes beyond what this thread may do without asking.",
-    )
+    # The card names what makes the difference: the access and the folder.
+    asked = [
+        {
+            "agent": f"{ct._label_of(launch.row.id)} [{_mode_label(launch)}]",
+            "title": launch.title or launch.prompt,
+            "folder": launch.folder,
+        }
+        for launch in wider
+    ]
+    decision = await service.ask_in_turn(caller.session_id, TOOL_NAME, {"agents": asked}, "")
     if decision not in {"allow", "allow_always"}:
         raise ValueError("The person declined this. Nothing was opened.")
 

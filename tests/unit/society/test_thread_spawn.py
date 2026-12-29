@@ -329,6 +329,40 @@ async def test_only_a_running_coding_thread_may_open_agents(
             await thread_spawn.open_threads(service, caller, [{"prompt": TASK}])
 
 
+async def test_the_card_names_the_agent_its_access_and_its_task(
+    service: Service, tmp_path: Path
+) -> None:
+    folder = project(tmp_path)
+    caller = await service.working_thread(
+        folder, provider="openai-codex", permission_mode="auto"
+    )
+    entry = {"agent": "kimi", "title": "Parser tests", "prompt": TASK}
+    call = asyncio.create_task(thread_spawn.open_threads(service, caller, [entry]))
+    for _ in range(300):
+        await asyncio.sleep(0.01)
+        if service.pending_approvals(caller):
+            break
+    card = [e for e in service.store.list_events(caller) if e["kind"] == "approval_required"]
+    summary = card[0]["payload"]["summary"]
+    assert summary == f"Kimi Code [Full access]: Parser tests ({folder})"
+    service.resolve_approval(caller, service.pending_approvals(caller)[0], "deny")
+    with pytest.raises(ValueError, match="declined"):
+        await call
+
+
+@pytest.mark.parametrize("prefix", ["mcp__dodaios-threads__", "dodaios-threads_", ""])
+def test_every_cli_spelling_of_the_call_reads_as_agent_and_task(prefix: str) -> None:
+    from dodaios.agent_chat.approval_card import opened_agents
+
+    args = {"agents": [
+        {"agent": "Gemini", "effort": "high", "title": "Parser tests", "prompt": TASK},
+        {"prompt": TASK},
+    ]}
+    said = opened_agents(prefix + thread_spawn.TOOL_NAME, args)
+    assert said == f"Gemini high: Parser tests; {TASK}"
+    assert opened_agents("mcp__github__list_agents", args) == ""
+
+
 def test_the_call_is_not_drawn_as_a_sub_agent() -> None:
     assert not is_spawn_tool(f"mcp__dodaios-threads__{thread_spawn.TOOL_NAME}")
 

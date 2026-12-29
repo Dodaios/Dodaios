@@ -40,8 +40,10 @@ class ApprovalsMixin(_HostBase):
     ) -> str:
         # A hard limit (money, credentials, deleting for good, a new recipient)
         # always asks: no rule of the person's, however it was saved, covers it.
+        from dodaios.agent_chat.approval_card import opened_agents
         from dodaios.trust.hooks import before_execute
 
+        summary = opened_agents(name, args) or summary
         if self.deferred_approvals.take_grant(session_id, name, args):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
