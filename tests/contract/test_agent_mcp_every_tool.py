@@ -63,10 +63,10 @@ async def world(tmp_path: Path):
     app.state.society = runtime
     app.state.society_factory = lambda: runtime
     runtime_refs.set_web_app(app)
-    from dodaios.tasks.store import TaskStore
-    from dodaios.tasks.scheduler import TaskScheduler
-    from dodaios.tasks.runner import TaskRunner
     from dodaios.core.bus import EventBus
+    from dodaios.tasks.runner import TaskRunner
+    from dodaios.tasks.scheduler import TaskScheduler
+    from dodaios.tasks.store import TaskStore
 
     tasks = TaskStore(tmp_path / "tasks.db")
     await tasks.init()
@@ -218,7 +218,7 @@ async def test_every_published_tool_runs_against_a_live_society(world) -> None:
     # travels in the bundle like any other teammate.
     assert set(replayed["updated"]) >= {"Archivist", "Scout"}
 
-    from dodaios.tasks.schema import TaskSpec, TriggerSource, AgentAction
+    from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerSource
     from dodaios.tasks.source_schema import SourceSettings
 
     _, scheduler = rt.task_services()

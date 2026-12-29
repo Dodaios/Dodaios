@@ -178,8 +178,8 @@ id, and the answer lands on the board where `agent_inbox` finds it.
 `quest_post` is the tool to reach for when you know what you want done but not
 who should do it. Deterministic Python — never a model — scores every agent on
 focus overlap, whether the quest names them, and current load; if nobody fits,
-it **forges a new teammate** for the job. The answer names the taker and why,
-so the choice is reviewable.
+it **creates an agent** for the job, which the next start archives like every
+other one. The answer names the taker and why, so the choice is reviewable.
 
 ### The board
 

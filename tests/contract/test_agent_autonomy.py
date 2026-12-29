@@ -31,9 +31,9 @@ from tests.fakes.fake_agent_chat import FakeChatService
 from tests.unit.society.test_cli_routines import ExecutingFake, call
 
 
-@pytest.fixture(params=["jarvis", "hermes", "openclaw"])
-async def world(request, tmp_path, monkeypatch):
-    w = SimpleNamespace(runtime_name=request.param)
+@pytest.fixture
+async def world(tmp_path, monkeypatch):
+    w = SimpleNamespace()
     w.clock = SimpleNamespace(now_ns=time.time_ns())
     clock = SimpleNamespace(time_ns=lambda: w.clock.now_ns, monotonic=time.monotonic)
     monkeypatch.setattr("dodaios.tasks.store.time", clock)
@@ -45,7 +45,7 @@ async def world(request, tmp_path, monkeypatch):
         tmp_path, seed_starter_team=False, chat_service=lambda: service, cfg=lambda: cfg
     )
     await w.rt.ensure_started()
-    agent, _ = await w.rt.roster.create(name="Scout", runtime=request.param, provider="ollama")
+    agent, _ = await w.rt.roster.create(name="Scout", provider="ollama")
     w.store.create_session(
         session_id=agent.session_id,
         surface="society",
@@ -54,7 +54,6 @@ async def world(request, tmp_path, monkeypatch):
         effort="",
         cwd=str(tmp_path),
         permission_mode="bypass",
-        runtime=request.param,
     )
     w.task_path = tmp_path / "autonomy.db"
     w.tasks = TaskStore(w.task_path)
@@ -271,8 +270,7 @@ async def test_runtime_run_reports_its_result_in_the_origin_chat(world, monkeypa
     sent = []
 
     async def scripted_send(session_id, text, **kwargs):
-        session = service.store.get_session(session_id)
-        sent.append(session.runtime or "jarvis")
+        sent.append(session_id)
         assert kwargs == {"direct_user": False, "routine_run": True}
         for event in [
             {"kind": "tool_call", "payload": {"name": "read", "turn_id": "run"}},
@@ -309,7 +307,7 @@ async def test_runtime_run_reports_its_result_in_the_origin_chat(world, monkeypa
     assert (await world.tasks.get(tid))["state"] == "completed"
     result = service.notices[-1][1]["text"]
     assert result == "Checked and compared the project."
-    assert sent == [world.runtime_name]
+    assert len(sent) == 1
     notice = service.notices[-1]
     assert notice[0] == "society:scout" and notice[1]["kind"] == "society_result"
     assert notice[1]["task_id"] == tid and notice[1]["text"] == result

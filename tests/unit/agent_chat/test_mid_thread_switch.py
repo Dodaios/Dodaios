@@ -21,7 +21,6 @@ from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.runner_cli.turn import _prepare_handover_prompt
 from dodaios.agent_chat.service import AgentChatService, NoSuchSession, SessionBusy
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 from dodaios.ui.web.agent_chat_switch_routes import router as switch_router
 
 
@@ -164,14 +163,6 @@ def test_supports_all_cli_runners_and_acp_runtimes(tmp_path: Path) -> None:
         res = switch_session_runner(svc, session.session_id, runner=runner_id, model="m-test")
         assert res.to_runner == runner_id
         assert res.to_model == "m-test"
-
-    for acp_runner, runtime_name in sorted(RUNNER_RUNTIMES.items()):
-        res = switch_session_runner(svc, session.session_id, runner=acp_runner, model="acp-model")
-        assert res.to_runner == acp_runner
-        reloaded = svc.store.get_session(session.session_id)
-        assert reloaded is not None
-        assert reloaded.runtime == runtime_name
-        assert reloaded.model == "acp-model"
 
 
 def test_pending_handover_is_injected_into_next_cli_turn_prompt(tmp_path: Path) -> None:

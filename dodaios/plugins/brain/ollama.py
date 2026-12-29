@@ -456,10 +456,6 @@ class OllamaBrain:
             local_context.ensure_fits(
                 req, window, provider=self.name, model=model, kind="ollama", ceiling=native
             )
-        # A temperature the person set on the model card is sent even to an
-        # agent that chose none; otherwise the agent request profile decides.
-        options = self._model_options(model)
-        send_temperature = True if options is not None and options.temperature is not None else None
         # Invariant at this point: either the request carries no images, or the
         # model just negotiated declares ``vision`` — so the streamer may encode
         # them.
@@ -474,7 +470,6 @@ class OllamaBrain:
             call.run_model,
             req,
             supports_vision=True,
-            send_temperature=send_temperature,
             tools_fallback=True,
             hold_think_prefix=True,
             on_reasoning=thoughts.append,
@@ -522,7 +517,7 @@ class OllamaBrain:
                 yield delta
             if held_finish is not None:
                 async for delta in self._answer_without_thinking(
-                    client, call.run_model, req, send_temperature, "".join(thoughts), held_finish
+                    client, call.run_model, req, "".join(thoughts), held_finish
                 ):
                     yield delta
         except local_context.LocalContextError:
@@ -547,7 +542,6 @@ class OllamaBrain:
         client: Any,
         run_model: str,
         req: BrainRequest,
-        send_temperature: bool | None,
         thoughts: str,
         finish: str,
     ) -> AsyncIterator[BrainDelta]:
@@ -574,7 +568,6 @@ class OllamaBrain:
             run_model,
             replace(req, reasoning_effort="none"),
             supports_vision=True,
-            send_temperature=send_temperature,
             tools_fallback=True,
             hold_think_prefix=True,
         )

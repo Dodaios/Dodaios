@@ -2,7 +2,7 @@
 
 ``devin -p`` prints only the final text. ``devin acp`` streams the answer, the
 tool calls and the permission requests, so the turn runs through the same
-:class:`~dodaios.agent_runtimes.acp.AcpTurn` as Hermes and OpenClaw.
+:class:`~dodaios.agent_runtimes.acp.AcpTurn` as Antigravity.
 
 Measured on 2026.4.29 and 3000.15.14: a session starts in ``accept-edits``
 whatever was picked, and it opens without a login. So the turn sets the mode
