@@ -126,7 +126,9 @@ class PlaybackReference:
                 self._blocks.clear()
 
     def _capture(self) -> None:
-        import soundcard as sc
+        from dodaios.platform.soundcard_loader import import_soundcard
+
+        sc = import_soundcard()
 
         speaker = sc.default_speaker()
         if speaker is None:

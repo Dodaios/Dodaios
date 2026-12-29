@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import time
 from typing import Any
 from uuid import uuid4
@@ -55,6 +56,31 @@ _MIN_COMPUTER_ROUNDS = 40
 # a long task does not resend every frame on every round.
 _KEPT_SCREENSHOTS = 3
 _OMITTED_SCREENSHOT = "[An earlier screenshot was omitted; newer screenshots follow.]"
+
+
+def _tool_image_context(images: list[dict], output: Any) -> list[dict]:
+    """Screenshots with their references: the tool output is evicted with old history."""
+    content = [
+        {"type": "input_image", "image_url": f"data:{image['mime']};base64,{image['data']}"}
+        for image in images
+    ]
+    if not isinstance(output, dict):
+        return content
+    frame = output.get("frame")
+    # Any tool can return a "frame"; only a well-formed screenshot reference is repeated.
+    if (
+        isinstance(frame, dict)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(frame.get("frame_id") or ""))
+        and all(type(frame.get(key)) is int for key in ("width", "height"))
+    ):
+        reference = {key: frame[key] for key in ("frame_id", "width", "height")}
+        content.insert(
+            0, {"type": "input_text", "text": "Screenshot reference: " + json.dumps(reference)}
+        )
+    handoff = output.get("handoff")
+    if isinstance(handoff, str) and handoff:
+        content.insert(0, {"type": "input_text", "text": handoff})
+    return content
 
 
 def _is_computer_call(call: dict) -> bool:
@@ -826,25 +852,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                             items.append(result_item)
                             history_group.append(result_item)
                             if images:
-                                self._image_context = [
-                                    {
-                                        "type": "input_image",
-                                        "image_url": (
-                                            f"data:{image['mime']};base64," + str(image["data"])
-                                        ),
-                                    }
-                                    for image in images
-                                ]
-                                # Keep the reference beside its pixels: the tool
-                                # output carrying it is evicted with old history.
-                                tool_output = tool_result.get("output")
-                                handoff = (
-                                    isinstance(tool_output, dict) and tool_output.get("handoff")
+                                self._image_context = _tool_image_context(
+                                    images, tool_result.get("output")
                                 )
-                                if isinstance(handoff, str) and handoff:
-                                    self._image_context.insert(
-                                        0, {"type": "input_text", "text": handoff}
-                                    )
                                 image_item = {"role": "user", "content": self._image_context}
                                 items.append(image_item)
                                 screenshot_items.append(image_item)
