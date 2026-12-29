@@ -11,7 +11,8 @@ from dodaios.self_build import brain
 
 
 class ForegroundActive(CapacityDeferred):
-    """Retry at the next research pass, without counting this as a provider failure."""
+    """Only the person's own sessions kept research from an answer: retry at the next
+    research pass, without counting this as a provider failure."""
 
 
 def occupied(chat: Any) -> set[str]:
@@ -42,7 +43,8 @@ async def complete(
     max_tokens: int,
 ) -> str:
     seats = await asyncio.to_thread(brain.seats, config)
-    deferred = False
+    deferred = False  # a seat was the person's, before or during its call
+    failed = False  # a seat research had to itself was asked and gave nothing
     for seat in seats:
 
         def busy(provider: str = seat.provider) -> bool:
@@ -60,11 +62,14 @@ async def complete(
                 reply = await work
                 if reply:
                     return reply
+                failed = True
             else:
                 deferred = True
         finally:
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
-    if deferred:
+    # A free seat that gave nothing is a failure even while another seat is the
+    # person's: waiting for them would only repeat the call it could not answer.
+    if deferred and not failed:
         raise ForegroundActive("foreground work occupies research capacity")
     raise CapacityDeferred("no subscription or local seat answered")

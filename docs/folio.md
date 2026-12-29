@@ -713,8 +713,9 @@ never a per-token key, yielding to the person's own sessions):
 1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
    a job in at most 12 words and one or two sentences. It is shown the
    charter, the map's current jobs, the person's needs, the public readings
-   and the jobs of the 40 newest earlier candidates. What cannot be read (no
-   known source or move, no job or text) is counted, not stored.
+   and the jobs of the 40 newest earlier candidates (none left `unjudged`).
+   A source's entries beyond its 6 are left out. What cannot be read (no known
+   source or move, no job or text) is counted, not stored.
 2. Python checks the evidence rule of each source and move (above).
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
@@ -730,14 +731,19 @@ never a per-token key, yielding to the person's own sessions):
    `reason.unanswered`). A candidate the judgement left unanswered, and named
    no crossing for, is asked about once more; if it is still unanswered it is
    refused as `unjudged`, with the limits left unanswered and none named as
-   crossed. One call reshapes the candidates refused for a named limit ("the
-   same job without crossing this limit"), and the reshaped ones are judged
-   again against every limit: a second refusal is final (`reason.final`). The
-   reshaped candidate keeps its source, move and evidence and names the one it
-   reshapes (`reshaped_from`). A charter without limits needs no judgement.
+   crossed. An answer that says nothing plain at all (prose, cut off before its
+   first verdict, numbers written as text) leaves every candidate it was asked
+   about unanswered; when the answer asked once more cannot be read either,
+   the round could not finish (below). One call reshapes the candidates
+   refused for a named limit ("the same job without crossing this limit"), and
+   the reshaped ones are judged again against every limit: a second refusal is
+   final (`reason.final`). The reshaped candidate keeps its source, move and
+   evidence and names the one it reshapes (`reshaped_from`). A charter without
+   limits needs no judgement.
 4. **Novelty**, in Python: the distance (1 minus the score) of the candidate's
    job to the nearest current capability of the map (`capabilities.nearest`) and
-   to the nearest earlier candidate of the project, any round, any state, or a
+   to the nearest earlier candidate of the project, any round, any state but
+   `unjudged` (no judgement could judge it, so it may come again), or a
    candidate that passed earlier in the same round (the same weighted measure
    over the candidates' jobs). Below 0.4 it is a duplicate, with what it
    restates. A stale entry is a capability the project lost and does not count.
@@ -749,8 +755,9 @@ never a per-token key, yielding to the person's own sessions):
 
 The round is written to `folio.db` at once, at its end: a round that stops half
 way (no seat answered, the loop needed the seat) leaves nothing. Nor does a
-proposal that cannot be read (not JSON, or cut off): it is not a round in which
-the model proposed nothing, so nothing is counted and the week is not used up.
+proposal or a judgement that cannot be read (not JSON, or cut off): it is not a
+round in which the model proposed nothing or the judge refused everything, so
+nothing is counted and the week is not used up.
 
 **When a round runs.** In the slot of a research pass, when no investigation
 has a step to take, for a project whose charter is in force, whose capability
@@ -762,13 +769,18 @@ with a discovery.
 
 **A round that could not finish** (no seat answered half way, say a local
 model that cannot write the proposal in time or a subscription at its limit,
-or the proposal could not be read) waits an hour before it runs again; the
-wait doubles with every such round in a row, up to a day, and a round that
-finishes ends the wait. The passes in between go to discovery, so the large
-proposal call is not repeated every pass and discovery is not starved. When no
-seat answered, the loop is told as well: research backs off as for a discovery
-the seat did not answer. When the person takes the seat half way, the loop
-waits for them, as for any research step, and the round is still due.
+or the proposal or the judgement could not be read) waits an hour before it
+runs again; the wait doubles with every such round in a row, up to a day, and
+a round that finishes ends the wait. The passes in between go to discovery, so
+the large proposal call is not repeated every pass and discovery is not
+starved. When no seat answered, the loop is told as well: research backs off
+as for a discovery the seat did not answer. A seat that was free and gave
+nothing counts as no seat answering even while another seat is the person's
+(they code on their subscription while the local model cannot finish): waiting
+for them would repeat, every pass, the call the free seat could not answer.
+Only when the person's own sessions alone kept every seat from answering (a
+seat theirs, or taken half way) does the loop wait for them, as for any
+research step, with the round still due.
 
 **No private word in a public search.** The `outside` source reads one public
 subject per round, a name of the fixed list in `sources.py`: one this project's
