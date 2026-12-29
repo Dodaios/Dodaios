@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AudioLines, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { AgentChatApiError, createAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { startThreadVoice } from "@/lib/cliVoiceApi";
@@ -8,6 +8,7 @@ import { joinProviderOptions } from "@/store/agentChat";
 import { draftSessionInput } from "@/store/agentChatDraft";
 import { useEventStore } from "@/store/events";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
+import { WaveIcon } from "./call/WaveIcon";
 import { agentName } from "./ThreadPickers";
 import { threadAgents, useThreadChat } from "./threadModel";
 
@@ -23,8 +24,10 @@ const REASONS = new Set(["busy", "remote", "signed_out", "no_conversation", "not
  * without a voice mode shows no button; dictation next to it is ours and works
  * with every agent.
  */
-export function ThreadVoiceButton({ prepareDraft, onSessionCreated }: {
+export function ThreadVoiceButton({ prepareDraft, onDialing, onSessionCreated }: {
   prepareDraft: () => Promise<string | null>;
+  /** The agent being called, from the click until its terminal is there; null when that is over. */
+  onDialing: (agent: string | null) => void;
   onSessionCreated?: (session: AgentChatSession) => void;
 }) {
   const t = useT();
@@ -48,6 +51,7 @@ export function ThreadVoiceButton({ prepareDraft, onSessionCreated }: {
 
   const start = async () => {
     setStarting(true);
+    onDialing(agentName(agent));
     try {
       let id = chat.getState().activeSessionId;
       if (!id) {
@@ -66,12 +70,13 @@ export function ThreadVoiceButton({ prepareDraft, onSessionCreated }: {
       useEventStore.getState().pushToast("error", reason);
     } finally {
       setStarting(false);
+      onDialing(null);
     }
   };
 
   return <button type="button" aria-label={label} title={label} data-testid="thread-cli-voice"
     disabled={starting || busy} onClick={() => void start()}
     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent">
-    {starting ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <AudioLines className="h-4 w-4" aria-hidden />}
+    {starting ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <WaveIcon className="h-4 w-4" />}
   </button>;
 }

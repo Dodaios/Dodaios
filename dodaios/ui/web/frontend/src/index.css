@@ -761,6 +761,8 @@ label,
     --chat-bubble-in-foreground: 0 0% 9%;
     --soul-from: 347 83% 52%;
     --soul-to: 14 92% 56%;
+    --call-agent: 26 88% 50%; /* the light of a coding agent that speaks (threads/call/glow.ts); the person's is --accent */
+    --call-agent-edge: 6 74% 56%;
     --memory-from: 224 86% 52%;
     --memory-to: 194 92% 48%;
     --vivid-card-foreground: 0 0% 100%;
@@ -1026,6 +1028,8 @@ label,
     --chat-bubble-in-foreground: 210 10% 92%;
     --soul-from: 347 86% 56%;
     --soul-to: 14 94% 58%;
+    --call-agent: 26 84% 60%;
+    --call-agent-edge: 6 72% 64%;
     --memory-from: 226 92% 60%;
     --memory-to: 194 96% 50%;
     --vivid-card-foreground: 0 0% 100%;

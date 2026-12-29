@@ -29,8 +29,10 @@ _WORDS: Final[tuple[tuple[str, str], ...]] = (
     ("start", "starting"),
 )
 
-#: The cursor at the end of the text; Claude Code draws it as a level meter.
-CURSOR: Final[str] = " ▁▂▃▄▅▆▇█▉▊▋▌▍▎▏"
+#: A CLI's microphone meter, quiet to loud. Claude Code draws it as the cursor
+#: behind the text, Grok Build in its recording line.
+METER: Final[str] = "▁▂▃▄▅▆▇█"
+CURSOR: Final[str] = f" {METER}▉▊▋▌▍▎▏"
 
 
 def read(term: Terminal, *, starting: bool = False) -> dict[str, Any] | None:
@@ -50,9 +52,11 @@ def read(term: Terminal, *, starting: bool = False) -> dict[str, Any] | None:
     else:
         phase = "working" if activity == "working" else "off"
     dictating = on is not None and bool(mode.send_keys)
+    said = _dictated(term) if dictating else ""
     return {
         "phase": phase,
-        "heard": _dictated(term) if dictating else "",
+        "heard": said.rstrip(CURSOR),
+        "level": _level(said) or _level(on[1]) if on is not None else 0,
         "can_mute": on is not None and bool(mode.mute),
         "can_send": dictating,
     }
@@ -62,6 +66,12 @@ def _phase(voice: cli_voice.CliVoice, line: str) -> str:
     found = re.search(voice.on_screen, line)
     word = " ".join(filter(None, found.groupdict().values())).lower() if found else ""
     return next((phase for part, phase in _WORDS if part in word), "listening")
+
+
+def _level(text: str) -> float:
+    """How loud the microphone is, 0 to 1, off the last bar of the CLI's meter."""
+    bars = [char for char in text if char in METER]
+    return (METER.index(bars[-1]) + 1) / len(METER) if bars else 0
 
 
 def _dictated(term: Terminal) -> str:
@@ -76,4 +86,4 @@ def _dictated(term: Terminal) -> str:
         if not row or row[0] in "─╰━":
             break
         text.append(row)
-    return " ".join(filter(None, text)).rstrip(CURSOR)
+    return " ".join(filter(None, text))

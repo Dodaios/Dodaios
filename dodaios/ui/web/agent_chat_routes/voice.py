@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from dodaios.agent_chat import desktop_app
 from dodaios.agentic_ide import thread_voice
@@ -48,15 +49,34 @@ async def stop_cli_voice(session_id: str, request: Request) -> dict[str, Any]:
 
 @router.post(
     "/sessions/{session_id}/cli-voice/{button}",
-    summary="Mute the running voice call, or send what was dictated",
+    summary="Mute the running voice call, send what was dictated, or stop the agent's work",
     description="Presses the coding CLI's own key for it in the call's terminal.",
 )
-async def press_cli_voice(session_id: str, button: Literal["mute", "send"]) -> dict[str, Any]:
+async def press_cli_voice(
+    session_id: str, button: Literal["mute", "send", "stop"]
+) -> dict[str, Any]:
     try:
         await thread_voice.press(session_id, button)
     except thread_voice.VoiceUnavailable as exc:
         raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
     return {"session_id": session_id, "pressed": button}
+
+
+class Said(BaseModel):
+    text: str = Field(min_length=1, max_length=100_000)
+
+
+@router.post(
+    "/sessions/{session_id}/cli-voice-message",
+    summary="Type a message into the running voice call",
+    description="It reaches the agent in the call's own terminal, beside what is spoken.",
+)
+async def say_in_cli_voice(session_id: str, body: Said) -> dict[str, Any]:
+    try:
+        await thread_voice.say(session_id, body.text)
+    except thread_voice.VoiceUnavailable as exc:
+        raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
+    return {"session_id": session_id, "sent": True}
 
 
 async def _announce(request: Request) -> None:

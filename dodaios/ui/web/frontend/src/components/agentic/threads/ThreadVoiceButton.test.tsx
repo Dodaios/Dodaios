@@ -34,11 +34,12 @@ function catalog(cliVoice: CliVoice | null): AgentChatCatalog {
 const TALK: CliVoice = { mode: "conversation", can_stop: true, min_version: "" };
 const openSession = vi.fn((id: string) => useThreadChatStore.setState({ activeSessionId: id }));
 const load = vi.fn(async () => {});
+const onDialing = vi.fn();
 
 function show(cliVoice: CliVoice | null, sessionId: string | null, prepareDraft = vi.fn(async () => "/repo/.worktrees/a" as string | null)) {
   const draft = { ...useThreadChatStore.getState().draft, provider: "openai-codex", model: "", computerId: "", cwd: "/repo" };
   useThreadChatStore.setState({ catalog: catalog(cliVoice), connections: [], draft, activeSessionId: sessionId, openSession });
-  render(<ThreadVoiceButton prepareDraft={prepareDraft} />);
+  render(<ThreadVoiceButton prepareDraft={prepareDraft} onDialing={onDialing} />);
   return prepareDraft;
 }
 

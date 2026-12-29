@@ -118,9 +118,11 @@ Some coding CLIs have a voice mode of their own. For those, the sound-wave butto
 the microphone starts a call in the chat. The CLI itself listens, on your own
 subscription; an API key is not enough.
 
-1. Select the sound-wave button. The message box shows the call and says whether the agent
-   listens, speaks, or works.
-2. Talk. What you said and the answers appear as messages in the chat.
+1. Select the sound-wave button. The light above the message box shows who speaks: blue is
+   you, orange is the agent.
+2. Talk, or type into the box at the same time. What you said and the answers appear as
+   messages in the chat; a small sound wave marks what the agent said aloud. While it works
+   you see its current step, and the square button stops it.
 3. Select **End call** when you are done. Call again at any time: the same conversation
    goes on, and you can type in between.
 
@@ -133,7 +135,8 @@ subscription; an API key is not enough.
 Other agents have no voice mode, so the button is missing. The microphone beside it is the
 app's own dictation and works with every agent.
 
-Approvals are answered in the agent's own window: select **Show terminal**. Claude Code
+Approvals are answered in the agent's own window: a blue button above the message box opens
+it when one waits, and the terminal button in the box opens it at any time. Claude Code
 listens in the language set in its own settings; change it there with `/config`.
 
 ### Find the Chat in the Agent's Own App

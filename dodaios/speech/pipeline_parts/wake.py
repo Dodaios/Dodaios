@@ -630,6 +630,7 @@ class WakeMixin(_HostBase):
                     recent_chunks.append(chunk)
                     if self._wake_preroll_active:
                         self._pending_session_preroll.append(chunk)
+                    if self._wake_preroll_active or _pl.mic_level.watched():
                         _pl._feed_live_mic_level(chunk)
                     if audio_queue.full():
                         audio_queue.get_nowait()

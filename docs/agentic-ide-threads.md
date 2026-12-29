@@ -920,18 +920,57 @@ voice on there (`agentic_ide/thread_voice.py`). The person stays in the thread:
 - The terminal continues the thread's conversation by its id, on the thread's
   account, model and access mode. It has a workspace of its own, so the grid
   keeps its layout.
-- The message box shows the call (`ThreadCallBar.tsx`): who listens, speaks or
-  works, the words a dictation takes down, and the buttons to mute, send and
-  hang up. All of it is read off the terminal's screen
-  (`agentic_ide/voice_call.py`) and pushed to the open thread as `voice_call`,
-  an event that is never stored.
+- The message box shows the call (`ThreadCallBar.tsx`, parts in
+  `components/agentic/threads/call/`). What it shows is read off the terminal's
+  screen (`agentic_ide/voice_call.py`) and pushed to the open thread as
+  `voice_call`, an event that is never stored. "What the call looks like" below
+  has the details.
 - What both sides say arrives in the thread while the call runs, read from the
   CLI's own transcript as it grows. A call that ended by itself, or a restart of
   the app, brings the rest afterwards.
-- "Show terminal" opens the CLI's screen over the thread. Approvals are answered
-  there, and the box says when one waits.
-- The thread takes no other turn meanwhile. A message sent to it waits in its
-  queue, because two processes must not write one conversation.
+- The terminal button opens the CLI's screen over the thread. Approvals are
+  answered there, and a button above the box says when one waits.
+- A message typed into the box goes to the call's terminal and joins what is
+  spoken. While the agent takes dictation, the words are sent first. The stop
+  button presses Escape there, like the pane's own.
+- The thread takes no other turn meanwhile. A message sent to it from elsewhere
+  waits in its queue, because two processes must not write one conversation.
+
+### What the call looks like
+
+The layout stays calm: messages and scrolling are instant, only light, dots and
+labels move. Until the first words the start page stays as it is, then the box
+glides to the foot of the chat.
+
+- **Light.** One glow behind the box's top edge (`glow.ts`, a canvas at 24
+  frames a second, half of that while it is faint). Blue (`--accent`) is the
+  person, the warm pair (`--call-agent`, `--call-agent-edge`) is the agent, and
+  the colour changes over by mixing. Only its brightness follows the voice
+  (`callLight.ts`); it is almost out while nobody speaks.
+- **Bars.** The three bars in "End call" show the microphone and nothing else.
+  They are three dots while the call connects.
+- **Words.** What a dictation takes down stands in the box in italics, on one
+  line that keeps its end in view, until it stands in the chat as a message.
+  What the agent says runs above the box as a caption (`SpokenCaption.tsx`);
+  each word blurs in and out on its own clock.
+- **Work.** The line of work names the step under way, with a glyph for the kind
+  of work (`CallWork.tsx`: thinking or running, reading or searching,
+  sub-agents) and the turn's seconds. Once the agent speaks again it folds into
+  its summary. The thread's title stands above the box meanwhile.
+- **Spoken or written.** An answer said aloud has a small wave in the margin.
+  Its turn's id starts with `call-`; a turn that was dictated, whose answer is
+  only written, starts with `voice-`.
+
+Two things are estimates, because no CLI tells them. How loud the agent speaks
+is not known, so its light swells at the pace of speech. Which word it is at is
+not known either, so the caption runs at the pace of speech from the moment the
+terminal says that the agent speaks. How loud the person speaks is the CLI's own
+meter where the terminal draws one (the dictation of Claude Code and Grok
+Build). For the others Dodaios passes on the level of the microphone it already
+holds open for its wake word (`mic_level.watch`); it opens none for this. With
+the wake word off or muted the light stays faint and the bars rest.
+
+With reduced motion the light, the bars and the glyphs stand still.
 
 What starts it is declared per CLI (`CliVoice` in `workspace/cli_voice.py`,
 values in `workspace/agents.py`) and pressed by `agentic_ide/pane_voice.py`.

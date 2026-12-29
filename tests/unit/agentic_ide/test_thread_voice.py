@@ -15,6 +15,7 @@ from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agentic_ide import agent_transcript, chat_threads, pane_voice, thread_voice
 from dodaios.agentic_ide import session as session_mod
 from dodaios.agentic_ide.session import AgentBusyError, Registry, SessionError
+from dodaios.audio import mic_level
 from dodaios.workspace import agents as workspace_agents
 from dodaios.workspace.cli_voice import CliVoice
 from tests.fakes.fake_pty_manager import FakePtyManager
@@ -417,6 +418,19 @@ def test_only_turns_the_thread_does_not_have_are_added() -> None:
     assert thread_voice.missing_turns(theirs, [*ours, *fresh], 900) == []
 
 
+def test_an_answer_said_aloud_is_told_from_a_written_one() -> None:
+    theirs = _turn(3000, "spoken", "b", "turn-3")
+
+    def ids(fresh: list[dict[str, Any]]) -> set[str]:
+        return {e["payload"]["turn_id"] for e in fresh if "turn_id" in e["payload"]}
+
+    fresh = thread_voice.missing_turns(theirs, [], 900, aloud=True)
+    assert ids(fresh) == {"call-3000"}
+    assert thread_voice.missing_turns(theirs, fresh, 900, aloud=True) == []
+    # The rest of a turn keeps the kind it began with, also once the call is over.
+    assert ids(thread_voice.missing_turns(theirs, fresh[:2], 900)) == {"call-3000"}
+
+
 def test_a_turn_grows_in_the_thread_while_the_agent_works() -> None:
     whole = _turn(3000, "spoken", "first", "turn-1")
     asked, started, answer, end = whole
@@ -481,6 +495,28 @@ async def test_the_call_comes_first_and_dictation_stands_in_for_it(
         assert asked == ["/voice call"]
 
 
+async def test_a_typed_message_reaches_the_agent_during_the_call(
+    registry: Registry,
+    voice: None,
+    chat: AgentChatService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid = _thread(chat, tmp_path)
+    with pytest.raises(thread_voice.VoiceUnavailable, match="ended"):
+        await thread_voice.say(sid, "And the footer")
+    await thread_voice.open_pane(chat, sid)
+    await _until(lambda: _typed(registry) == KEY and sid not in thread_voice._opening)
+    sent: list[Any] = []
+
+    async def send_prompt(wanted: str, text: str, **kwargs: Any) -> None:
+        sent.append((text, kwargs["when_busy"]))
+
+    monkeypatch.setattr(registry, "send_prompt", send_prompt)
+    await thread_voice.say(sid, "And the footer")
+    assert sent == [("And the footer", "steer")]
+
+
 async def test_a_refusal_the_person_can_act_on_is_not_covered_by_dictation(
     registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -497,6 +533,26 @@ async def test_a_refusal_the_person_can_act_on_is_not_covered_by_dictation(
     with pytest.raises(SessionError, match="ALSA"):
         await pane_voice.start(registry, term.name)
     assert _typed(registry) == ""
+
+
+def test_the_glow_follows_the_clis_own_microphone_meter() -> None:
+    from dodaios.agentic_ide import voice_call
+    from dodaios.agentic_ide.pane_state import Terminal
+
+    levels = []
+    for agent, screen in [
+        ("claude", "❯ Clean up▃\r\n────\r\n  ● REC · tap to send"),
+        ("claude", "❯ Clean up█\r\n────\r\n  ● REC · tap to send"),
+        ("grok-build", "◎ Recording 0:03 ▂▅ [stop]"),
+        ("codex", "  voice ● listening  /voice stop"),
+    ]:
+        term = Terminal("t1", "T1", agent, agent, 0, thread_id="abc")
+        term.status, term.pty_id = "live", "p"
+        term.transcript.feed(screen)
+        call = voice_call.read(term)
+        assert call is not None
+        levels.append((call["level"], call["heard"]))
+    assert levels == [(0.375, "Clean up"), (1, "Clean up"), (0.625, ""), (0, "")]
 
 
 @pytest.mark.parametrize(
@@ -568,10 +624,12 @@ async def test_an_open_thread_follows_its_call(
     assert not chat.is_running(sid)
     # Said again, for a window that reconnected meanwhile.
     await _until(lambda: phases.count("listening") > 1)
+    assert mic_level.watched()
     await thread_voice.close_pane(sid)
     await _until(lambda: sid not in thread_voice._following)
     await _until(lambda: not chat.reports_running(sid))
     assert (phases[0], phases[-1]) == ("starting", "over")
+    assert not mic_level.watched()
     assert looked  # A conversation that began by voice has an id to find.
 
 
@@ -615,6 +673,8 @@ async def test_the_calls_other_buttons_press_the_clis_own_keys(
     await thread_voice.press(sid, "mute")
     await thread_voice.press(sid, "send")
     assert _typed(registry) == f"{KEY}\x18m \r"
+    await thread_voice.press(sid, "stop")
+    assert _typed(registry).endswith("\x1b")
     # Sent, and nothing on the screen yet: the agent has it.
     found = thread_voice.pane_of(sid)
     assert found is not None

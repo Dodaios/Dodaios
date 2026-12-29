@@ -36,7 +36,7 @@ SETTLE_S: Final[float] = 1.0
 #: How many of a thread's newest events are compared with the transcript.
 _RECENT_EVENTS: Final[int] = 4000
 #: How often a running call's screen is looked at, and its transcript at most.
-TICK_S: Final[float] = 0.25
+TICK_S: Final[float] = 0.1
 READ_EVERY_S: Final[float] = 1.0
 #: A window that reconnects missed what the call did meanwhile, so it is said again.
 SAY_AGAIN_S: Final[float] = 2.0
@@ -45,6 +45,8 @@ SAY_AGAIN_S: Final[float] = 2.0
 _opening: set[str] = set()
 #: Threads whose call is being shown, and in which pane it runs (:func:`_follow`).
 _following: dict[str, Terminal] = {}
+#: The threads whose agent answers aloud in its call, instead of taking dictation.
+_aloud: set[str] = set()
 _tasks: set[asyncio.Task[Any]] = set()
 _import_locks: dict[str, asyncio.Lock] = {}
 
@@ -149,17 +151,44 @@ async def close_pane(session_id: str) -> bool:
     return True
 
 
-async def press(session_id: str, button: Literal["mute", "send"]) -> None:
-    """One of the call's other buttons: mute the microphone, or send what was dictated."""
+async def press(session_id: str, button: Literal["mute", "send", "stop"]) -> None:
+    """One of the call's other buttons: mute the microphone, send what was dictated,
+    or stop what the agent is doing. The call goes on."""
     from . import pane_voice
     from .session import SessionError, get_registry
 
     found = pane_of(session_id)
     if found is None:
         raise VoiceUnavailable("gone", "This call has ended.")
+    if button == "stop":
+        # Escape, like the pane's own Stop.
+        get_registry().write(found[1].name, "\x1b", found[0].id)
+        return
     act = pane_voice.mute if button == "mute" else pane_voice.send
     try:
         await act(get_registry(), _identity(found[1]), workspace_id=found[0].id)
+    except SessionError as exc:
+        raise VoiceUnavailable("failed", str(exc)) from exc
+
+
+async def say(session_id: str, text: str) -> None:
+    """Type a message into the running call, as the person would in its terminal."""
+    from .session import SessionError, get_registry
+
+    found = pane_of(session_id)
+    if found is None:
+        raise VoiceUnavailable("gone", "This call has ended.")
+    call = call_of(found[1])
+    if call is not None and call["can_send"]:
+        raise VoiceUnavailable("dictating", "Send what you said first; the agent takes it down.")
+    try:
+        await get_registry().send_prompt(
+            _identity(found[1]),
+            text,
+            workspace_id=found[0].id,
+            require_idle=True,
+            when_busy="steer",
+        )
     except SessionError as exc:
         raise VoiceUnavailable("failed", str(exc)) from exc
 
@@ -285,10 +314,14 @@ async def _bring_back(term: Terminal) -> None:
     """Add what the thread does not have yet, now that the pane has ended."""
     await asyncio.sleep(SETTLE_S)
     await _add_turns(term, live=False)
+    if pane_of(term.thread_id) is None:
+        _aloud.discard(term.thread_id)
 
 
 async def _follow(svc: Any, term: Terminal) -> None:
     """Show the call in its thread while it runs: its state, and each turn as it happens."""
+    from dodaios.audio import mic_level
+
     from . import voice_call
     from .session import get_registry
 
@@ -296,6 +329,7 @@ async def _follow(svc: Any, term: Terminal) -> None:
     if _following.get(session_id) is term:
         return
     _following[session_id] = term
+    mic_level.watch(session_id)
     shown: dict[str, Any] | None = None
     mark: Any = None
     next_read = say_again = 0.0
@@ -307,6 +341,10 @@ async def _follow(svc: Any, term: Terminal) -> None:
             if call != shown or clock() >= say_again:
                 shown, say_again = call, clock() + SAY_AGAIN_S
                 await svc.show_voice_call(session_id, call)
+            if call["can_mute"]:
+                _aloud.add(session_id)
+            elif call["can_send"]:
+                _aloud.discard(session_id)
             if clock() >= next_read:
                 # A spoken message is no typed line, so nothing else looks for the
                 # id of a conversation that began with it.
@@ -324,6 +362,7 @@ async def _follow(svc: Any, term: Terminal) -> None:
         # A call started right after this one was hung up has the thread now.
         if _following.get(session_id) is term:
             del _following[session_id]
+            mic_level.unwatch(session_id)
             await svc.show_voice_call(session_id, None)
 
 
@@ -361,7 +400,9 @@ async def _add_turns(term: Terminal, *, live: bool) -> None:
                 live=live,
             )
             ours = await asyncio.to_thread(svc.store.list_events, session_id, tail=_RECENT_EVENTS)
-            fresh = missing_turns(theirs or [], ours, term.thread_since_ms)
+            fresh = missing_turns(
+                theirs or [], ours, term.thread_since_ms, aloud=session_id in _aloud
+            )
             if fresh:
                 await svc.record_outside_turns(session_id, fresh)
             # A new thread's first conversation, or one the person started in the pane.
@@ -372,17 +413,18 @@ async def _add_turns(term: Terminal, *, live: bool) -> None:
 
 
 def missing_turns(
-    theirs: Sequence[Event], ours: Sequence[Event], since_ms: int
+    theirs: Sequence[Event], ours: Sequence[Event], since_ms: int, *, aloud: bool = False
 ) -> list[Event]:
     """What the transcript has from ``since_ms`` on and the thread does not.
 
     The CLI's record also holds the turns the thread itself ran on the same
     conversation; those lie inside the thread's own turns by time. A turn added
     earlier starts at the transcript's own time, so it is found again and gets
-    what the CLI wrote since.
+    what the CLI wrote since. ``aloud``: the agent speaks its answers, which the
+    chat marks by the turn's id (``call-`` instead of ``voice-``).
     """
     own = [(turn[0]["ts_ms"], turn[-1]["ts_ms"]) for turn in _turns(ours) if not _spoken(turn[0])]
-    had, ended = _added(ours)
+    had, ended, origins = _added(ours)
     fresh: list[Event] = []
     for turn in _turns([event for event in theirs if not is_transient(event)]):
         at = turn[0]["ts_ms"]
@@ -392,21 +434,26 @@ def missing_turns(
         new = body[had[at] :]
         if new or at not in ended:
             # An idle terminal reads as a finished turn; one that then goes on ends again.
-            fresh += [_as_voice(event, at) for event in [*new, *turn[len(body) :]]]
+            turn_id = f"{origins.get(at, 'call' if aloud else 'voice')}-{at}"
+            fresh += [_as_voice(event, at, turn_id) for event in [*new, *turn[len(body) :]]]
     return fresh
 
 
-def _added(ours: Sequence[Event]) -> tuple[Counter[int], set[int]]:
-    """How much of each turn was added before, by its start, and which have ended."""
+def _added(ours: Sequence[Event]) -> tuple[Counter[int], set[int], dict[int, str]]:
+    """How much of each turn was added before, by its start, which have ended, and their kind."""
     had = Counter(event["ts_ms"] for event in ours if _spoken(event))
     ended = set()
+    origins: dict[int, str] = {}
     for event in ours:
         origin, _, at = str(event["payload"].get("turn_id") or "").partition("-")
-        if origin == "voice" and event["kind"] == "turn_finished":
+        if origin not in ("call", "voice"):
+            continue
+        origins[int(at)] = origin
+        if event["kind"] == "turn_finished":
             ended.add(int(at))
-        elif origin == "voice":
+        else:
             had[int(at)] += 1
-    return had, ended
+    return had, ended, origins
 
 
 def _spoken(event: Event) -> bool:
@@ -414,7 +461,7 @@ def _spoken(event: Event) -> bool:
     return bool(event["payload"].get("spoken"))
 
 
-def _as_voice(event: Event, at: int) -> Event:
+def _as_voice(event: Event, at: int, turn_id: str) -> Event:
     payload = event["payload"]
     if event["kind"] == "user_message":
         return {**event, "payload": {**payload, "spoken": True}}
@@ -422,7 +469,7 @@ def _as_voice(event: Event, at: int) -> Event:
         # From the question on: a one-sentence answer is a single record.
         payload = {**payload, "duration_ms": max(0, event["ts_ms"] - at)}
     if "turn_id" in payload:
-        return {**event, "payload": {**payload, "turn_id": f"voice-{at}"}}
+        return {**event, "payload": {**payload, "turn_id": turn_id}}
     return event
 
 

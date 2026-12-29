@@ -17,6 +17,8 @@ export interface VoiceCall {
   phase: "starting" | "listening" | "speaking" | "working" | "muted" | "asking" | "off";
   /** Dictation: the words taken down so far. */
   heard: string;
+  /** How loud the microphone is, 0 to 1, where the agent's terminal shows a meter; 0 without one. */
+  level: number;
   can_mute: boolean;
   can_send: boolean;
 }
@@ -32,10 +34,20 @@ export async function startThreadVoice(sessionId: string): Promise<OpenPane> {
   return { workspaceId: pane.workspace_id, name: pane.name, historyId: pane.history_id };
 }
 
-/** Mute the call's microphone or turn it on again; send what was dictated. */
-export async function pressThreadVoice(sessionId: string, button: "mute" | "send"): Promise<void> {
+/** Mute the call's microphone or turn it on again; send what was dictated; stop the agent's work. */
+export async function pressThreadVoice(sessionId: string, button: "mute" | "send" | "stop"): Promise<void> {
   await json(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cli-voice/${button}`, { method: "POST" }),
+    "voice-failed",
+  );
+}
+
+/** Type a message into the running call. */
+export async function sayInThreadVoice(sessionId: string, text: string): Promise<void> {
+  await json(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cli-voice-message`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    }),
     "voice-failed",
   );
 }
