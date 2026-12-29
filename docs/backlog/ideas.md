@@ -115,3 +115,23 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
   - 2026-12-27: added from owner's reference screenshots (PR #141).
   - 2026-12-27: SDD artifacts (spec.md, sad.md, tasks.json, tasks/) and built-in Nelson procedural pixel-art pet (10 states + 6 acts) implemented for review.
   - 2026-12-27: PRs #143 and #144 merged (ab42e3bb53, d23057a001), local main fast-forwarded, bundle rebuilt, and the owner confirmed Nelson animated in the running app; flipped to Implemented.
+
+## BL-007 · Sidebar thread filters
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-29
+- Updated: 2026-12-29
+- PR: none
+- Idea: The unified sidebar's project/thread list becomes hard to scan as active
+  conversations accumulate. Add filters for the threads shown there: in-progress
+  work, flagged threads (using the existing thread-flag kinds), and additional
+  high-value states chosen in the spec, such as waiting on the owner, needing
+  attention, or recently active. The owner wants to narrow the list quickly
+  without losing sight of work that still needs action. Starting points:
+  `dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx`,
+  `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadFlags.tsx`, and
+  the thread running/waiting state in `dodaios/agentic_ide/chat_threads.py`.
+- Skipped stages: none
+- Log:
+  - 2026-12-29: added from the owner's sidebar screenshot and request.
