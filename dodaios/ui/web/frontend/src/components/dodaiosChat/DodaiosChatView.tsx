@@ -34,6 +34,7 @@ import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
 import "./DodaiosChat.css";
+import { ConnectAiNotice, useFirstSeat } from "./ConnectAiNotice";
 import { DodaiosComposer } from "./DodaiosComposer";
 import {
   DodaiosMessageActionsProvider,
@@ -294,6 +295,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   // A message with files is not offered: only its text can be sent again from here.
   const send = useAgentChat((s) => s.send);
   const failed = useMemo(() => failedAnswer(unanswered), [unanswered]);
+  useFirstSeat(surface === "jarvis" && !opening && (unanswered.length === 0 || failed !== null));
   const retry = useMemo(() => {
     const message = failed?.message;
     if (!message?.text.trim() || message.attachments.length || sending) return undefined;
@@ -465,6 +467,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
         <div className="dodaios-chat-column flex flex-col items-center">
           <Greeting suggestions />
         </div>
+        {surface === "jarvis" && <ConnectAiNotice />}
         {composer}
       </div>
     );

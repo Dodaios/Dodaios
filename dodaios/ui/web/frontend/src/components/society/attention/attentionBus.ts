@@ -5,7 +5,6 @@ import { useEventStore } from "@/store/events";
 import {
   isAgentOnScreen,
   openAgent,
-  useAgentNavigation,
   type CardKind,
 } from "@/views/society/agentNavigation";
 
@@ -124,18 +123,9 @@ export function seedAgentAttention(): void {
 /** What the person is looking at, as the backend's gate wants it. */
 export function currentFocus(): FocusReport {
   const section = useEventStore.getState().activeSection;
-  const onScreen = useAgentNavigation.getState().onScreen;
   const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
   const appFocused = visible && typeof document !== "undefined" && document.hasFocus();
-  let agentId = "";
-  let sessionId = "";
-  if (section === "agents" && onScreen) {
-    agentId = onScreen.agentId;
-    sessionId = onScreen.sessionId ?? "";
-  } else if (section === "chats") {
-    agentId = LEAD_AGENT_ID;
-  }
-  return { agentId, sessionId, appFocused, muted: [...useNotificationPrefs.getState().muted] };
+  return { agentId: section === "chats" ? LEAD_AGENT_ID : "", sessionId: "", appFocused, muted: [...useNotificationPrefs.getState().muted] };
 }
 
 let lastSent = "";
@@ -166,9 +156,6 @@ function startFocusReporter(): void {
   window.addEventListener("focus", scheduleFocus);
   window.addEventListener("blur", scheduleFocus);
   document.addEventListener("visibilitychange", scheduleFocus);
-  useAgentNavigation.subscribe((state, previous) => {
-    if (state.onScreen !== previous.onScreen) scheduleFocus();
-  });
   useEventStore.subscribe((state, previous) => {
     if (state.activeSection !== previous.activeSection) scheduleFocus();
   });

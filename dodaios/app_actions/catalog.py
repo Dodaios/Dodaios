@@ -57,7 +57,7 @@ _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"^/api/agentic-ide/workspaces/[^/]+/outside-files(?:/|$)|"
     r"^/api/trust/resume-everything$|^/api/onboarding/accept-terms$|"
     r"^/api/agent-chat/lead/triggers/policies/[^/]+/promote$|"
-    r"^/api/society/chat-groups(?:/|$)|^/api/chat-library/projects/[^/]+/chats(?:/|$)|"
+    r"^/api/chat-library/projects/[^/]+/chats(?:/|$)|"
     r"^/api/browser-profile/)",
     re.IGNORECASE,
 )

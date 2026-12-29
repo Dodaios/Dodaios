@@ -5,9 +5,9 @@ threads. It was built for named agents, which left the product on 2026-11-11:
 `retirement.py` archives every agent except the lead at each start, and the
 Agents page cannot be opened. Their design pages are gone too; a comment that
 cites `MASTERPLAN` or `agent-definition` means the
-[last version in the history](https://github.com/Dodaios/Dodaios/tree/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society). User-started shared meetings
-run one bounded round through the existing agent chats; reading a transcript
-or reopening the app never resumes paid discussion.
+[last version in the history](https://github.com/Dodaios/Dodaios/tree/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society).
+Teams, meetings and the 3D island were removed on 2026-12-29; older databases may
+still hold their tables, which nothing reads.
 
 | Module | Role |
 |---|---|
@@ -19,7 +19,6 @@ or reopening the app never resumes paid discussion.
 | `capabilities.py` | ONE catalog over plugins, CLIs, MCP servers, active skills and core tools; dispatch and app-control tools are never granted |
 | `focus.py` | deterministic focus + approval-rule derivation from title/description — no model call |
 | `rooms.py` | bounded discussions: 2–6 members, ≤3 rounds, ≤10 messages, silence allowed, restart-safe |
-| `meetings.py` | shared group transcript, one serial round per user message, read-only contributions, owned-turn cancellation; two to six agents, including Dodaios |
 | `scheduler.py` | the only path from an ASSIGN to work: kill switch, tier wall, depth ≤ 2, target, budgets, caps; refusals are VETO envelopes |
 | `bridge.py` | mission envelopes → board (attributed to the owning agent, else the lead) |
 | `approvals.py` | the unattended ask-queue: require > always-allow > tier vs ceiling; expiry parks, never drops |
@@ -27,14 +26,12 @@ or reopening the app never resumes paid discussion.
 | `surface.py` | the `society` chat surface: per-session hands (grant/focus/deny), the briefing, the ecosystem card |
 | `memory_books.py` | isolated USER.md and MEMORY.md notebooks, journaled legacy migration and locked atomic updates |
 | `memory.py` | personal profile and memory head and own-note recall for ordinary agents, remember, note; existing shared pages, promotion, dismissal and overview remain available for user management, without automatic agent access; every touch is a `DIGEST kind=memory` on the board |
-| `checkpoints.py` | where an agent IS on the island, derived from the board by trusted rules (paused, gate, meeting, archive after a memory touch with a 60 s hold, desk, idle); persists the roster row and publishes `SocietyCheckpointChanged` for the island |
+| `checkpoints.py` | what an agent is doing, named as a place, derived from the board by trusted rules (paused, gate, meeting, archive after a memory touch with a 60 s hold, desk, idle); persists the roster row and publishes `SocietyCheckpointChanged` |
 | `agent_tools.py` | `society_message_agent` (one typed envelope to ONE teammate), `society_wiki_note` (personal memory / note only), `society_memory_recall` (own notes only), `society_shell` (the agent's own contained shell); explicit user-wiki tasks use separately granted wiki tools |
 | `shell.py` | the shell backend seam: `LocalBackend` now (local by decision), path containment, caps |
 | `browser/` | the agent's browser: one-click venv install of browser-use, the in-venv runner, per-agent persistent profiles + login sessions, `society_browser` |
 | `learning.py` | automatic learning: turn digest → skill in the agent's own namespace, `society_run_skill`, promotion to the global registry as a draft |
 | `quests.py` | the Quest Board: a job the person posts becomes ONE `ASSIGN` to the agent deterministic routing picks (focus overlap, name/title, description words); nobody fits → the foundry forges the seed teammate for the quest's capability, else the one generalist `Runner`; the lifecycle is read back off the trace (CLAIM → running, RESULT → done/failed, VETO → failed) and pushed as `SocietyQuestChanged` |
-| `team_lead.py` | team leads: one member manages a team toward the person's goals; a goal becomes tasks, each task ONE `ASSIGN` on its own trace, and the engine reads the lifecycle off the board, knocks again on a busy member, wakes the lead with every result and pauses a goal at its turn budget, on the kill switch and after a restart; pushed as `SocietyTeamChanged` |
-| `team_tools.py` | the lead's tools, offered only while an agent leads a team: `society_team_assign`, `society_team_board`, `society_team_report` |
 | `seeds.py` | the starter team (Scout + Archivist, no longer seeded: `runtime.py` ignores `seed_starter_team`) and proposals from connected capabilities |
 | `retirement.py` | archives every agent except the lead at start and switches its routines off |
 | `chat_binding.py` | roster row → canonical `agent_chat` session; delivers board envelopes as framed turns |

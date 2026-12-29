@@ -107,6 +107,24 @@ afterEach(() => {
   });
 });
 
+it("shows no model id and no provider mark while the seat's provider is not connected", () => {
+  const { catalog, draft } = useAgentChatStore.getState();
+  const row = {
+    id: "claude-api", label: "Anthropic Claude", family: "claude", runner: "brain", models_source: "curated",
+    curated_models: [], effort_levels: [], permission_modes: [], cli_installed: null, keyless: false, agent: "claude",
+  };
+  useAgentChatStore.setState({
+    catalog: { ...catalog, providers: [row] } as never,
+    draft: { ...draft, provider: "claude-api", model: "claude-fable-5-2" },
+  });
+  renderComposer();
+  const picker = screen.getByTestId("composer-model");
+  expect(picker.textContent).toContain("Model");
+  expect(picker.textContent).not.toContain("claude-fable-5-2");
+  expect(picker.querySelector("[data-testid^='agent-mark']")).toBeNull();
+  useAgentChatStore.setState({ draft });
+});
+
 function fileTransfer(files: File[]) {
   return {
     files,
