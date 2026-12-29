@@ -21,6 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _GIT_TIMEOUT_S = 3.0
@@ -64,12 +65,13 @@ def remote_web_url(folder: str | Path) -> str | None:
     None covers every "no" alike: git not installed, not a repository, no
     origin, a local-path remote, a slow network drive that hits the timeout.
     """
-    git = shutil.which("git")
-    if git is None:
+    if shutil.which("git") is None:
         return None
     try:
+        argv, env = passive_git(folder, ["remote", "get-url", "origin"])
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            [git, "-C", str(folder), "remote", "get-url", "origin"],
+            argv,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",

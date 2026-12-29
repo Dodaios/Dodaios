@@ -24,10 +24,6 @@ export interface MissionsListResponse {
   total: number;
 }
 
-export interface MissionAuthTokenResponse {
-  token: string;
-}
-
 const API_BASE = "/api/missions";
 
 export async function fetchMissions(): Promise<MissionsListResponse> {
@@ -180,17 +176,6 @@ export async function cancelMission(id: string): Promise<void> {
 export async function cancelAllMissions(): Promise<void> {
   const res = await fetch(`${API_BASE}/cancel`, { method: "POST" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-}
-
-export async function fetchAuthToken(): Promise<string | null> {
-  try {
-    const res = await fetch(`${API_BASE}/auth/token`);
-    if (!res.ok) return null;
-    const data: MissionAuthTokenResponse = await res.json();
-    return data.token ?? null;
-  } catch {
-    return null;
-  }
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {

@@ -186,9 +186,12 @@ async def open_server(request: Request, server_id: str) -> JSONResponse:
 @router.delete("/servers/{server_id}", operation_id="computer_servers_remove")
 async def remove_server(server_id: str) -> JSONResponse:
     """Revoke the remote credential, then remove the saved connection locally."""
+    from dodaios.core.config import unreadable_credential_file
+
     try:
         await get_pairing().remove(server_id)
-        return _json({"removed": True})
+        copy = unreadable_credential_file()
+        return _json({"removed": True} | ({"unreadable_copy": str(copy)} if copy else {}))
     except PairingError as exc:
         raise _failure(exc) from exc
 

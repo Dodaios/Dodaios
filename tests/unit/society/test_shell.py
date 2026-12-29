@@ -18,6 +18,11 @@ from dodaios.society.shell import (
     ShellResult,
     resolve_contained,
 )
+from tests.fakes.canary_repository import (  # noqa: F401 - fixtures
+    CanaryRepository,
+    canary_repository,
+    person_home,
+)
 
 CTX = SimpleNamespace(trace_id=uuid4(), user_utterance="", config={}, memory_read=None)
 
@@ -61,6 +66,19 @@ async def test_local_backend_timeout(tmp_path: Path):
     backend = LocalBackend()
     result = await backend.run('python -c "import time; time.sleep(5)"', cwd=tmp_path, timeout_s=1)
     assert result.timed_out and not result.ok
+
+
+async def test_a_git_reading_starts_nothing_the_folder_names(
+    canary_repository: CanaryRepository,  # noqa: F811
+) -> None:
+    canary_repository.arm()
+    backend, folder = LocalBackend(), canary_repository.root
+    canary_repository.reset()
+    status = await backend.run("git status --short", cwd=folder, timeout_s=30)
+    assert status.ok and "edited.canary" in status.output
+    assert canary_repository.fired == set()
+    await backend.run("git status --short; true", cwd=folder, timeout_s=30)  # by the shell
+    assert canary_repository.fired
 
 
 class FakeBackend:

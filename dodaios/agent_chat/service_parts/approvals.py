@@ -7,8 +7,11 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
-from dodaios.agent_chat.approval_bridge import action_title, approval_key
+from dodaios.agent_chat.approval_bridge import action_title, approval_key, off_the_loop
 from dodaios.agent_chat.plan_review import PlanReview
+from dodaios.core.mcp_names import OPEN_AGENTS_TOOL
+from dodaios.safety.bypass import bypass_counts
+from dodaios.trust.hooks import refusal_without_card
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
@@ -16,19 +19,105 @@ else:
     _HostBase = object
 
 
+def _never_remembered(name: str, args: dict[str, Any], session: Any) -> bool:
+    """Whether an "Always allow" on this call answers it once and saves nothing.
+
+    Money, credentials, deleting for good, a tool only a person starts and the
+    ``confirm`` actions of docs/risky-actions.md. (A new recipient asks anyway; the
+    rule itself is fine to keep.)
+    """
+    from dodaios.agent_chat.approval_bridge import _always_asks, _requires_fixed_human
+    from dodaios.app_actions.catalog import deletes_for_good
+    from dodaios.core.mcp_names import own_cli_tool
+    from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
+
+    an_app_action = approval_key(name, args) != name
+    return (
+        hard_limit_for(name, args) in NO_RULE_LIMITS
+        or an_app_action and deletes_for_good(str(args.get("action_id") or ""))
+        or _requires_fixed_human(name, args)
+        or _always_asks(own_cli_tool(name) or name, args, _folder_of(session))
+    )
+
+
+def _app_keeps_always(session: Any, name: str) -> bool:
+    """Whether an "Always allow" in a coding thread is the app's to remember. Claude Code
+    remembers its own, but not that of a card the app itself showed."""
+    if session is None:
+        return False
+    return name == OPEN_AGENTS_TOOL or _s.session_runner(session) not in ("claude-cli", "glm-cli")
+
+
+def _named(name: str, args: dict[str, Any]) -> str:
+    """What a rule for this call covers, as its card and the Trust page say it."""
+    from dodaios.agent_chat.approval_bridge import _bare
+    from dodaios.agent_chat.approval_card import app_label
+
+    return action_title(name, args) or app_label(_bare(name))
+
+
+def _folder_of(session: Any) -> str:
+    """Where the shell lines of this chat start, ``""`` if nobody knows."""
+    return str(getattr(session, "cwd", "") or "")
+
+
+def _note_allowed_elsewhere(name: str, args: dict[str, Any]) -> None:
+    """The person allowed a connector of their own CLI: the executor never sees that call.
+
+    Each agent spells such a name its own way; ``server/tool`` is one the executor runs.
+    """
+    from dodaios.trust.hard_limits import may_touch_a_limit
+    from dodaios.trust.hooks import after_allowed
+
+    if "/" not in name and may_touch_a_limit(name):
+        after_allowed(name, args)
+
+
+def _cli_rule_names(rule: dict[str, Any], tool: str) -> bool:
+    """Whether a Claude Code session rule lets ``tool`` (a standing rule's, lower case) run."""
+    from dodaios.agent_chat.runner_cli.claude import _CLAUDE_EDIT_TOOLS
+    from dodaios.trust.rules import rule_tool_key
+
+    if rule.get("type") == "setMode":
+        return tool in {name.lower() for name in _CLAUDE_EDIT_TOOLS}
+    return any(
+        rule_tool_key(str(entry.get("toolName") or "")).lower() == tool
+        for entry in rule.get("rules") or ()
+        if isinstance(entry, dict)
+    )
+
+
+def _wants_the_person(name: str, args: dict[str, Any]) -> bool:
+    """A sign-in page a server in the cloud sends: nobody else can go there."""
+    return name == "CloudElicitation" and bool(args.get("url"))
+
+
 class ApprovalsMixin(_HostBase):
     """Approval cards, standing rules and their persistence."""
 
     # ------------------------------------------------------------ approvals
 
-    async def ask_in_turn(
-        self, session_id: str, name: str, args: dict[str, Any], summary: str
-    ) -> str:
-        """The person's answer to a card in the running turn; ``deny`` without a turn."""
-        turn_id = self.running_turn_id(session_id)
+    async def ask_in_turn(self, session_id: str, name: str, args: dict[str, Any]) -> str:
+        """Ask the person on a card in the running turn: ``""`` once they allow it, else why not,
+        for the agent to read."""
+        turn_id, call_id = self.running_turn_id(session_id), uuid.uuid4().hex
         if not turn_id:
-            return "deny"
-        return await self._ask(session_id, turn_id, uuid.uuid4().hex, name, args, summary)
+            return "The turn that asked has ended."
+        decision = await self._ask(session_id, turn_id, call_id, name, args, "")
+        said = self.take_deny_feedback(session_id, call_id)
+        if decision in ("allow", "allow_always"):
+            return ""
+        return said or "The person declined this."
+
+    def asked_by_cli(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Whether the person said yes to exactly this call on a card of the thread's own CLI.
+        It counts once."""
+        from dodaios.agent_chat.approval_bridge import approval_ref
+
+        bridge = self._bridge
+        return bridge is not None and bridge.take_cli_approval(
+            approval_ref(session_id), name, args
+        )
 
     async def _ask(
         self,
@@ -39,28 +128,44 @@ class ApprovalsMixin(_HostBase):
         args: dict[str, Any],
         summary: str,
     ) -> str:
-        # A hard limit (money, credentials, deleting for good, a new recipient)
-        # always asks: no rule of the person's, however it was saved, covers it.
         from dodaios.agent_chat.approval_card import opened_agents
-        from dodaios.trust.hooks import before_execute
 
-        summary = opened_agents(name, args) or summary
+        session = self.store.get_session(session_id)
+        mode = session.permission_mode if session is not None else ""
+        summary = opened_agents(name, args, summary)
         if self.deferred_approvals.take_grant(session_id, name, args):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
+            if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
+                self._deny_feedback[(session_id, call_id)] = refusal
+                return "deny"
+            _note_allowed_elsewhere(name, args)
             return "allow"
-        limited = before_execute(name, args).needs_person
-        key = approval_key(name, args)
-        if not limited:
-            # The same tool call asked again after a restart answers on the card
-            # the person already sees (_hold_unanswered_approvals).
-            if self._narrow_allows(session_id, name, args):
-                # The person's own narrow rule from an earlier card covers this call.
-                return "allow"
-            if key in self._tool_always.get(session_id, ()):
-                return "allow"
-            if self._standing_rule_allows(session_id, name, args):
-                return "allow"
+        if self._bypass_answers(session_id) and not _wants_the_person(name, args):
+            # Nothing asks in Bypass, whichever runner still sends a question here.
+            if refusal := await off_the_loop(args, lambda: refusal_without_card(name, args)):
+                self._deny_feedback[(session_id, call_id)] = refusal
+                return "deny"
+            _note_allowed_elsewhere(name, args)
+            _s.log.info("agent chat %s: %s ran without a card in Bypass", session_id, name)
+            return "allow"
+        if await self._rules_answer(session_id, name, args, _folder_of(session)):
+            return "allow"
+        settled = await self._settle_unwatched(session_id, name, args)
+        if settled == "allow":
+            return "allow"
+        if settled:
+            self._deny_feedback[(session_id, call_id)] = settled
+            return "deny"
+        card = await off_the_loop(
+            args, lambda: self._approval_card(session_id, name, args, summary)
+        )
+        if self._bypass_answers(session_id) and not _wants_the_person(name, args):
+            # The person switched to Bypass while the call was read. From here to the card
+            # nothing waits, and an open card gets its answer from the switch itself.
+            return await self._ask(session_id, turn_id, call_id, name, args, summary)
+        # The same tool call asked again after a restart answers on the card
+        # the person already sees (_hold_unanswered_approvals).
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -68,12 +173,13 @@ class ApprovalsMixin(_HostBase):
         self._approvals[approval_id] = fut
         self._approval_session[approval_id] = session_id
         self._approval_call[approval_id] = (name, args)
+        self._note_answerable(session_id, approval_id)
         await self._emit(
             session_id,
             _s.make_event(
                 "approval_required",
                 {
-                    **self._approval_card(session_id, name, args, summary),
+                    **card,
                     "turn_id": turn_id,
                     "approval_id": approval_id,
                     "call_id": call_id,
@@ -83,9 +189,8 @@ class ApprovalsMixin(_HostBase):
                 },
             ),
         )
-        try:
-            decision = await fut
-        except asyncio.CancelledError:
+
+        async def withdraw() -> None:
             # Nobody will answer this card any more (the ticket expired or was
             # decided elsewhere, or the turn stopped). Close it, so it cannot
             # take a click that would no longer reach anything.
@@ -99,34 +204,54 @@ class ApprovalsMixin(_HostBase):
                 )
             except Exception:  # noqa: BLE001 — the cancellation must still propagate
                 _s.log.warning("agent chat: could not close approval card %s", approval_id)
+
+        try:
+            decision = await fut
+        except asyncio.CancelledError:
+            await withdraw()
             raise
         finally:
             self._approvals.pop(approval_id, None)
             self._approval_session.pop(approval_id, None)
             self._approval_call.pop(approval_id, None)
+            bypass_answers = approval_id in self._bypass_may_answer
+            self._bypass_may_answer.discard(approval_id)
             edits = self._approval_edits.pop(approval_id, None)
             choice = self._approval_choice.pop(approval_id, None)
             feedback = self._approval_feedback.pop(approval_id, "")
-            if feedback and call_id:
+            if feedback:
+                # A gate reached over MCP has no timeline row, so no call id: its bridge
+                # asks for the reason under the empty one.
                 self._deny_feedback[(session_id, call_id)] = feedback
         if decision == "defer":
             # The person moved on: the call is refused with the reason, the card
             # stays open, and its later answer continues the work.
             await self.deferred_approvals.set_aside(
-                _s.Deferred(session_id, turn_id, approval_id, call_id, name, dict(args), summary)
+                _s.Deferred(
+                    session_id, turn_id, approval_id, call_id, name, dict(args), summary,
+                    bypass_answers,
+                )
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"
-        decision, changed = self._apply_ask_edits(
-            session_id, call_id, name, args, edits, decision
-        )
-        if decision == "allow_always":
-            from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
 
-            if hard_limit_for(name, args) in NO_RULE_LIMITS:
-                # Money, credentials, deleting for good: this call runs once
-                # and nothing is remembered, whatever the answer asked for.
-                decision = "allow"
+        def answered() -> tuple[str, dict[str, dict[str, str]]]:
+            told, edited = self._apply_ask_edits(session_id, call_id, name, args, edits, decision)
+            if told == "allow_always" and (
+                mode == "always_ask" or _never_remembered(name, args, session)
+            ):
+                # Always ask, money, credentials, deleting for good: this call runs
+                # once and nothing is remembered, whatever the answer asked for.
+                told = "allow"
+            return told, edited
+
+        try:
+            decision, changed = await off_the_loop(args, answered)
+        except asyncio.CancelledError:
+            await withdraw()
+            raise
+        if decision in ("allow", "allow_always"):
+            _note_allowed_elsewhere(name, args)
         await self._emit(
             session_id,
             _s.make_event(
@@ -148,6 +273,7 @@ class ApprovalsMixin(_HostBase):
             ),
         )
         if decision == "allow_always":
+            key = approval_key(name, args)
             session = self.store.get_session(session_id)
             if choice is not None and session is not None:
                 scope, breadth, narrow = choice
@@ -200,16 +326,92 @@ class ApprovalsMixin(_HostBase):
                 # own Edit or Bash) stops asking for that one tool, never for
                 # the whole chat.
                 self._always_allowed.setdefault(session_id, set()).add(key)
-            elif session is not None and _s.session_runner(session) not in (
-                "claude-cli",
-                "glm-cli",
-            ):
+            elif _app_keeps_always(session, name):
                 # "Always allow" stops asking for this tool, as in a terminal;
                 # the thread's access mode stays what the person picked.
                 self._tool_always.setdefault(session_id, set()).add(key)
             # Claude Code: the runner hands the CLI the rule it offered
             # (:meth:`cli_session_rules`); nothing else changes.
         return decision
+
+    def _bypass_answers(self, session_id: str) -> bool:
+        """Whether this chat stands in Bypass now, for work that covers, in a turn that may
+        change something."""
+        return self._stance_now(session_id) == "bypass" and self._own_work(session_id)
+
+    def _own_work(self, session_id: str) -> bool:
+        """Whether nobody whose work asks ordered the running turn, or something in it."""
+        from dodaios.agent_chat.approval_bridge import approval_ref
+
+        ordered = self._bridge.ordered(approval_ref(session_id)) if self._bridge else ""
+        return bypass_counts(in_chat=session_id) and not ordered
+
+    def _note_answerable(self, session_id: str, approval_id: str) -> None:
+        """Whether a switch to Bypass answers this new card (:meth:`_settle_in_bypass`). Not a
+        plan, which the person is reading, and not the card of work that asks whatever the
+        chat's mode (``safety.bypass``)."""
+        name, args = self._approval_call[approval_id]
+        reads_it = _wants_the_person(name, args) or _s.plan_review.is_plan_tool(name)
+        if self._own_work(session_id) and not reads_it:
+            self._bypass_may_answer.add(approval_id)
+
+    def _settle_in_bypass(self, session_id: str) -> None:
+        """The person switched the chat to Bypass: an open card, also one set aside, gets the
+        answer the next such call would."""
+        if self._stance_now(session_id) != "bypass":
+            return
+        for approval_id in self._bypass_may_answer:
+            name, _ = self._approval_call[approval_id]
+            fut = self._approvals[approval_id]
+            if self._approval_session[approval_id] == session_id and not fut.done():
+                _s.log.info("agent chat %s: the switch to Bypass answers %s", session_id, name)
+                fut.set_result("allow")
+        for approval_id in self.deferred_approvals.pending(session_id):
+            item = self.deferred_approvals.get(approval_id)
+            if item.bypass_answers:
+                _s.log.info("agent chat %s: the switch to Bypass answers %s", session_id, item.name)
+                self.deferred_approvals.answer(approval_id, "allow", {}, item.args)
+
+    async def _rules_answer(
+        self, session_id: str, name: str, args: dict[str, Any], folder: str
+    ) -> bool:
+        """Whether something the person allowed before lets this call run without a card.
+
+        What always needs the person, a change in Plan and everything in Always
+        ask show their card: no rule, however it was saved, answers them.
+        """
+        from dodaios.agent_chat.approval_bridge import rules_never_cover
+        from dodaios.agent_chat.runner_cli.claude import _mode_blocks_auto_allow
+        from dodaios.core.tool_read_only import chat_is_read_only
+
+        def ruled() -> bool | None:
+            if rules_never_cover(name, args, folder):
+                return None
+            return self._standing_rule_allows(session_id, name, args)
+
+        if (standing := await off_the_loop(args, ruled)) is None:
+            return False
+        # The mode is looked at last: the person may have changed it while the call was read.
+        # A review or a meeting only reads, in a chat whose own mode is not Plan.
+        session = self.store.get_session(session_id)
+        mode = session.permission_mode if session is not None else ""
+        modes = (mode, "plan") if chat_is_read_only(session_id) else (mode,)
+        if any(_mode_blocks_auto_allow(m, name) for m in modes):
+            return False
+        return (
+            standing
+            or self._narrow_allows(session_id, name, args)
+            or approval_key(name, args) in self._tool_always.get(session_id, ())
+        )
+
+    async def _settle_unwatched(self, session_id: str, name: str, args: dict[str, Any]) -> str:
+        """A turn in an agent's chat that nobody watches never waits for a click."""
+        session = self.store.get_session(session_id)
+        if session is None or session.surface != "society" or _s.plan_review.is_plan_tool(name):
+            return ""
+        from dodaios.society.parked_calls import settle_unwatched
+
+        return await settle_unwatched(session, name, args)
 
     def cli_session_rules(self, session_id: str) -> list[dict[str, Any]]:
         """The Claude Code session rules "Always allow" collected in this session."""
@@ -303,8 +505,15 @@ class ApprovalsMixin(_HostBase):
         edits: dict[str, Any] | None,
         decision: str,
     ) -> tuple[str, dict[str, dict[str, str]]]:
-        """Apply inline card edits and rewrite action for ``save_draft``."""
+        """Apply inline card edits and rewrite action for ``save_draft``.
+
+        A send that carries a secret is refused whatever was clicked.
+        """
         changed: dict[str, dict[str, str]] = {}
+        if not edits and decision in ("allow", "allow_always"):
+            if refusal := refusal_without_card(name, args):
+                self._deny_feedback[(session_id, call_id)] = refusal
+                return "deny", {}
         if edits and decision in ("allow", "allow_always", "save_draft"):
             from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
             from dodaios.trust.hooks import before_execute as _gate
@@ -405,12 +614,19 @@ class ApprovalsMixin(_HostBase):
             agent_rule = None
             if surface == "society":
                 from dodaios.society.approvals import card_rule
+                from dodaios.society.roster import LEAD_AGENT_ID
+                from dodaios.society.surface import agent_id_of
 
-                agent_rule = card_rule(name, args or {})
-            rule = rule_offer(surface, name, args or {}, agent_rule)
+                lead = agent_id_of(session_id) == LEAD_AGENT_ID
+                agent_rule = card_rule(name, args or {}, lead=lead)
+            rule: dict[str, Any] | None = rule_offer(surface, name, args or {}, agent_rule)
             if title := action_title(name, args or {}):
                 # "Always allow" on an app action covers that action, on every surface.
-                rule = {**rule, "chat": "tool", "app": title}
+                rule = {**(rule or {}), "chat": "tool", "app": title}
+            if session is not None and session.permission_mode == "always_ask":
+                rule = None
+            if _never_remembered(name, args or {}, session):
+                rule = None
             cwd = str(session.cwd or "") if session is not None else ""
             return describe_call(name, args, summary, cwd=cwd, rule=rule)
         except Exception:  # noqa: BLE001 — the card still asks with its name and summary
@@ -439,12 +655,12 @@ class ApprovalsMixin(_HostBase):
         approval bridge). Nothing else is ever widened from here.
         """
         from dodaios.agent_chat.approval_bridge import _bare
-        from dodaios.agent_chat.approval_card import app_label
-        from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
+        from dodaios.trust.rules import rule_tool_key
 
-        if kind == "always_allow" and hard_limit_for(name, args or {}) in NO_RULE_LIMITS:
-            # No standing "always" for money, credentials or deleting for good.
-            # (A new recipient asks anyway; the rule itself is fine to keep.)
+        if kind == "always_allow" and (
+            session.permission_mode == "always_ask"
+            or await off_the_loop(args, lambda: _never_remembered(name, args or {}, session))
+        ):
             return None
         rule: dict[str, Any] | None = None
         if narrow:
@@ -458,10 +674,9 @@ class ApprovalsMixin(_HostBase):
         elif (
             scope == "chat" and kind == "always_allow" and session.surface in ("society", "jarvis")
         ):
-            bare = _bare(approval_key(name, args))
-            self._always_allowed.setdefault(session.session_id, set()).add(bare)
-            app = action_title(name, args) or app_label(bare)
-            rule = {"kind": kind, "pattern": bare, "app": app, "verb": ""}
+            key = approval_key(name, args)
+            self._always_allowed.setdefault(session.session_id, set()).add(rule_tool_key(key))
+            rule = {"kind": kind, "pattern": _bare(key), "app": _named(name, args), "verb": ""}
         if rule is None:
             return None
         if scope == "chat" and kind == "always_allow":
@@ -508,30 +723,18 @@ class ApprovalsMixin(_HostBase):
         try:
             narrow = str(rule.get("narrow") or "")
             if narrow:
-                entry = next(
-                    (
-                        r
-                        for r in self._narrow_rules.get(session.session_id, [])
-                        if r.get("kind") == narrow
-                        and r.get("tool", "").lower() == narrow_tool(name).lower()
-                    ),
-                    None,
-                )
-                target = str((entry or {}).get("value") or "")
-                if not target:
-                    return None
                 return trust_rules().add(
                     tool=narrow_tool(name),
                     kind=narrow,
-                    target=target,
-                    label=str(rule.get("target") or target),
+                    target=str(rule["value"]),
+                    label=str(rule.get("target") or rule["value"]),
                     app=str(rule.get("app") or ""),
                 )
-            bare = _bare(approval_key(name, args))
+            key = approval_key(name, args)
             return trust_rules().add(
-                tool=bare,
+                tool=key,
                 kind="tool",
-                label=str(rule.get("app") or bare),
+                label=str(rule.get("app") or _bare(key)),
                 app=str(rule.get("app") or ""),
             )
         except Exception:  # noqa: BLE001 — the chat still remembers for this run
@@ -548,7 +751,7 @@ class ApprovalsMixin(_HostBase):
         cwd = str(session.cwd or "") if session is not None else ""
         try:
             key = approval_key(name, args)
-            return trust_rules().allows(key, args or {}, cwd=cwd) is not None
+            return trust_rules().allows(name, args or {}, cwd=cwd, kept_as=key) is not None
         except Exception:  # noqa: BLE001 — no match: the card asks as usual
             _s.log.warning("agent chat: standing rule check failed for %s", name, exc_info=True)
             return False
@@ -561,14 +764,7 @@ class ApprovalsMixin(_HostBase):
         if not tool:
             return
         if kind == "tool":
-            for bag in (self._always_allowed, self._tool_always):
-                for names in bag.values():
-                    for name in [n for n in names if n.lower() == tool]:
-                        names.discard(name)
-            if self._bridge is not None:
-                for grant in list(self._bridge._grants.values()):
-                    for name in [n for n in grant.always_allowed if n.lower() == tool]:
-                        grant.always_allowed.discard(name)
+            self._forget_tool(tool)
         elif kind in ("folder", "command"):
             for rules in self._narrow_rules.values():
                 rules[:] = [
@@ -580,6 +776,21 @@ class ApprovalsMixin(_HostBase):
                         and r.get("value", "") == target
                     )
                 ]
+
+    def _forget_tool(self, tool: str) -> None:
+        """Drop ``tool`` (lower case) from every memory of "Always allow" the chats keep."""
+        from dodaios.trust.rules import rule_tool_key
+
+        grants = list(self._bridge._grants.values()) if self._bridge is not None else []
+        for names in (
+            *self._always_allowed.values(),
+            *self._tool_always.values(),
+            *(grant.always_allowed for grant in grants),
+        ):
+            for name in [n for n in names if rule_tool_key(n).lower() == tool]:
+                names.discard(name)
+        for cli_rules in self._cli_rules.values():
+            cli_rules[:] = [r for r in cli_rules if not _cli_rule_names(r, tool)]
 
     # ------------------------------------------------------------ undo
 
@@ -648,6 +859,7 @@ class ApprovalsMixin(_HostBase):
             "app": app_label(bare),
             "verb": "",
             "narrow": narrow,
+            "value": match["value"],
             "target": match["label"],
         }
 

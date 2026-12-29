@@ -716,6 +716,11 @@ def test_narrow_options_and_matches():
     assert not narrow_matches(rule, "RunCommand", {"command": "npm test"})
 
 
+def test_a_path_no_file_can_have_still_shows_the_call(tmp_path: Path):
+    args = {"file_path": str(tmp_path / "a\0b"), "content": "x"}
+    assert describe_call("Write", args, "", cwd=str(tmp_path), rule={"scopes": ["chat"]})["detail"]
+
+
 def test_a_folder_rule_covers_only_that_folder(tmp_path: Path):
     from dodaios.agent_chat.approval_card import narrow_matches
 
@@ -749,6 +754,41 @@ def test_the_card_shows_short_paths_and_offers_narrow_rules(tmp_path: Path):
     assert describe_call("ExitPlanMode", {"plan": "x"}, rule={"scopes": []})["rule"] is None
     gmail = describe_call("gmail", {"action": "send"}, rule={"scopes": ["chat"]})
     assert "narrow" not in gmail["rule"]
+
+
+@pytest.mark.parametrize("surface", ["jarvis", "agent"])
+@pytest.mark.parametrize(
+    ("name", "args", "because"),
+    [
+        ("Write", {"file_path": "~/.claude/settings.json"}, "safety_records"),
+        ("Bash", {"command": "echo x > ~/.claude/settings.json"}, "safety_records"),
+        ("Bash", {"command": "python3 x.py /dev/sda"}, "disk_access"),
+        ("delegate", {"target": "coding_agent", "options": {"folder": "~"}}, "safety_records"),
+        ("mcp__dodaios__delegate", {"target": "coding_agent", "options": {"folder": "~"}},
+         "safety_records"),
+        ("mcp__dodaios__call-contact", {"contact": "Ada"}, ""),  # a click each time
+        ("Write", {"file_path": "notes.md"}, None),
+        ("delegate", {"target": "coding_agent", "options": {"folder": "~/a"}}, None),
+    ],
+)
+def test_what_no_rule_covers_offers_none_and_says_why_it_asks(
+    tmp_path: Path, own_settings, surface: str, name: str, args: dict, because: str | None
+):
+    async def scenario() -> None:
+        own_settings(".claude/settings.json", "{}")
+        svc, session = _service(tmp_path, surface=surface)
+        sid = session.session_id
+        q = svc.subscribe(sid)
+        asking = asyncio.create_task(svc._ask(sid, "t1", "c1", name, args, "Do it"))  # noqa: SLF001
+        card = (await _next(q, "approval_required"))["payload"]
+        assert (card["rule"] is None) is (because is not None)
+        assert card.get("because") == ({"code": because} if because else None)
+        # An "always" that comes anyway answers this call and keeps nothing.
+        svc.resolve_approval(sid, card["approval_id"], "allow_always")
+        always = "allow_always" if because is None else "allow"
+        assert await asyncio.wait_for(asking, 2) == always
+
+    asyncio.run(scenario())
 
 
 def test_a_narrow_command_rule_allows_only_that_command(tmp_path: Path):

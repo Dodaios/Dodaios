@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Final
@@ -67,6 +68,18 @@ def _opt(
     return ActionOption(
         opt_id, f"proactive.option.{opt_id}", label, action, prompt, tier, primary, "", url
     )
+
+
+def _about(ref: EvidenceRef) -> str:
+    """An item of the card for a one-click prompt: named by its id, never by its title.
+
+    A ``send_prompt`` goes out as the person's own words on one click, and a title is text
+    somebody else wrote.
+    """
+    what = f"the {ref.source} {ref.kind.replace('_', ' ')}"
+    if re.fullmatch(r"[\w.:@#/+=-]{1,200}", ref.ref_id):
+        return f"{what} {ref.ref_id}"
+    return f"{what} on this card"
 
 
 def _msg_ev(msg: InboundMessage) -> EvidenceRef:
@@ -394,12 +407,13 @@ def _build_meeting_prep_candidate(
     )
     options = (
         _opt("build_prep_brief", "Build meeting prep brief", "send_prompt",
-             f"Prepare a concise briefing for '{ev.title}' from attendee messages and open items.",
-             primary=True),
+             f"Prepare a concise briefing for {_about(_cal_ev(ev))} from attendee messages "
+             "and open items.", primary=True),
         _opt("summarize_attendee_context", "Summarize attendee context", "send_prompt",
-             f"Summarize recent messages and open threads with attendees of '{ev.title}'."),
+             "Summarize recent messages and open threads with the attendees of "
+             f"{_about(_cal_ev(ev))}."),
         _opt("draft_talking_points", "Draft talking points", "send_prompt",
-             f"Draft 3 to 5 focused talking points and questions for '{ev.title}'."),
+             f"Draft 3 to 5 focused talking points and questions for {_about(_cal_ev(ev))}."),
     )
     return InsightCandidate(
         "imminent_meeting_prep_gap", "imminent_meeting_prep_gap", "calendar",
@@ -464,13 +478,13 @@ def _make_discrepancy_candidate(
     when_str = commit_dt.strftime("%Y-%m-%d %H:%M UTC")
     inspect_opt = _opt(
         "inspect_source_email", "Inspect source details", "send_prompt",
-        f"Show the full booking or commitment details from '{title}'.", url=url,
+        f"Show the full booking or commitment details from {_about(evidence[0])}.", url=url,
     )
     if is_clash and clash_event is not None:
         options = (
-            _opt("resolve_calendar_clash", "Resolve calendar clash", "send_prompt",
+            _opt("resolve_calendar_clash", "Resolve calendar clash", "prefill",
                  f"Resolve the conflict between '{title}' ({when_str}) and '{clash_event.title}'.",
-                 primary=True),
+                 tier=2, primary=True),
             inspect_opt,
         )
         default_title = f"Calendar clash with {title}"
@@ -621,7 +635,7 @@ def _evaluate_unanswered_message(
              f"Draft a concise reply to {sender_label} regarding '{msg.subject}'.",
              tier=2, primary=True),
         _opt("summarize_thread_questions", "Summarize the open questions", "send_prompt",
-             f"Summarize {sender_label}'s questions in '{msg.subject}' and suggest answers."),
+             f"Summarize the questions in {_about(_msg_ev(msg))} and suggest answers."),
         _opt("remind_tomorrow_morning", "Remind me tomorrow morning", "prefill",
              f"Remind me tomorrow at 09:00 to reply to {sender_label} about '{msg.subject}'.",
              tier=2),
@@ -725,7 +739,7 @@ def _evaluate_stalled_goal(
              f"Find an open 90-minute slot before the deadline for '{item.title}'.",
              tier=2, primary=True),
         _opt("break_into_first_step", "Break into a 20-minute first step", "send_prompt",
-             f"Break '{item.title}' into a 20-minute first step I can finish next."),
+             f"Break {_about(_item_ev(item))} into a 20-minute first step I can finish next."),
         _opt("draft_blocker_nudge", "Draft a blocker follow-up", "prefill",
              f"Draft a short follow-up message to unblock '{item.title}'{nudge_suffix}", tier=2),
     )
@@ -761,10 +775,11 @@ def detect_stalled_goal_silent_blocker(
     ]
 
 
-def _overload_options(subject: str) -> tuple[ActionOption, ...]:
+def _overload_options(subject: str, about: str = "") -> tuple[ActionOption, ...]:
+    """``about``: the subject by id, for the one-click prompt, when it names titles."""
     return (
         _opt("find_alternative_slots", "Find alternative slots", "send_prompt",
-             f"Find open alternative time slots to resolve {subject}.", primary=True),
+             f"Find open alternative time slots to resolve {about or subject}.", primary=True),
         _opt("draft_reschedule_note", "Draft a reschedule note", "prefill",
              f"Draft a polite note proposing a new time to resolve {subject}.", tier=2),
         _opt("add_buffer_block", "Add a buffer block", "prefill",
@@ -790,6 +805,9 @@ def _detect_double_bookings(events: list[CalendarEvent], now: datetime) -> list[
             seen_pairs.add(pair)
             urgency = "critical" if ov_start <= now + timedelta(minutes=45) else "high"
             clash_subj = f"the overlap between '{first.title}' and '{second.title}'"
+            clash_ids = (
+                f"the overlap between {_about(_cal_ev(first))} and {_about(_cal_ev(second))}"
+            )
             candidates.append(InsightCandidate(
                 "schedule_overload_fragmentation", "schedule_overload_fragmentation", "calendar",
                 urgency,
@@ -800,7 +818,7 @@ def _detect_double_bookings(events: list[CalendarEvent], now: datetime) -> list[
                  ("overlap_minutes", str(int(round(ov_mins))))),
                 (_cal_ev(first), _cal_ev(second)), tuple(sorted({first.source, second.source})),
                 pair, ov_start, None, 0.95, (("hard_clash", 0.20),),
-                _overload_options(clash_subj), False,
+                _overload_options(clash_subj, clash_ids), False,
                 f"Double-booked: {first.title} and {second.title}",
                 f"'{first.title}' and '{second.title}' overlap by "
                 f"{int(round(ov_mins))} min starting {ov_start.strftime('%H:%M UTC')}.",
@@ -914,9 +932,10 @@ def _evaluate_dev_item(
         urgency, key_prefix = "high", "proactive.dev_ci_blocker"
         options = (
             _opt("diagnose_ci_failure", "Diagnose the failure", "send_prompt",
-                 f"Inspect '{item.title}' and diagnose its {reason}.", primary=True, url=item.url),
+                 f"Inspect {_about(_item_ev(item))} and diagnose its {reason}.",
+                 primary=True, url=item.url),
             _opt("draft_fix_plan", "Draft a fix plan", "send_prompt",
-                 f"Outline a concise fix plan for '{item.title}' ({reason})."),
+                 f"Outline a concise fix plan for {_about(_item_ev(item))} ({reason})."),
         )
         default_title = f"Blocked workstream: {item.title}"
         default_text = f"'{item.title}' has {reason} blocking progress."
@@ -925,10 +944,10 @@ def _evaluate_dev_item(
         key_prefix = "proactive.dev_review_waiting"
         options = (
             _opt("summarize_pr_review", "Summarize PR for review", "send_prompt",
-                 f"Summarize the changes and review areas for '{item.title}'.",
+                 f"Summarize the changes and review areas for {_about(_item_ev(item))}.",
                  primary=True, url=item.url),
             _opt("draft_fix_plan", "Draft review notes", "send_prompt",
-                 f"Draft concise review feedback points for '{item.title}'."),
+                 f"Draft concise review feedback points for {_about(_item_ev(item))}."),
         )
         default_title = f"Review waiting: {item.title}"
         default_text = f"'{item.title}' has been waiting for review for {int(round(wait_hours))}h."

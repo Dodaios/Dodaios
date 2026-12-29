@@ -275,6 +275,21 @@ def test_markdown_cannot_set_handlers_styles_or_script_links() -> None:
     assert "<a>link</a>" in body
 
 
+@pytest.mark.parametrize("tag", ["script", "iframe", "object", "style", "form", "base"])
+def test_an_attribute_list_on_a_code_fence_puts_no_tag_into_the_page(tag: str) -> None:
+    """The library writes the KEYS of a fence's attributes unescaped."""
+    body = _body(
+        _page(f"Quoted mail:\n\n``` {{ .py a><{tag}>alert(1)</{tag}><b }}\ncode\n```\n")
+    )
+    assert f"<{tag}" not in body and f"</{tag}" not in body
+    assert "alert(1)" in body, "shown as text"
+
+
+@pytest.mark.parametrize("style", ["text-align:center", "--ink:transparent", "--c:red"])
+def test_a_style_from_the_markdown_never_reaches_the_page(style: str) -> None:
+    assert "style=" not in _body(_page(f"Hello\n{{: style='{style}' }}"))
+
+
 def test_a_picture_from_an_address_is_its_description() -> None:
     pixel = "data:image/png;base64,iVBORw0KGgo="
     body = _body(_page(f"![A chart of prices](https://img.example/a.png)\n\n![Inline]({pixel})"))

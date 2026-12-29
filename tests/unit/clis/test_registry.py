@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.clis.catalog import CliCatalog
 from dodaios.clis.registry import CliToolRegistry
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
 from dodaios.clis.usage_log import UsageLog
@@ -291,3 +292,11 @@ async def test_refresh_status_no_event_when_tool_set_unchanged(tmp_path: Path) -
     # Same usability, same version -> no BrainToolsChanged.
     await reg.refresh_status("docker")
     assert tools_changed.events == []
+
+
+@pytest.mark.parametrize("damaged", ['{"entries": 5}', "null", "3"])
+def test_a_damaged_custom_catalog_does_not_take_the_deny_rules_along(tmp_path, damaged) -> None:
+    custom = tmp_path / "custom.json"
+    custom.write_text(damaged, encoding="utf-8")
+    gcloud = CliCatalog(custom_path=custom).all()["gcloud"]
+    assert "gcloud * delete *" in gcloud.risk.blacklist_patterns

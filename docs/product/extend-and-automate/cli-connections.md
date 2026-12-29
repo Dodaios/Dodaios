@@ -162,8 +162,8 @@ well when you need complete removal.
 An exit code of `0` means the program reported success. Other values mean the
 program rejected or could not complete the command; read its error output
 before retrying. Dodaios does not keep full command output in usage history,
-but it does retain the full command, output lengths, and an error preview with
-recognized secret patterns redacted. Test Hub output is also bounded: normal
+but it does retain the command and an error preview, both with recognized secret
+patterns redacted, and the output lengths. Test Hub output is also bounded: normal
 commands return up to 4,000 characters of standard output, help commands return
 up to 16,000, and error output is limited to 2,000 characters. Do not pass
 credentials as command arguments.
@@ -196,7 +196,9 @@ you understand its commands and authorization model.
    tool it already loaded.
 
 A block pattern takes priority over an allow pattern; an allow pattern takes
-priority over the default tier. A custom definition is local metadata, not a
+priority over the default tier. Outside Bypass, a command that pays, shows a
+stored key, or deletes a whole project or database asks even when an allow
+pattern matches. A custom definition is local metadata, not a
 review or endorsement of the program. Removing it hides the catalog definition,
 but does not uninstall the binary, revoke the external account, erase the
 program's own files, or clear its usage history.

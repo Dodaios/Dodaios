@@ -124,7 +124,9 @@ def _uncommitted(root: Path, ref: str) -> tuple[Path, list[git_changes.ChangedFi
             checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"
         ):
             changes = git_changes.workspace_changes(checkout)
-            return checkout, changes.files, changes.truncated
+            # A file git cannot check is no known edit; the list then says it is not complete.
+            known = [item for item in changes.files if item.status != "unchecked"]
+            return checkout, known, changes.truncated or len(known) < len(changes.files)
     return root, [], False
 
 

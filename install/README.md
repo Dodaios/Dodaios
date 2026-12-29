@@ -103,6 +103,12 @@ uv pip compile --universal --generate-hashes --emit-find-links \
   --find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/ \
   --config-file packaging/native-crypto-uv.toml \
   --default-index https://pypi.org/simple --keyring-provider disabled --no-progress --color never
+uv pip compile --universal --generate-hashes --emit-find-links \
+  --python-version 3.11 --output-file=requirements-full.txt --extra=full \
+  --constraint=requirements.txt --constraint=packaging/full-constraints.txt pyproject.toml \
+  --find-links https://dodaios.github.io/Dodaios/native-crypto/50.0.2-1/simple/cryptography/ \
+  --config-file packaging/native-crypto-uv.toml \
+  --default-index https://pypi.org/simple --keyring-provider disabled --no-progress --color never
 uv pip compile dodaios/assets/browser/pyproject.toml --universal --generate-hashes --emit-find-links \
   --python-version 3.12 --no-header --output-file=dodaios/assets/browser/requirements.lock \
   --config-file packaging/native-crypto-uv.toml \

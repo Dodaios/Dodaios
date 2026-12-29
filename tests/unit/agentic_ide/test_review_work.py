@@ -11,9 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agentic_ide import code_review, git_changes, github_link, review_work
+from dodaios.agentic_ide import code_review, github_link, review_work
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.ui.web.code_review_routes import router
+from tests.fakes.canary_repository import git as plain_git
 
 
 def test_index_includes_every_thread_without_github(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -90,11 +91,8 @@ def test_rebased_agent_keeps_only_its_work_after_landing(
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
 
     def git(*args: str) -> str:
-        result = git_changes._git(
-            ["-c", "user.name=Tester", "-c", "user.email=t@example.invalid", *args], tmp_path
-        )
-        assert result and result.returncode == 0, result.stderr if result else "git failed"
-        return result.stdout.strip()
+        name = ("-c", "user.name=Tester", "-c", "user.email=t@example.invalid")
+        return plain_git(tmp_path, *name, *args).strip()
 
     def commit(file: str) -> None:
         (tmp_path / file).write_text(file + "\n", encoding="utf-8")
@@ -128,3 +126,18 @@ def test_rebased_agent_keeps_only_its_work_after_landing(
     commit("second")
     with pytest.raises(github_link.GitHubError):
         review_work.snapshot(record, file="owned", revision=work["head"])
+
+
+def test_a_file_git_cannot_check_is_no_pending_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changes = review_work.git_changes
+    files = [changes.ChangedFile("a.txt", "modified"), changes.ChangedFile("a.key", "unchecked")]
+    answers = {"worktree": "", "symbolic-ref": "refs/heads/x", "rev-parse": "same"}
+    monkeypatch.setattr(review_work, "_text", lambda _root, command, *_args: answers[command])
+    monkeypatch.setattr(
+        changes, "workspace_changes", lambda _folder: changes.WorkspaceChanges(True, files=files)
+    )
+    _checkout, pending, incomplete = review_work._uncommitted(tmp_path, "refs/heads/x")
+    assert [item.path for item in pending] == ["a.txt"]
+    assert incomplete

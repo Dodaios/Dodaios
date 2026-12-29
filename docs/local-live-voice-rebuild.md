@@ -316,6 +316,7 @@ Adapter to worker: `hello{protocol, app_version}`,
 `session.open{id, instructions, language, tools, history, turn_pause_ms}`,
 audio frames, `response.request{language}`, `tool.result{call_id, result}`,
 `text{content, kind}`, `interrupt`, `truncate{audio_end_ms}`,
+`say{line, content, language}` (a fixed line, without the model),
 `session.update{instructions?, tools?, language?}`, `session.close`,
 `selftest{suite}`, `shutdown`.
 
@@ -323,7 +324,8 @@ Worker to adapter: `hello{protocol, capabilities, engines}`,
 `state{phase, stage, progress, eta_s, reason}`, `speech_started`,
 `transcript.input{partial|final, text, language, voiced_ms}`,
 `transcript.output{delta}`, audio frames, `tool.call{call_id, name, args}`,
-`response.done{status}`, `interrupted{self_initiated}`,
+`response.done{status}`, `say.started{line}`, `say.done{line, ok}`,
+`interrupted{self_initiated}`,
 `usage{input_text, output_text}`, `metrics{turn_id, stage timings}`,
 `error{code, message, recoverable}`.
 

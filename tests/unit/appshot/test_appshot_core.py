@@ -14,7 +14,7 @@ from dodaios.appshot.effect import placement
 from dodaios.appshot.gesture import BothAltWatcher
 from dodaios.appshot.hotkey import normalize_hotkey
 from dodaios.appshot.store import Appshot, AppshotStore, get_store
-from dodaios.brain.manager import _takes_pending_appshot
+from dodaios.brain.turn_origin import takes_pending_appshot
 from dodaios.screen_context.models import (
     CaptureTarget,
     IntentVerdict,
@@ -228,7 +228,11 @@ def test_shortcut_spelling_is_canonical(raw: str, expected: str) -> None:
     [
         ("speech", True),
         ("ui.web.chat", True),
-        (None, True),
+        (None, False),
+        ("ui.web.ws", True),
+        ("ui.web.ws.mission_inject", False),  # a finished task dropped into the chat
+        ("channel.telegram", False),
+        ("ui.chat.typed", False),
         ("tasks.runner", False),
         ("workflows.scheduler", False),
         ("society.lead", False),
@@ -236,7 +240,25 @@ def test_shortcut_spelling_is_canonical(raw: str, expected: str) -> None:
     ],
 )
 def test_only_a_person_waiting_takes_the_parked_appshot(layer, takes) -> None:
-    assert _takes_pending_appshot(layer) is takes
+    assert takes_pending_appshot(layer) is takes
+
+
+@pytest.mark.parametrize(
+    ("direct_user", "typed", "takes"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+    ids=["the person's message", "a team agent or a routine", "a result comes back"],
+)
+def test_a_chat_turn_takes_it_only_for_the_person(
+    direct_user: bool, typed: bool, takes: bool
+) -> None:
+    """All of them share one source layer."""
+    from dodaios.core.chat_turn import ChatTurn, current_chat_turn
+
+    token = current_chat_turn.set(ChatTurn("s", "t", "hi", direct_user, "trace", typed=typed))
+    try:
+        assert takes_pending_appshot("ui.chat.typed") is takes
+    finally:
+        current_chat_turn.reset(token)
 
 
 # ------------------------------------------------------------ turn delivery

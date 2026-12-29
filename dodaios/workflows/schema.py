@@ -141,7 +141,8 @@ class ShellCmdStep(BaseModel):
     kind: Literal["shell_cmd"] = "shell_cmd"
     label: str = Field(default="", max_length=128)
     command: str = Field(min_length=1, max_length=4096,
-                          description="Command line; whitespace-split into argv.")
+                          description="Command line; split into argv before placeholders "
+                          "are filled, so a value stays one argument.")
     cwd: str = Field(default="", max_length=512,
                       description="Working directory, empty = app directory.")
     timeout_s: float = Field(default=60.0, ge=1.0, le=900.0)

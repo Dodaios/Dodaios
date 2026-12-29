@@ -93,3 +93,46 @@ def test_survives_a_new_store_instance(store: MobileDevices) -> None:
     again = MobileDevices(store.path)
     assert again.authenticate(token) is not None
     assert again.open_codes() == 0  # codes are process-local
+
+
+def test_a_pairing_in_between_does_not_refill_the_guesses(store: MobileDevices) -> None:
+    mine = store.issue_code()["code"]
+    store.issue_code()
+
+    def wrong(times: int) -> None:
+        for _ in range(times):
+            with pytest.raises(PairingError):
+                store.redeem("WRONG", "x")
+
+    wrong(mod.MAX_FAILED_ATTEMPTS - 1)
+    store.redeem(mine, "My phone")
+    wrong(1)
+    assert store.open_codes() == 0
+
+
+def test_a_code_ends_after_five_minutes_of_sleep_too(
+    store: MobileDevices, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.issue_code()
+    wall = mod.time.time
+    monkeypatch.setattr(mod.time, "time", lambda: wall() + mod.CODE_TTL_S + 1)
+    assert store.open_codes() == 0
+
+
+@pytest.mark.parametrize("push_again", [True, False])
+def test_removing_a_phone_that_paired_twice_leaves_nothing_of_it(
+    store: MobileDevices, push_again: bool
+) -> None:
+    """A browser keeps one push subscription, however often the phone pairs."""
+    same = PushSubscription(endpoint="https://push.example/same", p256dh="k" * 32, auth="a" * 16)
+    first, old = store.redeem(store.issue_code()["code"], "Phone")
+    store.set_push(first.id, same)
+    if push_again:  # opened in another browser window: it does not know the old token
+        second, token = store.redeem(store.issue_code()["code"], "Phone")
+        store.set_push(second.id, same)
+    else:
+        second, token = store.redeem(store.issue_code()["code"], "Phone", old_token=old)
+        assert store.authenticate(old) is None
+    assert store.revoke(second.id) is True
+    assert store.authenticate(token) is None
+    assert store.push_targets() == []

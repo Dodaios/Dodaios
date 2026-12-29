@@ -45,9 +45,10 @@ def test_app_launch_env_has_no_git_lfs_skip_smudge() -> None:
     assert spec and spec.loader
     installer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installer)
-    env = installer.app_launch_env({"GIT_LFS_SKIP_SMUDGE": "1", "PATH": "x"})
-    assert "GIT_LFS_SKIP_SMUDGE" not in env
-    assert env["PATH"] == "x"
+    # Nor what install-verify said about this one release: the app updates to others.
+    run_only = {"JARVIS_PAYLOAD_COMMIT": "a" * 40, "JARVIS_AUTHENTICATED_REQUIREMENTS": "r"}
+    env = installer.app_launch_env({"GIT_LFS_SKIP_SMUDGE": "1", "PATH": "x", **run_only})
+    assert env == {"PATH": "x"}
 
 
 def test_follow_main_git_calls_skip_lfs_smudge(monkeypatch, tmp_path: Path) -> None:
@@ -60,9 +61,10 @@ def test_follow_main_git_calls_skip_lfs_smudge(monkeypatch, tmp_path: Path) -> N
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(main_follow.subprocess, "run", fake_run)
-    main_follow._git(["fetch", "--quiet", "origin", "main"], tmp_path)
+    main_follow._git(["rev-parse", "HEAD"], tmp_path)
+    main_follow._git_filtered(["fetch", "--quiet", "origin", "main"], tmp_path)
     main_follow._git_write(["merge", "--ff-only", "origin/main"], tmp_path)
-    assert [env.get("GIT_LFS_SKIP_SMUDGE") for env in seen] == ["1", "1"]
+    assert [env.get("GIT_LFS_SKIP_SMUDGE") for env in seen] == ["1", "1", "1"]
 
 
 def test_update_route_git_calls_skip_lfs_smudge(monkeypatch, tmp_path: Path) -> None:

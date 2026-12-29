@@ -56,7 +56,9 @@ usage report is charged its whole reservation. Cache reads and writes are
 counted. Parallel steps share one ledger, so they cannot overshoot together.
 The daily ledger lives in the user data directory
 (`data/mission_paid_ledger.json`), written atomically; an unreadable ledger
-blocks automatic paid use.
+blocks automatic paid use until everything in it is older than a day. A booking
+that could not be stored still counts while Dodaios runs, and a usage report
+without any count is no report.
 
 ## Consent per call
 
@@ -78,7 +80,9 @@ critic has capacity for a step whose review is pending, or — setting on and
 caps left — on the paid key. A mission that parks again without finishing
 anything new backs off: 5 minutes, doubling to an hour, jittered. A failed
 claim puts the mission back into `WAITING_CAPACITY`; an app shutdown parks a
-resumed mission again instead of cancelling it. The checkpoint is deleted when
+resumed mission again instead of cancelling it. While the owner's stop holds,
+no mission resumes. The emergency stop in the tray leaves no hold, so it cancels
+a running mission for good. The checkpoint is deleted when
 the mission reaches a terminal state.
 
 ## HTTP

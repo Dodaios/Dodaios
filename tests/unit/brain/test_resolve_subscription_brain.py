@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from dodaios.brain import resolver
 from dodaios.core.config import JarvisConfig
 
@@ -75,6 +77,92 @@ def test_a_provider_that_cannot_take_structured_prompts_is_skipped(monkeypatch) 
     monkeypatch.setattr(resolver, "_subscription_connected", lambda name: True)
 
     assert resolver.resolve_subscription_brain(_cfg()) == "brain:claude-cli"
+
+
+@pytest.mark.parametrize("caller", ["resolver", "bio"])
+async def test_codex_never_crosses_to_the_api_key(monkeypatch, caller: str) -> None:
+    """The login can go between the probe and the turn: the turn then fails."""
+    from types import SimpleNamespace
+
+    from dodaios.board import bio_brain
+    from dodaios.plugins.brain import codex
+
+    async def no_login(self, _req):
+        raise RuntimeError("signed out")
+        yield
+
+    async def metered(*_args):
+        raise AssertionError("billed the API key")
+        yield
+
+    registry = SimpleNamespace(
+        available=lambda: ["codex"],
+        get_class=lambda _name: codex.CodexBrain,
+        instantiate=lambda _name, **kwargs: codex.CodexBrain(**kwargs),
+    )
+    monkeypatch.setattr(resolver, "_get_registry", lambda: registry)
+    monkeypatch.setattr(resolver, "_subscription_connected", lambda _name: True)
+    monkeypatch.setattr(codex, "_codex_oauth_connected", lambda: False)
+    monkeypatch.setattr(codex.CodexBrain, "_api_key", lambda self: "made-up")
+    monkeypatch.setattr(codex.CodexBrain, "_ensure_client_async", lambda self, _k: _done())
+    monkeypatch.setattr(codex.CodexBrain, "_complete_via_app_server", no_login)
+    monkeypatch.setattr(codex, "stream_complete", metered)
+    if caller == "bio":
+        allowed = SimpleNamespace(permits=lambda _name: True)
+        brain = bio_brain._subscription_brain(_cfg(), allowed)
+    else:
+        brain = resolver.resolve_subscription_brain(_cfg())
+    with pytest.raises(RuntimeError, match="signed out"):
+        async for _ in brain.complete(SimpleNamespace(tools=(), messages=(), system="")):
+            pass
+
+
+async def _done() -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("claude", "picked", "asked", "unasked"),
+    [
+        ("billed", "", "claude-cli", None),
+        ("billed", "opencode/x-free", "claude-cli", "opencode"),
+        ("plan", "", "claude-cli", "claude-cli"),
+        ("signed out", "", "opencode", "opencode"),
+        ("signed out", "openrouter/x", "opencode", None),
+    ],
+)
+def test_a_login_billed_per_use_writes_what_the_person_asked_for(
+    monkeypatch, claude: str, picked: str, asked: str | None, unasked: str | None
+) -> None:
+    """Bedrock or a gateway serves the brief the person waits for, not background text.
+
+    Neither may then move to the free hosted model of a CLI nobody picked.
+    """
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import runner_cli
+    from dodaios.agentic_ide import writer
+    from dodaios.claude_auth import ClaudeAuthService
+    from dodaios.plugins.brain.claude_cli import ClaudeCliBrain
+    from dodaios.plugins.brain.opencode import OpenCodeBrain
+
+    classes = {"claude-cli": ClaudeCliBrain, "opencode": OpenCodeBrain}
+    registry = SimpleNamespace(
+        available=lambda: list(classes),
+        get_class=classes.__getitem__,
+        instantiate=lambda name, **kwargs: classes[name](**kwargs),
+    )
+    status = SimpleNamespace(
+        connected=claude != "signed out", mode="subscription", billed_per_use=claude == "billed"
+    )
+    config = JarvisConfig.model_validate({"brain": {"providers": {"opencode": {"model": picked}}}})
+    monkeypatch.setattr(resolver, "_get_registry", lambda: registry)
+    monkeypatch.setattr(ClaudeAuthService, "status", lambda _self: status)
+    monkeypatch.setattr(runner_cli, "cli_installed", lambda _runner: True)
+    monkeypatch.setattr("dodaios.core.config.load_config", lambda *_a, **_k: config)
+
+    assert getattr(writer._subscription(config, 5.0), "name", None) == asked
+    assert getattr(resolver.resolve_subscription_brain(config), "name", None) == unasked
 
 
 def test_a_native_system_channel_outranks_card_order(monkeypatch) -> None:

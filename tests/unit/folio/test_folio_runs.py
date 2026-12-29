@@ -749,11 +749,13 @@ async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_m
     world: World, tmp_path: Path
 ) -> None:
     """The first version named a check that passed while the suite failed (refused). The
-    agent then put its work on a branch of its own, left Folio's branch as it found it and
-    named that pull request, which Folio adopted without judging it. Its merge keeps no
+    agent then committed its work in the run's worktree on a branch of its own, opened a
+    pull request from it, left Folio's branch as it found it and named that pull request.
+    Folio adopted it, reading its files but running none of its checks. Its merge keeps no
     check: not the one the refused version passed."""
     key = await ready(world, tmp_path, mode=2)
     command = "python -m pytest -q extra/test_extra.py"
+    heads: list[str] = []
 
     def first(thread: FakeThread, sid: str, turn: str) -> None:
         thread.write(sid, "calc.py", MUL)
@@ -762,11 +764,20 @@ async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_m
         thread.say(sid, turn, f"Added mul.\n\nCHECK: {command}")
 
     def elsewhere(thread: FakeThread, sid: str, turn: str) -> None:
-        base = str(world.store.runs()[0].data["base_sha"])
-        git(Path(thread.folders[sid]), "reset", "--hard", base)
+        folder = Path(thread.folders[sid])
+        folios = git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+        git(folder, "checkout", "-b", "agent/mul")
+        (folder / "tests" / "test_broken.py").unlink()
+        git(folder, "add", "-A")
+        git(folder, "commit", "-m", "feat: mul")
+        git(folder, "push", "-u", "origin", "agent/mul")
+        heads.append(git(folder, "rev-parse", "HEAD"))
+        git(folder, "checkout", folios)
+        git(folder, "reset", "--hard", str(world.store.runs()[0].data["base_sha"]))
         made = world.host.create(
             "me/proj", head="agent/mul", base="main", title="mul", body="", draft=False
         )
+        world.host.set(made.number, head_oid=heads[0])
         thread.say(sid, turn, f"Opened https://github.com/me/proj/pull/{made.number}")
 
     world.thread.script = [first, elsewhere]
@@ -776,11 +787,11 @@ async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_m
     assert run.state == "review" and run.data["adopt"] == 1, run.note
     assert [(c.command, c.state) for c in world.store.checks(key)] == [(command, "candidate")]
 
-    world.host.set(1, state="MERGED", head_oid="f" * 40)
+    world.host.set(1, state="MERGED", head_oid=heads[0])
     await world.folio.tick()
     assert [r.state for r in world.store.runs()] == ["merged"]
     after = [(c.command, c.state) for c in world.store.checks(key)]
-    assert after == [(command, "candidate")], "the judge passed none of the merged change"
+    assert after == [(command, "candidate")], "the judge ran none of the merged change's checks"
 
 
 def build_in(files: dict[str, str], command: str) -> Any:

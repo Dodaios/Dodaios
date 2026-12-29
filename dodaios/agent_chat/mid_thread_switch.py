@@ -14,17 +14,21 @@ A ``runner_switched`` timeline event records the transition.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from dodaios.agent_chat import context_handover, thread_sessions
 from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
+from dodaios.agent_chat.permissions import ladder_key
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
+    access_raised,
+    folded_access,
+    picked_access,
     resolve_runner,
     session_runner,
 )
@@ -99,23 +103,6 @@ def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str]:
     raise ValueError(f"Unsupported runner or provider: {target!r}")
 
 
-def carried_permissions(
-    session: AgentChatSession, from_runner: str, to_runner: str
-) -> tuple[str, str]:
-    """Map the session's permission_mode and build_mode onto the target runner's ladder."""
-    before_ladder = ladder_key(session.surface, from_runner)
-    target_ladder = ladder_key(session.surface, to_runner)
-    permission = normalize_permission(target_ladder, session.permission_mode, source=before_ladder)
-    build = (
-        normalize_permission(target_ladder, session.build_mode, source=before_ladder)
-        if session.build_mode and permission in PLAN_MODES
-        else ""
-    )
-    if build in PLAN_MODES:
-        build = ""
-    return permission, build
-
-
 def _count_carried_messages(history: list[dict[str, Any]]) -> int:
     """Count user and assistant messages carried across the switch."""
     return sum(1 for ev in history if ev.get("kind") in ("user_message", "assistant_text"))
@@ -172,6 +159,7 @@ def switch_session_runner(
         model=model,
         reason="runner_switch",
         publish_event=getattr(service, "_publish_event", None),
+        access=picked_access,  # somebody orders it; the app's own failover only goes on
     )
     # Manual switch supersedes any previously recorded automatic-failover home runner.
     try:
@@ -192,6 +180,7 @@ def switch_session_runner_internal(
     reason: str = "runner_switch",
     publish_event: Any = None,
     active_turn_id: str = "",
+    access: Callable[[Any, str], dict[str, str]] = folded_access,
 ) -> SwitchResult:
     """Switch a session's runner/model in place without checking ``is_running``.
 
@@ -239,12 +228,10 @@ def switch_session_runner_internal(
         if packet is not None:
             pending_handover = packet.block
 
-    permission, build = carried_permissions(session, from_runner, to_runner)
     fields: dict[str, Any] = {
         "provider": to_provider,
         "model": to_model,
-        "permission_mode": permission,
-        "build_mode": build,
+        **access(session, ladder_key(session.surface, to_runner)),
     }
     if cross_family:
         fields["vendor_session"] = ""
@@ -258,11 +245,10 @@ def switch_session_runner_internal(
     if updated is None:
         raise NoSuchSession(session_id)
 
-    def _emit(event: dict[str, Any]) -> None:
-        if callable(publish_event):
-            publish_event(session_id, event)
-        else:
-            store.append_event(session_id, event)
+    def _emit(*events: dict[str, Any] | None) -> None:
+        publish = publish_event if callable(publish_event) else store.append_event
+        for event in filter(None, events):
+            publish(session_id, event)
 
     session_patch = {
         "provider": updated.provider,
@@ -284,7 +270,7 @@ def switch_session_runner_internal(
         "carried_messages": carried,
         "reason": reason,
     }
-    _emit(make_event(RUNNER_SWITCHED_EVENT, switch_payload))
+    _emit(make_event(RUNNER_SWITCHED_EVENT, switch_payload), access_raised(session, updated))
 
     log.info(
         "agent chat %s: mid-thread switch (%s) %s (%s) -> %s (%s), carried=%d, cleared_vendor=%s",

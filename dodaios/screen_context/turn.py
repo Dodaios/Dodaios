@@ -83,13 +83,24 @@ def get_service(*, bus: Any | None = None) -> ScreenContextService:
     return _service
 
 
+def forget_pictures() -> None:
+    """Drop every picture of the screen kept outside the service: the waiting
+    appshot, the ones the Appshots page shows and those a later turn may cite."""
+    from dodaios.appshot.store import get_store  # noqa: PLC0415
+    from dodaios.core import image_references  # noqa: PLC0415
+
+    get_store().clear()
+    image_references.get_store().clear_screen_pictures()
+
+
 def reset_service() -> None:
     """Drop the shared service (settings changed, or a test needs a clean one).
 
-    Discards whatever it still holds: a settings change that tightens the
+    Discards whatever is still held: a settings change that tightens the
     privacy rules must not leave a capture taken under the old ones in memory.
     """
     global _service
+    forget_pictures()
     if _service is not None:
         _service.close()
     _service = None
@@ -137,7 +148,13 @@ class TurnScreenContext:
     #: One user-facing line naming what was captured, for the transcript.
     receipt: str = ""
     source_hash: str = ""
+    #: The request a yes stands for (``intent.agreed_request``); "" when none was needed.
+    asked: str = ""
     context: ScreenContext | None = field(default=None, repr=False)
+
+    def request(self, said: str) -> str:
+        """The person's request in this turn: the one a yes stands for, else what they ``said``."""
+        return self.asked or said
 
     @property
     def has_image(self) -> bool:

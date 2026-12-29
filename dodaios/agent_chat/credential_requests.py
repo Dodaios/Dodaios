@@ -75,11 +75,15 @@ class CredentialSpec:
     url: str = ""
     #: What a ``token`` field holds (``api_key``, ``client_secret`` …), for the vault's list.
     secret_kind: str = ""
+    #: Whose vault a ``login`` field fills when the lead asks for a team agent.
+    #: Kept on the card: after a restart it must not land with the lead.
+    agent: str = ""
 
     @classmethod
     def build(
         cls, env: str, label: Any, description: Any = "", placeholder: Any = "",
         *, replace: bool = False, kind: Any = TOKEN, url: Any = "", secret_kind: Any = "",
+        agent: Any = "",
     ) -> CredentialSpec:
         name = _text(label, 80)
         if not name:
@@ -89,6 +93,7 @@ class CredentialSpec:
             env, name, _text(description, 400), _text(placeholder, 80), replace,
             field_kind, _text(url, 300) if field_kind == LOGIN else "",
             _text(secret_kind, 32) if field_kind == TOKEN else "",
+            _text(agent, 80) if field_kind == LOGIN else "",
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -102,6 +107,8 @@ class CredentialSpec:
             payload["url"] = self.url
         if self.secret_kind:
             payload["secret_kind"] = self.secret_kind
+        if self.agent:
+            payload["agent"] = self.agent
         return payload
 
 
@@ -168,6 +175,7 @@ class CredentialRequests:
                 replace=bool(payload.get("replace")),
                 kind=payload.get("kind") or TOKEN, url=payload.get("url") or "",
                 secret_kind=payload.get("secret_kind") or "",
+                agent=payload.get("agent") or "",
             )
             assert self._restore_save is not None
             save = self._restore_save(session_id, spec)

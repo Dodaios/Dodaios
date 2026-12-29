@@ -112,6 +112,7 @@ async def send_comments(store: Any, node_id: str, comments: list[NodeComment]) -
     """
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.nodes.refresh import _lead, _services
+    from dodaios.society.autonomous_routines import asked_through
     from dodaios.society.routines import build_task_spec, create_routine
 
     node = store.get(node_id)
@@ -129,6 +130,7 @@ async def send_comments(store: Any, node_id: str, comments: list[NodeComment]) -
         schedule={"kind": "after_delay", "delay_seconds": _START_DELAY_SECONDS},
     )
     spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(node.id), QUIET_TAG)})
+    spec = asked_through(runtime, None, spec)
     task_id = await create_routine(task_store, scheduler, spec)
     log.info("node %s: %d comment(s) sent (task %s)", node.id, len(kept), task_id)
     return str(task_id)

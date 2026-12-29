@@ -27,9 +27,9 @@ configuration mutation and dangerous commands remain supervisor-only.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
-from urllib.parse import quote
 
 from dodaios.core.protocols import ToolResult
 
@@ -223,7 +223,10 @@ class _Runtime:
         control_key_resolver: Any | None = None,
         transport: Any | None = None,
         config_resolver: Any | None = None,
+        fixed_routes: bool = False,
     ) -> None:
+        #: The tool only calls its own routes, not one the model picks (``core.app_call``).
+        self._fixed_routes = fixed_routes
         # Lazy resolvers (spawn-worker pattern): the FastAPI app is built after
         # the brain, so it must be looked up at execute time, not now.
         self._app_resolver = app_resolver
@@ -251,7 +254,9 @@ class _Runtime:
             return None
         import httpx
 
-        return httpx.ASGITransport(app=app)
+        from dodaios.core.app_call import from_a_tool
+
+        return httpx.ASGITransport(app=from_a_tool(app, fixed=self._fixed_routes))
 
     def control_key(self) -> str | None:
         if self._control_key_resolver is not None:
@@ -263,6 +268,26 @@ class _Runtime:
         except Exception:  # broad-except: most routes need no auth; degrade
             log.debug("control_key: most routes need no auth; degrade", exc_info=True)
             return None
+
+
+def request_headers(runtime: Any) -> dict[str, str]:
+    """What an in-process call of the assistant tells the app about its caller."""
+    from dodaios.agent_chat.dodaios_harness import HEADER_NAME
+    from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
+    from dodaios.society.inherit import calling_chat
+    from dodaios.tasks.context import CLIENT_TIMEZONE_HEADER, turn_timezone
+
+    headers = {ASSISTANT_CALL_HEADER: "1"}
+    key = runtime.control_key()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    zone = turn_timezone()
+    if zone:
+        headers[CLIENT_TIMEZONE_HEADER] = zone
+    session_id = calling_chat()
+    if session_id:
+        headers[HEADER_NAME] = session_id
+    return headers
 
 
 def _remember(command_id: str, outcome: str, detail: str) -> None:
@@ -283,6 +308,10 @@ _ONLY_ASKS_FOR: dict[str, tuple[str, frozenset[str]]] = {
 }
 
 
+#: Commands that type into a running terminal: they ask where ``workspace-orchestrate`` does.
+_TYPES_INTO_TERMINALS: frozenset[str] = frozenset({"agentic-ide-prompt", "agentic-ide-fanout"})
+
+
 class RegistryCommandTool:
     """One registry command as a flat, schema-validated brain tool."""
 
@@ -293,12 +322,16 @@ class RegistryCommandTool:
         self._runtime = runtime
         self.name: str = command.id
         self.risk_tier: str = "ask" if command.dangerous else "monitor"
+        #: A plain read; anything else stays undeclared (``safety.reversibility``).
+        self.reversibility = (
+            "reversible" if command.method.upper() == "GET" and not command.dangerous else None
+        )
         narrowed = _ONLY_ASKS_FOR.get(command.id)
         note = (
-            f" Asks the user to confirm when {narrowed[0]} is "
+            f" Where the chat asks, the user confirms first when {narrowed[0]} is "
             f"{' or '.join(sorted(narrowed[1]))}."
             if command.dangerous and narrowed
-            else " Asks the user to confirm first."
+            else " Where the chat asks, the user confirms first."
             if command.dangerous else ""
         )
         self.description: str = f"{command.description}{note}"
@@ -309,18 +342,24 @@ class RegistryCommandTool:
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
         """The person's Jarvis-actions choice for this command's endpoint wins
         over the registry's own tier; without one the registry tier stands."""
-        from dodaios.app_actions.catalog import live_catalog
+        from dodaios.app_actions.catalog import live_catalog, live_pointers
         from dodaios.app_actions.policy import effective_tier, load_policy
 
         base = self.risk_tier
         narrowed = _ONLY_ASKS_FOR.get(self.name)
         if narrowed and str((args or {}).get(narrowed[0]) or "") not in narrowed[1]:
             base = "monitor"
+        if self.name in _TYPES_INTO_TERMINALS:
+            from dodaios.agentic_ide.pane_launch import asked_about
+
+            base = "ask" if asked_about(self.name, args or {}) else base
         policy = load_policy()
         if not policy:
             return base
         method = self._cmd.method.upper()
-        for entry in live_catalog().values():
+        # Also an endpoint offered through this command alone keeps the choice.
+        entries: list[Any] = [*live_catalog().values(), *live_pointers().values()]
+        for entry in entries:
             if entry.method == method and entry.path == self._cmd.path:
                 if entry.id not in policy:
                     return base
@@ -334,8 +373,8 @@ class RegistryCommandTool:
 
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
         cmd = self._cmd
-        cmd_args = _with_defaults(cmd.params, args or {})
-        cmd_args = _apply_visible_terminal_context(cmd.id, cmd_args, ctx)
+        given = _with_defaults(cmd.params, args or {})
+        cmd_args = _apply_visible_terminal_context(cmd.id, given, ctx)
         problems = _validate_args(cmd.params, cmd_args)
         if problems:
             return ToolResult(
@@ -347,11 +386,28 @@ class RegistryCommandTool:
                 ),
             )
 
-        url_path = cmd.path
+        # An allow rule is read before the tier, so a block is checked here too.
+        tier = await asyncio.to_thread(self.risk_tier_for_args, cmd_args)
+        if tier == "block":
+            return ToolResult(
+                success=False, output=None, error="The user blocked this action for Dodaios."
+            )
+        if tier == "ask" and cmd_args != given:
+            from dodaios.agentic_ide.pane_launch import ask_by_name
+
+            if said := ask_by_name(cmd_args["name"], getattr(ctx, "config", None)):
+                return ToolResult(False, None, said)
+        from dodaios.app_actions.catalog import fill_path
+
         payload = dict(cmd_args)
-        for p in cmd.path_params:
-            url_path = url_path.replace(
-                "{" + p + "}", quote(str(payload.pop(p)), safe="")
+        try:
+            url_path = fill_path(
+                cmd.method, cmd.path, {name: payload.pop(name) for name in cmd.path_params}
+            )
+        except ValueError as exc:
+            # The refusal is the command's answer; nothing was sent.
+            return ToolResult(
+                success=False, output={"command_id": cmd.id, "args": cmd_args}, error=str(exc)
             )
 
         transport = self._runtime.resolve_transport()
@@ -366,21 +422,7 @@ class RegistryCommandTool:
 
         import httpx
 
-        headers = {}
-        key = self._runtime.control_key()
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        from dodaios.society.inherit import caller_session_id
-        from dodaios.tasks.context import CLIENT_TIMEZONE_HEADER, turn_timezone
-
-        zone = turn_timezone()
-        if zone:
-            headers[CLIENT_TIMEZONE_HEADER] = zone
-        session_id = caller_session_id()
-        if session_id:
-            from dodaios.agent_chat.dodaios_harness import HEADER_NAME
-
-            headers[HEADER_NAME] = session_id
+        headers = request_headers(self._runtime)
         try:
             async with httpx.AsyncClient(
                 # The request stays in-process through ASGITransport. Use a
@@ -414,7 +456,9 @@ class RegistryCommandTool:
                 "app command %s refused: HTTP %s %s",
                 cmd.id, resp.status_code, str(detail)[:500],
             )
-            _remember(cmd.id, "failed", f"HTTP {resp.status_code}: {detail}")
+            from dodaios.app_actions.history import refusal
+
+            _remember(cmd.id, "failed", refusal(resp.status_code, detail))
             return ToolResult(
                 success=False,
                 output={"command_id": cmd.id, "status": resp.status_code},

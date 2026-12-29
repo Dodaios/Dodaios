@@ -152,6 +152,11 @@ def _resolved_absolute_directory(raw: str) -> Path:
 
 
 def _open_verified_binary(raw: str, expected_sha256: str) -> tuple[Path, int]:
+    """Open the binary whose bytes have the pinned digest, unchanged while they were read.
+
+    The launch then names the path. A rename over it in the microseconds before
+    remains possible, as in ``codex_app_server._verify_spawn_binary``.
+    """
     path = Path(raw)
     if (
         not path.is_absolute()
@@ -190,6 +195,8 @@ def _open_verified_binary(raw: str, expected_sha256: str) -> tuple[Path, int]:
             or identity != (current.st_dev, current.st_ino)
             or opened_before.st_size != opened_after.st_size
             or opened_before.st_mtime_ns != opened_after.st_mtime_ns
+            # The mtime can be put back after a write, the POSIX ctime cannot.
+            or (os.name == "posix" and opened_before.st_ctime_ns != opened_after.st_ctime_ns)
             or not hmac.compare_digest(digest.hexdigest(), expected_sha256)
         ):
             raise ValueError("binary verification failed")

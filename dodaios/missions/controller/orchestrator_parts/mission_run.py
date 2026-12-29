@@ -129,8 +129,10 @@ class _MissionRunMixin(_HostBase):
                 continue
             # A mission resumed from a capacity checkpoint is parked again,
             # not cancelled: its checkpoint still holds the work, and the
-            # next start resumes it (dodaios/missions/capacity.py).
-            if await self._repark_on_shutdown(mission_id, reason):
+            # next start resumes it (dodaios/missions/capacity.py). Under the
+            # emergency stop only while a hold keeps the timer away from it.
+            may_park = reason != "owner_stop" or _o.stop_holds().blocking() is not None
+            if may_park and await self._repark_on_shutdown(mission_id, reason):
                 task.cancel()
                 tasks.append(task)
                 finalized.append(mission_id)
@@ -238,7 +240,10 @@ class _MissionRunMixin(_HostBase):
             ",".join(step.slug for step in plan.steps),
             plan.expected_output,
         )
-        return await self._execute_plan(mission_id, view.prompt, plan)
+        # It asks as whoever ordered it does, also when the person runs it again.
+        order = _o.joined(_o.handed_on(), await self._manager.store.order_of(mission_id))
+        with _o.as_ordered(order):
+            return await self._execute_plan(mission_id, view.prompt, plan)
 
     async def _execute_plan(
         self,
@@ -316,6 +321,7 @@ class _MissionRunMixin(_HostBase):
             if any(step.task_id == tid for step in plan.steps)
         }
         task_outcomes: list[str] = list(step_outcomes.values())
+        orders: list[dict[str, Any]] = []
 
         async def _run(step: _o.Step) -> None:
             outcome = await self._run_task_with_critic_loop(
@@ -330,6 +336,7 @@ class _MissionRunMixin(_HostBase):
             )
             task_outcomes.append(outcome)
             step_outcomes[step.task_id] = outcome
+            orders.append(_o.handed_on())  # what a correction on the way made of it
 
         # Cross-mission concurrency cap: serialise the heavy claude
         # (worker + critic) phase so a burst of missions cannot overload the
@@ -358,6 +365,9 @@ class _MissionRunMixin(_HostBase):
                     mission_id, "attempts_timed_out", partial_artifacts=partial
                 )
                 return _o.MissionState.FAILED
+
+        # The checkpoint and what the end of the mission starts ask as its steps did.
+        _o.mark_asks_first(_o.joined(*orders))
 
         # Aggregate
         # A plan that produced no task outcomes at all must never be approved
@@ -616,15 +626,20 @@ class _MissionRunMixin(_HostBase):
         # sub-agents-outputs sidebar permanently empty even on a
         # successful mission.
         try:
-            self._archive_task_artifacts(
+            saved = self._archive_task_artifacts(
                 worktree=worktree,
                 mission_dir=mission_dir,
                 task_id=task_id,
             )
         except Exception:  # noqa: BLE001
             _o.logger.warning("artifact archive failed for %s", worktree, exc_info=True)
-        # Worktree cleanup MUST run for every return path so we don't
-        # leak per-task git worktrees on disk (Phase-6 hard rule #4).
+            saved = None
+        # Behind a link is another folder, and the cleanup removes the link only.
+        if saved is None and worktree.is_dir() and not _o.is_replaced_by_link(worktree):
+            _o.logger.warning("Kept %s: nothing else has the work of this task", worktree)
+            return
+        # Otherwise the worktree cleanup MUST run for every return path so we
+        # don't leak per-task git worktrees on disk (Phase-6 hard rule #4).
         try:
             with self._worktree_lock:
                 self._worktrees.remove(worktree, force=True)

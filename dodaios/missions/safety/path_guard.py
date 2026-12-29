@@ -20,9 +20,10 @@ import fnmatch
 import re
 from typing import Final
 
-# Glob patterns against normalized POSIX paths (forward-slash; lowercase
-# is not required — fnmatch is case-sensitive in POSIX style; we
-# normalize backslashes to forward slashes).
+_CREDENTIALS_FILE: Final[str] = "**/credentials.*"
+
+# Glob patterns against normalized paths (forward slashes, letter case folded:
+# on Windows and macOS `.ENV` and `.env` are the same file).
 DEFAULT_BLOCKED_GLOBS: Final[tuple[str, ...]] = (
     # SSH
     "**/.ssh",
@@ -44,7 +45,7 @@ DEFAULT_BLOCKED_GLOBS: Final[tuple[str, ...]] = (
     "**/.config/gh/hosts.yml",
     # Generic credentials
     "**/credentials",
-    "**/credentials.*",
+    _CREDENTIALS_FILE,
     "**/.netrc",
     # Env-Files
     "**/.env",
@@ -62,11 +63,21 @@ DEFAULT_BLOCKED_GLOBS: Final[tuple[str, ...]] = (
     "**/AppData/Roaming/Mozilla/Firefox/Profiles/**/logins.json",
 )
 
+# In small letters every `credentials.*` is blocked. A name in another letter case is mostly a
+# class, a component or a document (Credentials.test.tsx, CREDENTIALS.md): only an ending that
+# holds data, or an old copy of it, counts there.
+_CREDENTIALS_DATA: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|/)credentials\.(?:[^/]*\.)?(?:json\w?|ya?ml|toml|ini|cfg|conf|config|env|properties"
+    r"|xml|plist|[ct]sv|txt|dat|db|sqlite\d?|kdbx?|xlsx?|ods|local|secrets?|bak|backup|old|orig"
+    r"|enc|gpg|asc|age)$",
+    re.IGNORECASE,
+)
+
 
 def _normalize(path: str) -> str:
-    """Normalize a path to POSIX style for fnmatch."""
+    """Normalize a path or pattern to POSIX style and one letter case for fnmatch."""
     # Backslashes -> forward slashes
-    p = path.replace("\\", "/")
+    p = path.replace("\\", "/").casefold()
     # Remove double slashes
     while "//" in p:
         p = p.replace("//", "/")
@@ -92,25 +103,25 @@ def is_blocked(
 ) -> bool:
     """True if `path` matches DEFAULT_BLOCKED_GLOBS or extra_globs.
 
-    We match against both the full path AND the basename (last path
-    segment). Rationale: fnmatch's ``**`` requires a slash, so a bare
-    ``.env`` (without a parent) would NOT match ``**/.env``. We strip
-    ``**/`` for the basename comparison (see ``_basename_pattern``).
+    We match against the full path, the same path with a leading slash AND
+    the basename (last path segment). Rationale: fnmatch's ``**/`` requires a
+    slash, so ``.ssh/config`` at the top would NOT match ``**/.ssh/**``. We
+    strip ``**/`` for the basename comparison (see ``_basename_pattern``).
     """
+    exact = "/" + path.replace("\\", "/")
+    if _CREDENTIALS_DATA.search(exact):
+        return True
+    defaults = DEFAULT_BLOCKED_GLOBS
+    if not fnmatch.fnmatchcase(exact, _CREDENTIALS_FILE):
+        defaults = tuple(glob for glob in defaults if glob != _CREDENTIALS_FILE)
     norm = _normalize(path)
-    basename = norm.rsplit("/", 1)[-1] if "/" in norm else norm
-
-    for pattern in DEFAULT_BLOCKED_GLOBS:
-        if fnmatch.fnmatch(norm, pattern):
-            return True
-        if fnmatch.fnmatch(basename, _basename_pattern(pattern)):
-            return True
-    for pattern in extra_globs:
-        if fnmatch.fnmatch(norm, pattern):
-            return True
-        if fnmatch.fnmatch(basename, _basename_pattern(pattern)):
-            return True
-    return False
+    names = (norm, "/" + norm.lstrip("/"))
+    basename = norm.rsplit("/", 1)[-1]
+    return any(
+        any(fnmatch.fnmatchcase(name, pattern) for name in names)
+        or fnmatch.fnmatchcase(basename, _basename_pattern(pattern))
+        for pattern in map(_normalize, (*defaults, *extra_globs))
+    )
 
 
 # Regex for extracting filenames from `diff --git a/path b/path` headers.

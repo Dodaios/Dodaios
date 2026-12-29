@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import pytest
 import typer
+from typer.testing import CliRunner
 
 from dodaios.cli_ctl import safety
+from dodaios.cli_ctl.__main__ import app
 
 
 def test_is_mutating():
@@ -73,3 +75,37 @@ def test_explicit_dangerous_override_true():
 def test_explicit_dangerous_override_false():
     # A heuristically-dangerous path forced safe (reversible) proceeds.
     assert safety.gate_request("POST", "/api/missions/x/dispatch", dangerous=False) is True
+
+
+@pytest.mark.parametrize("dangerous", [None, False])
+@pytest.mark.parametrize("path", ["/api/missions/ki%6cl/w", "/api/%73ecrets/openai"])
+def test_an_encoded_marker_still_needs_yes(path, dangerous):
+    with pytest.raises(typer.Exit):
+        safety.gate_request("POST", path, dangerous=dangerous)
+
+
+def test_a_preview_hides_a_credential(capsys):
+    body = {"token": "ghp_CANARY", "extra": [{"api_key": "CANARY2"}], "name": "gh"}
+    safety.gate_request("POST", "/api/x", body=body, dry_run=True, as_json=True)
+    shown = capsys.readouterr().out
+    assert "CANARY" not in shown and "gh" in shown
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["sessions", "resume", "../missions", "M1/cancel?"],
+        ["skills", "enable", "../missions/ki%6cl/W1?"],
+        ["local-models", "options", "clear", "../../../../contacts/alice?"],
+        ["local-models", "options", "clear", "../../../../%73ecrets/openai?"],
+        ["ide", "rename-terminal", "..", "x"],
+    ],
+)
+def test_an_id_cannot_leave_its_route(capture_api, args):
+    assert CliRunner().invoke(app, args).exit_code != 0
+    assert capture_api["calls"] == []
+
+
+def test_a_question_mark_in_an_id_is_part_of_the_id(capture_api):
+    assert CliRunner().invoke(app, ["skills", "disable", "What now?"]).exit_code == 0
+    assert [c["path"] for c in capture_api["calls"]] == ["/api/skills/What now?/disable"]

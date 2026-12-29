@@ -7,6 +7,8 @@ touches the real ``jarvis.toml`` or Credential Manager.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -510,3 +512,55 @@ async def test_publish_start_delivers_event_via_async_bus() -> None:
     assert isinstance(event, TelephonyCallStarted)
     assert event.call_sid == "CA1"
     assert event.stream_sid == "MZ1"
+
+
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+@pytest.mark.parametrize("surface", [{}, {"approval_surface": "unattended"}])
+async def test_the_assistant_dials_a_raw_number_unasked_in_bypass_alone(
+    surface, mode, monkeypatch
+):
+    """The dial route as an app action; the call itself is a stand-in."""
+    import httpx
+
+    from dodaios.app_actions import catalog
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.plugins.tool.app_action import RunAppActionTool
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+    from dodaios.trust.recipients import known_recipients
+    from dodaios.ui.web import telephony_routes as routes
+
+    dialed: list[str] = []
+    app = FastAPI()
+    app.include_router(routes.router)
+    twilio = SimpleNamespace(
+        enabled=True, account_sid="AC", phone_number="+491", public_base_url="https://x"
+    )
+    monkeypatch.setattr(catalog, "_cache", {})
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: app)
+    monkeypatch.setattr(routes, "is_available", lambda: True)
+    monkeypatch.setattr(routes, "_auth_token", lambda: "t")
+    monkeypatch.setattr(routes, "_twilio_cfg", lambda _request: twilio)
+    monkeypatch.setattr(
+        "dodaios.telephony.outbound.place_call", lambda **k: dialed.append(k["to"]) or "CA1"
+    )
+    runtime = SimpleNamespace(
+        resolve_transport=lambda: httpx.ASGITransport(app=app), control_key=lambda: None
+    )
+    (action,) = (
+        e.id
+        for e in catalog.build_catalog(app.openapi()).values()
+        if e.path == "/api/telephony/outbound"
+    )
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus,
+        RiskTierEvaluator(SafetyConfig(approval_mode=mode)),
+        ApprovalWorkflow(bus, timeout_s=0.2),
+        default_timeout_s=0.2,
+    )
+    call = {"action_id": action, "params": {"body": {"to": "+19005550100"}}}
+    await executor.execute(RunAppActionTool(runtime), call, config_snapshot=surface)
+    known_recipients().remember(["+19005550100"])  # one yes is no yes to the next call
+    await executor.execute(RunAppActionTool(runtime), call, config_snapshot=surface)
+    assert dialed == ([] if mode == "ask" else ["+19005550100"] * 2)

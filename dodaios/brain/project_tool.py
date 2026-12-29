@@ -60,7 +60,7 @@ class ProjectTool:
         "(project_id, subgoal_id, job_id of the job you started for it), note, status "
         "(refreshes from the jobs ledger and names ready sub-goals; without project_id lists "
         "open projects), pause, resume, close (complete only when every sub-goal is done "
-        "and an independent check meets the criteria; abandon asks the owner first). Start "
+        "and an independent check meets the criteria; abandon only on the owner's word). Start "
         "sub-goals with delegate_to_agent, workspace-orchestrate or team_thread and link "
         "the job_id. Only job evidence marks a sub-goal done."
     )

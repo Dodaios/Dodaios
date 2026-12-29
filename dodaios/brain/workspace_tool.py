@@ -119,8 +119,10 @@ class WorkspaceOrchestrationTool:
     name = "workspace-orchestrate"
     # Handing a task to the user's own coding agent is Jarvis's job, not an
     # outward act: it runs without a spoken "shall I send it?" and is logged
-    # (live 2026-10-01: the user asked three times and was still asked back).
+    # (live 2026-10-01: the user asked three times and was still asked back). Outside Bypass
+    # the exception is a terminal that would act on it unasked (``risk_tier_for_args``).
     risk_tier = "monitor"
+    policy_reads_catalog = True  # it reads the person's own settings of a coding agent
     is_action_tool = True
     description = (
         "When the user says 'agent' alone, they mean an IDE chat thread or terminal pane. "
@@ -383,14 +385,17 @@ class WorkspaceOrchestrationTool:
         self.gateway = gateway
 
     def risk_tier_for_args(self, args: dict) -> str:
-        return "safe" if args.get("action") in _READS else "monitor"
+        if args.get("action") in _READS:
+            return "safe"
+        types = args.get("action") in ("send", "respond")
+        return "ask" if types and self.gateway.asks_before(args) else "monitor"
 
     def read_only_for_args(self, args: dict) -> bool:
         return args.get("action") in _READS
 
     def describe_args(self, args: dict) -> dict:
         return {
-            "level": "read" if self.risk_tier_for_args(args) == "safe" else "modify",
+            "level": "read" if args.get("action") in _READS else "modify",
             "project": str(args.get("project_id") or args.get("project") or ""),
             "workspace": str(args.get("workspace_id") or args.get("workspace") or ""),
             "agent": str(args.get("terminal_id") or args.get("agent") or args.get("code") or "")
@@ -411,6 +416,8 @@ class WorkspaceOrchestrationTool:
         from dodaios.agentic_ide.dispatch_intent import dispatch_context
         from dodaios.core.image_references import fresh_scope_for, scope_for
 
+        if args.get("action") == "git":  # that tool asks before it pushes
+            return ToolResult(False, None, error="Use workspace-git for the repository.")
         scope = scope_for(ctx.config, ctx.trace_id)
         fresh_scope = fresh_scope_for(ctx.config, ctx.trace_id)
         if "image_refs" in args and args["image_refs"] is None:

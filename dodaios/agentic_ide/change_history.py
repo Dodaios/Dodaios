@@ -11,13 +11,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from dodaios.core.git_safe import safe_git_env, safe_git_prefix
+from dodaios.core.git_safe import passive_git, reshaped
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 from . import git_ops
-from .remote import is_secret_name
+from .secret_paths import LOCAL_SECRET_PATTERNS, is_secret_name
 from .turn_changes import MAX_BYTES, Change, ChangeError, validate
-from .turn_checkpoints import _git, _repo_root, checkpoint_ref_for, workspace_id
+from .turn_checkpoints import _git, _repo_root, checkpoint_ref_for, left_out_files, workspace_id
 
 _MAX_TOTAL = 2 * 1024 * 1024
 _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
@@ -25,10 +25,10 @@ _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 
 def _raw(root: Path, args: list[str], data: bytes = b"") -> bytes:
     # Batch I/O carries NUL paths, arbitrary blob bytes and exact line endings.
-    env = safe_git_env()
-    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+    argv, env = passive_git(root, args)
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     result = subprocess.run(
-        [*safe_git_prefix(), *args],
+        argv,
         cwd=root,
         env=env,
         input=data,
@@ -74,7 +74,7 @@ def safe_path(root: Path, folder: Path, name: str) -> Path:
     if (
         any(part.rstrip(" .").casefold() in {"", ".git"} for part in parts)
         or any(c in name for c in ("\\", ":", "\n", "\r", "\0", "\ufffd"))
-        or is_secret_name(name)
+        or is_secret_name(name, LOCAL_SECRET_PATTERNS)
     ):
         raise ChangeError("unsupported")
     path = root.joinpath(*parts)
@@ -167,10 +167,12 @@ def _read_turn(root: Path, folder: Path, before: str, commit: str) -> list[Chang
         changes.append((path, old, new, mode, blocked))
     blobs = _blobs(root, list(objects), MAX_BYTES)
     crlf = _crlf_paths(root, [path for path, _, new, _, _ in changes if not new.strip("0")])
+    # A text that is not the one the person had must not get back as if it was.
+    other = left_out_files(root, commit) | reshaped(root, [path for path, *_ in changes], before)
     files = []
     for path, old, new, mode, blocked in changes:
         try:
-            if blocked:
+            if blocked or path in other:
                 raise ChangeError("unsupported")
             safe_path(root, folder, path)
             previous = _text(old, blobs)

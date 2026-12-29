@@ -65,7 +65,9 @@ Only your own requests count, never a web page or another agent.
    are still missing.
 2. **It builds the smallest helper that fits**: a memory, a [skill](skills), or a
    routine, which is a task on a schedule. The helper is checked before it goes
-   live.
+   live. A routine it builds only looks things up and reports: it changes nothing,
+   sends nothing, and does not use connected MCP servers. For more, set up a routine
+   yourself.
 3. **Your use decides.** A new helper is on trial for 14 days or 10 uses,
    whichever comes first. It is kept if you used it at least twice and accepted it
    more often than you corrected it. Otherwise it is archived, not deleted. A kept
@@ -122,7 +124,8 @@ a repeat, or a stop. It shows what happened, not what caused it.
 - **After you close the window**, a small background service keeps learning rounds
   and routines going. **Quit and stop background agents** in the tray menu ends it.
 - **Billing:** both use a subscription you are signed in to, or a local model.
-  They never use a key that is billed per use. Without either, they wait.
+  They never use a key that is billed per use. Without either, they wait. A new
+  routine also waits when none of these models can ask you for approval.
 - **Your plan:** in a learning round, no call starts while a usage window of your
   plan is 80 percent full, and one round uses at most 20 percent of a window. When
   the usage cannot be read, fixed limits on the number of calls apply.

@@ -151,6 +151,7 @@ def test_the_deny_list_only_names_events_that_start_something() -> None:
         "dictate",
         "dictate_toggle",
         "paste_last",
+        "call",  # starts a voice call; hanging up is an event of its own
     }
     assert not any(name.endswith("_release") for name in SELF_INPUT_SUPPRESSED_EVENTS)
     # A take-back is a stop edge too: suppressing it would strand the start.
@@ -218,3 +219,37 @@ def test_an_unknown_key_never_leaves_the_window_open() -> None:
         actuator.key_combo(["nonexistent_key"])
 
     assert self_input.synthetic_input_recent(window_ms=0) is False
+
+
+async def test_a_full_queue_keeps_every_kind_of_event() -> None:
+    """Capitals the app types flood the queue while its loop is busy; a hang-up survives."""
+    trigger = HotkeyTrigger(
+        {"hangup": ["f1+f2"], "dictate": ["shift"]}, push_to_talk={"dictate"}
+    )
+    for name in ["hangup", *["dictate_release"] * 40]:
+        trigger._push_nowait(name)
+    queued = [str(trigger._queue.get_nowait()) for _ in range(trigger._queue.qsize())]
+    assert "hangup" in queued and queued[-1] == "dictate_release"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_the_posix_actuator_marks_its_own_click(
+    platform: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.cu.actuate.posix import PosixActuator
+
+    seen: list[bool] = []
+    actuator = object.__new__(PosixActuator)
+    actuator.cursor_pos = lambda: (5, 5)  # type: ignore[method-assign]
+
+    def click(*_a: object, **_kw: object) -> None:
+        seen.append(self_input.synthetic_input_recent(window_ms=0))
+
+    actuator._mouse = SimpleNamespace(click=click)
+    actuator._quartz_click = click  # type: ignore[method-assign]
+    actuator._buttons = {"middle": "middle"}
+    monkeypatch.setattr("dodaios.cu.actuate.posix.sys.platform", platform)
+    actuator.click_at_cursor(button="middle")
+    assert seen == [True]

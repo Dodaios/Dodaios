@@ -739,11 +739,12 @@ class CodexBrain:
         )
         elapsed = time.monotonic() - t0
         if error_text:
+            # Its text can quote the prompt; it travels in the exception only.
             log.warning(
-                "CodexBrain CLI: reported error after %.1fs rc=%s detail=%s",
+                "CodexBrain CLI: reported error after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                error_text[:200],
+                len(error_text),
             )
             raise RuntimeError(f"Codex (ChatGPT login) failed: {error_text[:300]}")
         if not answer:
@@ -751,10 +752,10 @@ class CodexBrain:
                 stderr_bytes.decode("utf-8", errors="replace").strip()[:300] if stderr_bytes else ""
             )
             log.warning(
-                "CodexBrain CLI: empty answer after %.1fs rc=%s detail=%s",
+                "CodexBrain CLI: empty answer after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError(
                 "Codex (ChatGPT login) returned no answer" + (f": {detail}" if detail else ".")

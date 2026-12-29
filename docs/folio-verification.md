@@ -405,9 +405,9 @@ reason in the pull request).
   `FolioStore.promote_checks`); a run judged before keeps what it named first.
   A run whose agent opened its own pull request from a branch of its own has
   nothing written down either, and was read as judged before: its merge kept
-  what an earlier, refused version had named. The judge passed none of that
-  pull request, so the adoption now writes down that nothing passed
-  (`builder._check`); the unit tests guard it, as no world adopts one.
+  what an earlier, refused version had named. The judge ran none of that
+  pull request's checks, so the adoption now writes down that nothing passed
+  (`builder._adopt`); the unit tests guard it, as no world adopts one.
 - A change's folder lost a leading dot (`checks.area` stripped `./`): a check
   kept for `.storybook/` guarded `storybook/` and never judged a change in
   `.storybook/` again. Fixed with the harness.

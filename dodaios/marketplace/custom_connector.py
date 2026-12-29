@@ -36,6 +36,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from dodaios.core.branding import PRODUCT_NAME
+from dodaios.core.http_guard import names_public_host, no_inward_async
+from dodaios.core.plugin_token_store import reserved_token_id
 from dodaios.marketplace.catalog import PluginSpec
 
 log = logging.getLogger(__name__)
@@ -163,6 +165,8 @@ def connector_id(name: str, url: str, taken: Iterable[str]) -> str:
     """
     host = (urlsplit(url).hostname or "").removeprefix("www.").removeprefix("mcp.")
     base = _slug(name) or _slug(host.split(".")[0]) or "connector"
+    if reserved_token_id(base):
+        base = f"connector-{base}"
     used = set(taken)
     if base not in used:
         return base
@@ -219,15 +223,17 @@ def _initialize_body() -> dict[str, Any]:
 
 
 def _same_host_only(origin_host: str):
-    """Response hook: a redirect may change the path, never the host."""
+    """Response hook: a redirect may change the path, never the host or port."""
 
     async def _check(response: httpx.Response) -> None:
         if not response.has_redirect_location:
             return
         location = response.headers.get("location") or ""
         target = response.url.join(location)
-        if (target.host or "").lower() != origin_host or (
-            response.url.scheme == "https" and target.scheme != "https"
+        # Only the step up to https may change the port with the scheme.
+        upgraded = response.url.scheme == "http" and target.scheme == "https"
+        if (target.host or "").lower() != origin_host or not (
+            upgraded or (target.scheme, target.port) == (response.url.scheme, response.url.port)
         ):
             raise ConnectorError(
                 "The server redirected to a different address. Enter the final "
@@ -315,24 +321,16 @@ def _is_auth_server(meta: Mapping[str, Any] | None) -> bool:
     )
 
 
-def _is_safe_auth_server(raw_url: str, connector_host: str) -> bool:
-    """Reject untrusted OAuth auth-server redirects to plain HTTP or non-public IPs."""
-    as_origin = urlsplit(raw_url.strip())
+def _is_safe_auth_server(raw_url: str, connector_url: str) -> bool:
+    """Reject untrusted OAuth auth-server redirects to plain HTTP or non-public hosts."""
+    as_origin, connector = urlsplit(raw_url.strip()), urlsplit(connector_url)
     as_host = (as_origin.hostname or "").lower()
-    if not as_host:
+    same_host = as_host == (connector.hostname or "").lower()
+    if not as_host or as_origin.scheme not in ("https", "http"):
         return False
-    same_host_http = as_origin.scheme == "http" and as_host == connector_host
-    if as_origin.scheme != "https" and not same_host_http:
+    if as_origin.scheme == "http" and not (same_host and connector.scheme == "http"):
         return False
-    if as_host == connector_host:
-        return True
-    try:
-        ip = ipaddress.ip_address(as_host)
-    except ValueError:  # hostname rather than IP literal
-        return as_host != "localhost"
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
+    return same_host or names_public_host(as_host)
 
 
 async def _discover_oauth(
@@ -364,7 +362,7 @@ async def _discover_oauth(
         servers = meta.get("authorization_servers")
         if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
             continue
-        if not _is_safe_auth_server(servers[0], host):
+        if not _is_safe_auth_server(servers[0], url):
             continue
         for as_url in _well_known_candidates(servers[0]):
             as_meta = await _get_json(client, as_url)
@@ -443,13 +441,14 @@ async def probe_connector(
         "User-Agent": f"{PRODUCT_NAME}/1.0",
         **dict(headers or {}),
     }
+    hooks: dict[str, Any] = no_inward_async(url)["event_hooks"] if transport is None else {}
     try:
         async with httpx.AsyncClient(
             timeout=_PROBE_TIMEOUT_S,
             follow_redirects=True,
             max_redirects=_MAX_REDIRECTS,
             transport=transport,
-            event_hooks={"response": [_same_host_only(host)]},
+            event_hooks={**hooks, "response": [_same_host_only(host)]},
         ) as client:
             async with client.stream(
                 "POST", url, json=_initialize_body(), headers=request_headers

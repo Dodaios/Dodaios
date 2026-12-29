@@ -307,7 +307,9 @@ def _explicit_memory_request(ctx: Any, agent_id: str) -> bool:
     from .surface import agent_id_of
 
     turn = current_chat_turn.get()
-    if turn is not None and (not turn.direct_user or agent_id_of(turn.session_id) != agent_id):
+    if turn is not None and (
+        not turn.persons_message or agent_id_of(turn.session_id) != agent_id
+    ):
         return False
     utterance = str(getattr(ctx, "user_utterance", "") or "")
     return bool(utterance) and requested_memory(utterance) is not None
@@ -569,7 +571,7 @@ class ProposeChangeTool:
         turn = current_chat_turn.get()
         own_user_turn = (
             turn is not None
-            and turn.direct_user
+            and turn.persons_message
             and agent_id_of(turn.session_id) == caller.agent_id
         )
         # A fresh agent takes its first identity from its person's turn in its
@@ -662,6 +664,18 @@ class ProposeChangeTool:
         return "safe"
 
 
+def _masked_output(vault: Any, agent_id: str, output: str) -> str:
+    from .credentials import CredentialError
+
+    if vault is None:
+        return output
+    try:
+        return str(vault.redact(agent_id, output))
+    except CredentialError as exc:  # what to mask is not known: nothing is shown
+        log.warning("society shell: output of %s is withheld (%s)", agent_id, exc)
+        return f"[hidden: {exc}]"
+
+
 class ShellTool:
     """Run a command in the agent's OWN workspace folder (agent-definition §3).
 
@@ -677,10 +691,12 @@ class ShellTool:
     #: Bare whitelist patterns ("git status") match this argument only.
     whitelist_command_arg: str = "command"
     description: str = (
-        "Run a shell command in YOUR workspace folder (your files live there; relative paths "
-        "resolve inside it, paths outside it are refused). Use it for scripts, file "
+        "Run a shell command that starts in YOUR workspace folder (your files live there; "
+        "`cwd` must stay inside it). It is an ordinary shell on this computer, not a sandbox: "
+        "leave paths outside the folder alone unless the task needs them. Use it for scripts, file "
         "conversions, git, package managers and small tools. Output is capped; long jobs get "
-        "a timeout_s up to 900. Destructive commands (delete, format, reset) ask the user first."
+        "a timeout_s up to 900. Where your chat asks, destructive commands (delete, format, "
+        "reset) ask the user first."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -699,6 +715,11 @@ class ShellTool:
     }
     is_action_tool: bool = True
 
+    @property
+    def cwd(self) -> Path:
+        """Where a command starts when the call names no folder."""
+        return self._workspace
+
     def __init__(
         self, runtime: Any, agent_id: str, *, workspace: Path, backend: Any = None
     ) -> None:
@@ -710,11 +731,44 @@ class ShellTool:
         #: applies from the very next command.
         self._backend = backend
 
-    @staticmethod
-    def _level(command: str) -> str:
+    def _starts_in(self, args: dict[str, Any]) -> str:
+        """The folder a command asks to start in, contained or not."""
+        return str(self._workspace / str(args.get("cwd") or ""))
+
+    def _passive_git(self) -> bool:
+        """Whether a plain git reading runs without the shell where this agent works.
+
+        Not on another computer, and not known for an agent the runtime has not read yet.
+        """
+        from .remote import backend_for
+
+        backend = self._backend
+        cached = getattr(self._runtime, "cached_agent", None)
+        if backend is None and cached is not None and (agent := cached(self._agent_id)):
+            backend = backend_for(agent, self._workspace)
+        return bool(getattr(backend, "passive_git", False))
+
+    def _level(self, command: str) -> str:
         from dodaios.safety.command_impact import classify_command
 
-        return str(classify_command(command).level)
+        return str(classify_command(command, passive_git=self._passive_git()).level)
+
+    async def _verdict(self, caller: Any, tier: str, level: str, ctx: Any) -> Any:
+        """The gate around this tool judged the chat's mode; a rule on ``core:shell`` is only
+        read here, and like every ask-first rule not in Bypass."""
+        from dodaios.safety.bypass import bypass_counts
+
+        from .approvals import Verdict, decide, must_ask
+        from .surface import chat_approval_mode, chat_of_call
+
+        mode = await chat_approval_mode(self._runtime, caller, chat_of_call(ctx, caller))
+        if mode == "bypass" and bypass_counts(getattr(ctx, "config", None)):
+            return decide(caller, "core:shell", tier, verb=level, approval_mode=mode)
+        verdict = decide(caller, "core:shell", tier, verb=level)
+        rules = caller.approval_rules.get("require_approval", [])
+        if verdict is Verdict.RUN and must_ask(rules, "core:shell", {"action": level}):
+            return Verdict.QUEUE
+        return verdict
 
     def risk_tier_for_args(self, args: dict[str, Any]) -> str | None:
         from dodaios.safety.command_impact import DESTRUCTIVE
@@ -723,6 +777,20 @@ class ShellTool:
         if command and self._level(command) == DESTRUCTIVE:
             return "ask"
         return None
+
+    def reversibility_for_args(self, args: dict[str, Any]) -> str | None:
+        """A command that provably only looks changes nothing; any other stays undeclared.
+
+        So does every command for cmd.exe, whose quoting the check does not know.
+        """
+        from dodaios.agent_chat.tools import shell_label
+        from dodaios.safety.command_look import is_look
+
+        shell, command = shell_label(), str(args.get("command") or "")
+        looks = shell != "cmd.exe" and is_look(
+            command, powershell=shell == "PowerShell", passive_git=self._passive_git()
+        )
+        return "reversible" if looks else None
 
     def describe_args(self, args: dict[str, Any]) -> dict[str, str] | None:
         command = str(args.get("command") or "").strip()
@@ -733,8 +801,14 @@ class ShellTool:
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
         from dodaios.safety.command_impact import DESTRUCTIVE
 
-        from .approvals import Verdict, decide
-        from .shell import DEFAULT_TIMEOUT_S, ContainmentError, resolve_contained
+        from .approvals import Verdict
+        from .shell import (
+            DEFAULT_TIMEOUT_S,
+            OUTPUT_CAP_CHARS,
+            ContainmentError,
+            cap_output,
+            resolve_contained,
+        )
 
         rt = self._runtime
         caller = await rt.roster.get(self._agent_id)
@@ -747,7 +821,7 @@ class ShellTool:
             return _failure(FailureReason.BLOCKED_BY_POLICY, "command is required")
         from dodaios.credential_broker.vault_guard import refusal
 
-        reason = refusal(command)
+        reason = await asyncio.to_thread(refusal, command, self._starts_in(args))
         if reason:
             # Reading the secret store would show the model every stored value.
             return _failure(FailureReason.BLOCKED_BY_POLICY, reason)
@@ -757,7 +831,7 @@ class ShellTool:
             return _failure(FailureReason.BLOCKED_BY_POLICY, str(exc))
         level = self._level(command)
         tier = "ask" if level == DESTRUCTIVE else "monitor"
-        verdict = decide(caller, "core:shell", tier, verb=level)
+        verdict = await self._verdict(caller, tier, level, ctx)
         if verdict is Verdict.BLOCK:
             return _failure(FailureReason.BLOCKED_BY_POLICY, "command class is blocked")
         if verdict is Verdict.QUEUE and getattr(ctx, "approved_by", None) != "user":
@@ -789,11 +863,22 @@ class ShellTool:
 
         vault = current_vault()
         secrets = await asyncio.to_thread(vault.shell_env, caller.agent_id) if vault else {}
-        if secrets and getattr(backend, "accepts_env", False):
-            result = await backend.run(command, cwd=cwd, timeout_s=timeout, extra_env=secrets)
+        if getattr(backend, "accepts_env", False):
+            from dodaios.cli_ctl.client import CHAT_SESSION_ENV
+            from dodaios.safety.tool_executor import runs_in_bypass, shell_env
+
+            env = shell_env(
+                {**secrets, CHAT_SESSION_ENV: caller.session_id}, command, str(cwd),
+                in_bypass=runs_in_bypass(getattr(ctx, "config", None)),
+            )
+            result = await backend.run(command, cwd=cwd, timeout_s=timeout, extra_env=env)
         else:
             result = await backend.run(command, cwd=cwd, timeout_s=timeout)
-        output = vault.redact(caller.agent_id, result.output) if vault else result.output
+        # Masked before it is shortened: half a value would not be recognized.
+        output = await asyncio.to_thread(
+            _masked_output, vault, caller.agent_id, result.uncut or result.output
+        )
+        output = cap_output(output, OUTPUT_CAP_CHARS)
         body = {
             "output": output,
             "exit_code": result.exit_code,

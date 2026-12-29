@@ -24,12 +24,14 @@ risk_policy:
 
 When gcloud is connected, drive Google Cloud through the **`cli_gcloud`** tool —
 headless, no browser login. This is the recipe for the common read tasks; it
-does NOT replace the risk gate (resource-changing commands still confirm).
+does NOT replace the risk gate (resource-changing commands ask first where the
+chat asks).
 
 ## Rules
 
 - **Read-first.** List/describe before changing anything. Treat any command that
-  creates, deletes, or modifies a resource as consequential — confirm first.
+  creates, deletes, or modifies a resource as consequential: run it only as the
+  person asked. The app asks first where the chat asks.
 - **Non-interactive.** gcloud runs with prompts disabled; never wait on a `(y/N)`.
 - **Honest on failure.** If a command exits non-zero (e.g. "billing API not
   enabled", "permission denied"), say exactly that — never invent a number.

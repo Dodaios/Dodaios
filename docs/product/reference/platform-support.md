@@ -28,9 +28,9 @@ rest of the app usable and state what is missing.
 
 | Requirement | Current support | Why it matters |
 |---|---|---|
-| Operating system | 64-bit Windows, macOS, or glibc-based Linux on x86-64 or Arm64 | The dependency gate covers both processor families; the Linux wheel floor is glibc 2.28 |
+| Operating system | 64-bit Windows, macOS, or glibc-based Linux on x86-64 or Arm64 | The dependency gate covers both processor families; the Linux wheel floor is glibc 2.28, or 2.34 for **Full** on x86-64 with Python 3.14 |
 | Python | 3.11 through 3.14; the downloaded desktop installers bring their own | The package requires Python 3.11 or newer and does not yet accept Python 3.15 |
-| Git | A working Git command; no minimum version is enforced | The command-line installer fetches Dodaios with it, and Dodaios-Agent missions use isolated Git worktrees |
+| Git | A working Git command; no minimum version is enforced, except 2.26 for a project that sets up its own Git filters or merge tools | The command-line installer fetches Dodaios with it, and Dodaios-Agent missions use isolated Git worktrees |
 | Internet connection | Required for installation; normally required for online providers and downloads | An already prepared local feature can keep working offline, but online models and services cannot |
 | Writable user storage | Required | Dodaios needs space for its environment, settings, models, logs, and user data |
 

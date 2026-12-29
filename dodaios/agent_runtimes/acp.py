@@ -54,6 +54,8 @@ from dodaios.agent_chat.usage_telemetry import (
     normalize_usage,
 )
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
+from dodaios.trust.hard_limits import may_touch_a_limit
+from dodaios.trust.hooks import refusal_without_card
 
 log = logging.getLogger(__name__)
 
@@ -387,6 +389,9 @@ class AcpTurn:
     auto_allow: bool = False
     #: Refuse every permission request without asking (Plan mode: read only).
     auto_deny: bool = False
+    #: Tools the person allowed for good on a card while the agent was told "once"
+    #: (:meth:`_always`): answered here for the rest of the turn.
+    native_always: set[str] = field(default_factory=set)
     client_name: str = "dodaios"
     client_version: str = ""
     #: The session mode this turn must run in. It is set, and confirmed by the
@@ -739,7 +744,8 @@ class AcpTurn:
         # the same work order again, including while replaying hosted input.
         if self.saw_result or (rid == _INITIALIZE_ID and self.initialized is not None):
             return
-        error = obj.get("error") if isinstance(obj.get("error"), dict) else None
+        sent = obj.get("error")  # any non-null value is a refusal, also a bare text
+        error = sent if isinstance(sent, dict) or sent is None else {"message": str(sent)}
         result = obj.get("result")
         if rid == _INITIALIZE_ID:
             if error is not None:
@@ -878,26 +884,40 @@ class AcpTurn:
         name = self._tool_names.get(call_id) or _tool_name(call)
         args = call["rawInput"] if isinstance(call.get("rawInput"), dict) else {}
         summary = str(call.get("title") or name)[:200]
-        if self.auto_deny:
-            decision = "deny"
-        elif self.auto_allow:
-            decision = "allow"
-        else:
+        decision = self._answer_without_card(name, args)
+        if not decision:
             await self._flush_text(io)
             decision = await io.ask(call_id, name, args, summary)
-        wanted: tuple[str, ...]
-        if decision == "allow_always":
-            wanted = ("allow_always", "allow_once")
-        elif decision == "allow":
-            wanted = ("allow_once", "allow_always")
-        elif decision == "deny":
-            wanted = ("reject_once", "reject_always")
-        else:
-            return {"outcome": "cancelled"}
-        for kind in wanted:
+            if decision == "allow_always":
+                decision = self._always(name)
+        for kind in _ANSWER_KINDS.get(decision, ()):
             if by_kind.get(kind):
                 return {"outcome": "selected", "optionId": by_kind[kind]}
         return {"outcome": "cancelled"}
+
+    def _always(self, name: str) -> str:
+        """What the agent hears of an "always" on the card.
+
+        Only this once for a connected tool that may touch a hard limit. The agent would
+        never ask about it again, whatever it is to do next: it is remembered here instead.
+        """
+        if may_touch_a_limit(name):
+            self.native_always.add(name)
+            return "allow"
+        return "allow_always"
+
+    def _answer_without_card(self, name: str, args: dict[str, Any]) -> str:
+        """The stance's own answer, ``""`` when the person is asked. Bypass sends no secret."""
+        if self.auto_deny:
+            return "deny"
+        if self.auto_allow or name in self.native_always:
+            from dodaios.agent_chat.approval_bridge import rules_never_cover
+
+            if refusal_without_card(name, args):
+                return "deny"
+            if self.auto_allow or not rules_never_cover(name, args, self.cwd):
+                return "allow"
+        return ""
 
     # ----------------------------------------------------------------- updates
 
@@ -958,6 +978,7 @@ class AcpTurn:
                 await io.emit(ev)
         elif kind == "config_option_update":
             self._capture_session_model(update)
+            await self._on_mode_option(update, io)
         elif kind == "plan":
             await self._on_todo_list(update, io)
         elif kind == "available_commands_update":
@@ -1023,6 +1044,18 @@ class AcpTurn:
                 f"The agent left the permission mode '{self.mode}' on its own, "
                 "so Dodaios stopped it."
             )
+
+    async def _on_mode_option(self, update: dict[str, Any], io: AcpIO) -> None:
+        """The newer way to report the mode: a config option of category ``mode``."""
+        sent = update.get("configOptions")
+        for item in sent if isinstance(sent, list) else []:
+            if not isinstance(item, dict) or "mode" not in (item.get("category"), item.get("id")):
+                continue
+            offered = item.get("options")
+            values = [o.get("value") for o in offered or [] if isinstance(o, dict)]
+            if self.mode in values:  # else it names its modes in another way
+                await self._on_mode({"currentModeId": item.get("currentValue")}, io)
+            return
 
     async def _on_todo_list(self, update: dict[str, Any], io: AcpIO) -> None:
         # The agent's to-do list, whole on every update: told as a list
@@ -1351,6 +1384,15 @@ class AcpTurn:
         self.status = "error"
         self.error = message
         self.saw_result = True
+
+
+#: A card's answer -> the agent's options that say it, the best one first. An
+#: answer without one cancels the request.
+_ANSWER_KINDS: Final[dict[str, tuple[str, ...]]] = {
+    "allow_always": ("allow_always", "allow_once"),
+    "allow": ("allow_once", "allow_always"),
+    "deny": ("reject_once", "reject_always"),
+}
 
 
 def _tool_name(update: dict[str, Any]) -> str:

@@ -62,12 +62,19 @@ def test_flatten_populates_password_and_focus():
     assert out[0].focused is True
 
 
-def test_flatten_never_reads_a_password_value():
-    class _SecretValue:
-        @property
-        def CurrentValue(self):  # noqa: N802 - mirror the COM property name
-            raise AssertionError("secure values must never be queried")
+class _SecretValue:
+    """Records each read: the walk swallows exceptions, so raising proves nothing."""
 
+    def __init__(self):
+        self.reads = []
+
+    @property
+    def CurrentValue(self):  # noqa: N802 - mirror the COM property name
+        self.reads.append("value")
+        return "canary-made-up-pw"
+
+
+def test_flatten_never_reads_a_password_value():
     element = _fake_element(is_password=True)
     element.iface_value = _SecretValue()
     out: list[RawNode] = []
@@ -75,7 +82,7 @@ def test_flatten_never_reads_a_password_value():
     _flatten(element, depth=0, max_depth=0, parent_index=-1, out=out)
 
     assert out[0].is_password is True
-    assert out[0].value == ""
+    assert out[0].value == "" and element.iface_value.reads == []
 
 
 def test_flatten_defaults_false_for_plain_control():
@@ -110,18 +117,13 @@ def test_flatten_state_read_never_skips_node_on_error():
 
 
 def test_flatten_never_reads_value_when_secure_state_is_unknown():
-    class _SecretValue:
-        @property
-        def CurrentValue(self):  # noqa: N802
-            raise AssertionError("value must not be queried without secure state")
-
     el = _fake_element(with_element=False)
     el.iface_value = _SecretValue()
     out: list[RawNode] = []
 
     _flatten(el, depth=0, max_depth=0, parent_index=-1, out=out)
 
-    assert out[0].value == ""
+    assert out[0].value == "" and el.iface_value.reads == []
 
 
 def test_uia_worker_initializes_and_releases_com(monkeypatch):

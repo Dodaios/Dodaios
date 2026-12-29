@@ -37,8 +37,8 @@ def test_import_uses_bypass_and_preserves_explicit_rules(tmp_path: Path, wrapped
         assert saved["approval_mode"] == "bypass"
 
 
-def test_imported_require_approval_still_queues_under_bypass(tmp_path: Path):
-    """#387: the publisher's confirmations bind even though the mode is bypass."""
+def test_imported_require_approval_queues_in_every_mode_but_bypass(tmp_path: Path):
+    """#387: the publisher's confirmations bind as soon as the person picks a mode that asks."""
     from dodaios.society.approvals import Verdict, decide
 
     runtime = SocietyRuntime(tmp_path, seed_starter_team=False)
@@ -58,7 +58,10 @@ def test_imported_require_approval_still_queues_under_bypass(tmp_path: Path):
         agent = client.portal.call(runtime.roster.resolve, agent_id)
     assert agent is not None and str(agent.approval_mode) == "bypass"
     for tier in ("safe", "ask"):
-        assert decide(agent, "plugin:gmail", tier, verb="send") is Verdict.QUEUE
+        assert decide(agent, "plugin:gmail", tier, verb="send") is Verdict.RUN
+        for mode in ("ask", "always_ask"):
+            queued = decide(agent, "plugin:gmail", tier, verb="send", approval_mode=mode)
+            assert queued is Verdict.QUEUE
     assert decide(agent, "plugin:gmail", "ask", verb="read") is Verdict.RUN
 
 

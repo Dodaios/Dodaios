@@ -293,10 +293,11 @@ def summarize(kind: str, payload: dict[str, Any]) -> str:
         )
     elif kind == "approval_rule":
         parts: list[str] = []
-        if payload.get("require_approval"):
-            parts.append("ask first: " + ", ".join(payload["require_approval"]))
+        # First what runs without asking from now on: the line is cut at its end.
         if payload.get("always_allow"):
             parts.append("always allow: " + ", ".join(payload["always_allow"]))
+        if payload.get("require_approval"):
+            parts.append("ask first: " + ", ".join(payload["require_approval"]))
         line = "Approval rules — " + "; ".join(parts)
     elif kind == "focus":
         line = "Reach first for: " + ", ".join(payload.get("focus", []))
@@ -602,12 +603,15 @@ async def apply(
 
         if task_store is None:
             return {"applied": False, "detail": "the task store is not available", "kind": kind}
+        from .autonomous_routines import origin_tags
+
+        origin = origin_tags(rt, str(action.get("session_id", agent.session_id)))
         operation = str(payload.get("operation") or "create")
         if operation != "create":
             from .routines import manage_routine
 
             try:
-                detail = await manage_routine(agent, payload, task_store, scheduler)
+                detail = await manage_routine(agent, payload, task_store, scheduler, origin=origin)
             except (ValueError, KeyError, RuntimeError) as exc:  # Return the failure detail.
                 return {"applied": False, "detail": str(exc), "kind": kind}
             return {"applied": True, "detail": detail, "kind": kind}
@@ -624,6 +628,7 @@ async def apply(
             )
         except (ValueError, KeyError) as exc:  # Return the invalid routine detail to the proposer.
             return {"applied": False, "detail": f"invalid routine: {exc}", "kind": kind}
+        spec = spec.model_copy(update={"tags": (*spec.tags, *origin)})
         task_id = await create_routine(task_store, scheduler, spec)
         return {
             "applied": True, "detail": f"routine scheduled ({task_id})",

@@ -21,13 +21,19 @@ just as important — what it must still get, because a sweep of the whole
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from dodaios import agent_accounts
 from dodaios.agentic_ide import session as session_mod
+from dodaios.agentic_ide.resume_store import SnapshotTerminal
 from dodaios.agentic_ide.session import Registry
+from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_IN_BYPASS
+from dodaios.core import calling_program
+from dodaios.core.calling_program import ASSISTANT_CALLER_ENV, FROM_OUTSIDE_ENV
+from dodaios.safety.bypass import OUTSIDE, asks_first
 from tests.fakes.fake_pty_manager import FakePtyManager
 
 
@@ -109,6 +115,33 @@ async def test_an_added_account_keeps_its_redirection_while_being_stripped(
     assert env is not None
     assert env["CLAUDE_CONFIG_DIR"] == str(second.config_dir)
     assert "CLAUDE_CODE_CHILD_SESSION" not in env
+
+
+async def test_a_pane_an_agent_opened_tells_the_app_so_and_the_persons_does_not(
+    registry: Registry, fake_pty: FakePtyManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    own_settings: Callable[[str, str], object],
+) -> None:
+    """What runs in it and calls the app counts as the assistant's (``cli_ctl.client``)."""
+    monkeypatch.setenv(ASSISTANT_CALLER_ENV, "assistant")  # the shell this app came from
+
+    async def told(agent: str = "claude", **opened: object) -> dict[str, str]:
+        term = await registry.add_terminal(agent=agent, **opened)
+        await registry.attach(term.name, 80, 24, _noop, _noop_exit)
+        assert SnapshotTerminal.from_dict(term.to_snapshot().to_dict()).told == term.told
+        return calling_program.told_by(fake_pty.spawns[-1]["env"])
+
+    await registry.start(str(tmp_path), [{"agent": "claude"}])
+    assert await told() == {}
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}')
+    assert await told(by_agent=True) == {ASSISTANT_CALLER_ENV: ASSISTANT_IN_BYPASS}
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "default"}}')
+    assert await told(by_agent=True) == {ASSISTANT_CALLER_ENV: ASSISTANT}
+    with asks_first(OUTSIDE):
+        assert await told(by_agent=True) == {ASSISTANT_CALLER_ENV: ASSISTANT, FROM_OUTSIDE_ENV: "1"}
+    # A plain shell has no mode: it goes by the chat that opened it.
+    assert await told("shell", by_agent=True) == {ASSISTANT_CALLER_ENV: ASSISTANT_IN_BYPASS}
+    with asks_first():
+        assert await told("shell", by_agent=True) == {ASSISTANT_CALLER_ENV: ASSISTANT}
 
 
 async def test_a_codex_pane_is_not_confined_to_the_parents_sandbox(

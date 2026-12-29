@@ -92,7 +92,7 @@ request, merge queue, and again on the push of the same commit).
 | Stage | What it does | Script |
 | --- | --- | --- |
 | `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
-| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, bash 3.2; on a pull request also no new German, documentation that follows the code and unrelated history, and the Folio mutation check `folio-mutants` when Folio, its harness, or the light list and lock it is installed from changed, about 7 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
+| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, git calls, bash 3.2; on a pull request also no new German, documentation that follows the code and unrelated history, and the Folio mutation check `folio-mutants` when Folio, its harness, or the light list and lock it is installed from changed, about 7 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
@@ -233,6 +233,12 @@ lowers the baseline by hand, because `ratchet-baselines.yml` does not run this g
 `tests/unit/ci/test_core_imports_nothing_higher.py` fails on any import of a higher
 package from core. To fix a violation, move the shared name down into the lower
 layer, or let the lower layer publish an event that the higher one subscribes to.
+
+`git-calls` (`check_git_calls.py`) keeps the programs that a folder's own git config names
+from starting. Product code runs git through `passive_git` in `dodaios/core/git_safe.py`;
+every other start of git needs its function in `ALLOWED` in the script, with the reason.
+There is no baseline and no `--update`, and an entry whose function starts no git any more
+fails too.
 
 ### Code split out of a file
 

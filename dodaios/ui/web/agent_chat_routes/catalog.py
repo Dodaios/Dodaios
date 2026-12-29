@@ -18,9 +18,8 @@ from fastapi import (
 from dodaios.agent_chat import typeahead
 from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS, claude_code_models, rows_for
 from dodaios.agent_chat.permissions import (
-    default_permission,
+    catalog_modes,
     ladder_key,
-    permission_modes,
     safest_mode,
 )
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
@@ -322,8 +321,7 @@ def _catalog_rows(
         # composer shows the words the thing that runs actually understands —
         # except on the Jarvis surface, where one ladder serves every seat.
         ladder = ladder_key(surface, runner)
-        d["permission_modes"] = [m.to_dict() for m in permission_modes(ladder)]
-        d["default_permission_mode"] = default_permission(ladder)
+        d |= catalog_modes(ladder)
         # Which characters open the composer's typeahead on this seat —
         # decided here, from the runner, so the box never offers a "/" list
         # to a seat that would read it as plain text.
