@@ -31,9 +31,9 @@ A round asks for many cheap candidates in one call, then filters them in Python:
    job without crossing that limit, and the reshaped candidates are judged
    again; a second refusal is final.
 3. **Novelty.** The distance to the nearest current capability of the map and
-   to the nearest earlier candidate, any but one no judgement could judge, by
-   the map's own word measure (:class:`JobIndex`); below :data:`MIN_DISTANCE`
-   it is a duplicate.
+   to the nearest earlier candidate that :func:`counts` (not one an evidence rule
+   refused or no judgement could judge), by the map's own word measure
+   (:class:`JobIndex`); below :data:`MIN_DISTANCE` it is a duplicate.
 
 What passes is ranked by spread first (:func:`spread`): no two of the top
 candidates share a source and a move. At most :data:`PASS_ON` of them are
@@ -46,8 +46,9 @@ answer could not be read) stores nothing and waits :data:`RETRY_MS`, doubling,
 before it runs again (:func:`defer`). Every call goes the way research asks
 (:func:`dodaios.folio.investigate.answer`): a subscription or a local model, never
 a per-token key, yielding to the person's own sessions, with a budget sized to the
-longest answer Python reads from it. What reads the database or scores words runs
-off the event loop.
+longest answer Python reads from it and the time a slow local model needs for it
+(:func:`dodaios.folio.capacity.seconds_for`). What reads the database or scores words
+runs off the event loop.
 
 The table ``opportunities`` lives in ``folio.db`` and belongs to this module (the
 store lends its connection, as for the capability map). Nothing here is a
@@ -59,7 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
+import sqlite3
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -146,9 +147,12 @@ RETRY_MS: Final[int] = 3_600_000
 #: finishes the round costs one attempt a day.
 RETRY_MAX_MS: Final[int] = 86_400_000
 
-_META_ROUND: Final[str] = "opportunities.round."
-_META_SUBJECTS: Final[str] = "opportunities.subjects."
-_META_RETRY: Final[str] = "opportunities.retry."
+
+def _key(kind: str, project: str) -> str:
+    """The ``meta`` key of one project's newest ``round``, the ``subjects`` it read and
+    the ``retry`` it waits for: each project has its own."""
+    return f"opportunities.{kind}.{project}"
+
 
 PROPOSE: Final[str] = f"""Propose capabilities a software project does not have yet. Work from
 four sources and name one for each candidate:
@@ -178,7 +182,7 @@ Reshape each one: the same job for the same people, done without crossing that l
 {candidates: [{candidate, job, text}]} by number, job in at most 12 words, text in one or two
 sentences. Leave a candidate out when its job cannot be done without crossing the limit."""
 
-_TABLE: Final[str] = """
+_CREATE_TABLE: Final[str] = """
 CREATE TABLE IF NOT EXISTS opportunities (
     id            TEXT PRIMARY KEY,
     project       TEXT NOT NULL,
@@ -193,12 +197,15 @@ CREATE TABLE IF NOT EXISTS opportunities (
     state         TEXT NOT NULL,
     reason        TEXT NOT NULL DEFAULT '{}',
     reshaped_from TEXT NOT NULL DEFAULT '',
-    distance      REAL NOT NULL DEFAULT 1.0,
+    distance      REAL,
     rank          INTEGER NOT NULL DEFAULT 0,
-    created_ms    INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS opportunities_project ON opportunities(project, created_ms);
+    created_ms    INTEGER NOT NULL,
+    words         TEXT NOT NULL DEFAULT ''
+)
 """
+_CREATE_INDEX: Final[str] = (
+    "CREATE INDEX IF NOT EXISTS opportunities_project ON opportunities(project, created_ms)"
+)
 _COLS: Final[str] = (
     "id, project, round, n, source, move, job, text, evidence, detail, state, reason,"
     " reshaped_from, distance, rank, created_ms"
@@ -232,8 +239,9 @@ class Candidate:
     reason: dict[str, Any] = field(default_factory=dict)
     #: The refused candidate this one reshapes.
     reshaped_from: str = ""
-    #: To the nearest capability or earlier candidate, 0 (the same words) to 1 (none shared).
-    distance: float = 1.0
+    #: To the nearest capability or earlier candidate, 0 (the same words) to 1 (none
+    #: shared); ``None`` while it was not measured (refused before novelty).
+    distance: float | None = None
     #: Its place among what passed, from 1; 0 when it did not pass.
     rank: int = 0
     created_ms: int = 0
@@ -253,7 +261,7 @@ class Candidate:
             "state": self.state,
             "reason": dict(self.reason),
             "reshaped_from": self.reshaped_from,
-            "distance": round(self.distance, 3),
+            "distance": None if self.distance is None else round(self.distance, 3),
             "rank": self.rank,
             "at_ms": self.created_ms,
         }
@@ -265,8 +273,38 @@ class Candidate:
 def _ensure(store: FolioStore) -> None:
     conn, lock = store.database()
     with lock:
-        conn.executescript(_TABLE)
+        held = {str(row[1]) for row in conn.execute("PRAGMA table_info(opportunities)")}
+        if held and "words" not in held:
+            _rebuild(conn)
+        conn.execute(_CREATE_TABLE)
+        conn.execute(_CREATE_INDEX)
         conn.commit()
+
+
+def _rebuild(conn: sqlite3.Connection) -> None:
+    """The table as an earlier build of this module wrote it, without the words of each
+    job and with 1.0 as the distance of a candidate never measured: rebuilt in one
+    transaction, every row kept, each job split into its words once."""
+    jobs = conn.execute("SELECT id, job FROM opportunities").fetchall()
+    conn.execute("BEGIN")
+    with conn:
+        conn.execute("ALTER TABLE opportunities RENAME TO opportunities_before")
+        conn.execute(_CREATE_TABLE)
+        conn.execute(
+            f"INSERT INTO opportunities ({_COLS}) SELECT {_COLS} FROM opportunities_before"  # noqa: S608 - fixed columns
+        )
+        # Only what passed the evidence rules and the charter was ever measured.
+        conn.execute("UPDATE opportunities SET distance = NULL WHERE state = 'refused'")
+        conn.executemany(
+            "UPDATE opportunities SET words = ? WHERE id = ?",
+            [(_stored(capabilities._words(str(job))), key) for key, job in jobs],
+        )
+        conn.execute("DROP TABLE opportunities_before")
+
+
+def _stored(words: Iterable[str]) -> str:
+    """Words as the table keeps them: split once, when a candidate is written."""
+    return " ".join(sorted(words))
 
 
 def _row(row: Sequence[Any]) -> Candidate:
@@ -284,7 +322,7 @@ def _row(row: Sequence[Any]) -> Candidate:
         state=str(row[10]),
         reason=_loads(row[11], {}),
         reshaped_from=str(row[12]),
-        distance=float(row[13]),
+        distance=None if row[13] is None else float(row[13]),
         rank=int(row[14]),
         created_ms=int(row[15]),
     )
@@ -314,22 +352,31 @@ def candidates(
     return [_row(row) for row in rows]
 
 
-def _earlier(store: FolioStore, project: str) -> list[tuple[str, str]]:
-    """``(id, job)`` of every earlier candidate of ``project``, the newest first: what a
-    round is shown and measures novelty against. All but those no judgement could
-    judge (``unjudged``), which may come again. Only what that needs is read."""
+def counts(state: str, reason: str) -> bool:
+    """Whether a stored candidate (its ``state`` and its ``reason`` as stored) is one later
+    rounds measure novelty against: all but one refused for anything but crossing a
+    hard limit. One that an evidence rule refused, or no judgement could judge
+    (``unjudged``), was never judged as an idea: the same idea may come again, founded."""
+    return state != "refused" or _loads(reason, {}).get("code") == "limit"
+
+
+def _earlier(store: FolioStore, project: str) -> list[tuple[str, str, frozenset[str]]]:
+    """``(id, job, words)`` of every earlier candidate of ``project`` that
+    :func:`counts`, the newest first: what a round is shown and measures novelty
+    against. Only what that needs is read, and no job is split again: its words were
+    stored with it."""
     _ensure(store)
     conn, lock = store.database()
     with lock:
         rows = conn.execute(
-            "SELECT id, job, state, reason FROM opportunities WHERE project = ?"
+            "SELECT id, job, words, state, reason FROM opportunities WHERE project = ?"
             " ORDER BY created_ms DESC, n",
             (project,),
         ).fetchall()
     return [
-        (str(key), str(job))
-        for key, job, state, reason in rows
-        if state != "refused" or _loads(reason, {}).get("code") != "unjudged"
+        (str(key), str(job), frozenset(str(words).split()))
+        for key, job, words, state, reason in rows
+        if counts(str(state), str(reason))
     ]
 
 
@@ -352,8 +399,8 @@ def _save(store: FolioStore, rows: Sequence[Candidate], summary: dict[str, Any])
     project = str(summary["project"])
     with lock, conn:
         conn.executemany(
-            f"INSERT OR REPLACE INTO opportunities ({_COLS})"  # noqa: S608 - fixed columns
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            f"INSERT OR REPLACE INTO opportunities ({_COLS}, words)"  # noqa: S608 - fixed columns
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 (
                     row.id,
@@ -369,9 +416,10 @@ def _save(store: FolioStore, rows: Sequence[Candidate], summary: dict[str, Any])
                     row.state,
                     json.dumps(row.reason, ensure_ascii=False),
                     row.reshaped_from,
-                    float(row.distance),
+                    row.distance,
                     row.rank,
                     row.created_ms,
+                    _stored(capabilities._words(row.job)),
                 )
                 for row in rows
             ],
@@ -380,28 +428,28 @@ def _save(store: FolioStore, rows: Sequence[Candidate], summary: dict[str, Any])
             "INSERT INTO meta (key, value) VALUES (?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
-        conn.execute(upsert, (_META_ROUND + project, json.dumps(summary)))
+        conn.execute(upsert, (_key("round", project), json.dumps(summary)))
         subject = str(summary.get("subject") or "")
         if subject:
             found = conn.execute(
-                "SELECT value FROM meta WHERE key = ?", (_META_SUBJECTS + project,)
+                "SELECT value FROM meta WHERE key = ?", (_key("subjects", project),)
             ).fetchone()
             read = [s for s in _loads(found[0] if found else "", []) if isinstance(s, str)]
-            conn.execute(upsert, (_META_SUBJECTS + project, json.dumps([*read, subject][-60:])))
+            conn.execute(upsert, (_key("subjects", project), json.dumps([*read, subject][-60:])))
         # A round that finished ends the wait of the ones that could not.
-        conn.execute("DELETE FROM meta WHERE key = ?", (_META_RETRY + project,))
+        conn.execute("DELETE FROM meta WHERE key = ?", (_key("retry", project),))
 
 
 def last_round(store: FolioStore, project: str) -> dict[str, Any]:
     """The summary of a project's newest round, ``{}`` before the first."""
-    found = _loads(store.meta(_META_ROUND + project), {})
+    found = _loads(store.meta(_key("round", project)), {})
     return found if isinstance(found.get("at_ms"), int) else {}
 
 
 def deferred(store: FolioStore, project: str) -> dict[str, int]:
     """The wait of a round that could not finish: ``{"at_ms", "times"}``, when it may
     run again and how many rounds in a row did not finish; ``{}`` when none waits."""
-    found = _loads(store.meta(_META_RETRY + project), {})
+    found = _loads(store.meta(_key("retry", project)), {})
     if not isinstance(found, dict):
         return {}
     at, times = _number(found.get("at_ms")), _number(found.get("times"))
@@ -414,7 +462,7 @@ def defer(store: FolioStore, project: str, stamp: int) -> int:
     at most :data:`RETRY_MAX_MS`."""
     times = deferred(store, project).get("times", 0) + 1
     at = stamp + min(RETRY_MAX_MS, RETRY_MS * 2 ** min(times - 1, 16))
-    store.set_meta(_META_RETRY + project, json.dumps({"at_ms": at, "times": times}))
+    store.set_meta(_key("retry", project), json.dumps({"at_ms": at, "times": times}))
     return at
 
 
@@ -445,13 +493,14 @@ def _number(value: Any) -> int | None:
 def parse(
     raw: Mapping[str, Any], *, project: str, round_id: str, stamp: int
 ) -> tuple[list[Candidate], int]:
-    """The candidates of an answer, at most :data:`PER_SOURCE` per source. Returns them
-    and how many entries could not be read (no known source or move, no job or text)."""
+    """The candidates of an answer, at most :data:`PER_SOURCE` per source, over every
+    entry of it (its budget bounds it). Returns them and how many entries, wherever
+    they stand, could not be read (no known source or move, no job or text)."""
     rows = raw.get("candidates")
     found: list[Candidate] = []
     unreadable = 0
     per: Counter[str] = Counter()
-    for entry in (rows if isinstance(rows, list) else [])[: ROUND_CANDIDATES * 2]:
+    for entry in rows if isinstance(rows, list) else []:
         if not isinstance(entry, dict):
             unreadable += 1
             continue
@@ -647,57 +696,83 @@ class Unreadable(ValueError):
 class JobIndex:
     """Jobs to measure a new one against, by the capability map's measure
     (:meth:`capabilities.CapabilityMap.nearest`): a weighted Dice coefficient over the
-    words that can name a job, a word weighing ``log(1 + (N - n + 0.5) / (n + 0.5))``
-    when ``n`` of the ``N`` jobs held hold it.
+    words that can name a job, a word weighing :func:`capabilities.weight` when ``n``
+    of the ``N`` jobs held hold it.
 
-    Each job is split into words once, and a measure scores only the jobs that share
-    a word with it, so a round measures all its candidates against the whole map and
-    every earlier candidate without reading or splitting them again."""
+    A job is held with its words, split once (an earlier candidate's when it was
+    stored), and a measure scores only the jobs that can still be the nearest
+    (:meth:`nearest`)."""
 
-    def __init__(self, jobs: Iterable[tuple[str, str, str]] = ()) -> None:
-        #: ``(key, job, words)`` in the order added.
+    def __init__(self, jobs: Iterable[tuple[str, str, frozenset[str]]] = ()) -> None:
+        #: ``(key, job, words)`` in the order held.
         self._jobs: list[tuple[str, str, frozenset[str]]] = []
         self._held: Counter[str] = Counter()
         self._holding: dict[str, list[int]] = {}
         for key, job, words in jobs:
             self.add(key, job, words)
 
-    def add(self, key: str, job: str, words: str = "") -> None:
-        """Hold ``job``, measured by the words of ``words`` (of ``job`` when empty)."""
-        bag = capabilities._words(words or job)
+    def add(self, key: str, job: str, words: frozenset[str]) -> None:
+        """Hold ``job``, measured by ``words`` (:func:`capabilities._words` of it, or of
+        it and its area)."""
         place = len(self._jobs)
-        self._jobs.append((key, job, bag))
-        self._held.update(bag)
-        for word in bag:
+        self._jobs.append((key, job, words))
+        self._held.update(words)
+        for word in words:
             self._holding.setdefault(word, []).append(place)
 
     def nearest(self, job: str) -> tuple[str, str, float]:
         """The job held nearest to ``job``, as ``(key, job, score)``, the first held of
-        equals; ``("", "", 0.0)`` when none shares a word with it."""
+        equals; ``("", "", 0.0)`` when none shares a word with it.
+
+        The words of ``job`` are taken the weightiest first, and the jobs holding each
+        are scored. A job holding none of the words taken so far shares at most the
+        rest, of weight ``R``, and its own words weigh at least what it shares, so it
+        scores at most ``2R / (asked + R)``: once that is below the best score found, no
+        job left can be nearer, and none is scored. A job that shares only words most
+        jobs hold is scored only while nothing nearer has been found."""
         query = capabilities._words(job)
-        if not query or not self._jobs:
+        total = len(self._jobs)
+        if not query or not total:
             return "", "", 0.0
-        held, total = self._held, len(self._jobs)
+        weights: dict[str, float] = {}
 
-        def weight(word: str) -> float:
-            n = held[word]
-            return math.log(1 + (total - n + 0.5) / (n + 0.5))
+        def weighs(word: str) -> float:
+            found = weights.get(word)
+            if found is None:
+                found = weights[word] = capabilities.weight(self._held[word], total)
+            return found
 
-        asked = sum(weight(word) for word in query)
+        order = sorted(query, key=lambda word: (-weighs(word), word))
+        asked = sum(weighs(word) for word in order)
         best: tuple[str, str, float] = ("", "", 0.0)
-        for place in sorted({p for word in query for p in self._holding.get(word, ())}):
-            key, text, bag = self._jobs[place]
-            score = 2 * sum(weight(w) for w in query & bag) / (asked + sum(weight(w) for w in bag))
-            if score > best[2]:
-                best = (key, text, score)
+        first = total  # the place of the best: of equals, the first held
+        scored: set[int] = set()
+        for i, word in enumerate(order):
+            rest = sum(weighs(w) for w in order[i:])
+            if 2 * rest / (asked + rest) < best[2] - _EVEN:
+                break
+            for place in self._holding.get(word, ()):
+                if place in scored:
+                    continue
+                scored.add(place)
+                key, text, bag = self._jobs[place]
+                score = _score(query, bag, weighs, asked)
+                if score > best[2] or (score == best[2] and place < first):
+                    best, first = (key, text, score), place
         return best
 
 
-def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, float]:
-    """The one of ``others`` (``(id, job)``) whose job is nearest to ``job`` by words
-    (:class:`JobIndex`), as ``(id, job, score)``; ``("", "", 0.0)`` when none shares a
-    word."""
-    return JobIndex((key, text, text) for key, text in others).nearest(job)
+#: How far a bound may fall below the best score by rounding alone: a job that could
+#: tie the best is still scored.
+_EVEN: Final[float] = 1e-12
+
+
+def _score(
+    query: frozenset[str], bag: frozenset[str], weighs: Callable[[str], float], asked: float
+) -> float:
+    """The weighted Dice coefficient of ``query`` (its words weighing ``asked``) and one
+    job held with the words ``bag``."""
+    return 2 * sum(weighs(w) for w in query & bag) / (asked + sum(weighs(w) for w in bag))
 
 
 def novelty(capability: JobIndex, earlier: JobIndex, job: str) -> tuple[float, dict[str, Any]]:
@@ -731,7 +806,7 @@ def spread(passed: Sequence[Candidate]) -> list[Candidate]:
                 (c.source, c.move) in pairs,
                 c.source in seen_sources,
                 c.move in seen_moves,
-                -c.distance,
+                -(c.distance or 0.0),
                 c.n,
             ),
         )
@@ -757,24 +832,27 @@ def pick(ranked: Sequence[Candidate]) -> list[Candidate]:
 def _measure(
     rows: Sequence[Candidate],
     current: Sequence[capabilities.Entry],
-    earlier: Sequence[tuple[str, str]],
+    earlier: Sequence[tuple[str, str, frozenset[str]]],
 ) -> None:
     """Mark duplicates of the map's ``current`` entries, of the ``earlier`` candidates
-    and of a candidate of the round that passed before; rank what passes by spread;
-    choose the top. Blocking: it scores words."""
-    capability = JobIndex((entry.id, entry.job, f"{entry.job} {entry.area}") for entry in current)
-    before = JobIndex((key, job, job) for key, job in earlier)
+    (``(id, job, words)``) and of a candidate of the round that passed before; rank what
+    passes by spread; choose the top. The distance is kept to three places, and the
+    state follows the number kept. Blocking: it scores words."""
+    capability = JobIndex(
+        (entry.id, entry.job, capabilities._words(f"{entry.job} {entry.area}")) for entry in current
+    )
+    before = JobIndex(earlier)
     passed: list[Candidate] = []
     for row in sorted(rows, key=lambda r: r.n):
         distance, near = novelty(capability, before, row.job)
         row.distance = round(distance, 3)
-        if distance < MIN_DISTANCE:
+        if row.distance < MIN_DISTANCE:
             row.state = "duplicate"
             row.reason = {"code": "duplicate", **near, "distance": row.distance}
             continue
         row.state = "passed"
         passed.append(row)
-        before.add(row.id, row.job)
+        before.add(row.id, row.job, capabilities._words(row.job))
     ranked = spread(passed)
     for place, row in enumerate(ranked, 1):
         row.rank = place
@@ -818,7 +896,7 @@ def _subject(store: FolioStore, project: str) -> str:
         if item.data.get("subject") in sources.SUBJECTS
     ]
     pool = list(dict.fromkeys(chosen_before)) or list(sources.SUBJECTS)
-    read = [s for s in _loads(store.meta(_META_SUBJECTS + project), []) if isinstance(s, str)]
+    read = [s for s in _loads(store.meta(_key("subjects", project)), []) if isinstance(s, str)]
 
     def last_read(subject: str) -> int:
         return max((i for i, s in enumerate(read) if s == subject), default=-1)
@@ -828,7 +906,7 @@ def _subject(store: FolioStore, project: str) -> str:
 
 def _inputs(
     store: FolioStore, project: str
-) -> tuple[list[capabilities.Entry], str, list[tuple[str, str]]]:
+) -> tuple[list[capabilities.Entry], str, list[tuple[str, str, frozenset[str]]]]:
     """What a round reads of ``folio.db`` before it asks: the map's current entries (a
     stale one is a capability the project lost), the public subject it reads and every
     earlier candidate (:func:`_earlier`). Blocking."""
@@ -1046,7 +1124,7 @@ class Opportunities:
                     {"ref": ref, "title": row["title"], "text": row["text"]}
                     for ref, row in readings.items()
                 ],
-                "earlier": [job for _key, job in earlier[:EARLIER_SHOWN]],
+                "earlier": [job for _key, job, _words in earlier[:EARLIER_SHOWN]],
             },
             max_tokens=PROPOSE_MAX_TOKENS,
         )
@@ -1183,9 +1261,6 @@ class Opportunities:
             max_tokens=ANSWER_BASE_TOKENS + RESHAPE_TOKENS_PER_CANDIDATE * len(refused),
         )
         work.calls += 1
-        if not isinstance(answer.get("candidates"), list):
-            # Not an answer that left every candidate out: it could not be read.
-            raise Unreadable("the reshaping could not be read")
         reshaped = _reshapings(work, refused, answer)
         work.rows.extend(reshaped)
         if not reshaped:
@@ -1227,21 +1302,32 @@ def _reshapings(
     work: Round, refused: Sequence[Candidate], answer: Mapping[str, Any]
 ) -> list[Candidate]:
     """The reshaped version of each refused candidate the answer brought back, as new
-    rows after the round's; a refusal whose reshaping did not come back is final."""
-    reshaped: list[Candidate] = []
+    rows after the round's; a refusal whose reshaping did not come back is final.
+
+    Raises :class:`Unreadable` for an answer that is not a list of candidates (not
+    JSON, cut off) or whose entries could none be read (no number of a refused
+    candidate with a job and a text: numbers written as text, say): that is no answer
+    that left every candidate out."""
     entries = answer.get("candidates")
-    by_number: dict[int, Mapping[str, Any]] = {}
-    for entry in entries if isinstance(entries, list) else []:
-        number = _number(entry.get("candidate")) if isinstance(entry, dict) else None
-        if number is not None and 1 <= number <= len(refused) and number not in by_number:
-            by_number[number] = entry
+    if not isinstance(entries, list):
+        raise Unreadable("the reshaping could not be read")
+    by_number: dict[int, tuple[str, str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        number = _number(entry.get("candidate"))
+        job = _clean(entry.get("job"), MAX_JOB_CHARS)
+        text = _clean(entry.get("text"), MAX_TEXT_CHARS)
+        if number is not None and 1 <= number <= len(refused) and job and text:
+            by_number.setdefault(number, (job, text))
+    if entries and not by_number:
+        raise Unreadable("no reshaping of the answer could be read")
+    reshaped: list[Candidate] = []
     for number, original in enumerate(refused, 1):
-        entry = by_number.get(number)
-        job = _clean(entry.get("job"), MAX_JOB_CHARS) if entry else ""
-        text = _clean(entry.get("text"), MAX_TEXT_CHARS) if entry else ""
-        if not job or not text:
+        if number not in by_number:
             original.reason["final"] = True  # no reshaping came back: the refusal stands
             continue
+        job, text = by_number[number]
         again = Candidate(
             id=new_id(),
             project=original.project,
@@ -1264,8 +1350,9 @@ def _reshapings(
 
 def page(store: FolioStore, project: str) -> dict[str, Any]:
     """A project's newest round for ``GET /api/folio``: its counts (``written``, and of
-    them ``refused``, ``duplicate``, ``passed``, ``chosen``; never a share) and its rows,
-    what was chosen first. Before the first round ``round`` is ``null``: none ran yet.
+    them ``refused``, ``duplicate``, ``passed``, ``chosen``; never a share) and its rows:
+    every ranked one by rank (the chosen are the top of it), then the unranked ones in
+    the order written. Before the first round ``round`` is ``null``: none ran yet.
     ``next_ms`` is when the next may run, 0 when it may run now and none ran yet."""
     last = last_round(store, project)
     rows = (

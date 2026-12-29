@@ -131,9 +131,15 @@ refused with that reason and nothing is touched.
 - **Investigations** (`research.py`): while capacity is free, the project loop
   takes one research step, alternating between enabled projects. An investigation
   has its own record in `folio.db` and can advance when all eight proposal slots
-  are full. No daily discovery quota applies. An empty round waits for new
-  evidence and periodically checks for outside developments. The separate
-  daily limit for starting automatic builds still applies.
+  are full. No daily discovery quota applies. A model call of research, the
+  capability map, the charter or the opportunity round may run as long as the
+  slowest seat it waits for needs, a local model on a CPU alone: the self-build
+  loop's two minutes, and the time to read its prompt at 20 tokens a second (3
+  characters a token) and to write its whole budget at 5 (`capacity.seconds_for`).
+  A faster seat answers sooner; one that stopped is given up after that time.
+  An empty round waits for new evidence and periodically checks for outside
+  developments. The separate daily limit for starting automatic builds still
+  applies.
 - Research has a second kind of investigation, the opportunity round: capabilities
   the project does not have yet, from outside its code ("Opportunities", below).
   It takes the slot of a discovery when one is due.
@@ -592,7 +598,9 @@ bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
 off; scripts written without spaces (Chinese, Japanese, Korean) are read as
 pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
 `n` of the project's `N` entries hold it, so a word every entry holds says
-almost nothing. Nothing scored under 0.15 is returned: an empty list means no
+almost nothing; `N` counts as at least 2, since one entry alone holds every
+word it has and cannot tell a word that names its job from one every job would
+have. Nothing scored under 0.15 is returned: an empty list means no
 entry shares a word that tells jobs apart. It is scored in Python over the
 project's list rather than with SQLite FTS5: the answer is the same on every
 SQLite build and platform, the weights need the whole list anyway, and FTS5's
@@ -730,17 +738,20 @@ two calls; with reshaping, four. Every call's budget has room for the longest
 answer in the asked form that Python reads (600 tokens for its frame, and per
 entry at about 3 characters a token: 340 for a candidate, 140 for a verdict
 with a reason of 240 characters, 200 for a reshaped candidate), so no such
-answer is cut off.
+answer is cut off, and the time a local model on a CPU alone needs to write it
+(the proposal's 8,760 tokens at 5 a second; see "Investigations" above), so a
+round finishes on a headless server with no subscription.
 
 1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
    a job in at most 12 words and one or two sentences. It is shown the
    charter (its principles numbered from 1), 60 of the map's current jobs (by
    area), up to 20 each of the person's threads, counted requests and issues,
    the public readings (2,000 characters of each) and the jobs of the 40 newest
-   earlier candidates (none left `unjudged`). A source's entries beyond its 6
-   are left out. What cannot be read (no known source or move, no job or text)
-   is counted, not stored; a job, text and field are cut at 160, 320 and 80
-   characters.
+   earlier candidates that count for novelty (step 4). Every entry of the answer
+   is read (its budget bounds it): a source's entries beyond its 6 are left out,
+   and what cannot be read (no known source or move, no job or text), wherever
+   it stands, is counted, not stored; a job, text and field are cut at 160, 320
+   and 80 characters.
 2. Python checks the evidence rule of each source and move (above).
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
@@ -765,23 +776,34 @@ answer is cut off.
    limit"), and the reshaped ones are judged again against every limit, asked
    once more the same way: anything but a plain pass of every limit is a
    second refusal, and a second refusal is final (`reason.final`), as is a
-   refusal whose reshaping the answer left out. The reshaped candidate keeps its
+   refusal whose reshaping the answer left out. A reshaping that is not JSON,
+   is cut off, or of which no entry can be read (none with the number of a
+   refused candidate, a job and a text: numbers written as text, say) left
+   nothing out: it could not be read (below). The reshaped candidate keeps its
    source, move and evidence and names the one it reshapes (`reshaped_from`).
    A charter without limits needs no judgement.
 4. **Novelty**, in Python, by the map's own word measure (the weighted score of
-   `CapabilityMap.nearest`): the distance (1 minus the score) of the
-   candidate's job to the nearest of all the map's current entries (each by
-   its job and area, weighed among the current entries; a stale entry is a
-   capability the project lost and does not count, however near it is), and to
-   the nearest of every earlier candidate of the project, any round, any state
-   but `unjudged` (no judgement could judge it, so it may come again), or of a
-   candidate that passed earlier in the same round (weighed among the
-   candidates' jobs). Below 0.4 it is a duplicate, with what it restates. On
-   the map of the tests' three jobs "export a board as a PDF file" is 0.3 from
-   "export a board to a file", a duplicate, and "share a board with a link"
-   0.513 from "share a board with someone", new. Each job is split into words
-   once a round and only jobs that share a word with a candidate are scored,
-   so a round costs about the words it shares, not the length of the history.
+   `CapabilityMap.nearest`, a word weighing as there): the distance (1 minus the
+   score) of the candidate's job to the nearest of all the map's current entries
+   (each by its job and area, weighed among the current entries; a stale entry
+   is a capability the project lost and does not count, however near it is),
+   and to the nearest earlier candidate of the project that counts, of any
+   round, or a candidate that passed earlier in the same round (weighed among
+   the candidates' jobs). An earlier candidate counts unless it was refused for
+   anything but crossing a hard limit: one an evidence rule refused or no
+   judgement could judge (`unjudged`) was never judged as an idea, so it may
+   come again, founded; a duplicate, one that passed and one the charter
+   refused for crossing a limit count. The distance is kept to three places,
+   and one kept below 0.4 is a duplicate, with what it restates. On the map of
+   the tests' three jobs "export a board as a PDF file" is 0.3 from "export a
+   board to a file", a duplicate, and "share a board with a link" 0.513 from
+   "share a board with someone", new; held alone, each of those jobs is 0.301
+   and 0.473 from them. A candidate's words are split once, when it is stored,
+   and later rounds read them with it; a measure takes the job's words the
+   weightiest first and stops once no job left could be nearer, so a job that
+   shares only words most jobs hold is not scored once a nearer one is found.
+   A round still reads every earlier candidate of the project, so its cost
+   grows with the history, once a week, in a worker thread.
 5. **Spread first.** What passes is ranked: a candidate whose source and move
    no candidate before it has, then one with a new source, then one with a new
    move; among equals the more distant. At most 3 are `chosen`, no two from the
@@ -793,9 +815,9 @@ its rows, its summary, the subject it read and the end of any wait. A round
 that stops half way (no seat answered, the loop needed the seat), or fails
 while it is written, leaves nothing. Nor does an answer that cannot be read: a
 proposal that is not JSON, cut off, or of which no entry can be read; a
-judgement as above; a reshaping that is not JSON or cut off. It is not a round
-in which the model proposed nothing, the judge refused everything or no
-reshaping came back, so nothing is counted and the week is not used up.
+judgement as above; a reshaping as above. It is not a round in which the
+model proposed nothing, the judge refused everything or no reshaping came
+back, so nothing is counted and the week is not used up.
 Everything a round reads of `folio.db` and every word it scores runs off the
 event loop.
 
@@ -842,18 +864,20 @@ switched on: `{project, round, next_ms, candidates}`.
   read, not stored).
 - `next_ms`: when the next round may run, also after a round that could not
   finish; 0 when it may run now and none ran yet.
-- `candidates`: the newest round's rows, at most 60, the chosen first and best
-  first, then the rest in the order written. Each has `id`, `project`, `round`
-  (the round's id), `source`, `move`, `job` and `title` (the same words: the
-  bets read `title`), `text`, `evidence` (`[{ref, text}]`), `detail` (`field`
-  of a transfer, `inverts` and `principle` of an invert, `subject` of an
-  outside), `state` (`refused`, `duplicate`, `passed`, `chosen`), `reason`
-  (`{}` while it passes; else its `code`: an evidence rule's, `limit` with
+- `candidates`: the newest round's rows, at most 60: every one that passed by
+  its rank (the chosen are its top), then the rest in the order written. Each
+  has `id`, `project`, `round` (the round's id), `source`, `move`, `job` and
+  `title` (the same words: the bets read `title`), `text`, `evidence`
+  (`[{ref, text}]`), `detail` (`field` of a transfer, `inverts` and
+  `principle` of an invert, `subject` of an outside), `state` (`refused`, `duplicate`, `passed`, `chosen`), `reason`
+  (`{}` while it passes; else its `code`: an evidence rule's, `need_not_person`
+  with `refs`, `invert_limit` with the `limit` it would invert, `limit` with
   `limit`, `limits`, `why`, `final`, `reshaped_into` and any `unanswered`,
   `unjudged` with `unanswered`, or `duplicate` with `of`, `id`, `job` and
   `distance`), `reshaped_from` (the id it reshapes, or empty), `distance`
-  (0 to 1, to the nearest of what it was measured against), `rank` (its place
-  among what passed, from 1; 0 when it did not pass) and `at_ms`.
+  (0 to 1, to the nearest of what it was measured against; `null` for one
+  refused before it was measured), `rank` (its place among what passed, from
+  1; 0 when it did not pass) and `at_ms`.
 
 There is no page for it yet.
 
@@ -862,8 +886,10 @@ round, 320 characters of text, 160 of job and 80 of a field, 8 refs kept as
 evidence (every ref checked), 240 characters of a judgement's reason, 48
 candidate-limit pairs per judgement call, call budgets of 600 tokens and 340
 per candidate (8,760 for the proposal), 140 per pair, 200 per reshaped
-candidate, a duplicate below a distance of 0.4, 3 chosen, one round in 7 days,
-a round that could not finish again after an hour, doubling up to a day, 20
+candidate, a call's time of two minutes and what a local model reading 20 and
+writing 5 tokens a second needs, a duplicate below a distance of 0.4 (kept to
+three places), 3 chosen, one round in 7 days, a round that could not finish
+again after an hour, doubling up to a day, 20
 need items of each kind, a request counted at least twice, 60 capabilities and
 40 earlier jobs shown (novelty measured against all of them), 2,000 characters
 of a public reading, 60 candidates on the page. None of them is a surface a
@@ -923,7 +949,8 @@ at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 `map`) are judged by those two files. The opportunity round is tested on real
 git repositories with the test world's GitHub and a scripted model and public
 search (`test_opportunities.py`); its mutants (area `opportunities`) are judged
-by that file.
+by that file, and the two of the seat rule in `capacity.py` it shares with
+research by `test_research.py`.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

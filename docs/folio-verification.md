@@ -256,7 +256,8 @@ reason in the pull request).
   opportunity round are not part of a world. The capability map's rules have
   mutants all the same (area `map`), judged by its own tests on real git
   repositories, and so do the opportunity round's (area `opportunities`, judged
-  by `test_opportunities.py`): its rules are about one round's candidates, the
+  by `test_opportunities.py`, and the seat rule of `capacity.py` it shares with
+  research by `test_research.py`): its rules are about one round's candidates, the
   charter and the map, none of which a world plays.
 - The daily cap of four self-started runs is never reached at three runs a day.
 

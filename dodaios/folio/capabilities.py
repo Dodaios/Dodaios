@@ -322,6 +322,16 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def weight(held: int, total: int) -> float:
+    """How much a word tells jobs apart when ``held`` of ``total`` jobs hold it:
+    ``log(1 + (N - n + 0.5) / (n + 0.5))``, with ``N`` counted as at least 2. One job
+    alone holds every word it has, so it cannot tell a word that names its job from
+    one every job would have; weighed as one job of two, its words still say what it
+    is, and a word it lacks does not outweigh them all."""
+    total = max(total, 2)
+    return math.log(1 + (total - held + 0.5) / (held + 0.5))
+
+
 # ------------------------------------------------------------------ the map
 
 
@@ -386,9 +396,9 @@ class CapabilityMap:
         that no entry shares a word that tells jobs apart.
 
         The score is a weighted Dice coefficient over the words of the job and its area
-        (:func:`_words`), a word weighing ``log(1 + (N - n + 0.5) / (n + 0.5))`` when
-        ``n`` of the project's ``N`` entries hold it: a word every entry has says little,
-        one that only this entry has says a lot. Scored in Python over the project's
+        (:func:`_words`), a word weighing :func:`weight` when ``n`` of the project's ``N``
+        entries hold it: a word every entry has says little, one that only this entry
+        has says a lot. Scored in Python over the project's
         list, so every SQLite build answers the same. Current and stale entries are
         both returned (``state`` tells them apart): whether a vanished capability still
         counts is the caller's decision."""
@@ -402,17 +412,16 @@ class CapabilityMap:
                 held[word] = held.get(word, 0) + 1
         total = len(bags)
 
-        def weight(word: str) -> float:
-            n = held.get(word, 0)
-            return math.log(1 + (total - n + 0.5) / (n + 0.5))
+        def weighs(word: str) -> float:
+            return weight(held.get(word, 0), total)
 
-        asked = sum(weight(word) for word in query)
+        asked = sum(weighs(word) for word in query)
         found: list[Near] = []
         for entry, bag in bags:
             shared = query & bag
             if not shared:
                 continue
-            score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+            score = 2 * sum(weighs(w) for w in shared) / (asked + sum(weighs(w) for w in bag))
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
         found.sort(key=lambda near: (-near.score, -near.entry.updated_ms, near.entry.id))
