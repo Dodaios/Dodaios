@@ -8,6 +8,7 @@ self-build ledger, the self-improvement sandbox two rounds in, and a
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,7 +89,10 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     monkeypatch.setattr(vault_runtime, "active", lambda: vault)
     monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: None)
-    monkeypatch.setattr(notebook, "active", lambda: object())  # the learning loop runs
+    running = object()  # the learning loop runs: one loop, as in the app
+    monkeypatch.setattr(notebook, "active", lambda: running)
+    # The route's cache lives as long as the process: no answer of another test's world.
+    learning_book_routes._BOOK_SWR.invalidate()
 
     cfg = SimpleNamespace(self_build=SelfBuildConfig(silent_days=0))
     builds = SelfBuild(tmp_path / "builds", lambda: cfg)
@@ -366,6 +370,138 @@ def test_lock_and_each_loops_button_are_the_loops_own_routes(world) -> None:
         for name in ("self_build", "self_improvement", "folio")
     )
     assert stopped["memory"]["control"]["body"] == {}
+
+
+def _counted_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """One item per time the route read the loops rather than answer from its cache."""
+    reads: list[int] = []
+    read = learning_book_routes.readers
+
+    def counted(request: Any) -> Any:
+        reads.append(1)
+        return read(request)
+
+    monkeypatch.setattr(learning_book_routes, "readers", counted)
+    return reads
+
+
+def test_the_same_question_again_is_answered_from_the_cache_at_the_time_it_is_asked(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing changed: the loops are read once (ADR-0049), and the answer's clock is now."""
+    reads = _counted_reads(monkeypatch)
+    first = book(world.http, since_ms=0)
+    later = first["now_ms"] + 10 * 60_000
+    monkeypatch.setattr(learning_book_routes, "time", SimpleNamespace(time=lambda: later / 1000))
+    again = book(world.http, since_ms=0)
+    assert len(reads) == 1
+    assert again["now_ms"] == later  # its rows read "x minutes ago" against this request
+    assert {**again, "now_ms": 0} == {**first, "now_ms": 0}
+    book(world.http, since_ms=0, track="learned")  # another question is read anew
+    assert len(reads) == 2
+
+
+def _learned(body: dict[str, Any]) -> set[str]:
+    return {row["what"] for row in body["learned"]["entries"]}
+
+
+def _ledger_add(folder: Path, words: str, evidence: str = "") -> None:
+    """The learning ledger's line for a review that added ``words`` to MEMORY.md."""
+    line = {"ts": "2026-03-01T08:00:00+00:00", "target": "memory", "operation": "add"}
+    with (folder / notebook.LEDGER_NAME).open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({**line, "before": "", "after": words, "evidence": evidence}) + "\n"
+        )
+
+
+#: Whether an answer of the book shows the change just made.
+Seen = Callable[[dict[str, Any]], bool]
+
+
+def _a_memory(at: SimpleNamespace) -> Seen:
+    at.world.vault.remember("Drinks tea.", "preference", origin="inferred")
+    return lambda body: "Drinks tea." in _learned(body)
+
+
+def _a_notebook_line(at: SimpleNamespace) -> Seen:
+    _ledger_add(at.folder, "Uses a standing desk.")
+    return lambda body: "Uses a standing desk." in _learned(body)
+
+
+def _learning_off(at: SimpleNamespace) -> Seen:
+    at.monkeypatch.setattr(notebook, "active", lambda: None)  # switched off in the settings
+    return lambda body: body["loops"][LOOPS.index("memory")]["state"] == "stopped"
+
+
+def _a_build(at: SimpleNamespace) -> Seen:
+    ledger = at.world.builds.ledger
+    build = ledger.open_case(Kind.SKILL, "daily", "A daily digest", case="asked 3 times")
+    ledger.attach_artefact(build.id, {"type": "skill", "id": "daily-digest"}, {})
+    ledger.set_state(build.id, State.TRIAL)
+    return lambda body: f"self_build:{build.id}" in rows(body)
+
+
+def _a_change_taken_back(at: SimpleNamespace) -> Seen:
+    from dodaios.rsi.gate.evidence import Effect, Evidence, Verdict
+
+    changes = at.before["changed"]["entries"]
+    trial = next(r for r in changes if r["facts"].get("change", {}).get("target") == LIMIT)
+    at.world.box.registry.settle(  # the gate's second measurement did not hold
+        trial["source"]["ref"],
+        Evidence(
+            Verdict.REJECT,
+            target=Effect("recall", -0.08, -0.12, -0.03, 140),
+            split="guard",
+            reason="did not hold on new tasks",
+        ),
+    )
+    return lambda body: rows(body)[trial["id"]]["state"] == "taken_back"
+
+
+def _a_folio_lesson(at: SimpleNamespace) -> Seen:
+    at.world.store.add_lesson("p1", "Write the rollback before the migration.")
+    return lambda body: "Write the rollback before the migration." in _learned(body)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_a_memory, _a_notebook_line, _learning_off, _a_build, _a_change_taken_back, _a_folio_lesson],
+    ids=lambda change: change.__name__.strip("_"),
+)
+def test_a_change_in_any_store_the_book_reads_is_seen_on_the_next_read(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[..., Seen]
+) -> None:
+    """The cache answers while nothing changed, and never past a change of one store
+    alone, made where its loop makes it rather than through the book."""
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    _ledger_add(folder, "Prefers mornings.")
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+    reads = _counted_reads(monkeypatch)
+    before = book(world.http)
+    assert {**book(world.http), "now_ms": 0} == {**before, "now_ms": 0} and len(reads) == 1
+    seen = change(
+        SimpleNamespace(world=world, before=before, folder=folder, monkeypatch=monkeypatch)
+    )
+    assert not seen(before)
+    assert seen(book(world.http)) and len(reads) == 2
+
+
+@pytest.mark.parametrize("name", LOOPS)
+def test_each_loops_button_alone_is_seen_on_the_next_read(
+    world, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A loop keeps its stop in its own store (Self-improvement in ``bench.db``, not in
+    the registry); the book's next answer says so."""
+    reads = _counted_reads(monkeypatch)
+
+    def head() -> dict[str, Any]:
+        return next(h for h in book(world.http)["loops"] if h["loop"] == name)
+
+    running = head()
+    assert running["state"] == "running" and head() == running and len(reads) == 1
+    assert call(world.http, running["control"]).status_code == 200
+    assert head()["state"] == ("stopped" if name == "self_improvement" else "paused")
 
 
 def test_the_memorys_button_is_the_memory_pages_pause_and_the_book_follows_it(world) -> None:
@@ -903,3 +1039,32 @@ def test_a_long_quote_is_shortened_as_the_profile_shortens_it(
     assert found["Talks at length."]["source"]["evidence"] == shortened
     assert found["Writes long messages."]["source"]["evidence"] == shortened
     assert len(shortened) <= limit
+
+
+def test_a_quote_is_shortened_only_past_the_profiles_220_characters(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The profile keeps a quote of 220 characters whole and shortens one of 221."""
+    limit = soul_routes._EVIDENCE_CHARS
+    assert limit == 220
+    whole, over = "w" * limit, "o" * (limit + 1)
+    for words, said in (("Quotes in full.", whole), ("Quotes at length.", over)):
+        world.vault.remember(words, "preference", origin="inferred", source={"evidence": said})
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    for words, said in (("Writes in full.", whole), ("Writes at length.", over)):
+        _ledger_add(folder, words, said)
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+
+    found = {
+        r["what"]: r["source"]["evidence"]
+        for r in book(world.http, loop="memory")["learned"]["entries"]
+    }
+    shortened = "o" * (limit - 1) + "…"
+    assert found["Quotes in full."] == found["Writes in full."] == whole
+    assert found["Quotes at length."] == found["Writes at length."] == shortened
+    # The very lines the profile shows, shortened by the profile itself.
+    profile = {
+        r["text"]: r["evidence"] for r in soul_routes._activity(soul_routes._ledger_lines(folder))
+    }
+    assert profile == {"Writes in full.": whole, "Writes at length.": shortened}

@@ -14,6 +14,7 @@ loops' own routes: an entry names the route, the page calls it.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
@@ -358,9 +359,13 @@ def _book_cache_key(
             log.debug("learning book: self_build status sig unavailable: %s", exc)
             sb_paused = None
     si = getattr(request.app.state, "self_improvement", None)
-    si_store = getattr(getattr(getattr(si, "night", None), "registry", None), "store", None)
+    si_night = getattr(si, "night", None)
+    si_store = getattr(getattr(si_night, "registry", None), "store", None)
+    # Self-improvement keeps the person's stop in ``bench.db`` (``Night.pause``), not in
+    # the registry; the app writes it through this one connection, which keeps no path.
+    si_bench = getattr(getattr(si_night, "bench", None), "_db", None)
     si_locks: tuple[Any, ...] = ()
-    si_reg = getattr(getattr(si, "night", None), "registry", None)
+    si_reg = getattr(si_night, "registry", None)
     if si_reg is not None and callable(getattr(si_reg, "lock_snapshot", None)):
         try:
             si_locks = tuple(sorted(si_reg.lock_snapshot().items()))
@@ -384,11 +389,12 @@ def _book_cache_key(
         sb_paused,
         id(si),
         _sqlite_store_sig(si_store, "_conn", "_path"),
+        _sqlite_store_sig(si_bench, "conn", ""),
         getattr(si, "halted", None),
         si_locks,
         id(folio),
+        # Lessons, checks, projects and both switches all live in ``folio.db``.
         _sqlite_store_sig(folio_store, "_conn", "_path"),
-        id(getattr(folio_store, "lessons", None)),
     )
 
 
@@ -414,9 +420,11 @@ async def get_book(
             loop=loop,
         )
 
-    return await _BOOK_SWR.get_or_compute_async(
+    answer = await _BOOK_SWR.get_or_compute_async(
         cache_key,
         _compute,
         stale_after_s=_BOOK_STALE_S,
         hard_expire_s=_BOOK_EXPIRE_S,
     )
+    # A cached answer is the same book; its rows' times are read against this request's clock.
+    return {**answer, "now_ms": int(time.time() * 1000)}

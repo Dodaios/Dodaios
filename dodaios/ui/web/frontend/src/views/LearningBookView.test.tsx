@@ -391,6 +391,21 @@ describe("LearningBookView", () => {
     expect(ids("learned").length).toBe(6);
   });
 
+  it("offers \"View all\" on exactly six rows only when earlier ones exist", async () => {
+    const six = Array.from({ length: 6 }, (_, i) => entry({ id: `memory:m${i}`, loop: "memory", track: "learned", what: `m${i}`, at_ms: NOW - (i + 1) * DAY }));
+    installFetch(book({ learned: { entries: six, total: 6, next_before_ms: null } }));
+    show();
+    await rows();
+    expect(ids("learned").length).toBe(6);
+    expect(within(section("learned")).queryByTestId("lb-view-all")).toBeNull();
+    cleanup();
+    installFetch(book({ learned: { entries: six, total: 7, next_before_ms: NOW - 6 * DAY } }));
+    show();
+    await rows();
+    expect(ids("learned").length).toBe(6);
+    expect(within(section("learned")).getByTestId("lb-view-all")).toBeTruthy();
+  });
+
   it("opens each entry in its loop's own page from its detail", async () => {
     installFetch(book());
     show();
@@ -956,6 +971,19 @@ describe("LearningBookView rows in time", () => {
       expect(when.textContent!.startsWith(" · ")).toBe(true);
       expect(meta.textContent).toBe(`${facts.textContent}${when.textContent}`);
     }
+  });
+
+  it("ends the line with the facts when the loop keeps no time for the entry", async () => {
+    // A stamp the backend could not read arrives as 0 (soul_routes._stamp_ms).
+    const timeless = entry({ id: "memory:t0", loop: "memory", track: "learned", what: "Likes tea.", at_ms: 0 });
+    installFetch(book({ learned: { entries: [MEMORY, timeless], total: 2, next_before_ms: null } }));
+    show();
+    await rows();
+    const line = within(row(timeless.id));
+    expect(line.queryByTestId("lb-when")).toBeNull();
+    expect(line.getByTestId("lb-meta").textContent).toBe("Memory and notes · Memory · In effect");
+    const detail = await openDetail(timeless.id);
+    expect(detail.getByTestId("lb-detail-meta").textContent).toBe("Memory and notes · Memory · In effect");
   });
 
   it("takes a how-to note back through Self-improvement's own Undo", async () => {

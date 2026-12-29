@@ -125,16 +125,17 @@ One calm column, top to bottom:
   no count.
 - **Two lists**, Changed first, then Learned, each newest first by the time
   its rows show (when an entry began, or when it ended). A list shows
-  six rows; "View all" opens it in full, and there "Show earlier entries" pages
-  back in time. When a loop changes, the open pages are read again from the
-  newest down, each starting below the last entry of the page above as it reads
-  now (one infinite query per list), so an entry that arrives, leaves or moves
-  while earlier pages are open is never lost and never shown twice. A row is
-  a state icon (glyph and tone together), a title on one
-  line, one quiet line of facts ending in the time ("Built for you · Skill · On
-  trial · 4 hours ago"), and a dot when it is new since the last look. On a
-  narrow window the facts give way, with an ellipsis; the time stands whole. A
-  row has no button of its own.
+  six rows; when it holds more, or earlier ones exist, "View all" opens it in
+  full, and there "Show earlier entries" pages back in time. When a loop
+  changes, the open pages are read again from the newest down, each starting
+  below the last entry of the page above as it reads now (one infinite query
+  per list), so an entry that arrives, leaves or moves while earlier pages are
+  open is never lost and never shown twice. A row is a state icon (glyph and
+  tone together), a title on one line, one quiet line of facts ending in the
+  time ("Built for you · Skill · On trial · 4 hours ago"; the facts alone when
+  the loop keeps no time for the entry), and a dot when it is new since the
+  last look. On a narrow window the facts give way, with an ellipsis; the time
+  stands whole. A row has no button of its own.
 - **The detail**: a row opens its entry over the list, with a way back. There
   the one entry shape reads in full (where from, with the link into the loop's
   page; expected; seen so far; for a change taken back, who took it back: "By
@@ -172,6 +173,16 @@ navigation row. The page speaks of learning rounds, never of nights.
 The answer holds `loops` (state, reason, control, how many entries), `unreadable`
 (the loops whose entries are missing), `since`, and per track `entries`, `total`
 and `next_before_ms`. Entries of one instant are never split between two pages.
+
+The answer is cached while nothing it reads has changed (ADR-0049). The cache
+key holds the change counter and file stamps of each store the book reads: the
+vault, the learning ledger, the self-build ledger, the self-change registry,
+Self-improvement's `bench.db` (where its stop is kept) and `folio.db`. It also
+holds whether learning runs. So a change in any one of them is read on the
+next request. What changes with the clock alone, such as a memory whose end
+date passes, waits for the cache: an answer older than 20 seconds is served
+once more while the book is read again. `now_ms` is always the time of the
+request.
 
 The route only reads. "Take back", "Lock" and each loop's button are the loops'
 own routes, named in the entry and called by the page:
@@ -227,9 +238,12 @@ read did not reach it, an entry that ended before it was learned),
 and the loops' buttons, the memory's pause included, through the loops' own
 routes; memories the vault ended, replaced, imported or purged by a tombstone;
 the vault's read window and its 200 memories; quotes shortened as the profile
-shortens them; a how-to taken back from the book, ended or forgotten on the
-Memory page, taken back twice, and older than the vault's read window; a fact
-learned with an end already past; the real notebook with the same words in two
-notebooks, stamped in one second, as two ids; changes taken back by the person
-and by the gate; builds that never went live),
+shortens them, 220 characters kept whole and 221 shortened; the same question
+answered from the cache at the time it is asked, and a change in any one store,
+or one loop's button alone, seen on the next read; a how-to taken back from the
+book, ended or forgotten on the Memory page, taken back twice, and older than
+the vault's read window; a fact learned with an end already past; the real
+notebook with the same words in two notebooks, stamped in one second, as two
+ids; changes taken back by the person and by the gate; builds that never went
+live),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.
