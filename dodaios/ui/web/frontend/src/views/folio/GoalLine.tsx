@@ -238,7 +238,9 @@ export function LineGoalDetail({ goal, locale, links }: { goal: FolioLineGoal; l
   const open = goal.state === "open";
   const state = capital(word(t, "goals.state", goal.state), locale);
   const counted = countedFact(t, goal);
-  const items = [...goal.window].reverse().map(
+  // The newest first by the time each row shows; a tie keeps the window's order, the last counted first.
+  const newestItems = [...goal.window].reverse().sort((a, b) => b.at_ms - a.at_ms);
+  const items = newestItems.map(
     (item): LineRowLook => ({
       key: `${item.type}:${item.id}`,
       icon: itemIcon(item),

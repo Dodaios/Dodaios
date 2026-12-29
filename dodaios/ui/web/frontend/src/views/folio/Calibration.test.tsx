@@ -442,6 +442,26 @@ describe("what a row opens", () => {
     expect(whens(to)).toEqual(["updated yesterday", "created 3 days ago", "updated 7 days ago"]);
   });
 
+  it("a goal's own runs stand the newest first by the time each row shows", () => {
+    // The window as it was counted, the oldest first; its first run was written again later.
+    const part = enough();
+    part.line = [
+      goalOf({
+        id: "g-kept",
+        window: [
+          { id: "r-first", type: "run", title: "First counted", outcome: "clean", run: "r-first", at_ms: start - DAY },
+          { id: "r-second", type: "run", title: "Second counted", outcome: "clean", run: "r-second", at_ms: start - 9 * DAY },
+          { id: "r-third", type: "run", title: "Third counted", outcome: "failed", run: "r-third", at_ms: start - 8 * DAY },
+          { id: "r-tied", type: "run", title: "Fourth counted", outcome: "clean", run: "r-tied", at_ms: start - 8 * DAY },
+        ],
+      }),
+    ];
+    render(<CalibrationDetail part={part} openKey={lineKey("g-kept")} locale="en" links={links()} />);
+    const window = screen.getByTestId("folio-line-window");
+    expect(titles(window, "folio-line-item")).toEqual(["First counted", "Fourth counted", "Third counted", "Second counted"]);
+    expect(rows(window, "folio-line-item").map(when)).toEqual(["updated yesterday", "updated 8 days ago", "updated 8 days ago", "updated 9 days ago"]);
+  });
+
   it("an answer without the time a row shows reads it the way the backend orders by", () => {
     const part = normalizeCalibration({
       line: [
