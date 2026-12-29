@@ -121,8 +121,9 @@ quiet heading, with no lines between them. Top to bottom:
   and out again beside a chat in no group. The heading's menu starts a new chat
   in the group, renames, colours, moves and dissolves it; dissolving keeps the
   chats. Dragging a heading, or Alt with an arrow key on it, moves the group.
-  A pinned or archived chat keeps its group and returns to it. A fork, or the
-  same first message for one more model, joins the group of its source.
+  A pinned or archived chat keeps its group and returns to it. A fork, a
+  handover into a new chat and the same first message for one more model join
+  the group of their source.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
   opens the options of the workspace on screen.
@@ -130,13 +131,15 @@ quiet heading, with no lines between them. Top to bottom:
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
-Pins, the archive and a folder's manual order are kept in this browser
-profile (`localStorage`), like the flags and which folders and groups are
-folded. The groups themselves are stored with the chats
-(`dodaios/agent_chat/thread_groups.py`), so every window and every agent sees
-the same ones: `GET /api/agent-chat/thread-groups` lists them, and a change is
-announced to open windows under the `thread_groups` topic. A group decides
-which project its chats are listed in.
+Groups, pins, the archive, flags and a folder's manual order are stored with
+the chats (`dodaios/agent_chat/thread_groups.py`, `thread_marks.py`), so every
+window and every agent sees the same ones. `GET /api/agent-chat/thread-groups`
+and `GET /api/agent-chat/thread-marks` list them; a change is announced to open
+windows under the topics `thread_groups` and `thread_marks`. The window keeps a
+copy of the marks in `localStorage` to draw the list before the backend
+answered, and hands over once what it kept there before they moved. Which
+folders and groups are folded, what is unread and the flags' names stay in the
+browser profile. A group decides which project its chats are listed in.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —

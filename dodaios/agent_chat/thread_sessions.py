@@ -301,5 +301,6 @@ def handover_session(
         title=title or source.title,
         surface=source.surface,
     )
+    svc.store.groups.join_group_of(source.session_id, copy.session_id)
     _copy_whole_turns(svc, source.session_id, copy.session_id)
     return svc.store.get_session(copy.session_id) or copy

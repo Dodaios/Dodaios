@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { forgetPlaces, notePlace, registerPlacePart } from "@/store/viewHistory";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
+import { onThreadMarks, saveThreadMarks, saveThreadOrder } from "@/store/threadMarks";
 
 /**
  * How the Agentic IDE is laid out, and which thread the thread layout shows.
@@ -14,8 +15,9 @@ import { useWorkspacePanesStore } from "@/store/workspacePanes";
  * The open thread is either an existing chat session (`sessionId`) or a draft
  * in one project (`sessionId: null`) whose first message creates the session.
  * Both survive a reload through localStorage, which may be blocked — every
- * read and write degrades to the defaults instead of throwing. So do the
- * threads the person archived out of the list.
+ * read and write degrades to the defaults instead of throwing. The threads
+ * the person archived, pinned or ordered by hand are the backend's
+ * (`threadMarks.ts`); the copy kept here draws the list before it answered.
  *
  * The layout does not: the IDE always opens in `threads` (chat), and a switch
  * to the grid holds until the app restarts (maintainer, 2026-11-11: "chat mode
@@ -250,6 +252,13 @@ function withoutSplit(state: Pick<IdeThreadsState, "split" | "mainAt">, sessionI
   return next;
 }
 
+/** An archived thread gives way to its project's draft, or leaves its side column. */
+function offScreen(state: Pick<IdeThreadsState, "selection" | "split" | "mainAt">, sessionId: string): Pick<IdeThreadsState, "selection" | "split" | "mainAt"> {
+  const selection = state.selection.sessionId === sessionId ? { projectId: state.selection.projectId, sessionId: null } : state.selection;
+  write(SELECTION_KEY, selection);
+  return { selection, ...withoutSplit(state, sessionId) };
+}
+
 /** What Back returns to here: the grid, or the thread and the agent in front of it. */
 type ThreadPlace = { layout: IdeLayout } & Partial<Pick<IdeThreadsState, "selection" | "pane">>;
 const THREAD_PLACE = "ide-thread";
@@ -340,45 +349,44 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     write(SEEN_KEY, seen);
     write(ARCHIVED_KEY, archived);
     write(PINNED_KEY, pinned);
-    for (const [projectId, ids] of Object.entries(get().threadOrder)) {
-      if (ids.includes(sessionId)) {
-        const remaining = ids.filter((id) => id !== sessionId);
-        get().setThreadOrder(projectId, remaining.length ? remaining : null, get().threadOrderAt[projectId] ?? 0);
-      }
-    }
+    const threadOrder = Object.fromEntries(Object.entries(get().threadOrder)
+      .map(([projectId, ids]) => [projectId, ids.filter((id) => id !== sessionId)] as const).filter(([, ids]) => ids.length > 0));
+    write(ORDER_KEY, threadOrder);
     const selection = get().selection.sessionId === sessionId
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
     write(SELECTION_KEY, selection);
-    set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
+    set({ projectOf, seen, archived, pinned, threadOrder, selection, ...withoutSplit(get(), sessionId) });
     forgetPlaces<ThreadPlace>(THREAD_PLACE, (place) => place.selection?.sessionId === sessionId);
   },
-  setThreadOrder: (projectId, ids, orderedAt) => set((state) => {
-    const { [projectId]: _previous, ...rest } = state.threadOrder;
-    const { [projectId]: _previousAt, ...restAt } = state.threadOrderAt;
-    const threadOrder = ids === null ? rest : { ...rest, [projectId]: ids };
-    const threadOrderAt = ids === null ? restAt : { ...restAt, [projectId]: orderedAt ?? Date.now() };
-    write(ORDER_KEY, threadOrder);
-    write(ORDER_AT_KEY, threadOrderAt);
-    return { threadOrder, threadOrderAt };
-  }),
+  setThreadOrder: (projectId, ids, orderedAt) => {
+    set((state) => {
+      const { [projectId]: _previous, ...rest } = state.threadOrder;
+      const { [projectId]: _previousAt, ...restAt } = state.threadOrderAt;
+      const threadOrder = ids === null ? rest : { ...rest, [projectId]: ids };
+      const threadOrderAt = ids === null ? restAt : { ...restAt, [projectId]: orderedAt ?? Date.now() };
+      write(ORDER_KEY, threadOrder);
+      write(ORDER_AT_KEY, threadOrderAt);
+      return { threadOrder, threadOrderAt };
+    });
+    saveThreadOrder(projectId, ids ?? []);
+  },
   archiveThread: (sessionId) => {
     const { [sessionId]: _previous, ...rest } = get().archived;
     const archived = bounded({ ...rest, [sessionId]: Date.now() }, MAX_ARCHIVED);
     write(ARCHIVED_KEY, archived);
     // Out of the list means out of "Pinned" too.
-    get().setPinned(sessionId, false);
-    const selection = get().selection.sessionId === sessionId
-      ? { projectId: get().selection.projectId, sessionId: null }
-      : get().selection;
-    write(SELECTION_KEY, selection);
-    set({ archived, selection, ...withoutSplit(get(), sessionId) });
+    const { [sessionId]: _pinned, ...pinned } = get().pinned;
+    write(PINNED_KEY, pinned);
+    set({ archived, pinned, ...offScreen(get(), sessionId) });
+    saveThreadMarks(sessionId, { archived: true });
   },
   restoreThread: (sessionId) => {
     if (!(sessionId in get().archived)) return;
     const { [sessionId]: _archived, ...archived } = get().archived;
     write(ARCHIVED_KEY, archived);
     set({ archived });
+    saveThreadMarks(sessionId, { archived: false });
   },
   setPinned: (sessionId, pin) => {
     if (pin === sessionId in get().pinned) return;
@@ -386,6 +394,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const pinned = pin ? bounded({ ...rest, [sessionId]: Date.now() }) : rest;
     write(PINNED_KEY, pinned);
     set({ pinned });
+    saveThreadMarks(sessionId, { pinned: pin });
   },
   placeColumn: (thread, index, replace = false) => {
     const state = get();
@@ -426,6 +435,22 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     get().openThread(heir.sessionId, heir.projectId);
   },
 }));
+
+/** The backend's marks replace the copies here; a thread archived elsewhere leaves the screen as if archived here. */
+onThreadMarks(({ pinned, archived, order }) => {
+  const threadOrder = Object.fromEntries(Object.entries(order).map(([projectId, row]) => [projectId, row.session_ids]));
+  const threadOrderAt = Object.fromEntries(Object.entries(order).map(([projectId, row]) => [projectId, row.ordered_ms]));
+  for (const [key, value] of [[PINNED_KEY, pinned], [ARCHIVED_KEY, archived], [ORDER_KEY, threadOrder], [ORDER_AT_KEY, threadOrderAt]] as const) write(key, value);
+  useIdeThreadsStore.setState((state) => {
+    const shown = [state.selection.sessionId, ...state.split.map((thread) => thread.sessionId)];
+    const left = shown.filter((id): id is string => id !== null && id in archived && !(id in state.archived));
+    return left.reduce((next, id) => ({ ...next, ...offScreen(next, id) }), { ...state, pinned, archived, threadOrder, threadOrderAt });
+  });
+}, () => {
+  const { pinned, archived, threadOrder, threadOrderAt } = useIdeThreadsStore.getState();
+  return { pinned, archived, order: Object.fromEntries(Object.entries(threadOrder)
+    .map(([projectId, session_ids]) => [projectId, { session_ids, ordered_ms: threadOrderAt[projectId] ?? 0 }])) };
+});
 
 registerPlacePart<ThreadPlace>({
   name: THREAD_PLACE,

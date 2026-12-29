@@ -36,6 +36,8 @@ TOPIC_IDE_PROJECTS = "ide_projects"
 TOPIC_IDE_NOTIFICATIONS = "ide_notifications"
 #: The sidebar's thread groups (``GET /api/agent-chat/thread-groups``).
 TOPIC_THREAD_GROUPS = "thread_groups"
+#: Pinned, archived and flagged threads (``GET /api/agent-chat/thread-marks``).
+TOPIC_THREAD_MARKS = "thread_marks"
 
 #: At most one notice per topic in this window.
 COALESCE_S = 0.25

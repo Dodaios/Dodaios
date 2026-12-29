@@ -25,7 +25,8 @@ from dodaios.ui.web import agent_chat_routes as _r
 
 router = APIRouter()
 
-_SESSION_IDS = "Chat session ids, as GET /api/agent-chat/sessions lists them."
+#: How a route describes a list of chats to an agent.
+SESSION_IDS = "Chat session ids, as GET /api/agent-chat/sessions lists them."
 
 
 class CreateThreadGroupBody(BaseModel):
@@ -36,7 +37,7 @@ class CreateThreadGroupBody(BaseModel):
         description="The project the group stands in; empty takes the first chat's project.",
     )
     color: GroupColor = Field(default="", description="Icon colour; empty is the neutral one.")
-    session_ids: list[str] = Field(default_factory=list, max_length=500, description=_SESSION_IDS)
+    session_ids: list[str] = Field(default_factory=list, max_length=500, description=SESSION_IDS)
 
 
 class UpdateThreadGroupBody(BaseModel):
@@ -52,7 +53,7 @@ class ThreadGroupOrderBody(BaseModel):
 
 
 class ThreadGroupMembersBody(BaseModel):
-    session_ids: list[str] = Field(min_length=1, max_length=500, description=_SESSION_IDS)
+    session_ids: list[str] = Field(min_length=1, max_length=500, description=SESSION_IDS)
 
 
 def _groups(request: Request) -> ThreadGroupStore:

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { onThreadMarks, saveThreadMarks } from "@/store/threadMarks";
 
 /**
  * Flags on threads, the way a mail app flags important mail: three kinds,
@@ -9,8 +10,9 @@ import { create } from "zustand";
  * on the flag. An empty name falls back to the kind's default words in the
  * UI language, so nothing here is stored in one language.
  *
- * Both survive a reload through localStorage, which may be blocked: every
- * read and write degrades to the defaults instead of throwing.
+ * The flags are the backend's (`threadMarks.ts`), the names this browser
+ * profile's. Both are kept in localStorage, which may be blocked: every read
+ * and write degrades to the defaults instead of throwing.
  */
 
 export type ThreadFlagKind = "red" | "orange" | "blue";
@@ -84,12 +86,14 @@ export const useThreadFlagsStore = create<ThreadFlagsState>((set, get) => ({
     if (previous === kind) {
       write(FLAGS_KEY, rest);
       set({ flags: rest });
+      saveThreadMarks(sessionId, { flag: "" });
       return;
     }
     const entries = Object.entries({ ...rest, [sessionId]: kind });
     const flags = Object.fromEntries(entries.slice(Math.max(0, entries.length - MAX_FLAGGED)));
     write(FLAGS_KEY, flags);
     set({ flags });
+    saveThreadMarks(sessionId, { flag: kind });
   },
   clearFlag: (sessionId) => {
     if (!(sessionId in get().flags)) return;
@@ -105,3 +109,9 @@ export const useThreadFlagsStore = create<ThreadFlagsState>((set, get) => ({
     set({ names });
   },
 }));
+
+onThreadMarks((marks) => {
+  const flags = parseFlags(marks.flags);
+  write(FLAGS_KEY, flags);
+  useThreadFlagsStore.setState({ flags });
+}, () => ({ flags: useThreadFlagsStore.getState().flags }));

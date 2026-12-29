@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from dodaios.agent_chat import thread_groups
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agent_chat.thread_sessions import fork_session
+from dodaios.agent_chat.thread_sessions import fork_session, handover_session
 from dodaios.agentic_ide import thread_folders, workspace_catalog
 from dodaios.ui.web.agent_chat_routes import router
 
@@ -124,6 +124,16 @@ def test_a_fork_joins_its_sources_group(rig: Rig):
     copies = [fork_session(svc, rig.store.get_session(sid)) for sid in (grouped, loose)]
 
     assert rig.groups()[0]["session_ids"] == [grouped, copies[0].session_id]
+
+
+def test_a_handover_into_a_new_thread_stays_in_the_group(rig: Rig):
+    source = rig.thread()
+    rig.create("Release", source)
+    svc = rig.http.app.state.agent_chat
+
+    copy = handover_session(svc, rig.store.get_session(source), provider="openai-codex")
+
+    assert rig.groups()[0]["session_ids"] == [source, copy.session_id]
 
 
 def test_a_new_chat_can_start_in_a_group(rig: Rig):
