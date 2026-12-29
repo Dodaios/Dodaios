@@ -1,5 +1,8 @@
 # Team leads
 
+> **Status since 2026-11-11: design record.** Named agents are no longer part of the
+> product; see the note at the top of [`MASTERPLAN.md`](MASTERPLAN.md). The team chat and its **Lead** tab below cannot be opened any more; the engine and its routes are still in the tree.
+
 A team (a group of agents in the Agents section) can have a **lead**: one of
 its members that manages the team for the person. The person talks to the lead
 in an ordinary chat and says what the team should achieve. The lead breaks it

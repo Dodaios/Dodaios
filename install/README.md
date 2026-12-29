@@ -15,12 +15,18 @@ irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 |
 curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
 ```
 
-When Python 3.11+ and Git are already present, the installer is fully
-**non-interactive**. If either is missing, Stage 1 lists both missing items and
-asks once before using the host's native package manager. It waits, refreshes
-the current process environment, re-checks both commands, and continues the
-same install run; no second one-liner is needed. All other setup questions
-remain in the app's one-time first-launch onboarding.
+When Python 3.11+ and Git are already present, the installer is
+**non-interactive**, apart from one Yes/No question before it starts on macOS
+and Linux (none without a terminal or with `DODAIOS_INSTALL_YES=1`) and, on a
+Linux desktop, one about missing window-control tools (`xdotool`, `wmctrl`). A
+missing Python is fetched as a private per-user copy through uv, without
+administrator rights and without asking; on Windows a missing Git is fetched the
+same way. Only when that download fails, or when Git is missing on macOS or
+Linux, Stage 1 lists the missing items and asks once before using the host's
+native package manager. It waits, refreshes the current process environment,
+re-checks both commands, and continues the same install run; no second one-liner
+is needed. All other setup questions remain in the app's one-time first-launch
+onboarding.
 
 The installer installs the **full profile** (design 2026-07-07): everything in
 the repository — desktop app, telephony, chat channels, local voice models —
@@ -113,6 +119,9 @@ uv lock --config-file packaging/native-crypto-uv.toml --default-index https://py
 | `install.sh`      | 1     | macOS/Linux bootstrap: same flow through native package managers, POSIX bash. |
 | `installer.py`    | 2     | Python orchestrator: full-profile install, model prefetch, worker CLI, desktop registration, launch (last). |
 | `../dodaios/setup/install_ui.py` | 2 | How Stage 2 draws in the terminal (standard library only). |
+| `install-verify.sh`, `install-verify.ps1` | before 1 | Verifying one-liner: checks the release signatures, then runs Stage 1 (`TRUST_ROOT.md`). |
+| `uninstall.sh`, `uninstall.ps1` | -     | Uninstaller, see below. |
+| `update-contract.json` | - | Tells the in-app updater where this release keeps its files (`docs/desktop-installers.md`, section 6). |
 | `README.md`       | docs  | This file. |
 
 ## Why two stages?
@@ -134,7 +143,7 @@ All flags are forwarded from stage 1 to `installer.py`:
 ```powershell
 irm https://.../install.ps1 | iex                  # full profile + launch (setup runs in-app)
 irm https://.../install.ps1 | iex -- --no-launch   # install only, no app start
-irm https://.../install.ps1 | iex -- --headless    # minimal server mode (torch-free base, no launch)
+irm https://.../install.ps1 | iex -- --headless    # minimal server mode (torch-free base; starts the headless server)
 irm https://.../install.ps1 | iex -- --dry-run     # print plan, do nothing
 ```
 
@@ -217,6 +226,7 @@ Spinners only redraw while a real command runs; no step waits for effect.
 | `DODAIOS_INSTALL_REF`     | Install this branch/tag instead of the newest published release (falls back to `main` when no release can be looked up). |
 | `DODAIOS_INSTALL_DIR`     | Install to a directory other than `~/.dodaios` (an earlier `~/.personal-jarvis` stays recognized). |
 | `DODAIOS_INSTALL_PREREQS` | `ask` (default), `auto` (explicit unattended consent), or `never`. |
+| `DODAIOS_INSTALL_YES`     | Skip the opening Yes/No question (macOS and Linux). |
 | `DODAIOS_PYTHON`          | Use one explicit Python interpreter; the pin is authoritative. |
 | `JARVIS_INSTALL_NO_PIP`   | Skip the pip steps (re-run only prefetch / launch; `JARVIS_`-only). |
 | `DODAIOS_INSTALL_ASCII`   | Draw with plain ASCII: no Unicode glyphs and no art, for a terminal whose font lacks them. |
@@ -241,19 +251,12 @@ python -m py_compile install/installer.py
 python install/installer.py --dry-run --no-launch
 ```
 
-## Pre-public-release checklist
+## CI smoke test
 
-The one-liner URLs become live the moment the repo flips to `public`.
-Before that flip:
+`.github/workflows/installer-smoke.yml` installs the headless profile on a fresh
+Linux runner (macOS on request), boots the server and checks that it answers. A
+second job runs the signed `install-verify.sh` of the latest release.
 
-1. Secret scan: `git log --all --full-history -p | grep -iE "api[_-]?key|secret|token|bearer"` returns no hits in commit content (commit *messages* are OK if they're abstract).
-2. Strip Maintainer-only paths: `data/_final_verdict_runtime/`, `data/workspace/`, `data/sessions.db` removed from history (consider `git filter-repo`).
-3. Confirm `.env` is in `.gitignore` and never committed.
-4. Smoke-test the one-liner on a clean VM (Win11 fresh box, Ubuntu 22.04 server, macOS).
-5. Flip visibility: `gh repo edit Dodaios/Dodaios --visibility public --accept-visibility-change-consequences`.
+## Future work
 
-## Future work (not in this PR)
-
-- CI smoke workflow `.github/workflows/install-test.yml` — fresh runner per platform, fakes API keys, asserts exit code 0.
-- `dodaios update` console script.
 - A short install URL that redirects to raw.githubusercontent.com.

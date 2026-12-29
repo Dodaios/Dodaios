@@ -174,7 +174,7 @@ def default_effort(agent: str) -> str:
 
 
 def default_permission(agent: str) -> str:
-    """Use the shared autonomous default when the CLI can express it."""
+    """Use the shared safe default when the CLI can express it."""
     picks = picks_for(agent)
     if picks is not None and (key := _ladder_key(picks)):
         from dodaios.agent_chat.permissions import default_permission as chat_default
@@ -199,10 +199,10 @@ def normalize_effort(agent: str, level: str | None) -> str:
 
 
 def normalize_permission(agent: str, mode: str | None) -> str:
-    """Use the autonomous default for an omitted mode; validate explicit picks.
+    """Use the shared safe default for an omitted mode; validate explicit picks.
 
     Reject unknown explicit choices so a later normalization cannot mistake
-    a discarded choice for an omitted one and widen it to Bypass.
+    a discarded choice for an omitted one and silently alter its permissions.
     """
     picks = picks_for(agent)
     wanted = (mode or "").strip()

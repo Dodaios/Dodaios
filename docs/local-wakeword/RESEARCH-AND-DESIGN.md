@@ -93,6 +93,20 @@ suppressed until playback closes, headphones are used or echo
 cancellation is disabled. On every OS, tracked app playback masking and
 the model and voicing checks remain active.
 
+## Moving on from the configurable detectors
+
+Earlier versions let people pick a wake phrase and an engine (a speech-to-text match,
+a grammar recognizer or their own model). That chain is retired. The app reads the
+earlier activation switch unchanged and normalizes every earlier phrase and engine to
+Dodaios. The next toggle removes the obsolete wake options in the same locked config
+write. Existing files in the user's storage stay untouched, and no custom file is
+opened, run or uploaded.
+
+Only the read route and the activation, self-test and mic-level routes remain, so an old
+client cannot install a model or change the phrase. The self-test verifies the packaged
+checksum and the input level. Recognition is tested separately, with the
+[offline wheel test](#held-out-evaluation).
+
 ## Model and data
 
 The front end is unchanged from v1: a 25 ms Hann window, 15 ms frame step,

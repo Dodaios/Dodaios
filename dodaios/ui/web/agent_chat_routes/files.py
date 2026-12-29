@@ -23,6 +23,7 @@ from fastapi import (
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat.archived_speech import mark_archived_speech
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.service import (
     SUBSCRIBER_DROPPED,
 )
@@ -292,7 +293,7 @@ async def _name_model(svc: Any, session_id: str) -> None:
 
 def _recent_frame(store: Any, session_id: str) -> str:
     """Only show complete, top-level message pairs from the current conversation."""
-    recent = []
+    recent: list[dict[str, Any]] = []
     for event in store.recent_chat_events(session_id):
         payload = event["payload"]
         if not isinstance(payload, dict) or payload.get("voice_transcript"):
@@ -309,7 +310,8 @@ def _recent_frame(store: Any, session_id: str) -> str:
         ):
             continue
         recent.append(event)
-    if not recent:
+    # Let the full snapshot restore legacy review images before painting them.
+    if not recent or any(has_preview_image(event) for event in recent):
         return ""
     return json.dumps({"type": "recent", "events": recent}, ensure_ascii=False)
 
@@ -319,6 +321,12 @@ async def _send_recent(ws: WebSocket, store: Any, session_id: str) -> None:
         frame = await asyncio.to_thread(_recent_frame, store, session_id)
         if frame:
             await ws.send_text(frame)
+
+
+def _restore_preview_frame(session: Any, frame: str) -> str:
+    data = json.loads(frame)
+    restore_preview_images(session, data["events"])
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 async def _snapshot_events(
@@ -335,9 +343,13 @@ async def _snapshot_events(
             if not frame:
                 await ws.close(code=1013, reason="history changed; reconnect")
                 return None
+            if ".cache" in frame and "screens" in frame:
+                frame = await asyncio.to_thread(_restore_preview_frame, session, frame)
             await ws.send_text(frame)
         return [], cursor
     events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(ws.app.state, "session_store", None)

@@ -282,6 +282,17 @@ export function startProject(source: "new" | "url", value: string): Promise<{ fo
   return post("/projects", { source, value });
 }
 
+export interface PlaygroundProject {
+  folder: string;
+  name: string;
+  starter_prompt: string;
+}
+
+/** Create or open the offline Dodaios Playground repository. */
+export function openPlayground(reset = false): Promise<PlaygroundProject> {
+  return post<PlaygroundProject>("/playground", { reset });
+}
+
 export interface GitHubBranches {
   connected: boolean;
   repo: string;

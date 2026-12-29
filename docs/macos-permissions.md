@@ -2,7 +2,7 @@
 
 Status: implemented, **not yet exercised on a physical Mac** (section 7 is the checklist that
 closes that gap). Last reviewed: 2026-10-02, reconciled with the finished code on that date
-(AP-35 is in `AGENTS.md`, ADR-0038 and BUG-225; the legacy permission wall is deleted; the
+(AP-35 is in section 4.2, ADR-0038 and BUG-225; the legacy permission wall is deleted; the
 custom permission UI was then reduced to one toast, 4.10 and the ADR-0038 amendment). Scope:
 Dodaios (formerly Personal Jarvis) on macOS (the downloadable `.dmg` app and the managed source-install app).
 
@@ -33,7 +33,7 @@ macOS runner result is never presented as fact. Rule name in code comments and c
 ## 2. Root-cause analysis from git history
 
 Method: `git log -p`, `git show`, `git blame`, the
-cross-platform plan set (`docs/plans/cross-platform-mac-linux/`), ADRs and `docs/os-parity.md`.
+cross-platform plan set (`docs/plans/cross-platform-mac-linux/`, no longer in the tree), ADRs and `docs/os-parity.md`.
 Dates are commit dates. Author names are left out on purpose: git alone cannot say which
 sentence is human intent, so rationales are quoted from the artefact and not attributed.
 
@@ -253,8 +253,8 @@ command `dodaios permissions reset` (4.16).
 
 ### 4.2 Principles (rule AP-35)
 
-AP-35 is the rule name used in code comments and commit messages. It is recorded in the
-`AGENTS.md` register (section 3), in `docs/adr/0038-macos-permissions-ask-when-needed.md` (the
+AP-35 is the rule name used in code comments and commit messages. It is recorded in
+`docs/adr/0038-macos-permissions-ask-when-needed.md` (the
 same nine principles) and as the prevention rule of BUG-225; this table is the
 detailed statement.
 
@@ -978,14 +978,15 @@ built. Each row is a check that fakes and Linux gates cannot make.
 - **Voice turns:** use a subscription or a local model; send one turn, never a loop against a paid
   provider.
 - **Where things are (UI strings from `en.json`):** there is **no** permissions page and no
-  **Privacy** entry in Settings. The dictation keys are on **Voice > Shortcuts** ("Push to talk",
-  "Hands-free"); read them there and write them down: the defaults in `dodaios/core/config.py` are
+  **Privacy** entry in Settings. The dictation keys are on **Settings > Keyboard shortcuts**
+  ("Dictation (hold to speak, text lands where you type)", "Hands-free dictation"); read them there
+  and write them down: the defaults in `dodaios/core/config.py` are
   `ctrl+right_alt+j` (hold to talk) and `ctrl+right_alt+space` (press to start, press again to
-  stop); on a Mac keyboard record what the page shows for the right-hand Alt key. Saving a
-  shortcut is possible on **Voice > Shortcuts**, on the **Keyboard shortcuts** page and under
-  **Settings > Keyboard shortcuts**. "Mute music while dictating" is under **Settings > Overlay &
-  taskbar**. The wake word is under **Settings > Wake word** ("Activate wake word", "Test wake
-  word"). The composer's dictation button is labelled "Dictate"; the voice-conversation control is
+  stop); on a Mac keyboard record what the page shows for the right-hand Alt key. Every shortcut is
+  saved on that page. "Mute music while dictating" has no switch in Settings any more: use
+  `dodaios api settings put-mute-music --json-body '{"enabled": true}' --yes`. The wake word is under
+  **Settings > Voice & wake word** ("Listen for “Dodaios”", "Check model and
+  microphone"). The composer's dictation button is labelled "Dictate"; the voice-conversation control is
   "Speak in this conversation". The one toast in the top-right corner is the whole permission UI of
   the app (4.10).
 - **Result column:** write PASS or FAIL. A row whose Expected cell says "record" passes when the
@@ -1068,7 +1069,7 @@ permission is in 4.5a.
 | M-MIC-1 | Microphone | Quit the app, reset the microphone (7.1), start it, then press **Dictate** in the chat composer (UI-started) | Apple microphone dialog naming the app with the usage string; no toast while the dialog is up | Press Don't Allow: the native bar shows its refusal sentence and the app shows the toast "Dodaios needs microphone access to hear you." with **Open System Settings**; typed chat still works | The toast's **Open System Settings** opens System Settings > Privacy & Security > Microphone | Allow it there: dictation works without a restart (a second press of **Dictate**); the toast, if still open, goes away |
 | M-MIC-2 | Microphone, hold key | Same reset as M-MIC-1, then press and hold the hold-to-talk shortcut (7.0) | First press raises the dialog; releasing does not start a late recording | After Allow, nothing starts on its own; the next hold works | as above | as above |
 | M-MIC-3 | Microphone, voice conversation | Same reset as M-MIC-1, then press **Speak in this conversation** (embedded window) | Exactly one dialog, Apple's, naming the app (R1); no "Allow 127.0.0.1 to use your microphone?" from the web view before or after it; the app adds no pre-ask | Deny: the realtime control shows its desktop-worded "microphone access was denied" sentence AND the microphone toast with **Open System Settings** appears (the press reports the refusal to the service, R1) | System Settings > Microphone | Press again after allowing |
-| M-MIC-4 | Microphone, wake word | Same reset as M-MIC-1, then switch **Settings > Wake word > Activate wake word** on; separately try **Test wake word** | The switch is the gesture: the dialog appears; the test button waits up to a minute for the answer | Deny: the wake loop stays parked; the switch's own ask (a user gesture) shows the microphone toast; on later starts with the wake word on and the microphone denied, exactly one wake-word toast per app session says it cannot listen | as above | The parked wake loop starts on its own after the grant |
+| M-MIC-4 | Microphone, wake word | Same reset as M-MIC-1, then switch **Settings > Voice & wake word > Listen for “Dodaios”** on; separately try **Check model and microphone** | The switch is the gesture: the dialog appears; the test button waits up to a minute for the answer | Deny: the wake loop stays parked; the switch's own ask (a user gesture) shows the microphone toast; on later starts with the wake word on and the microphone denied, exactly one wake-word toast per app session says it cannot listen | as above | The parked wake loop starts on its own after the grant |
 | M-MIC-5 | Microphone, zeros | With the app granted, set the input to a muted or disconnected source (or revoke while running) | After about 5 s of exact zeros: one "denied or muted" notice, no crash; revoking while running ends the stream within a few seconds and shows the toast | n/a | as above | Restore and retry |
 | M-MIC-6 | Microphone, call again | With the microphone allowed: start a call and hang up; wait at least 11 minutes and call again; quit the app, reopen it and call again (also once with the Call shortcut and once by wake word while the window is in the background) | No dialog and no web view question at any of the calls; the other side hears you each time; the app log has one `macos_media_capture: the app page asked for the microphone, macOS says granted: no second question` line for a call the web view asked about | n/a | n/a | n/a |
 | M-MIC-7 | Microphone, switched off during a session | With the microphone allowed, make a call and hang up; switch Dodaios off in System Settings > Privacy & Security > Microphone without quitting; call again at once, and once more after 11 minutes | No web view question at either call and no sound reaches the other side. Record for each call whether the realtime control shows the "microphone access was denied" sentence with the toast or the call opens silent (within WebKit's memory of the grant the web view may not ask macOS again), and whether macOS asks to quit the app at the switch | as M-MIC-3 | System Settings > Microphone | Switch it on again: the next call works without a question |
@@ -1082,7 +1083,7 @@ permission is in 4.5a.
 | M-AX-2 | Accessibility, no re-prompt | Click the same action repeatedly while untrusted | At most one dialog per 10 minutes per process, and one toast per episode | n/a | n/a | n/a |
 | M-AX-3 | Accessibility reads | Without the grant, use anything that reads the UI tree | No dialog, no toast; the feature degrades quietly | n/a | n/a | n/a |
 | M-AX-4 | Deep link | Press the toast's **Open System Settings** for Accessibility, Input Monitoring and Screen Recording with System Settings already open on another pane | The right pane opens (the app quits a running System Settings unless this process last opened the same pane, then opens the anchor); on macOS 27 note whether the anchor resolves. Extra step: open pane A, navigate manually to another pane in System Settings, press the button for A again, and record whether the pane shown is A | n/a | n/a | n/a |
-| M-IM-1 | Input Monitoring, saving a shortcut | Quit, reset `input_monitoring`, start; open **Voice > Shortcuts**, record a new Call chord and save it | Apple Input Monitoring dialog right after the save; **nothing at boot**; the shortcut is saved either way; saving again in the same episode asks nothing new; clearing a shortcut asks nothing; with the permission granted and the tap listening a save asks nothing | Deny: the toast "Dodaios needs input monitoring access so your shortcuts work in other apps." with **Open System Settings**; buttons and voice keep working; Esc-to-cancel never claims a dead key | Pane "Input Monitoring" | The shortcut works in the running process or after a restart: record which; the restart sentence appears as the **Quit and reopen** toast only after real typing produced no events |
+| M-IM-1 | Input Monitoring, saving a shortcut | Quit, reset `input_monitoring`, start; open **Settings > Keyboard shortcuts**, record a new Call chord and save it | Apple Input Monitoring dialog right after the save; **nothing at boot**; the shortcut is saved either way; saving again in the same episode asks nothing new; clearing a shortcut asks nothing; with the permission granted and the tap listening a save asks nothing | Deny: the toast "Dodaios needs input monitoring access so your shortcuts work in other apps." with **Open System Settings**; buttons and voice keep working; Esc-to-cancel never claims a dead key | Pane "Input Monitoring" | The shortcut works in the running process or after a restart: record which; the restart sentence appears as the **Quit and reopen** toast only after real typing produced no events |
 | M-IM-2 | Input Monitoring, onboarding | Fresh install, voice step: choose "Skip, I'll use the Call shortcut" | The ONE click asks for Input Monitoring (Apple dialog); the sentence "No wake word? The Call shortcut works anytime." is true afterwards; no dialog if the wake word was chosen | Deny: no toast during setup is expected (the click is the gesture; record whether one appears) | as above | as above |
 | M-HK-1 | Hold-to-dictate | Hold the dictation shortcut in another app | Dictation starts on press and ends on release | n/a | n/a | n/a |
 | M-HK-2 | Hold-to-dictate, modifier released first | Hold the dictation shortcut, release the modifier key before the letter key | Record whether dictation ends, or keeps recording until the letter key is released (settles part of the Carbon flip rule in 4.15) | n/a | n/a | n/a |
@@ -1090,7 +1091,7 @@ permission is in 4.5a.
 | M-HK-3 | Re-arm and quit | After a clean reset and one grant: save a shortcut in Settings ten times in a row; drag a window during a re-arm; then quit the app and time it | Each save re-arms the shortcut without a dialog; dragging stays smooth; the app quits in under 5 s. Record any miss | n/a | n/a | n/a |
 | M-HK-4 | Chord collision | Check the default toggle chord against System Settings > Keyboard > Keyboard Shortcuts > Input Sources | Record any collision (R9) | n/a | n/a | n/a |
 | M-HK-5 | Appshot both-Option | With Input Monitoring **not** granted, press both Option keys | Record whether it fires (settles R6) | n/a | n/a | n/a |
-| M-AUTO-1 | Automation | With Music running (a window open), switch **Mute music while dictating** on (Settings > Overlay & taskbar) | Apple Automation dialog naming the app and Music, with the target-neutral usage string; Music is not launched by Dodaios; with no player running, no dialog | Deny: the toast "Dodaios needs permission to control another app for this."; dictation continues without ducking | Pane "Automation" | Ducking works on the next dictation |
+| M-AUTO-1 | Automation | With Music running (a window open), switch **Mute music while dictating** on (7.0) | Apple Automation dialog naming the app and Music, with the target-neutral usage string; Music is not launched by Dodaios; with no player running, no dialog | Deny: the toast "Dodaios needs permission to control another app for this."; dictation continues without ducking | Pane "Automation" | Ducking works on the next dictation |
 | M-AUTO-2 | Automation off | Keep the switch off | No Automation dialog ever, no player launched | n/a | n/a | n/a |
 | M-AUTO-3 | Attribution | After Allow, dictate while music plays | The volume drops (a `-1743` after Allow means the grant is not attributed to the app that sends; record it, R5). If it does not drop, `dodaios permissions status --include-automation` names the player (one background `needs_settings` episode, never a toast); after the switch is fixed, the next dictation ducks | n/a | n/a | n/a |
 | M-AUTO-4 | Terminal | Start a subscription sign-in that opens a Terminal window | Record whether macOS shows a separate "control Terminal" Automation dialog (outside the permission service) and what a denial looks like | n/a | n/a | n/a |

@@ -222,6 +222,7 @@ class EventsMixin(_HostBase):
                         # another worktree of the thread's repository.
                         extra_roots=temp_roots() if session.surface == "agent" else (),
                         allow_worktrees=session.surface == "agent",
+                        preview_images=session.surface == "agent",
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)

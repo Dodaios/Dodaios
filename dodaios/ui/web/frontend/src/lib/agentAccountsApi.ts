@@ -165,8 +165,8 @@ export async function fetchAgentAccounts(): Promise<AgentAccountsResponse> {
 export function createAgentAccount(
   platform: AccountPlatform,
   label: string,
-): Promise<AgentAccountsResponse> {
-  return send<AgentAccountsResponse>("/api/agent-accounts", {
+): Promise<AgentAccountsResponse & { account: AgentAccount }> {
+  return send<AgentAccountsResponse & { account: AgentAccount }>("/api/agent-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ platform, label }),

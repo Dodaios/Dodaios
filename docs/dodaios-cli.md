@@ -27,7 +27,7 @@ The CLI is a **thin HTTP client over the REST API**, in two layers:
    reachable.
 2. **Curated layer (`dodaios <group> <command>`)** — hand-written, ergonomic
    commands for the common domains: `brain`, `config`, `missions`,
-   `sessions`, `skills`, `outputs`, `board`, `costs`, `workflows`, `conductor`,
+   `sessions`, `skills`, `outputs`, `board`, `costs`, `workflows`,
    `contacts`, `telephony`, `marketplace`, `mcps`, `docs`, `frontier`,
    `local-models`, `clis`, `commands`, `computer-use`, `friends`, `ide`,
    `permissions`, `socials`, plus `auth`, `system`, `tasks`.

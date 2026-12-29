@@ -39,9 +39,10 @@ dist/
 dodaios/ui/web/dist/
 dodaios/ui/web/frontend/dist/
 
-# Sibling subprojects with their own images / not part of the headless server.
-board-backend/
-conductor/
+# Standalone Unreal viewers, not part of the headless server.
+canopy/
+Harbor/
+unreal/
 
 # Tests + heavy docs are not needed at runtime.
 tests/

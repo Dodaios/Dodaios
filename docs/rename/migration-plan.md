@@ -5,8 +5,8 @@ decision and its own pull request; the steps marked done below have landed.
 
 Dodaios was called Personal Jarvis until October 2026. Some old names are still
 in use because existing installs, scripts and links depend on them. This plan
-lists how each one can be retired without breaking anyone. The full list of
-remaining mentions is in [old-name-leftovers.md](old-name-leftovers.md).
+lists how each one can be retired without breaking anyone. What remains and why is
+in [old-name-leftovers.md](old-name-leftovers.md).
 
 ## Where things stand (checked 2026-12-18, release v7.2.1)
 
