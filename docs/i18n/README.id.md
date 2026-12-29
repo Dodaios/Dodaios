@@ -12,26 +12,34 @@
 <h3 align="center">Berhenti mengelola agen coding Anda secara manual.</h3>
 
 <p align="center">
-  <strong>Dodaios</strong> adalah agen AI pribadi sumber terbuka untuk pengembangan perangkat lunak.<br>
-  Jelaskan kebutuhan Anda lewat teks atau suara. Ia menarik keputusan proyek sebelumnya, menyusun brief berbasis repositori untuk Claude Code, Codex, Cursor CLI, dan OpenCode menggunakan paket, kunci API, atau model lokal Anda sendiri, menjalankannya secara paralel, dan membawa semua hasilnya kembali ke satu chat.
+  <strong>Dodaios</strong> adalah aplikasi desktop sumber terbuka (Windows, macOS, Linux) dengan satu asisten pribadi di atas agen coding Anda.<br>
+  Jelaskan kebutuhan Anda lewat teks atau suara. Asisten menarik keputusan proyek sebelumnya, menyusun brief berbasis repositori untuk Claude Code, Codex, Cursor CLI, dan OpenCode menggunakan paket, kunci API, atau model lokal Anda sendiri, menjalankannya secara paralel, dan membawa hasilnya kembali ke satu chat.
 </p>
 
 <p align="center">
-  <a href="#instalasi"><strong>Instalasi</strong></a> ·
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest">Unduh</a> ·
-  <a href="#mengapa-dodaios">Mengapa Dodaios</a> ·
-  <a href="#dokumentasi">Dokumentasi</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://dodaios.ai/">Situs web</a>
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?style=flat-square&label=release&labelColor=0A0A0A&color=FAFAFA" alt="Rilis terbaru"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Dodaios/Dodaios?style=flat-square&label=license&labelColor=0A0A0A&color=FAFAFA" alt="Lisensi Apache 2.0"></a>
+  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md"><img src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Windows, macOS, dan Linux"></a>
+  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/Discord-community-FAFAFA?style=flat-square&labelColor=0A0A0A&color=FAFAFA" alt="Komunitas Discord"></a>
 </p>
 
-![Demo desktop Dodaios: asisten menugaskan Codex untuk memeriksa pengaturan kecepatan di sepuluh runner dan Antigravity untuk menambahkan kutipan balasan sebaris, lalu membawa kedua hasilnya kembali ke chat yang sama.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+<p align="center">
+  <a href="#instalasi"><strong>Instalasi</strong></a> · <a href="https://github.com/Dodaios/Dodaios/releases/latest">Unduh</a> · <a href="#mengapa-dodaios">Mengapa Dodaios</a> · <a href="#dokumentasi">Dokumentasi</a> · <a href="https://discord.gg/x7USduHxbc">Discord</a> · <a href="https://dodaios.ai/">Situs web</a>
+</p>
 
 <p align="center">
-  <sub>Panduan terskrip di aplikasi desktop Dodaios: satu asisten menugaskan dua alat coding pada pekerjaan terpisah (pemeriksaan mode kecepatan di sepuluh runner dan kutipan balasan sebaris) lalu membawa kedua hasilnya kembali ke chat yang sama.</sub>
+  <sub><a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> · <strong>Bahasa Indonesia</strong> · <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md">日本語</a></sub>
+</p>
+
+![Panduan terskrip di aplikasi desktop Dodaios: asisten mengirim brief berbasis repositori ke utas coding GPT-6.3 Astra di branch tersendiri untuk memeriksa mode kecepatan di sepuluh runner, memulai agen Gemini 4 Neon secara paralel untuk kutipan balasan sebaris, lalu membawa kedua ringkasan kembali ke chat utama.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Panduan terskrip di aplikasi desktop Dodaios: satu asisten menugaskan dua agen coding paralel (ditampilkan di sini dengan GPT-6.3 Astra dan Gemini 4 Neon) pada tugas terpisah, membuka utas coding langsung untuk memeriksa brief yang dibuat dan hasil tes, lalu melaporkan kedua hasilnya di chat utama.</sub>
 </p>
 
 ## Instalasi
+
+Hanya sumber resmi: github.com/Dodaios/Dodaios dan dodaios.ai — Apache 2.0, gratis, tanpa paket berbayar, tanpa token.
 
 **macOS / Linux**
 
@@ -45,9 +53,9 @@ curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/instal
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-**Pemasang langsung:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
+**Pemasang langsung:** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) · [Linux .deb (Releases)](https://github.com/Dodaios/Dodaios/releases/latest)
 
-[Kode sumber pemasang](https://github.com/Dodaios/Dodaios/tree/main/install) · [Pemasangan manual](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Linux tanpa layar](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+[Kode sumber pemasang](https://github.com/Dodaios/Dodaios/tree/main/install) · [Pemasangan manual](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [Verifikasi unduhan (`SHA256SUMS` & `gh attestation verify`)](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md#verify-a-download) · [Linux tanpa layar](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
 Buka Dodaios dari menu aplikasi atau jalankan aplikasi desktop dari terminal:
 
@@ -55,7 +63,7 @@ Buka Dodaios dari menu aplikasi atau jalankan aplikasi desktop dari terminal:
 dodaios
 ```
 
-Membutuhkan sistem 64-bit [Windows, macOS (dengan Xcode Command Line Tools), atau Linux berbasis glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md), Python 3.11–3.14, dan Git. Pemasang Windows belum ditandatangani secara digital ([kebijakan penandatanganan kode](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
+Mendukung [Windows, macOS, atau Linux berbasis glibc](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) 64-bit. Skrip pemasangan otomatis mengunduh salinan terisolasi Python 3.11–3.14 (serta MinGit di Windows) jika belum ada; peluncur desktop macOS memerlukan Xcode Command Line Tools. Pemasang Windows belum ditandatangani secara digital ([kebijakan penandatanganan kode](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)).
 
 ## Mengapa Dodaios
 
@@ -83,7 +91,7 @@ Ruang kerja yang sama juga mencakup dokumen, presentasi, spreadsheet, dan papan 
 
 1. **Jalankan Dodaios** dari menu aplikasi atau jalankan `dodaios` di terminal.
 2. **Hubungkan model dan CLI coding** pada [pengaturan pertama kali](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). Tambahkan kunci API, masuk ke CLI yang sudah ada (`claude`, `codex`, dll.), atau pilih model Ollama lokal.
-3. **Buka repositori tepercaya dan berikan tugas nyata.** Untuk percobaan pertama yang hanya-baca, pilih mode **Plan** dan minta asisten melacak sebuah bug atau meninjau branch terbuka tanpa mengedit file.
+3. **Buka repositori tepercaya dan berikan tugas nyata** — atau klik **Try safe playground repo** untuk meluncurkan **Dodaios Playground**, repositori contoh offline sekali klik dengan satu tes yang gagal untuk percobaan pertama tanpa risiko dan tanpa menghubungkan kode Anda sendiri. Untuk percobaan hanya-baca pada repositori yang sudah ada, pilih mode **Plan** dan minta asisten melacak sebuah bug atau meninjau branch terbuka tanpa mengedit file.
 
 ## Perlu diketahui
 
@@ -94,7 +102,7 @@ Tidak. Dodaios gratis dan sumber terbuka di bawah lisensi Apache 2.0, tanpa akun
 Chat, memori, dokumen/presentasi/spreadsheet/papan tulis (nodes), catatan eksekusi, dan pengaturan tetap tersimpan sebagai file di komputer Anda ([data lokal dan privasi](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)). Model cloud, transkripsi jarak jauh, dan CLI yang terhubung hanya menerima konteks yang diperlukan untuk bagian permintaannya. Login opsional Google, Slack, dan Figma menggunakan layanan token OAuth milik proyek ini. Inferensi sepenuhnya offline dapat berjalan dengan model Ollama yang diunduh dan pengenalan suara lokal.
 
 **Apa yang mencegah asisten atau CLI coding melakukan tindakan destruktif?**  
-Chat baru dimulai dalam mode [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md): pengeditan, perintah shell, dan tindakan berisiko tinggi (uang, kredensial, penghapusan permanen, kontak pertama) menunggu persetujuan Anda. Pada versi 7.4.0 dan sebelumnya, chat dimulai dalam mode **Bypass permissions**, yang masih dipakai oleh suara dan pekerjaan latar belakang. Di mode itu hampir tidak ada yang berhenti: yang tetap meminta izin antara lain pembayaran, tindakan administrator, perintah yang akan menghapus berkas Anda atau membaca kata sandi tersimpan, dan pesan pertama kepada orang baru. Tindakan yang diblokir ditolak di semua mode. Utas coding yang dibuka asisten untuk Anda berjalan dengan akses penuh dan tidak meminta izin; Anda bisa menurunkannya di utas tersebut. Setiap CLI coding tetap menyimpan [pengaturan izinnya](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) sendiri.
+Chat interaktif baru dimulai dalam mode [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) (pengeditan, perintah shell, dan tindakan berisiko tinggi seperti uang, kredensial, penghapusan permanen, serta kontak pertama menunggu persetujuan Anda), dan utas coding baru yang Anda buka secara default dimulai dalam mode persetujuan aman atau sandbox (CLI tanpa mode konfirmasi tetap mengikuti kebijakannya sendiri), dengan peralihan sekali klik ke **Auto** atau **Bypass permissions**. Suara, otomatisasi latar belakang/Society, dan chat dari versi 7.4.0 atau sebelumnya menggunakan **Bypass permissions**, di mana hampir tidak ada yang berhenti (pembayaran, tindakan administrator, perintah yang akan menghapus berkas Anda atau membaca kata sandi tersimpan, dan pesan pertama kepada orang baru tetap meminta izin); utas coding yang didelegasikan asisten juga dibuka dengan akses penuh hingga Anda menurunkannya di utas tersebut. Tindakan yang diblokir ditolak di semua mode, dan setiap CLI coding tetap menyimpan [pengaturan izinnya](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md) sendiri.
 
 **Apa yang masih perlu disempurnakan?**  
 Dodaios masih dalam tahap beta aktif. Pemasang Windows belum ditandatangani sehingga SmartScreen menampilkan peringatan pada peluncuran pertama, macOS dan Linux memiliki lebih sedikit pemeriksaan langsung yang tercatat dibandingkan Windows 11, pemanggilan ulang percakapan panjang bergantung pada ringkasan sehingga bisa melewatkan redaksi lama, dan hanya eksekusi yang didelegasikan asisten yang melalui verifikasi diff.
@@ -108,13 +116,6 @@ Dodaios masih dalam tahap beta aktif. Pemasang Windows belum ditandatangani sehi
 | Memeriksa brief, memori, dan verifikasi | [Brief agen](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [Pemanggilan ulang percakapan](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [Verifikasi](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
 | Menggunakan suara, ponsel, atau serah terima SSH | [Suara](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [Pendamping seluler](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [Serah terima sesi](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
 | Melihat perintah CLI, keamanan, atau perbaikan | [Referensi CLI](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [Pemecahan masalah](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [Keamanan](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
-
-<details>
-<summary>Bahasa lain</summary>
-
-[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [日本語](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ja.md)
-
-</details>
 
 ## Pengembangan
 

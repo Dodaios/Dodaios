@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Loader2, Share2 } from "lucide-react";
 
-import { ViewHeader } from "@/views/ChatsView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { BrandIcon } from "./BrandIcon";

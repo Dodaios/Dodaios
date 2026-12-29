@@ -4,7 +4,7 @@ import { useCanvasAwake } from "@/hooks/useCanvasAwake";
 import { useWebglSurface } from "@/hooks/useWebglSurface";
 
 import type { FactoryOrder } from "./data/orders";
-import type { Say } from "./line/plateArt";
+import type { Say } from "./say";
 import { FactoryEngine, type EngineCallbacks, type Quality } from "./world/engine";
 
 /**

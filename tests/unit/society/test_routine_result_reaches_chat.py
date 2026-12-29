@@ -239,7 +239,6 @@ async def test_nothing_to_report_posts_nothing_for_any_owner() -> None:
     [
         "living-page:abc123",  # the page shows its refresh
         "node:n1",  # a kept-current node shows its refresh
-        "team-checkin:g1",  # a team check-in's work shows in the team's reports
         "lead-prepare",  # a trigger's preparation is read back by code
     ],
 )

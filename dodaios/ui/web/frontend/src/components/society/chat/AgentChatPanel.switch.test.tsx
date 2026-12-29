@@ -16,7 +16,6 @@ import { useEventStore } from "@/store/events";
 import type { AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import type { ChatAttachment } from "@/lib/agentChatApi";
 import { useHomeStore } from "@/store/home";
-import { DodaiosHistoryRail } from "./DodaiosHistoryRail";
 import { useRoutineNavigation } from "./routineNavigation";
 import * as cardData from "../cardData";
 
@@ -225,46 +224,6 @@ it("keeps Jarvis on a fresh chat when history refreshes or the card is reopened"
   view.unmount();
   render(<AgentChatPanel agent={jarvis} roster={[jarvis]} />);
   expect(useAgentChatStore.getState().activeSessionId).toBeNull();
-});
-
-it("reads archived calls on the actual voice stage and returns to the conversation after hangup while closed", async () => {
-  const jarvis = agent({ agentId: "jarvis", name: "Jarvis", tier: "lead" });
-  const voice = { kind: "voice", id: "voice-archive", title: "Archived call", preview: "", created_ms: 1, updated_ms: 2, message_count: 2 };
-  vi.mocked(fetch).mockImplementation(async (url) => {
-    const path = String(url);
-    if (path.includes("/api/chats?")) return new Response(JSON.stringify([voice]));
-    if (path.includes("/voice/voice-archive/resume")) return new Response(JSON.stringify({ ...voice, messages: [
-      { role: "user", text: "Archived question", ts_ms: 1 },
-      { role: "assistant", text: "Archived answer", ts_ms: 2 },
-    ] }));
-    return new Response(JSON.stringify({ providers: [], sessions: [], mapping: [], events: [] }));
-  });
-  const view = render(<><AgentChatPanel agent={jarvis} roster={[jarvis]} /><DodaiosHistoryRail /></>);
-  fireEvent.click(await screen.findByTestId("jarvis-history-voice-row"));
-  expect(await screen.findByText("Archived question")).toBeTruthy();
-  expect(screen.getByText("Archived answer")).toBeTruthy();
-  expect(screen.getByTestId("society-chat").getAttribute("data-mode")).toBe("voice");
-  expect(screen.getByTestId("voice-composer")).toBeTruthy();
-  expect(screen.queryByTestId("voice-thread-stage")).toBeNull();
-  // No Voice | Chat switch any more: the voice composer's keyboard button
-  // goes back to the conversation, the history rail reopens the call.
-  expect(screen.queryByTestId("society-jarvis-mode-chat")).toBeNull();
-  fireEvent.click(screen.getByTestId("voice-mode-exit"));
-  expect(screen.getByTestId("society-chat").getAttribute("data-mode")).toBe("chat");
-  act(() => setJarvisCardMode("voice"));
-  expect(screen.getByText("Archived question")).toBeTruthy();
-  view.unmount();
-  act(() => {
-    setJarvisCardMode("chat");
-    useHomeStore.getState().ingest("VoiceSessionEnded", { hangup_reason: "hotkey" }, 3);
-  });
-  render(<AgentChatPanel agent={jarvis} roster={[jarvis]} />);
-  expect(screen.getByTestId("society-chat").getAttribute("data-mode")).toBe("chat");
-  expect(screen.queryByText("Archived question")).toBeNull();
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/agent-chat/voice-chat", expect.objectContaining({
-    method: "PUT", body: JSON.stringify({ session_id: null, voice_session_id: null }),
-  })));
-  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/chats/voice/new")).toBe(false);
 });
 
 it.each(["specialist", "lead"] as const)("/clear empties only the %s view and keeps its session and context", (tier) => {

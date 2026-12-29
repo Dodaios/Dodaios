@@ -20,7 +20,7 @@ import { releaseWebglContext } from "@/hooks/useWebglSurface";
 import { recall, remember } from "../data/memory";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { FactoryOrder } from "../data/orders";
-import type { Say } from "../line/plateArt";
+import type { Say } from "../say";
 import { CollisionWorld, type SpatialAuditReport } from "../physics/collisionWorld";
 import { buildDirectorAvatar, type DirectorAvatarHandle } from "../render/avatar";
 import { buildGigafactoryHall, type GigafactoryHall } from "../render/hallBuilder";

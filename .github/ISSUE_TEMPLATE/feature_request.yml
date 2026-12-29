@@ -7,6 +7,8 @@ body:
     attributes:
       value: |
         Thanks for the idea! Tell us what you'd like Dodaios to do and why.
+
+        **Please write in English, including the title.** A machine translation is fine.
   - type: textarea
     id: problem
     attributes:

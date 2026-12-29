@@ -12,6 +12,7 @@ const { mockState } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/events", () => ({
+  RETIRED_SECTIONS: {},
   useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
 }));
 
