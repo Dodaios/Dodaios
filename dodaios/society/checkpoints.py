@@ -38,7 +38,7 @@ at once: the walk itself is the delay.
 
 The engine persists a change through the roster, publishes
 ``SocietyCheckpointChanged`` on the app bus (the WebSocket forwards every bus
-event, so the island re-reads its roster within a second) and re-evaluates
+event, so an open view re-reads the roster within a second) and re-evaluates
 by timer when a hold or the hysteresis expires. Idle costs nothing: no timer
 runs unless a hold is pending, and no watcher runs unless a turn does.
 """
