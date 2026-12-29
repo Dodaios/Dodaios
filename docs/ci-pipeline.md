@@ -67,8 +67,7 @@ So a test that a change breaks on macOS stops it in the queue, and a broken
 macOS bundle does too. The whole Python suite on macOS runs after the merge
 (see "macOS after the merge" below). What neither proves runs nightly and on
 release tags: the lanes themselves on macOS (realtime contract, updater,
-agent-runtime unit suite on the portable base install, native crypto on
-Intel), both real runtimes and the real browser. A macOS failure there is
+native crypto on Intel) and the real browser. A macOS failure there is
 found by the next nightly run, which opens the issue "Nightly CI is red",
 and at the latest by the release run, which blocks publication. A branch can ask for all of it at any time with
 `gh workflow run ci.yml --ref <branch> -f full=false -f include_macos=true`.
