@@ -1697,8 +1697,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "corrected-merge-read-as-built",
         "record",
         "review.py",
-        '    corrected = state == "merged" and bool(handed) and head != handed\n',
-        "    corrected = False\n",
+        "ends=True, corrected=bool(handed) and head != handed)",
+        "ends=True, corrected=False)",
         (
             f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
             f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",
