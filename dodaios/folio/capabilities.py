@@ -486,7 +486,7 @@ def _starts(text: str, at: int) -> bool:
     word = _NEXT_WORD.match(text, at, at + _WORD_WINDOW)
     if word is None or not word.group().istitle():
         return False
-    if word.group().lower() not in _STARTERS or _JOINED.match(text, word.end()):
+    if word.group().lower() not in _STARTERS or _JOINED.match(text, word.end(), word.end() + 1):
         return False
     return len(word.group()) > 1 or not text.startswith(".", word.end())
 

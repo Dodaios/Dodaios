@@ -892,6 +892,77 @@ def test_the_whole_tree_keeps_its_shallowest_bytes_and_holds_no_more(
     }
 
 
+def _bytes_tree(tmp_path: Path, files: dict[str, str]) -> Tree:
+    """A tree of ``files`` written byte for byte, so a size is the same on every system."""
+    folder = tmp_path / "repo"
+    for name, text in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(text.encode())
+    return Tree(folder, commit(folder, {}))
+
+
+def _padded(text: str, size: int) -> str:
+    """``text`` and a line of padding, ``size`` bytes in all."""
+    return text + "x" * (size - len(text) - 1) + "\n"
+
+
+def test_a_file_of_512_kib_is_read_and_one_of_a_byte_more_is_not(tmp_path: Path) -> None:
+    """The cap on a file holds at its number: 524,288 bytes are read, for the commands a
+    README shows and for its headings, and 524,289 are not."""
+    tree = _bytes_tree(
+        tmp_path,
+        {
+            "README.md": _padded("# Tool\n\n```sh\ntool sync\n```\n", 524_288),
+            "docs/README.md": _padded("# Docs\n\n```sh\ntool push\n```\n", 524_289),
+        },
+    )
+    assert tree.readable("README.md") and not tree.readable("docs/README.md")
+    assert texts(reachable.readme_commands(tree)) == ["tool sync"]
+    assert texts(reachable.doc_headings(tree)) == ["Tool"]
+
+
+def test_the_whole_tree_keeps_20000_lines_and_not_one_more(tmp_path: Path) -> None:
+    """The caps on lines hold at their numbers: five files of 4,000 headings each, the
+    most a file may hold, are read whole; a file of 4,001 is not read, and one more
+    heading in a deeper file is past the 20,000 of the whole tree."""
+    files = {f"{name}.md": "".join(f"# {name} {n}\n" for n in range(4_000)) for name in "abcde"}
+    files["0.md"] = "".join(f"# zero {n}\n" for n in range(4_001))  # the shallowest, first
+    tree = _bytes_tree(tmp_path, {**files, "z/deep.md": "# Deep\n"})
+    found = reachable.doc_headings(tree)
+    assert len(found) == 20_000 and {s.path for s in found} == set(files) - {"0.md"}
+
+
+def test_the_whole_tree_keeps_16_mib_and_not_a_byte_more(tmp_path: Path) -> None:
+    """The cap on the bytes of the whole tree holds at its number: 32 files of one
+    heading each, 524,226 bytes and a row of 62 that git prints before the heading (40 of
+    the revision, 6 of the path, 16 more), are 16,777,216 bytes and read whole. One byte
+    more and the last of them is not read."""
+    for name, last in (("exact", 524_226), ("over", 524_227)):
+        files = {f"p{n:02}.md": _padded(f"# P{n:02}\n", 524_226) for n in range(31)}
+        files["p31.md"] = _padded("# P31\n", last)
+        tree = _bytes_tree(tmp_path / name, files)
+        assert len(tree.rev) == 40
+        read = {s.path for s in reachable.doc_headings(tree)}
+        assert read == (set(files) if name == "exact" else set(files) - {"p31.md"}), name
+
+
+def test_a_readme_with_a_nul_in_its_first_8000_bytes_is_binary(tmp_path: Path) -> None:
+    """As ``git grep -I`` tells a binary file, to the byte: a NUL at byte 8,000 (the
+    first counted as byte 1) makes a README binary, one at byte 8,001 does not."""
+    shown = "# Tool\n\n```sh\ntool sync\n```\n"
+    tree = _bytes_tree(
+        tmp_path,
+        {
+            "README.md": _padded(shown, 7_999) + "\0\n",
+            "docs/README.md": _padded(shown.replace("Tool", "Docs"), 8_000) + "\0\n",
+        },
+    )
+    assert [(s.kind, s.path, s.text) for s in reachable.collect(tree)] == [
+        ("command", "docs/README.md", "tool sync"),
+        ("doc", "docs/README.md", "Docs"),
+    ]
+
+
 def test_many_files_are_read_in_several_calls_and_come_back_in_path_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -2124,6 +2124,23 @@ def test_a_day_is_a_number_from_1_to_31() -> None:
         # a stop before no word, a number or a bracket, is no start of a sentence
         ("Use plan B. 2 boards stay. Then share.", "Use plan B. 2 boards stay."),
         ("Use plan B. (The default.) Then share.", "Use plan B. (The default.)"),
+        # a stop closes every quote and bracket after it, two of them too
+        (
+            'Rename the tab (to "Archive.") Then share the notes.',
+            'Rename the tab (to "Archive.")',
+        ),
+        (
+            "Benenne den Tab (»Archiv.«) Dann teilen.",  # i18n-allow: input vocabulary
+            "Benenne den Tab (»Archiv.«)",  # i18n-allow: input vocabulary
+        ),
+        # a rank word and its number, a space or more between them, the number just
+        # before the stop
+        (
+            "Plane jeden  1. Montag ein Treffen. Dann teilen.",  # i18n-allow: input vocabulary
+            "Plane jeden 1. Montag ein Treffen.",  # i18n-allow: input vocabulary
+        ),
+        ("Rabatt am 1 Tag 50%. Kunden staunen.", "Rabatt am 1 Tag 50%."),  # i18n-allow
+        ("Zahle am 1 Tag (5). Kunden staunen.", "Zahle am 1 Tag (5)."),  # i18n-allow
     ],
 )
 def test_each_part_of_a_stop_rule_decides_a_reading(text: str, sentence: str) -> None:
@@ -2139,6 +2156,38 @@ def test_a_function_word_of_one_letter_keeps_the_next_sentence_out(
     cmap = notes_map(store, tmp_path)
     text = "Archive a project under plan B. A teammate can then share each note with the team."
     assert cmap.nearest("notes", text)[0].entry.job == "archive a project"
+
+
+@pytest.mark.parametrize(
+    ("text", "sentence"),
+    [
+        # the short forms of months that are words a sentence ends with, before a number:
+        # "may", "set", "out", "ago" and "mai"
+        (
+            "Export as many notes as you may. 2 boards stay. Then share.",
+            "Export as many notes as you may.",
+        ),
+        ("The timer is set. 2 teams wait. Then share.", "The timer is set."),
+        ("Send the boards out. 2 teams wait. Then share.", "Send the boards out."),
+        (
+            "The notes were shared long ago. 2 teams wait. Then share.",
+            "The notes were shared long ago.",
+        ),
+        (
+            "Die Miete seit 1. Mai. Dann teilen.",  # i18n-allow: input vocabulary
+            "Die Miete seit 1. Mai.",  # i18n-allow: input vocabulary
+        ),
+        # the abbreviations that often end one, before a word that starts one
+        ("Export notes, boards etc. Then share them.", "Export notes, boards etc."),
+        ("Notizen, Aufgaben usw. Dann teilen.", "Notizen, Aufgaben usw."),  # i18n-allow
+    ],
+)
+def test_a_word_its_list_leaves_out_ends_its_sentence(text: str, sentence: str) -> None:
+    """The words the lists leave out on purpose, the short months that are words ("may",
+    "set", "out", "ago", "mai") and the abbreviations that often end a sentence ("etc.",
+    "usw."), end one where a listed word runs on: each has a reading that turns when it is
+    listed."""
+    assert capabilities._job_sentence(text) == sentence
 
 
 #: Pieces that, repeated, are one sentence however long: every stop in them is read by
@@ -2157,60 +2206,199 @@ ONE_SENTENCE = [
 ]
 
 
+#: Methods of ``str`` that read only the range given after their first argument.
+_RANGED = frozenset({"count", "find", "index", "rfind", "rindex", "startswith", "endswith"})
+
+
 class _Reading:
     """Counts the characters the sentence reader reads of a text, the same on any machine
-    and under any load: every slice of the text, and every pattern of ``capabilities`` by
-    what it can read, the span a search scans or what a match took and one character
-    more. The reader reads a text only so."""
+    and under any load, and fails on a read it cannot count. The text is a :class:`_Text`,
+    no ``str``: a slice counts what it copies, a method of ``str`` all of the text or the
+    range it is given, and a pattern the span it may scan, one of ``capabilities`` or one
+    built where it is used through ``capabilities.re``. A pattern from anywhere else,
+    ``str(text)`` or ``"".join(text)`` raises: no read goes uncounted."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.chars = 0
+        monkeypatch.setattr(capabilities, "re", _CountedRe(self))
         for name, value in list(vars(capabilities).items()):
             if isinstance(value, re.Pattern):
                 monkeypatch.setattr(capabilities, name, _CountedPattern(value, self))
 
     def of(self, text: str) -> int:
         """The characters read to find the job sentence of ``text``."""
-        reading = self
-
-        class Counted(str):
-            def __getitem__(self, key: Any) -> str:
-                piece = str.__getitem__(self, key)
-                reading.chars += len(piece)
-                return piece
-
         self.chars = 0
-        capabilities._job_sentence(Counted(text))
+        capabilities._job_sentence(_Text(text, self))  # type: ignore[arg-type]
         return self.chars
 
 
+class _Text:
+    """A text the reader reads only through what counts (:class:`_Reading`). What it
+    gives back as a text is a :class:`_Text` too; the pieces of a ``split`` are ``str``,
+    as the job sentence joins them, and cost the whole text."""
+
+    __slots__ = ("reading", "value")
+
+    def __init__(self, value: str, reading: _Reading) -> None:
+        self.value, self.reading = value, reading
+
+    def __len__(self) -> int:
+        return len(self.value)
+
+    def __getitem__(self, key: int | slice) -> _Text:
+        piece = self.value[key]
+        self.reading.chars += len(piece)
+        return _Text(piece, self.reading)
+
+    def __iter__(self) -> Iterator[_Text]:
+        return (self[at] for at in range(len(self.value)))
+
+    def __contains__(self, part: object) -> bool:
+        return bool(self._call("__contains__", part))
+
+    def __eq__(self, other: object) -> bool:
+        return bool(self._call("__eq__", other))
+
+    def __hash__(self) -> int:
+        return int(self._call("__hash__"))
+
+    def __add__(self, other: object) -> Any:
+        return self._call("__add__", other)
+
+    def __radd__(self, other: str) -> _Text:
+        self.reading.chars += len(self.value)
+        return _Text(other + self.value, self.reading)
+
+    def __str__(self) -> str:
+        raise TypeError("the sentence reader takes no copy of the whole text")
+
+    def __repr__(self) -> str:
+        return f"<a text of {len(self.value)} characters>"
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        getattr(str, name)  # AttributeError for anything that is no method of str
+        return lambda *args, **kwargs: self._call(name, *args, **kwargs)
+
+    def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        plain = [arg.value if isinstance(arg, _Text) else arg for arg in args]
+        found = getattr(str, name)(self.value, *plain, **kwargs)
+        self.reading.chars += self._scanned(name, plain)
+        return _Text(found, self.reading) if isinstance(found, str) else found
+
+    def _scanned(self, name: str, args: list[Any]) -> int:
+        """What ``str.<name>`` may read: the range it is given, or the whole text."""
+        if name not in _RANGED:
+            return len(self.value)
+        start, end = (*args[1:3], None, None)[:2]
+        span = len(self.value[start:end])
+        if name not in ("startswith", "endswith"):
+            return span
+        parts = args[0] if isinstance(args[0], tuple) else (args[0],)
+        return sum(min(span, len(part)) for part in parts)
+
+
+def _plain(string: _Text | str) -> str:
+    return string.value if isinstance(string, _Text) else string
+
+
 class _CountedPattern:
+    """A pattern that counts the span it may scan of the text it is given, and hands out
+    matches that give the text back as it was given."""
+
     def __init__(self, pattern: re.Pattern[str], reading: _Reading) -> None:
-        self.pattern, self.reading = pattern, reading
+        self.compiled, self.reading = pattern, reading
+        self.groups, self.groupindex = pattern.groups, pattern.groupindex
 
-    def _scan(self, string: str, pos: int = 0, endpos: int = sys.maxsize) -> None:
-        self.reading.chars += max(0, min(endpos, len(string)) - pos)
+    def _span(self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize) -> str:
+        plain = _plain(string)
+        self.reading.chars += max(0, min(endpos, len(plain)) - max(0, pos))
+        return plain
 
-    def search(self, string: str, *span: int) -> re.Match[str] | None:
-        self._scan(string, *span)
-        return self.pattern.search(string, *span)
+    def _match(self, string: _Text | str, found: re.Match[str] | None) -> _CountedMatch | None:
+        return None if found is None else _CountedMatch(found, string)
 
-    def finditer(self, string: str, *span: int) -> Iterator[re.Match[str]]:
-        self._scan(string, *span)
-        return self.pattern.finditer(string, *span)
+    def search(self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize) -> Any:
+        found = self.compiled.search(self._span(string, pos, endpos), pos, endpos)
+        return self._match(string, found)
 
-    def findall(self, string: str, *span: int) -> list[Any]:
-        self._scan(string, *span)
-        return self.pattern.findall(string, *span)
+    def match(self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize) -> Any:
+        found = self.compiled.match(self._span(string, pos, endpos), pos, endpos)
+        return self._match(string, found)
 
-    def split(self, string: str, maxsplit: int = 0) -> list[str | Any]:
-        self._scan(string)
-        return self.pattern.split(string, maxsplit)
+    def fullmatch(self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize) -> Any:
+        found = self.compiled.fullmatch(self._span(string, pos, endpos), pos, endpos)
+        return self._match(string, found)
 
-    def match(self, string: str, pos: int = 0, endpos: int = sys.maxsize) -> re.Match[str] | None:
-        found = self.pattern.match(string, pos, endpos)
-        self.reading.chars += (found.end() if found else pos) - pos + 1
-        return found
+    def finditer(
+        self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize
+    ) -> Iterator[_CountedMatch]:
+        plain = self._span(string, pos, endpos)
+        return (_CountedMatch(m, string) for m in self.compiled.finditer(plain, pos, endpos))
+
+    def findall(self, string: _Text | str, pos: int = 0, endpos: int = sys.maxsize) -> list[Any]:
+        return self.compiled.findall(self._span(string, pos, endpos), pos, endpos)
+
+    def split(self, string: _Text | str, maxsplit: int = 0) -> list[Any]:
+        return self.compiled.split(self._span(string), maxsplit)
+
+    def sub(self, repl: Any, string: _Text | str, count: int = 0) -> Any:
+        return self.subn(repl, string, count)[0]
+
+    def subn(self, repl: Any, string: _Text | str, count: int = 0) -> tuple[Any, int]:
+        found, n = self.compiled.subn(repl, self._span(string), count)
+        return (_Text(found, self.reading) if isinstance(string, _Text) else found), n
+
+
+class _CountedMatch:
+    """A match whose ``string`` is the text the pattern was given."""
+
+    def __init__(self, match: re.Match[str], string: _Text | str) -> None:
+        self.found, self.string = match, string
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.found, name)
+
+    def __getitem__(self, group: int | str) -> Any:
+        return self.found[group]
+
+
+class _CountedRe:
+    """``capabilities.re``: a pattern built where it is used counts as the module's own."""
+
+    def __init__(self, reading: _Reading) -> None:
+        self.reading = reading
+
+    def __getattr__(self, name: str) -> Any:  # flags, escape, error
+        return getattr(re, name)
+
+    def compile(self, pattern: Any, flags: int = 0) -> _CountedPattern:
+        if isinstance(pattern, _CountedPattern):
+            return pattern
+        return _CountedPattern(re.compile(pattern, flags), self.reading)
+
+    def search(self, pattern: Any, string: Any, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).search(string)
+
+    def match(self, pattern: Any, string: Any, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).match(string)
+
+    def fullmatch(self, pattern: Any, string: Any, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).fullmatch(string)
+
+    def finditer(self, pattern: Any, string: Any, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).finditer(string)
+
+    def findall(self, pattern: Any, string: Any, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).findall(string)
+
+    def split(self, pattern: Any, string: Any, maxsplit: int = 0, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).split(string, maxsplit)
+
+    def sub(self, pattern: Any, repl: Any, string: Any, count: int = 0, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).sub(repl, string, count)
+
+    def subn(self, pattern: Any, repl: Any, string: Any, count: int = 0, flags: int = 0) -> Any:
+        return self.compile(pattern, flags).subn(repl, string, count)
 
 
 @pytest.mark.parametrize("piece", ONE_SENTENCE)
