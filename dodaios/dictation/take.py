@@ -310,7 +310,12 @@ def spoken_text(transcript: Any) -> str:
     if not dropped:
         return raw.strip()
     log.info("dictation: left out %d recognizer segment(s) without speech.", dropped)
-    return " ".join(kept).strip()
+    # The provider wrapper corrected raw_text, but the timing segments
+    # still carry the original spellings. Match across segment boundaries.
+    from dodaios.speech.live_words import user_words
+
+    language = getattr(transcript, "language", None)
+    return user_words(" ".join(kept).strip(), language if isinstance(language, str) else None)
 
 
 async def _transcribe(provider: Any, clip: bytes, language: str) -> Any:
