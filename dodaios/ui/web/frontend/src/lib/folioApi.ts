@@ -702,7 +702,7 @@ function normalizeLast(raw: unknown): FolioCellRun[] {
 }
 
 /** What "mastered" means under a learned value: both counts whole and at least one, else as shipped (null). */
-function normalizeMasteredAt(raw: unknown): FolioCell["mastered_at"] {
+function normalizeMasteredAt(raw: unknown): { clean: number; of: number } | null {
   const found = raw && typeof raw === "object" ? (raw as { clean?: unknown; of?: unknown }) : null;
   const clean = count(found?.clean);
   const of = count(found?.of);
@@ -710,6 +710,7 @@ function normalizeMasteredAt(raw: unknown): FolioCell["mastered_at"] {
 }
 
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {
+  const masteredAt = normalizeMasteredAt(raw.mastered_at);
   return {
     source: (text(raw.source) || "scout") as ProposalSource,
     kind: (text(raw.kind) || "chore") as ProposalKind,
@@ -722,7 +723,8 @@ function normalizeCell(raw: Partial<FolioCell>): FolioCell {
     declined: count(raw.declined),
     nudges: count(raw.nudges),
     mastered: Boolean(raw.mastered),
-    mastered_at: normalizeMasteredAt(raw.mastered_at),
+    // Only when a learned value moved it: an answer from before keeps its shape.
+    ...(masteredAt ? { mastered_at: masteredAt } : {}),
     progress: normalizeProgress((raw.progress ?? {}) as Partial<FolioProgress>),
     last: normalizeLast(raw.last),
     standing: raw.standing === "losing" || raw.standing === "resting" ? raw.standing : "",
