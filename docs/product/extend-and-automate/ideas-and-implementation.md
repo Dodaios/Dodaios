@@ -74,7 +74,11 @@ that no kind of work is left out for good. Otherwise it takes first what counts
 toward one of its open goals for the project, then the kind of work it learns
 the most from: one it has hardly tried, one it is losing ground on, mastered
 work it has not built for 12 days, then work it is still learning. The first
-line of the build's journal says why it was chosen.
+line of the build's journal says why it was chosen. For each project it also
+keeps its last 500 such choices on this computer, with what it could have
+started instead and how the build ended, so that another way of choosing can
+later be checked against them. They hold no titles or prompts, and nothing
+shows them yet.
 
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the

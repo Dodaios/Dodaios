@@ -21,7 +21,8 @@ counted as runs end (``cell_ends``, ``lesson_ends``), so reading it never reads
 the history.
 
 The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
-creates and reads it on its own connection.
+creates and reads it on its own connection. So is ``decisions``, Folio's decision
+log, which belongs to :mod:`.decisions` and uses this store's connection.
 """
 
 from __future__ import annotations
