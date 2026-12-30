@@ -84,6 +84,23 @@ describe("folio strings", () => {
     }
   });
 
+  it("what the IDE says of a feature bet's prototype is translated in every language", () => {
+    const english = leaves(en);
+    const keys = [
+      "ide_review.never_merged",
+      "ide_pr.never_merged",
+      "ide_pr.never_merged_hint",
+      "ide_pr.never_merged_queued_hint",
+    ];
+    for (const [lang, main] of LANGS.slice(1)) {
+      const target = leaves(main);
+      for (const key of keys) {
+        expect(String(target.get(key) ?? "").trim(), `${lang} ${key}`).not.toBe("");
+        expect(target.get(key), `${lang} ${key}`).not.toBe(english.get(key));
+      }
+    }
+  });
+
   it("German uses real umlauts, never ae/oe/ue stand-ins", () => {
     const texts = [...leaves(chunkDe).values()].map(String);
     expect(texts.join(" ")).toMatch(/[äöüß]/);

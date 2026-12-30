@@ -423,15 +423,19 @@ def test_an_unused_trial_is_removed_by_its_prepared_work_with_the_counts(
     assert "dodaios/trial-week" in removal.prompt and "aaaaaaaaaaaa" in removal.prompt
     assert "count=1" in removal.why and "at_least=2" in removal.why
 
-    end_work(store, removal, "merged", base_sha="c" * 40, head="d" * 40, branch="dodaios/rm")
+    removal_run = end_work(
+        store, removal, "merged", base_sha="c" * 40, head="d" * 40, branch="dodaios/rm"
+    )
     bets.review(store, project_of(), say=say, stamp=deadline + 1)
     removed = bets.get(store, bet.id)
     assert removed is not None and removed.stage == "removed"
-    assert {k: removed.result[k] for k in ("code", "count", "at_least", "days")} == {
+    assert removed.result == {
         "code": "unused",
         "count": 1,
         "at_least": 2,
         "days": 7,
+        "kind": "uses",
+        "removal_run": removal_run.id,
     }
     assert removed.ended_ms == deadline + 1
 
@@ -468,7 +472,13 @@ def test_a_removal_not_started_yet_is_withdrawn(store: FolioStore) -> None:
     bet, _trial = in_trial(store, opened(store))
     bets.review(store, project_of(), say=say, stamp=int(bet.data["trial"]["deadline_ms"]))
     kept = bets.restore(store, bet.id, say=say)
-    assert kept.stage == "kept" and kept.result["code"] == "removal_withdrawn"
+    assert kept.stage == "kept" and kept.result == {
+        "code": "removal_withdrawn",
+        "count": 0,
+        "at_least": 2,
+        "days": 7,
+        "kind": "uses",
+    }
     assert work_of(store, bet, "removal").state == "superseded"
 
 
@@ -487,13 +497,16 @@ def test_a_removal_running_is_stopped_or_rejected_by_the_person(store: FolioStor
 
 
 def test_a_failed_removal_is_queued_again_then_waits(store: FolioStore) -> None:
-    bet, _trial = in_trial(store, opened(store))
+    bet, trial = in_trial(store, opened(store))
+    store.save_run(trial, branch="dodaios/trial-week")
     bets.review(store, project_of(), say=say, stamp=int(bet.data["trial"]["deadline_ms"]))
     first = work_of(store, bet, "removal")
     end_work(store, first, "failed")
     assert bets.review(store, project_of(), say=say)
     second = work_of(store, bet, "removal")
     assert second.id != first.id and second.state == "queued"
+    assert "The trial landed as branch dodaios/trial-week" in second.prompt, "told again"
+    assert (bets.get(store, bet.id) or bet).data["removal"]["trial_run"] == trial.id
     end_work(store, second, "failed")
     bets.review(store, project_of(), say=say)
     waiting = bets.get(store, bet.id)
@@ -614,6 +627,10 @@ def test_a_discovery_round_counts_against_the_bets_share(store: FolioStore) -> N
     shown = bets.shares_json(store, PROJECT, bets.now_ms())
     assert shown["starts"] == {"upkeep": 9, "improvement": 0, "bets": 1}
     assert shown["total"] == 10 and not shown["too_few"]
+    bets.note_discovery(store, PROJECT)
+    assert bets.starts(store, PROJECT, bets.now_ms())["bets"] == 2, "every round counts"
+    assert bets.starts(store, "p2", bets.now_ms())["bets"] == 0, "per project"
+    assert bets.may_discover(store, "p2")
 
 
 def test_no_discovery_round_is_due_on_a_bets_share_of_zero(store: FolioStore) -> None:
@@ -1001,7 +1018,9 @@ def test_one_bet_at_a_time_counts_a_removal_and_a_restore(store: FolioStore) -> 
     assert bets.go_prototype(store, second.id, say=say, in_force=None).stage == "prototype"
     with pytest.raises(bets.Refused, match="bet_one_at_a_time"):
         bets.restore(store, first.id, say=say)
+    opened(store, title="A third capability")  # a case is not past its case
     assert bets.page(store, PROJECT)["past_case"] == {"open": 1, "of": 1}
+    assert bets.page(store, PROJECT)["cases"] == {"waiting": 1, "of": 3}
     assert (bets.get(store, first.id) or first).stage == "removed", "it can be asked again later"
 
 
@@ -1068,7 +1087,14 @@ def test_a_removal_turned_down_keeps_the_bet(store: FolioStore, state: str) -> N
     store.update_proposal(work_of(store, bet, "removal").id, state=state)
     bets.review(store, project_of(), say=say)
     kept = bets.get(store, bet.id)
-    assert kept is not None and kept.stage == "kept" and kept.result["code"] == "removal_refused"
+    assert kept is not None and kept.stage == "kept"
+    assert kept.result == {
+        "code": "removal_refused",
+        "count": 0,
+        "at_least": 2,
+        "days": 7,
+        "kind": "uses",
+    }
 
 
 def test_a_trial_the_person_stopped_and_discarded_ends_as_never_built(store: FolioStore) -> None:
@@ -2414,16 +2440,21 @@ async def test_the_window_tells_a_later_prototype_of_a_branch_git_still_finds(
 async def test_the_bets_routes_never_touch_folio_db_on_the_event_loop(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import threading
+    """Every bets route of the router and every step, through the routes: whatever reads
+    or writes ``folio.db`` (a step, its look, the close of a prototype, a re-read after it)
+    does so off the event loop. The routes come from the router, so a new one is driven
+    here or fails this test."""
+    import asyncio
 
     key = await confirmed(world, tmp_path, mode=2)
-    store, folio = world.store, world.folio
+    store = world.store
+    client = person_client(world)
     first = bets.open_case(store, key, "First", case(title="First"))
-    second = bets.open_case(store, key, "Second", case(title="Second"))
+    dropped = bets.open_case(store, key, "Dropped", case(title="Dropped"))
     bets.go_prototype(store, first.id, say=say, in_force=None)
     end_work(store, work_of(store, first, "prototype"), "review", branch="dodaios/p")
     on_loop: list[str] = []
-    loop_thread = threading.current_thread()
+    spying = [False]
     for name in (
         "project",
         "proposal",
@@ -2441,19 +2472,54 @@ async def test_the_bets_routes_never_touch_folio_db_on_the_event_loop(
         real = getattr(store, name)
 
         def spy(*args: Any, _real: Any = real, _name: str = name, **kwargs: Any) -> Any:
-            if threading.current_thread() is loop_thread:
-                on_loop.append(_name)
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:  # a worker thread: no event loop runs here
+                pass
+            else:
+                if spying[0]:
+                    on_loop.append(_name)
             return _real(*args, **kwargs)
 
         monkeypatch.setattr(store, name, spy)
-    await bet_steps.read(folio, key)
-    await bet_steps.write_case(folio, key, case(title="Third"))
-    await bet_steps.change_case(folio, second.id, case(title="Second, reworded"))
-    await bet_steps.change_shares(folio, key, {"upkeep": 60, "improvement": 30, "bets": 10})
-    await bet_steps.decide(folio, first.id, "trial")  # its prototype's run ends too
-    await bet_steps.decide(folio, first.id, "end")
-    await bet_steps.decide(folio, second.id, "drop")
+    hit: set[tuple[str, str]] = set()
+    steps: set[str] = set()
+
+    def call(method: str, path: str, route: str, **body: Any) -> Any:
+        spying[0] = True
+        try:
+            answer = client.request(method, path, **body)
+        finally:
+            spying[0] = False
+        assert answer.status_code in (200, 409), (path, answer.text)
+        hit.add((method, route))
+        if route == "/api/folio/bets/{bet_id}/{step}":
+            steps.add(path.rsplit("/", 1)[1])
+        return answer.json()
+
+    projects, one = "/api/folio/projects/{key}", "/api/folio/bets/{bet_id}"
+    call("GET", f"/api/folio/projects/{key}/bets", projects + "/bets")
+    third = call("POST", f"/api/folio/projects/{key}/bets", projects + "/bets", json=case())
+    split = {"upkeep": 60, "improvement": 30, "bets": 10}
+    call("PUT", f"/api/folio/projects/{key}/shares", projects + "/shares", json=split)
+    call("PUT", f"/api/folio/bets/{third['id']}", one, json=case(title="Third, reworded"))
+    for bet_id, step in ((first.id, "trial"), (first.id, "end"), (first.id, "restore")):
+        call("POST", f"/api/folio/bets/{bet_id}/{step}", one + "/{step}")
+    call("POST", f"/api/folio/bets/{first.id}/uses", one + "/uses")
+    call("POST", f"/api/folio/bets/{dropped.id}/drop", one + "/{step}")
+    call("POST", f"/api/folio/bets/{third['id']}/prototype", one + "/{step}")
+    end_work(store, work_of(store, bets.get(store, third["id"]) or first, "prototype"), "review")
+    shelved = call("POST", f"/api/folio/bets/{third['id']}/shelve", one + "/{step}")
+    assert shelved["stage"] == "shelved"
     assert on_loop == [], "every read and write of folio.db runs off the event loop"
+    routes = {
+        (method, path)
+        for route in router.routes
+        if "/bets" in getattr(route, "path", "") or getattr(route, "path", "").endswith("/shares")
+        for method, path in ((m, route.path) for m in getattr(route, "methods", ()))  # type: ignore[attr-defined]
+    }
+    assert routes and routes <= hit, routes - hit
+    assert steps == set(bets.STEPS)
 
 
 async def test_the_ide_refuses_to_merge_a_prototypes_pull_request(
@@ -2829,10 +2895,10 @@ def test_a_stop_that_does_not_hold_moves_no_bet(store: FolioStore) -> None:
     real = store.stop_run_in
     conn, _lock = store.database()
 
-    def moved_on(target: Run, states: Any, *, note: str, **data: Any) -> bool:
+    def moved_on(run: Run, states: Any, *, note: str, **data: Any) -> bool:
         # A follow-up took it back meanwhile (on the same transaction: nothing commits).
-        conn.execute("UPDATE runs SET state = 'building' WHERE id = ?", (target.id,))
-        return real(target, states, note=note, **data)
+        conn.execute("UPDATE runs SET state = 'building' WHERE id = ?", (run.id,))
+        return real(run, states, note=note, **data)
 
     store.stop_run_in = moved_on  # type: ignore[method-assign]
     with pytest.raises(bets.Moved):
@@ -3044,7 +3110,7 @@ def test_a_merge_seen_on_a_bet_that_cannot_be_read_writes_nothing(store: FolioSt
     assert conn.execute("SELECT * FROM bets WHERE id = ?", (bet.id,)).fetchone() == before
 
 
-def local_prototype(world: World, key: str) -> tuple[bets.Bet, Run, Path]:
+def local_prototype(world: World, key: str, mode: int = 1) -> tuple[bets.Bet, Run, Path]:
     """A prototype of a project not on GitHub, in review on its own branch."""
     store = world.store
     project = store.project(key)
@@ -3063,6 +3129,7 @@ def local_prototype(world: World, key: str) -> tuple[bets.Bet, Run, Path]:
         store,
         work_of(store, bet, "prototype"),
         "review",
+        mode=mode,
         host="local",
         folder=str(folder),
         branch="dodaios/proto-week",
@@ -3551,7 +3618,7 @@ async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
     assert (bets.get(store, healthy.id) or healthy).data["prototype"]["ready"]
     assert conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone() == before
     held = bets.get(store, damaged.id)
-    assert held is not None and named in held.unreadable, held.unreadable
+    assert held is not None and named in held.unreadable, held
     shown = {b["id"]: b for b in bets.page(store, key)["bets"]}
     assert named in shown[damaged.id]["unreadable"]
     json.dumps(bets.page(store, key), allow_nan=False)  # the page can be answered
@@ -3881,7 +3948,7 @@ async def test_the_ide_refuses_to_merge_a_building_prototypes_own_pull_request(
             return {"data": {name: {"clientMutationId": None}}}
         number = int((variables or {}).get("number") or 0)
         branch = "dodaios/proto-week" if number in (260, 262) else "someone/else"
-        pull = {"id": "PR", "state": "OPEN", "headRefOid": head, "baseRefOid": base}
+        pull: dict[str, Any] = {"id": "PR", "state": "OPEN", "headRefOid": head, "baseRefOid": base}
         if "headRepository" in query:  # GitHub answers only what the query asks for
             owner = "someone/fork" if number == 262 else "me/proj"
             pull["headRepository"] = {"nameWithOwner": owner}
@@ -3944,3 +4011,243 @@ async def test_a_local_prototype_merged_by_git_unseen_is_never_taken_to_its_tria
     assert bets.review(store, project, say=say)
     ended = bets.get(store, bet.id)
     assert ended is not None and ended.result["code"] == "prototype_merged"
+
+
+# ------------------------------------------------------------------ limits, at and past them
+
+
+def test_a_thousand_uses_are_kept_and_then_the_oldest_goes(store: FolioStore) -> None:
+    measure = {"kind": "uses", "at_least": 1000, "days": 7}
+    bet, _trial = in_trial(store, opened(store, measure=measure))
+    landed = int(bet.data["trial"]["landed_ms"])
+    bet.data["uses"] = list(range(landed, landed + 999))
+    bets._save(store, bet, landed)
+    at_limit = bets.note_use(store, bet.id, stamp=landed + 5_000)
+    assert len(at_limit.data["uses"]) == 1000 and at_limit.data["uses"][0] == landed
+    past = bets.note_use(store, bet.id, stamp=landed + 5_001)
+    assert len(past.data["uses"]) == 1000, "1000 kept"
+    assert past.data["uses"][0] == landed + 1 and past.data["uses"][-1] == landed + 5_001
+
+
+@pytest.mark.parametrize("length", [900, 901])
+def test_what_a_prototype_established_is_kept_to_nine_hundred_characters(
+    store: FolioStore, length: int
+) -> None:
+    seen, failed = opened(store), opened(store, title="Failed", switch="failed_x")
+    bets.go_prototype(store, seen.id, say=say, in_force=None)
+    end_work(store, work_of(store, seen, "prototype"), "review", summary="x" * length)
+    bets.review(store, project_of(), say=say)
+    assert (bets.get(store, seen.id) or seen).data["prototype"]["established"] == "x" * 900
+    bets.shelve(store, seen.id, say=say)
+    bets.go_prototype(store, failed.id, say=say, in_force=None)
+    run = end_work(store, work_of(store, failed, "prototype"), "failed")
+    store.save_run(run, note="y" * length)
+    bets.review(store, project_of(), say=say)
+    ended = bets.get(store, failed.id)
+    assert ended is not None and ended.result["established"] == "y" * 900
+
+
+@pytest.mark.parametrize("earlier", [3, 4])
+def test_a_later_prototype_is_told_of_the_three_newest_earlier_ones(
+    store: FolioStore, earlier: int
+) -> None:
+    for n in range(earlier):
+        bet = opened(store, title=f"Earlier {n}", switch=f"earlier_{n}")
+        bets.go_prototype(store, bet.id, say=say, in_force=None)
+        end_work(store, work_of(store, bet, "prototype"), "review", summary=f"found {n}")
+        bets.review(store, project_of(), say=say)
+        bets.shelve(store, bet.id, say=say)
+    prompt = bets.prototype_prompt(store, opened(store, title="Later", switch="later_x"))
+    told = [n for n in range(earlier) if f"found {n}" in prompt]
+    assert told == list(range(earlier))[-3:], "the three newest"
+
+
+# ------------------------------------------------------------------ the look before a step
+
+
+async def test_the_end_and_the_undo_look_at_their_run_first(world: World, tmp_path: Path) -> None:
+    """A trial merged on github.com that no pass has seen: the end asks GitHub first and
+    queues the removal (not bet_trial_running); its removal merged there unseen, the undo
+    asks too and queues the restore (not bet_removal_running)."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, _run, _pull = await github_prototype(world, key)
+    bets.go_trial(store, bet.id, say=say)
+    pulls = {}
+    for step in ("trial", "removal"):
+        if step == "removal":
+            ended = await bet_steps.decide(world.folio, bet.id, "end")
+            assert ended["stage"] == "removing", "the end saw the merge"
+        pull = host.create(
+            "me/proj", head=f"dodaios/{step}", base="main", title="t", body="b", draft=False
+        )
+        pulls[step] = end_work(
+            store,
+            work_of(store, bets.get(store, bet.id) or bet, step),
+            "review",
+            host="github",
+            repo="me/proj",
+            branch=f"dodaios/{step}",
+            pr={"number": pull.number},
+            base="main",
+        )
+        host.set(pull.number, state="MERGED")
+    undone = await bet_steps.decide(world.folio, bet.id, "restore")
+    assert undone["stage"] == "restoring", "the undo saw the merge"
+    assert all((store.run(r.id) or r).state == "merged" for r in pulls.values())
+
+
+@pytest.mark.parametrize("step", ["trial", "shelve", "end", "restore"])
+async def test_a_step_waits_while_github_is_not_connected(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, _pull = await github_prototype(world, key)
+    if step in ("end", "restore"):
+        bets.go_trial(store, bet.id, say=say)
+        work = "trial"
+        if step == "restore":
+            trial = end_work(store, work_of(store, bet, "trial"), "merged", base="main")
+            store.save_run(trial)
+            bets.review(store, store.project(key) or project_of(key), say=say)
+            bets.end_trial(store, bet.id, say=say)
+            work = "removal"
+        run = end_work(
+            store,
+            work_of(store, bets.get(store, bet.id) or bet, work),
+            "review",
+            host="github",
+            repo="me/proj",
+            pr={"number": 99},
+        )
+    before = bets.get(store, bet.id)
+    monkeypatch.setattr(world.deps, "host", lambda: None)
+    with pytest.raises(bets.Refused, match="bet_pull_unread"):
+        await bet_steps.decide(world.folio, bet.id, step)
+    held = bets.get(store, bet.id)
+    assert held is not None and before is not None and held.stage == before.stage
+    assert (store.run(run.id) or run).state == "review", "nothing moved"
+
+
+async def test_a_steps_look_never_merges(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mode 3 lands a local run on a pass's look; a step's look only asks."""
+    key = await confirmed(world, tmp_path, mode=3)
+    _bet, run, _folder = local_prototype(world, key, mode=3)
+    store = world.store
+    landed: list[str] = []
+
+    async def land(deps: Any, looked: Run) -> None:
+        landed.append(looked.id)
+
+    monkeypatch.setattr(review, "land_local", land)
+    held = store.run(run.id)
+    assert held is not None and held.mode == 3
+    await review.look_now(world.deps, held)
+    assert landed == [], "a step's look merges nothing"
+    await review.look(world.deps, held)
+    assert landed == [run.id], "where a pass's look would land it"
+
+
+# ------------------------------------------------------------------ two steps at once
+
+
+def at_once(calls: list[Any]) -> list[Any]:
+    """Run ``calls`` in threads that start together; what each returned or raised."""
+    import threading
+
+    gate = threading.Barrier(len(calls))
+    out: list[Any] = [None] * len(calls)
+
+    def one(n: int) -> None:
+        gate.wait()
+        try:
+            out[n] = calls[n]()
+        except Exception as exc:  # noqa: BLE001  # broad-except: the test reads what each raised
+            out[n] = exc
+
+    threads = [threading.Thread(target=one, args=(n,)) for n in range(len(calls))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return out
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_cases_written_at_once_never_pass_three(
+    store: FolioStore, monkeypatch: pytest.MonkeyPatch, round_: int
+) -> None:
+    import time
+
+    real = bets._insert
+
+    def slow(held: FolioStore, bet: bets.Bet) -> None:
+        time.sleep(0.02)  # the others read the cases meanwhile, unless the store is locked
+        real(held, bet)
+
+    monkeypatch.setattr(bets, "_insert", slow)
+    out = at_once([lambda n=n: opened(store, title=f"Case {n}") for n in range(6)])
+    assert sum(isinstance(one, bets.Bet) for one in out) == 3
+    refused = [str(one) for one in out if isinstance(one, bets.Refused)]
+    assert refused == ["bet_too_many_cases"] * 3
+    assert len(bets.bets(store, PROJECT, stages=("case",))) == 3
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_two_goes_at_once_take_one_bet_past_its_case(
+    store: FolioStore, monkeypatch: pytest.MonkeyPatch, round_: int
+) -> None:
+    import time
+
+    first, second = opened(store), opened(store, title="A second", switch="second_x")
+    real = bets._busy
+
+    def slow(held: FolioStore, bet: bets.Bet) -> None:
+        real(held, bet)
+        time.sleep(0.02)  # the other go reads the bets meanwhile, unless the store is locked
+
+    monkeypatch.setattr(bets, "_busy", slow)
+    out = at_once(
+        [
+            lambda: bets.go_prototype(store, first.id, say=say, in_force=None),
+            lambda: bets.go_prototype(store, second.id, say=say, in_force=None),
+        ]
+    )
+    assert sum(isinstance(one, bets.Bet) for one in out) == 1
+    assert [str(one) for one in out if isinstance(one, bets.Refused)] == ["bet_one_at_a_time"]
+    assert len(bets.bets(store, PROJECT, stages=bets.PAST_CASE)) == 1
+
+
+# ------------------------------------------------------------------ what the routes answer
+
+
+async def test_a_route_answers_a_body_that_is_no_case_and_an_unknown_step_before_any_check(
+    world: World, tmp_path: Path
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    client = person_client(world)
+    bet = bets.open_case(world.store, key, "Week export", case())
+    assert client.post(f"/api/folio/bets/{bet.id}/nope").status_code == 422
+    many = case(services=[f"s{n}" for n in range(41)])
+    assert client.post(f"/api/folio/projects/{key}/bets", json=many).status_code == 422
+    assert client.put(f"/api/folio/bets/{bet.id}", json=many).status_code == 422
+    forty = client.post(f"/api/folio/projects/{key}/bets", json=case(services=["a"] * 40))
+    assert forty.status_code == 409, "forty pass the body; the case allows eight"
+
+
+async def test_a_gone_project_has_no_bets_page_and_no_step(world: World, tmp_path: Path) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    store, client = world.store, person_client(world)
+    bet = bets.open_case(store, key, "Week export", case())
+    store.mark_gone(set())
+    project = store.project(key)
+    assert project is not None and project.gone
+    page = client.get(f"/api/folio/projects/{key}/bets")
+    assert (page.status_code, page.json()["detail"]) == (404, "bet_no_project")
+    for step in bets.STEPS:
+        refused = client.post(f"/api/folio/bets/{bet.id}/{step}")
+        assert (refused.status_code, refused.json()["detail"]) == (409, "bet_no_project"), step
