@@ -209,3 +209,53 @@ async def test_overlap_isolated_and_alert_reaches_lead_during_the_second_turn(le
     finish.set()
     assert {(await lead.notice("senior_handoff"))["run_id"] for _ in range(2)} == {one, two}
     await lead.rig.settle()
+
+
+async def test_live_steering_only_reaches_the_reported_turn(lead: Lead):
+    from tests.fakes.factory_orders import OrderLog
+
+    instructions: list[str] = []
+    release = asyncio.Event()
+
+    async def accept(text: str) -> bool:
+        instructions.append(text)
+        return True
+
+    async def loop(handle):
+        log = OrderLog()
+        log.turn_id = handle.turn_id
+        handle.on_steer(accept)
+        try:
+            for index in range(6):
+                log.call(str(index), "Read", {"path": "cache.py"})
+                log.result(str(index), "same")
+            for event in log.events:
+                await handle.emit(event)
+            await release.wait()
+        finally:
+            handle.on_steer(None)
+
+    sid, job = await lead.dispatch([[loop, "Stopped the repeated reads."]])
+    alert = await lead.notice("drift_detected")
+    assert alert["reason"] == "stalled_tool" and "steer" in alert["actions"]
+    endpoint = f"/api/agent-chat/sessions/{lead.session}/delegated/{job}/intervene"
+    body = {
+        "worker_session_id": sid, "turn_id": alert["turn_id"],
+        "action": "steer", "text": "Read the test failure before retrying.",
+    }
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=lead.app), base_url="http://test",
+        ) as client:
+            response = await client.post(endpoint, json=body)
+            assert response.status_code == 200 and lead.rig.service.is_running(sid)
+            resolved = await lead.notice("drift_resolved")
+            assert resolved["turn_id"] == body["turn_id"]
+            assert (await client.post(endpoint, json=body)).status_code == 409
+            assert instructions == [body["text"]]
+    finally:
+        release.set()
+    card = await lead.notice("senior_handoff")
+    await lead.rig.settle()
+    assert card["run_id"] == job
+    assert len(lead.rig.service.prompts) == 1
