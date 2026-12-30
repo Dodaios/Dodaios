@@ -47,15 +47,15 @@ def _never_merged(request: Request, repo: str, number: int, pull: dict[str, Any]
     """Is ``repo#number`` (``pull``: its fields as GitHub has them) a feature bet's
     prototype? A prototype is looked at and never merged (docs/folio.md, "Feature bets"):
     Folio refuses its merge here as well. It is known by its own branch too, never by a
-    fork's of the same name (``bets.own_branch``), alike in the detail and at the merge.
+    fork's of the same name (``bet_pulls.own_branch``), alike in the detail and at the merge.
     Folio's file that cannot be read never fails the IDE: the pull request is then taken
-    for none (``bets.never_merged``)."""
-    from dodaios.folio import bets
+    for none (``bet_pulls.never_merged``)."""
+    from dodaios.folio import bet_pulls
     from dodaios.folio import current as current_folio
 
     folio = getattr(request.app.state, "folio", None) or current_folio()
-    branch = bets.own_branch(repo, pull)
-    return folio is not None and bets.never_merged(folio.store, repo, number, branch)
+    branch = bet_pulls.own_branch(repo, pull)
+    return folio is not None and bet_pulls.never_merged(folio.store, repo, number, branch)
 
 
 def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: bool = False) -> None:

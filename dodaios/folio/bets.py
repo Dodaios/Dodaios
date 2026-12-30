@@ -25,7 +25,7 @@ by measured use (docs/folio.md, "Feature bets")::
 * **The prototype** is one run on its own branch, never merged: its run is
   opened in mode 1 whatever the project's mode (:func:`run_project`), an
   approval of it is refused (:func:`refuse_merge`, and in the IDE's Pull
-  request tab: :func:`prototype_pull`), and the way to see it is its pull
+  request tab: ``bet_pulls.prototype_pull``), and the way to see it is its pull
   request or local branch. One merged anyway is no prototype to try: the bet
   ends ``prototype_merged``. When the person moves on, its run ends as stopped
   (it counts for nothing) and its branch stays, and each pass looks at it until its
@@ -84,6 +84,7 @@ from dodaios.self_build.code import gitcmd
 
 from . import charter
 from . import investigate as inv
+from .bet_cells import cell, damaged_data
 from .context import BuildError
 from .store import FolioStore, Project, Proposal, Run, new_id, now_ms
 from .words import lang_of
@@ -242,9 +243,8 @@ _COLS: Final[str] = (
     " result, created_ms, updated_ms, trial_ms, ended_ms, version"
 )
 _READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
-#: Bets the pass leaves as they are, logged once each; kinds of failure the IDE was told of.
+#: Bets the pass leaves as they are, logged once each.
 _LEFT: set[str] = set()
-_UNREAD: set[str] = set()
 
 Say = Callable[..., str]
 
@@ -476,109 +476,6 @@ _INT_CELLS: Final[tuple[tuple[int, str], ...]] = (
 )
 
 
-def _not_json(constant: str) -> Any:
-    raise ValueError(f"{constant} is not JSON")
-
-
-def _cell(raw: Any) -> dict[str, Any] | None:
-    try:  # NaN and Infinity are no JSON: a page that held one could not be answered
-        value = json.loads(raw or "{}", parse_constant=_not_json)
-    except (TypeError, ValueError):  # damaged on disk: the caller marks the bet unreadable
-        return None
-    return value if isinstance(value, dict) else None
-
-
-_Kinds = tuple[type, ...]
-#: The keys of a bet's data, each as the one place that writes it writes it: the fields of
-#: a record (``_queue``, ``_note_prototype``, ``_land_trial``, ``_queue_removal``, ...) and
-#: their types, the items of a list, a whole number. A key of any other shape makes the bet
-#: unreadable with that key named (``data.<key>``), so nothing reads it as something else.
-_RECORDS: Final[dict[str, dict[str, _Kinds]]] = {
-    "prototype": {
-        "proposal": (str,),
-        "ready": (bool,),
-        "run": (str,),
-        "branch": (str,),
-        "host": (str,),
-        "pr": (dict, type(None)),
-        "established": (str,),
-    },
-    "trial": {
-        "proposal": (str,),
-        "run": (str,),
-        "baseline": (int,),
-        "landed_ms": (int,),
-        "deadline_ms": (int,),
-    },
-    "reading": {"count": (int,), "at_ms": (int,)},
-    "removal": {"proposal": (str,), "tries": (int,), "trial_run": (str,), "waits": (str,)},
-    "measured": {
-        "count": (int,),
-        "at_least": (int,),
-        "days": (int,),
-        "kind": (str,),
-        "code": (str,),
-        "day": (int,),
-    },
-    "removed": {
-        "count": (int,),
-        "at_least": (int,),
-        "days": (int,),
-        "kind": (str,),
-        "code": (str,),
-        "day": (int,),
-        "removal_run": (str,),
-    },
-    "restore": {"proposal": (str,), "ended": (str,)},
-}
-#: The fields a record always holds once written, beside the ones it may lack.
-_HOLDS: Final[dict[str, tuple[str, ...]]] = {"measured": ("count", "at_least", "days")}
-_LISTS: Final[dict[str, dict[str, _Kinds] | _Kinds]] = {
-    "decisions": {"step": (str,), "at_ms": (int,)},
-    "work": (str,),
-    "uses": (int,),
-}
-_NUMBERS: Final[tuple[str, ...]] = ("asked_ms", "unreadable")
-
-
-def _is(value: Any, kinds: _Kinds) -> bool:
-    """``value`` is of one of ``kinds``; a JSON true or false is no number."""
-    return isinstance(value, kinds) and (bool in kinds or not isinstance(value, bool))
-
-
-def _fits(value: Any, fields: dict[str, _Kinds], holds: tuple[str, ...] = ()) -> bool:
-    return (
-        isinstance(value, dict)
-        and all(name in value for name in holds)
-        and all(_is(value[name], kinds) for name, kinds in fields.items() if name in value)
-    )
-
-
-def _damaged_data(data: dict[str, Any]) -> list[str]:
-    """The keys of ``data`` that are not of the shape their writer writes (:data:`_RECORDS`)."""
-    damaged = [
-        key
-        for key, fields in _RECORDS.items()
-        if key in data and not _fits(data[key], fields, _HOLDS.get(key, ()))
-    ]
-    for key, item in _LISTS.items():
-        held = data.get(key, [])
-        if not isinstance(held, list) or not all(
-            _fits(one, item, tuple(item)) if isinstance(item, dict) else _is(one, item)
-            for one in held
-        ):
-            damaged.append(key)
-    damaged += [key for key in _NUMBERS if key in data and not _is(data[key], (int,))]
-    trial, measured = data.get("trial"), data.get("measured")
-    if "trial" not in damaged and isinstance(trial, dict):
-        if ("landed_ms" in trial) != ("deadline_ms" in trial):  # written together
-            damaged.append("trial")
-    if "measured" not in damaged and isinstance(measured, dict):
-        if measured.get("code") == "ended" and "day" not in measured:  # ended on its day
-            damaged.append("measured")
-    return damaged
-
-
 def _bet(row: Sequence[Any]) -> Bet:
     """A row as a bet. Never raises: a cell that cannot be read (not JSON, not a number, a
     case or measure that no longer passes its check, a key of its data of another shape than
@@ -587,11 +484,11 @@ def _bet(row: Sequence[Any]) -> Bet:
     damaged: list[str] = []
     cells: dict[str, Any] = {}
     for index, name in _JSON_CELLS:
-        value = _cell(row[index])
+        value = cell(row[index])
         if value is None:
             damaged.append(name)
         cells[name] = value or {}
-    broken = _damaged_data(cells["data"])
+    broken = damaged_data(cells["data"])
     damaged += [f"data.{key}" for key in broken]
     cells["data"] = {key: value for key, value in cells["data"].items() if key not in broken}
     for index, name in _INT_CELLS:
@@ -1757,55 +1654,6 @@ def refuse_merge(store: FolioStore, run: Run) -> None:
     """Blocking. A prototype is never merged: an approval of its run is refused."""
     if never_merges(store, run):
         raise Refused("bet_prototype_never_merges")
-
-
-def prototype_pull(store: FolioStore, repo: str, number: int, branch: str = "") -> bool:
-    """Blocking, and it reads only: is ``repo#number`` (whose head is ``branch``, when it
-    is known) the pull request of a bet's prototype? Such a pull request is never merged,
-    wherever the merge is asked for (the IDE's Pull request tab asks here,
-    ``code_review_routes``). Every run of every prototype counts, in any state: the pull
-    request Folio opened (``pr``), the one its agent opened and Folio adopted (``adopt``),
-    and any opened from the run's branch, also before Folio saw it."""
-    wanted = repo.casefold()
-    for run in store.runs_of(source=SOURCE, kind=KINDS["prototype"]):
-        data = run.data
-        if str(data.get("repo") or "").casefold() != wanted:
-            continue
-        pull = data.get("pr")
-        shown = _whole(pull.get("number")) if isinstance(pull, dict) else 0
-        if number in (shown, _whole(data.get("adopt"))) or (
-            branch and data.get("branch") == branch
-        ):
-            return True
-    return False
-
-
-def own_branch(repo: str, pull: Mapping[str, Any]) -> str:
-    """The head branch of a pull request as GitHub has it (``headRefName``), when it lives in
-    ``repo`` itself; ``""`` for a fork's, whose branch of the same name is not a run's. The
-    IDE asks it of the detail it shows and of the revision it merges alike."""
-    head = str((pull.get("headRepository") or {}).get("nameWithOwner") or repo)
-    return str(pull.get("headRefName") or "") if head.casefold() == repo.casefold() else ""
-
-
-def _whole(value: Any) -> int:
-    """A number a run's data holds, 0 for anything else (a damaged cell blinds no other run)."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def never_merged(store: FolioStore, repo: str, number: int, branch: str = "") -> bool:
-    """Blocking: :func:`prototype_pull` for the IDE, which must show and merge every pull
-    request whatever Folio's file holds. When Folio cannot read its runs, the IDE goes on as
-    if the pull request were none (logged once per kind of failure): a prototype merged that
-    way is one merged anyway, and its bet ends ``prototype_merged`` (docs/folio.md)."""
-    try:
-        return prototype_pull(store, repo, number, branch)
-    except Exception as exc:  # noqa: BLE001  # broad-except: Folio's damaged file must never break the IDE
-        kind = type(exc).__name__
-        if kind not in _UNREAD:
-            _UNREAD.add(kind)
-            logger.opt(exception=True).warning("folio: prototypes not read for the IDE")
-        return False
 
 
 def watched(store: FolioStore) -> list[Run]:

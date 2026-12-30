@@ -847,7 +847,9 @@ per decision record).
 ## Feature bets (`bets.py`, `bet_steps.py`)
 
 A new capability reaches a project as a bet with a stated end, never as an
-open-ended feature. `bets.py` keeps the bets and their rules on `folio.db`;
+open-ended feature. `bets.py` keeps the bets and their rules on `folio.db`
+(`bet_cells.py` says what each cell of a bet's row holds, `bet_pulls.py` answers
+the IDE whether a pull request is a prototype's);
 `bet_steps.py` is the side of a step that waits on something else: the routes,
 the look at GitHub or git before a step, the close of a prototype's pull
 request, thread and worktree, and each pass's look at a prototype a step
@@ -971,7 +973,7 @@ knows a prototype's pull request in every state of every run of it, also a
 run stopped for another one: the one Folio opened, the one its coding agent
 opened and Folio adopted, and any opened from the run's branch, also before
 Folio saw it (a fork's branch of the same name is not the run's, by one test in
-the detail and at the merge: `bets.own_branch`). It reads
+the detail and at the merge: `bet_pulls.own_branch`). It reads
 only Folio's runs, never creates a table, and when Folio's file cannot be read
 the IDE logs it once per kind of failure and goes on as if the pull request
 were none: its detail answers and a merge goes through, and a prototype merged

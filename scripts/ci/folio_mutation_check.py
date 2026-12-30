@@ -91,6 +91,8 @@ def default_jobs() -> int:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return max(JOBS, os.cpu_count() or JOBS)
     return JOBS
+
+
 #: A mutant whose tests run longer than this is reported as broken, not as killed.
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
@@ -2148,7 +2150,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-prototype-pull-merges",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         '        if number in (shown, _whole(data.get("adopt"))) or (\n',
         "        if False and (\n",
         (
@@ -2933,13 +2935,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "but is a cue",
     ),
     Mutant(
-        "bet-charter-cue-kein-lost",
+        "bet-charter-cue-kein-lost",  # i18n-allow: a German cue under test
         "bets",
         "charter.py",
         '        "kein keine keinen keinem keiner keines keinerlei",  # i18n-allow\n',
         "",
         (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
-        "kein is a cue",
+        "kein is a cue",  # i18n-allow: a German cue under test
     ),
     Mutant(
         "bet-charter-cue-ohne-lost",
@@ -3009,7 +3011,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-prototype-pull-by-number-only",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         '            branch and data.get("branch") == branch\n',
         "            False\n",
         (
@@ -3021,7 +3023,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-prototype-pull-not-adopted",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         '_whole(data.get("adopt"))',
         "0",
         (f"{_BETS}::test_a_prototypes_pull_request_is_known_by_its_runs_branch_in_every_state",),
@@ -3030,18 +3032,18 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-prototype-pull-last-run-only",
         "bets",
-        "bets.py",
-        '    for run in store.runs_of(source=SOURCE, kind=KINDS["prototype"]):\n',
-        '    for run in store.runs_of(source=SOURCE, kind=KINDS["prototype"])[:1]:\n',
+        "bet_pulls.py",
+        '    for run in store.runs_of(source=bets.SOURCE, kind=bets.KINDS["prototype"]):\n',
+        '    for run in store.runs_of(source=bets.SOURCE, kind=bets.KINDS["prototype"])[:1]:\n',
         (f"{_BETS}::test_a_prototypes_pull_request_is_known_by_its_runs_branch_in_every_state",),
         "every run of a prototype counts, a run stopped for another one included",
     ),
     Mutant(
         "bet-ide-reads-the-bets-table",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         "    wanted = repo.casefold()\n    for run in store.runs_of(",
-        "    bets(store)\n    wanted = repo.casefold()\n    for run in store.runs_of(",
+        "    bets.bets(store)\n    wanted = repo.casefold()\n    for run in store.runs_of(",
         (
             f"{_BETS}::test_the_ide_asks_folio_without_making_its_tables",
             f"{_BETS}::test_folios_damaged_file_never_fails_the_ides_pull_requests",
@@ -3051,7 +3053,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-ide-failed-by-folios-file",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         "    except Exception as exc:  # noqa: BLE001  # broad-except: Folio's damaged fi"
         "le must never break the IDE\n",
         "    except KeyError as exc:\n",
@@ -3061,7 +3063,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-ide-told-every-time",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         "        if kind not in _UNREAD:\n",
         "        if True:\n",
         (f"{_BETS}::test_folios_damaged_file_never_fails_the_ides_pull_requests",),
@@ -3107,7 +3109,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-data-shape-unread",
         "bets",
         "bets.py",
-        '    broken = _damaged_data(cells["data"])\n',
+        '    broken = damaged_data(cells["data"])\n',
         "    broken: list[str] = []\n",
         (
             f"{_BETS}::test_one_bet_that_cannot_be_read_never_stops_the_pass",
@@ -3118,7 +3120,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-fields-unchecked",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         "        and all(_is(value[name], kinds) for name, kinds in fields.items() if name in v"
         "alue)\n",
         "",
@@ -3131,7 +3133,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-items-unchecked",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         "        if not isinstance(held, list) or not all(\n",
         "        if not isinstance(held, list) or not any(\n",
         (
@@ -3143,7 +3145,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-number-unchecked",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         "    damaged += [key for key in _NUMBERS if key in data and not _is(data[key], (int,))]\n",
         "",
         (
@@ -3155,7 +3157,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-true-a-number",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         "    return isinstance(value, kinds) and (bool in kinds or not isinstance(value, bool))\n",
         "    return isinstance(value, kinds)\n",
         (f"{_BETS}::test_one_bet_that_cannot_be_read_never_stops_the_pass",),
@@ -3164,7 +3166,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-landing-half-read",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         '        if ("landed_ms" in trial) != ("deadline_ms" in trial):  # written together\n',
         "        if False:\n",
         (
@@ -3176,7 +3178,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-ended-without-its-day",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         '        if measured.get("code") == "ended" and "day" not in measured:  # ended on its day'
         "\n",
         "        if False:\n",
@@ -3189,7 +3191,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-data-counts-unheld",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         '_HOLDS: Final[dict[str, tuple[str, ...]]] = {"measured": ("count", "at_least", "days")}\n',
         "_HOLDS: Final[dict[str, tuple[str, ...]]] = {}\n",
         (
@@ -3214,7 +3216,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-nan-read-as-json",
         "bets",
-        "bets.py",
+        "bet_cells.py",
         '        value = json.loads(raw or "{}", parse_constant=_not_json)\n',
         '        value = json.loads(raw or "{}")\n',
         (f"{_BETS}::test_one_bet_that_cannot_be_read_never_stops_the_pass",),
@@ -3514,7 +3516,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-fork-branch-taken-for-the-runs",
         "bets",
-        "bets.py",
+        "bet_pulls.py",
         '    return str(pull.get("headRefName") or "") if head.casefold() == repo.casefold() else '
         '""\n',
         '    return str(pull.get("headRefName") or "")\n',

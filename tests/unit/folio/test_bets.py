@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from dodaios.folio import bet_steps, bets, builder, charter, review
+from dodaios.folio import bet_pulls, bet_steps, bets, builder, charter, review
 from dodaios.folio.choice import Candidate
 from dodaios.folio.context import BuildError
 from dodaios.folio.loop import Folio
@@ -2199,14 +2199,14 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
     bets.go_prototype(store, bet.id, say=say, in_force=None)
     prototype = work_of(store, bet, "prototype")
     end_work(store, prototype, "review", repo="Me/Proj", pr={"number": 240})
-    assert bets.prototype_pull(store, "me/proj", 240)
-    assert not bets.prototype_pull(store, "me/proj", 241)
-    assert not bets.prototype_pull(store, "me/other", 240)
+    assert bet_pulls.prototype_pull(store, "me/proj", 240)
+    assert not bet_pulls.prototype_pull(store, "me/proj", 241)
+    assert not bet_pulls.prototype_pull(store, "me/other", 240)
     bets.go_trial(store, bet.id, say=say)
     end_work(store, work_of(store, bet, "trial"), "review", repo="me/proj", pr={"number": 250})
-    assert not bets.prototype_pull(store, "me/proj", 250), "a trial merges like any other work"
-    assert bets.prototype_pull(store, "me/proj", 240), "its prototype is still never merged"
-    assert bets.prototype_pull(store, "ME/proj", 240), "its repository named in any case"
+    assert not bet_pulls.prototype_pull(store, "me/proj", 250), "a trial merges like any other work"
+    assert bet_pulls.prototype_pull(store, "me/proj", 240), "its prototype is still never merged"
+    assert bet_pulls.prototype_pull(store, "ME/proj", 240), "its repository named in any case"
     idea = store.add_proposal(
         Proposal(
             id="", project=PROJECT, source="person", kind="prototype", title="An idea", prompt="p"
@@ -2214,7 +2214,7 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
     )
     assert idea is not None
     end_work(store, idea, "review", repo="me/proj", pr={"number": 300}, branch="dodaios/idea")
-    assert not bets.prototype_pull(store, "me/proj", 300, "dodaios/idea"), "a bet's only"
+    assert not bet_pulls.prototype_pull(store, "me/proj", 300, "dodaios/idea"), "a bet's only"
 
 
 # ------------------------------------------------------------------ the charter, word by word
@@ -3465,23 +3465,23 @@ def test_a_prototypes_pull_request_is_known_by_its_runs_branch_in_every_state(
     first = store.open_run(proposal, 1)
     # Its coding agent opened #240 from the run's branch; Folio has not seen it yet.
     store.save_run(first, state="building", repo="me/proj", branch="dodaios/proto-week")
-    assert bets.prototype_pull(store, "me/proj", 240, "dodaios/proto-week")
-    assert not bets.prototype_pull(store, "me/proj", 240), "unknown by its number alone yet"
+    assert bet_pulls.prototype_pull(store, "me/proj", 240, "dodaios/proto-week")
+    assert not bet_pulls.prototype_pull(store, "me/proj", 240), "unknown by its number alone yet"
     store.save_run(first, stage="judging", adopt=240)  # Folio adopted it
-    assert bets.prototype_pull(store, "me/proj", 240)
+    assert bet_pulls.prototype_pull(store, "me/proj", 240)
     store.save_run(first, state="stopped", stage="done")
     second = store.open_run(proposal, 1)
     store.update_proposal(proposal.id, state="running", run=second.id)
     store.save_run(second, state="review", repo="me/proj", pr={"number": 250})
-    assert bets.prototype_pull(store, "me/proj", 240), "an earlier run's pull request too"
-    assert bets.prototype_pull(store, "me/proj", 250)
-    assert not bets.prototype_pull(store, "me/other", 240, "dodaios/proto-week")
-    assert not bets.prototype_pull(store, "me/proj", 241, "dodaios/other")
+    assert bet_pulls.prototype_pull(store, "me/proj", 240), "an earlier run's pull request too"
+    assert bet_pulls.prototype_pull(store, "me/proj", 250)
+    assert not bet_pulls.prototype_pull(store, "me/other", 240, "dodaios/proto-week")
+    assert not bet_pulls.prototype_pull(store, "me/proj", 241, "dodaios/other")
 
 
 def test_the_ide_asks_folio_without_making_its_tables(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "folio.db")
-    assert not bets.never_merged(store, "me/proj", 240, "dodaios/proto-week")
+    assert not bet_pulls.never_merged(store, "me/proj", 240, "dodaios/proto-week")
     conn, _lock = store.database()
     tables = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master")}
     assert "bets" not in tables, "a read of the IDE creates nothing in folio.db"
@@ -3537,7 +3537,7 @@ def test_folios_damaged_file_never_fails_the_ides_pull_requests(
 
     monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("t", "app"))
     monkeypatch.setattr(github_link, "graphql", answer)
-    monkeypatch.setattr(bets, "_UNREAD", set())
+    monkeypatch.setattr(bet_pulls, "_UNREAD", set())
     told: list[str] = []
     sink = logger.add(lambda message: told.append(str(message)), level="WARNING")
     try:
