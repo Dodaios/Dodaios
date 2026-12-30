@@ -34,6 +34,8 @@ from dodaios.terminal.pty_host_client import _handshake
 
 TOKEN = "test-token"  # noqa: S105 - a fixture value
 AGENT = {ASSISTANT_CALLER_ENV: "assistant"}
+#: What a process runs short of while the system still lists its connections.
+_SHORT_OF_ANY_SYSTEM = (errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOBUFS)
 
 #: Says hello like the app and prints what comes back.
 _HELLO = """
@@ -161,6 +163,15 @@ def _no_memory(*_: Any) -> list[Any]:
     raise MemoryError
 
 
+def _gone(*_: Any) -> list[Any]:
+    raise FileNotFoundError(errno.ENOENT, "No such file or directory", "/proc/net/tcp")
+
+
+def _no_fds(*_: Any) -> list[Any]:
+    """What psutil on macOS raises for a program that has no files open."""
+    raise RuntimeError("proc_pidinfo(PROC_PIDLISTFDS) 2/2 syscall failed")
+
+
 def _denied(*_: Any) -> list[Any]:
     raise psutil.AccessDenied()
 
@@ -173,6 +184,7 @@ def _denied(*_: Any) -> list[Any]:
         "before it is asked, program by program",
         "while the host has no files left",
         "while the host has no memory left",
+        "after the list went away",
     ],
 )
 async def test_one_the_host_cannot_find_gets_nothing_done(
@@ -180,8 +192,8 @@ async def test_one_the_host_cannot_find_gets_nothing_done(
 ) -> None:
     """The system lists the line as closed, or as open under a program that has ended, or
     shows this account its own programs one by one (macOS) and none holds it any more, or
-    cannot be read because the host has run out of files or memory: it decided when it started
-    that this system lists connections."""
+    cannot be read because the host has run out of files or memory, or is gone: it decided when
+    it started that this system lists connections."""
     handled, decided = _handled_by(host), _decided_by(host, monkeypatch)
     monkeypatch.setattr(calling_program, "_CALLED", [])
     with _waits() as ended:
@@ -191,10 +203,11 @@ async def test_one_the_host_cannot_find_gets_nothing_done(
 
         def listed(here: tuple[str, int], there: tuple[str, int]) -> None:
             line = SimpleNamespace(laddr=here, raddr=there, status=status, pid=ended.pid)
-            if leaves.startswith("while the host has no"):
-                short = _no_files if leaves.endswith("files left") else _no_memory
-                monkeypatch.setattr(psutil.Process, "net_connections", short)
-                monkeypatch.setattr(psutil, "net_connections", short)
+            if leaves.startswith(("while the host has no", "after the list")):
+                short = {"files left": _no_files, "memory left": _no_memory}
+                fails = short.get(leaves[-10:], _gone)
+                monkeypatch.setattr(psutil.Process, "net_connections", fails)
+                monkeypatch.setattr(psutil, "net_connections", fails)
             elif leaves.endswith("program by program"):
                 monkeypatch.setattr(psutil, "net_connections", _denied)
                 monkeypatch.setattr(psutil, "pids", lambda: [ended.pid])
@@ -213,6 +226,7 @@ _ASKS = _HELLO.replace('b"\\n")', 'b"\\n" + b\'{"op": "list"}\\n\')')
     "goes",
     [
         "nowhere",
+        "nowhere, beside a program with no files open",
         "away while its start is read",
         "unread while the host has no files left",
         "off the line once it is read",
@@ -237,6 +251,8 @@ async def test_one_the_host_cannot_read_to_the_end_gets_nothing_done(
             return environ(self)
 
         def lines(self: psutil.Process, kind: str = "inet") -> list[Any]:
+            if self.pid == os.getpid() and goes.endswith("no files open"):
+                _no_fds()
             found = listed(self, kind)
             if self.pid == program.pid and goes == "off the line once it is read":
                 return [line._replace(status=psutil.CONN_FIN_WAIT2) for line in found]
@@ -252,9 +268,13 @@ async def test_one_the_host_cannot_read_to_the_end_gets_nothing_done(
         monkeypatch.setattr(psutil.Process, "net_connections", lines)
         if goes == "away once it is read":
             monkeypatch.setattr(calling_program, "environments", then_away)
+        if goes.endswith("no files open"):  # macOS stops at it, and then asks program by program
+            monkeypatch.setattr(calling_program, "_CALLED", [])
+            monkeypatch.setattr(psutil, "net_connections", _no_fds)
+            monkeypatch.setattr(psutil, "pids", lambda: [os.getpid(), program.pid])
         said = await _says(program, host.port)
     await _until(lambda: decided and (decided[0] or handled))
-    if goes == "nowhere":
+    if goes.startswith("nowhere"):
         assert (said, decided, handled) == (["let in"], [False], [{"op": "list"}])
     else:
         assert (decided, handled) == ([True], [])
@@ -278,23 +298,32 @@ async def test_where_the_system_lists_no_connections_nobody_is_looked_at(
 
 
 @pytest.mark.parametrize(
-    ("fails", "looks"),
+    ("fails", "own", "looks"),
     [
-        (psutil.AccessDenied(), True),  # macOS: program by program
-        (OSError(errno.EMFILE, "Too many open files"), True),
-        (FileNotFoundError(errno.ENOENT, "No such file or directory", "/proc/net/tcp"), False),
-        (NotImplementedError("no such table"), False),
+        (psutil.AccessDenied(), psutil.AccessDenied(), True),  # macOS: program by program
+        *((OSError(short, os.strerror(short)), None, True) for short in _SHORT_OF_ANY_SYSTEM),
+        (MemoryError(), MemoryError(), True),
+        (RuntimeError("one program has no files open"), None, True),  # macOS stops at it
+        (FileNotFoundError(errno.ENOENT, "No such file", "/proc/net/tcp"), None, False),
+        (NotImplementedError("no such table"), NotImplementedError("no such table"), False),
     ],
 )
 def test_only_a_system_without_the_list_has_a_host_look_at_nobody(
-    monkeypatch: pytest.MonkeyPatch, fails: Exception, looks: bool
+    monkeypatch: pytest.MonkeyPatch, fails: BaseException, own: BaseException | None, looks: bool
 ) -> None:
-    """A host that starts short of files still looks, and refuses whom it cannot read."""
+    """A host that starts short of files or memory still looks, and refuses whom it cannot
+    read; ``own`` is what listing the host's own connections raises."""
 
     def table(kind: str) -> list[Any]:
         raise fails
 
+    def its_own(self: psutil.Process, kind: str = "inet") -> list[Any]:
+        if own is not None:
+            raise own
+        return []
+
     monkeypatch.setattr(psutil, "net_connections", table)
+    monkeypatch.setattr(psutil.Process, "net_connections", its_own)
     calling_program.can_look.cache_clear()
     try:
         assert calling_program.can_look() is looks

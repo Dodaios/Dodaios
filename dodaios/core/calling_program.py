@@ -285,16 +285,19 @@ def can_look() -> bool:
 
     try:
         psutil.net_connections("tcp")
-    except psutil.AccessDenied:  # macOS shows an ordinary account its own programs, one by one
+    except (psutil.AccessDenied, MemoryError):  # macOS: program by program; or short of memory
         return True
     except OSError as failed:
         if failed.errno in _SHORT_OF:  # this process is, not the system: the look refuses
             return True
         logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
         return False
-    except Exception:  # broad-except: a system nobody tried must not lock the app out
-        logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
-        return False
+    except Exception:  # broad-except: one program lists nothing (macOS), or an untried system
+        try:
+            psutil.Process().net_connections("tcp")
+        except Exception:  # broad-except: a system nobody tried must not lock the app out
+            logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
+            return False
     return True
 
 
@@ -353,7 +356,7 @@ def _holder(client: _End, server: _End) -> int | None:
     def asked(pid: int) -> int | None:
         try:
             its_own = psutil.Process(pid).net_connections("tcp")
-        except (psutil.Error, OSError):  # it ended, or it is another account's
+        except (psutil.Error, OSError, RuntimeError):  # it ended, is another's, or has no files
             return None
         return pid if _between(its_own, client, server) else None
 
@@ -361,9 +364,11 @@ def _holder(client: _End, server: _End) -> int | None:
         return known
     try:
         every = psutil.net_connections("tcp")
-    except psutil.AccessDenied:  # macOS shows an ordinary account its own programs, one by one
+    except (psutil.AccessDenied, RuntimeError):
+        # macOS shows an ordinary account its own programs, one by one, and stops at one that
+        # has no files open
         return next(filter(None, map(asked, psutil.pids())), None)
-    except (OSError, RuntimeError):  # no such table on this system
+    except OSError:  # no such table on this system
         return None
     if found := _between(every, client, server):
         # Windows goes on naming a program that has ended.
