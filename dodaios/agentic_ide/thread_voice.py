@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from loguru import logger
 
 from dodaios.agent_chat.events import is_transient
+from dodaios.core.app_call import BY_AGENT
 from dodaios.workspace import cli_voice
 
 if TYPE_CHECKING:
@@ -118,7 +119,9 @@ async def open_pane(svc: Any, session_id: str) -> dict[str, Any]:
         front = registry.active_id
         # A workspace of its own: the person's grid keeps its layout, and the
         # tab goes away with its only pane.
-        workspace = await registry.start(session.cwd, [request], name=session.title or None)
+        workspace = await registry.start(
+            session.cwd, [request], name=session.title or None, by_agent=BY_AGENT.get()
+        )
         if front is not None:
             await registry.activate(front)
         term = workspace.terminals[0]
