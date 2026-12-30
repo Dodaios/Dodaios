@@ -336,8 +336,20 @@ marks the pull request ready or merges it.
   the CLI's own, saved in `agent_chat/cli_models.json` in the data folder and
   read again in the background; the catalog answers at once and sets
   `models_loading` while a read runs (`dodaios/agent_chat/model_lists.py`).
-  Files and images go in by drop, paste or paperclip; `/` `@` `$`
-  open the typeahead where the CLI offers it. On Claude Code and GLM the `/`
+  Drop, paste or attach files and images. Use `@` for file mentions where
+  supported and `/` for the agent's commands and skills. If a skill shares
+  a command name, choose its `/skill:name` entry. The thread translates
+  the skill back to the runner's native spelling when sending it.
+
+  In a coding thread, type `$` for Dodaios actions. Pick `$ship` and select
+  a GitHub pull request or paste its URL. Assign code review, security,
+  privacy and approval separately. A connected runner can fill multiple
+  roles. Each selected provider receives the diff. Turn off merging before
+  starting for a read-only review. You can copy feedback to a draft.
+  With merging enabled, approval applies to the selected revision. A
+  changed revision, missing checks or unresolved discussions block merging.
+
+  On Claude Code and GLM the `/`
   list is the one the CLI itself reports: its built-in commands (`/goal`,
   `/compact`, `/context`, ...), the skills and the plugin commands, each with
   its description, and the line under the list says what the highlighted one
@@ -364,7 +376,7 @@ marks the pull request ready or merges it.
   adjacent suggestions and shows icons, filenames and parent folders. A file pick
   inserts the full relative path. Provider descriptions stay visible. Built-in
   commands can supply localized descriptions for display and search.
-  In the text box a command the seat knows, a known `$skill` and a picked
+  In the text box a command the seat knows, a known skill and a picked
   `@file` are drawn in blue; a name the seat does not know stays plain, which
   shows a typo before it is sent. An approval or a question the
   agent waits on opens at the top of the composer. A message sent while the
