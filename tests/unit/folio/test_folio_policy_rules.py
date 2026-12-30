@@ -352,6 +352,18 @@ def test_a_set_that_breaks_a_limit_keeps_the_most_that_fit(tmp_path: Path) -> No
     assert resting.fields == {"together": [{"name": "cell.mastered_clean", "value": 4}]}
 
 
+def test_the_rules_without_a_value_keep_the_others_that_still_fit() -> None:
+    """What a value adds is judged against the rules as a take-back would leave them: a span
+    that could only stand beside it rests, the rest stay."""
+    rules = policy.Policy.of({"cell.mastered_clean": 3, "cell.mastered_span": 3, **SCOUT_FIRST})
+    without = policy._without(rules, "cell.mastered_clean", None)  # noqa: SLF001
+    assert without == policy.Policy.of(SCOUT_FIRST)
+    assert policy._without(rules, "choice.sources", None).changed() == {  # noqa: SLF001
+        "cell.mastered_clean": 3,
+        "cell.mastered_span": 3,
+    }
+
+
 def test_why_a_value_rests_is_said_for_a_page_to_word(tmp_path: Path) -> None:
     path = tmp_path / policy.FILE_NAME
     texts = {
@@ -406,6 +418,16 @@ def test_too_few_decisions_drawn_by_lot_say_so() -> None:
     log.sources_pays(9)
     found = policy.judge(policy.Policy.of(SCOUT_FIRST), log.decisions)
     assert str(found.verdict) == "undecided" and "too few" in found.reason
+    counts = found.public()["counts"]
+    assert (counts["too_few"], counts["need"], counts["decisions"]) == (True, 20, 18)
+    # Decided on its range, it never says too few; a trial asks for no number at all.
+    log.sources_pays(1)
+    assert (
+        policy.judge(policy.Policy.of(SCOUT_FIRST), log.decisions).public()["counts"]["too_few"]
+        is False
+    )
+    trial = policy.hold(policy.Policy.of(SCOUT_FIRST), log.decisions).public()["counts"]
+    assert (trial["too_few"], trial["need"]) == (False, 0)
 
 
 def test_runs_that_have_not_ended_count_for_nothing() -> None:
@@ -862,6 +884,8 @@ def test_a_kept_value_with_no_effect_in_this_version_is_taken_back(
     report = one_round(folio, registry, Log())
     assert state_of(registry, change) is State.REVERTED
     assert report["checked"][0]["step"] == "check"
+    # Taken back without a replay: the page and the Learning Book say so, not a count.
+    assert registry.store.evidence(change)[-1]["evidence"]["split"] == "check"
 
 
 def test_taking_one_value_back_takes_back_what_could_only_stand_beside_it(
