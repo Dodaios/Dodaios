@@ -135,3 +135,19 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Skipped stages: none
 - Log:
   - 2026-12-29: added from the owner's sidebar screenshot and request.
+
+## BL-008 · Preserve bypass mode when failover switches to Devin
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-30
+- Updated: 2026-12-30
+- PR: none
+- Idea: When a provider quota is exhausted and the owner chooses to switch to Devin,
+  the replacement session starts in Code mode even though Bypass mode was selected.
+  Fix the failover handoff so the selected permission mode survives the provider
+  switch, and add regression tests for the exhausted-quota → choose Devin → resume
+  path so this does not happen again.
+- Skipped stages: none
+- Log:
+  - 2026-12-30: added.
