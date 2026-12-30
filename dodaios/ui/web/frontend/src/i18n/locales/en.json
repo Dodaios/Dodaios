@@ -6595,6 +6595,11 @@
     "settings_updated": "Updated: Settings",
     "note_saved": "Noted"
   },
+  "first_task": {
+    "title": "Try your first coding task",
+    "body": "A sample project with one failing test. The task is already written, you only press Send.",
+    "open": "Open the sample"
+  },
   "provider_errors": {
     "missing_key": "No API key is set for this model. Connect a provider, or pick another model.",
     "bad_key": "The provider rejected the API key for this model. Check the key, or pick another model.",

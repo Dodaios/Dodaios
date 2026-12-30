@@ -6595,6 +6595,11 @@
     "settings_updated": "Actualizado: ajustes",
     "note_saved": "Anotado"
   },
+  "first_task": {
+    "title": "Prueba tu primera tarea de programación",
+    "body": "Un proyecto de ejemplo con una prueba que falla. La tarea ya está escrita, solo tienes que pulsar Enviar.",
+    "open": "Abrir el ejemplo"
+  },
   "provider_errors": {
     "missing_key": "No hay ninguna clave de API para este modelo. Conecta un proveedor o elige otro modelo.",
     "bad_key": "El proveedor rechazó la clave de API de este modelo. Revisa la clave o elige otro modelo.",
