@@ -6595,6 +6595,11 @@
     "settings_updated": "已更新：设置",
     "note_saved": "已记下"
   },
+  "first_task": {
+    "title": "试试你的第一个编程任务",
+    "body": "一个带有失败测试的示例项目。任务已经写好，你只需点击发送。",
+    "open": "打开示例"
+  },
   "provider_errors": {
     "missing_key": "此模型尚未设置 API 密钥。请连接服务商，或选择其他模型。",
     "bad_key": "服务商拒绝了此模型的 API 密钥。请检查密钥，或选择其他模型。",
@@ -9527,7 +9532,8 @@
       "worktree_branch": "在独立的 git worktree 中运行，分支 {branch}",
       "drag_hint": "拖动以重新排序，或聚焦此标题后按 Alt 加方向键。",
       "add_beside": "在 {pane} 旁边添加智能体",
-      "show_in_git": "在 Git 中显示更改"
+      "show_in_git": "在 Git 中显示更改",
+      "voice": "在 {pane} 中启动语音"
     },
     "request_failed": "请求失败（{status}）。",
     "seam": {
@@ -10422,6 +10428,41 @@
       "access_unknown": "访问权限未知",
       "starting": "同时启动：{models}",
       "failed": "{model} 未启动：{reason}"
+    },
+    "voice": {
+      "start": "启动 {agent} 的语音模式",
+      "start_conversation": "与 {agent} 通话（其自带语音模式）",
+      "start_dictation": "向 {agent} 口述（其自带听写）",
+      "call": {
+        "starting": "正在连接…",
+        "listening": "正在聆听…",
+        "speaking": "{agent} 正在说话…",
+        "working": "{agent} 正在工作…",
+        "muted": "你的麦克风已静音。",
+        "asking": "{agent} 需要你在终端中批准。",
+        "off": "按麦克风继续说话，或直接输入。",
+        "terminal": "显示终端",
+        "mute": "将麦克风静音",
+        "unmute": "取消麦克风静音",
+        "send": "发送刚才说的话",
+        "talk": "继续说话",
+        "end": "挂断",
+        "back": "返回聊天，通话继续",
+        "cancel": "取消",
+        "more": "你可以继续提要求",
+        "spoken": "语音回答"
+      },
+      "end": "结束语音并返回聊天",
+      "busy": "智能体正在工作。请在它完成后启动语音。",
+      "remote": "此聊天在另一台计算机上运行，您的麦克风不在那里。",
+      "signed_out": "智能体的语音模式需要订阅，而不是 API 密钥。请为此聊天选择订阅账户。",
+      "no_conversation": "智能体还没有可继续的对话。请先发送一条消息。",
+      "failed": "语音未启动：{reason}",
+      "not_found": "在此计算机上找不到智能体的对话。其语音模式仍可在终端中使用。"
+    },
+    "open_in_app": {
+      "action": "在 {app} 应用中打开",
+      "opened": "已在桌面应用中打开。请一次只在其中一个中输入。"
     },
     "groups": {
       "new": "新建聊天分组",

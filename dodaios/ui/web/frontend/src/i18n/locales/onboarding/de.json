@@ -27,6 +27,8 @@
       "waiting": "Warte…",
       "signed_in": "Angemeldet",
       "signed_in_as": "Angemeldet als {account}",
+      "found_login": "Auf diesem Computer schon angemeldet",
+      "add_login": "Hinzufügen",
       "key_saved": "API-Schlüssel gespeichert",
       "plans_or_key": "{plans} oder ein API-Schlüssel",
       "key_only": "API-Schlüssel",

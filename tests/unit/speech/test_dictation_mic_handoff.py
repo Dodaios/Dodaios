@@ -611,3 +611,38 @@ async def test_a_final_block_crossing_key_up_keeps_only_the_pre_release_samples(
         SimpleNamespace(stream=audio), SimpleNamespace(feed=recorded.append), quality
     )
     assert recorded == [wanted]
+
+
+@pytest.mark.asyncio
+async def test_an_agents_call_sees_the_level_of_the_open_wake_microphone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The call opens no second microphone, and idle room noise still reaches no window."""
+    from dodaios.audio import mic_level
+    from dodaios.ui.web.server_parts import websocket
+
+    pipeline, mic, factory_calls = _wake_pipeline(monkeypatch)
+    monkeypatch.setattr(websocket, "_get_speech_pipeline_cached", lambda: pipeline)
+    mic_level.reset_for_tests()
+    levels: list[float] = []
+    unsubscribe = mic_level.subscribe(levels.append)
+    wake_task = asyncio.create_task(pipeline._run_parallel_wake())
+    loud = _chunk(b"\x00\x40" * 512)
+    try:
+        await asyncio.wait_for(mic.entered.wait(), timeout=1.0)
+        await mic.frames.put(loud)
+        await asyncio.wait_for(mic.frames.join(), timeout=1.0)
+        assert not levels and not websocket._voice_input_streaming_active()
+        mic_level.watch("call")
+        await mic.frames.put(loud)
+        await asyncio.wait_for(mic.frames.join(), timeout=1.0)
+        assert levels[-1] > 0.5 and websocket._voice_input_streaming_active()
+        mic_level.unwatch("call")
+        assert not websocket._voice_input_streaming_active()
+        assert len(factory_calls) == 1
+    finally:
+        mic_level.unwatch("call")
+        unsubscribe()
+        mic_level.reset_for_tests()
+        wake_task.cancel()
+        await asyncio.gather(wake_task, return_exceptions=True)
