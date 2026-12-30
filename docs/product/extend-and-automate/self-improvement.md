@@ -8,7 +8,7 @@ order: 13
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-29
+last_reviewed: 2026-12-30
 phase: "-"
 audience: end-user
 tags: [self-improvement, learning, automation, undo, privacy]
@@ -115,6 +115,20 @@ tasks, it says that nothing is measured.
 
 **In daily use** counts how many of your requests went through without a correction,
 a repeat, or a stop. It shows what happened, not what caused it.
+
+**Folio's own rules** appears once [Ideas & Implementation](ideas-and-implementation)
+has learned something about how it picks its next build. About once a day it may
+propose one changed number or order, such as how often every kind of work is tried
+first. The change goes in only when, replayed on the builds that were drawn by lot,
+it would have started more builds that merged unchanged than the rules as shipped
+and than the rules in effect. It is kept after a trial only when it still does
+better, and then checked again every day by what it adds: it is taken back when
+the rules without it do clearly better, or when the gain it was let in for is
+gone. The first row compares the rules in
+effect with the rules as shipped, in counts, and says **not certain yet** while the
+range includes zero. Below it each changed value is listed, the newest first, and
+only there. Select one to take it back or lock it. While Ideas & Implementation is
+not running, the section says so and measures nothing.
 
 ## What Runs, When, and What It Costs
 

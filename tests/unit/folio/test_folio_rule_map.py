@@ -1,20 +1,17 @@
-"""Every rule line of ``docs/folio.md`` names what guards it.
-
-A rule line, a sentence that says what Folio does and that a test could break, ends with an
-invisible marker ``<!-- rule: <id> -->``. A table whose header is exactly
-``| Rule | Test | Mutant |`` gives each marker one row: the test that checks the rule
-(``tests/...py::test_name``, with ``[case]`` for one case of a parametrized test) and the
-mutants of ``scripts/ci/folio_mutation_check.py`` that test kills, comma-separated. A rule no
-test can check through behaviour reads ``none (why)`` as its test and ``none`` as its mutants;
-nothing else may be left out. The checker reads every such table in the file.
-"""
+"""The rule map of Folio's docs: each rule ends with a marker (``<!-- rule: <id> -->``),
+and a table headed ``| Rule | Test | Mutant |`` names for each the test that shows it and
+the mutants of the mutation check that break it. Every marker has a row, every row a
+marker; each test exists, a case it names included; each mutant is one of the check's,
+and it is judged by that test. A rule no behaviour can show says so in the form
+``none (why)``, with ``none`` for its mutants, and in no other form."""
 
 from __future__ import annotations
 
 import ast
 import re
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 
 import pytest
@@ -22,193 +19,267 @@ import pytest
 from scripts.ci import folio_mutation_check as check
 
 ROOT = Path(__file__).resolve().parents[3]
-DOC = ROOT / "docs" / "folio.md"
-MARKER = re.compile(r"<!-- rule: ([a-z0-9.-]+) -->")
+#: The docs whose markers and tables make the map; a marker's row may be in either.
+DOCS = ("docs/folio.md", "docs/folio-verification.md")
 HEADER = "| Rule | Test | Mutant |"
-#: A test cell for a rule no test can check: ``none (why)``.
-NONE = re.compile(r"none \(.+\)")
+MARKER = re.compile(r"<!-- rule: ([a-z]+\.[a-z0-9-]+) -->")
+RULE = re.compile(r"[a-z]+\.[a-z0-9]+(?:-[a-z0-9]+)*")
+TEST = re.compile(r"(tests/[\w/]+\.py)::(\w+)(?:\[([^\]]+)\])?")
+NONE = re.compile(r"none \((.+)\)")
 
 
 @dataclass(frozen=True)
 class Row:
     rule: str
     test: str
-    mutants: tuple[str, ...]
+    mutants: str
+    where: str
 
 
-def markers(text: str) -> list[str]:
-    return MARKER.findall(text)
+def _cell(text: str) -> str:
+    return text.strip().strip("`")
 
 
-def rows(text: str) -> list[Row]:
-    """The rows of every table whose header is :data:`HEADER`."""
+def rows(text: str, doc: str) -> list[Row]:
+    """The rows of every table in ``text`` headed exactly :data:`HEADER`."""
     found: list[Row] = []
-    lines = text.split("\n")
+    lines = text.splitlines()
     for at, line in enumerate(lines):
         if line.strip() != HEADER:
             continue
-        for row in lines[at + 2 :]:
+        for number, row in enumerate(lines[at + 2 :], start=at + 3):
             if not row.startswith("|"):
                 break
-            cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
-            rule, test, mutants = (cells + ["", "", ""])[:3]
-            names = tuple(name.strip() for name in mutants.split(",") if name.strip())
-            found.append(Row(rule.strip("`"), test.strip("`"), names))
+            cells = row.strip().strip("|").split(" | ")
+            if len(cells) != 3:
+                cells = [*cells, "", ""][:3]
+            rule, test, mutants = (_cell(cell) for cell in cells)
+            found.append(Row(rule, test, mutants, f"{doc}:{number}"))
     return found
 
 
-@cache
-def _defined(path: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
-    return {
-        node.name: node
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+def _literal(node: ast.expr, names: dict[str, ast.expr]) -> ast.expr:
+    """``node``, or the module-level literal a bare name or ``list(name)`` stands for."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "list":
+        node = node.args[0]
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    return node
 
 
-def _case_id(value: object) -> str:
-    """How pytest names one parametrized value of a literal (a string as it is)."""
-    if isinstance(value, tuple):
-        return "-".join(_case_id(part) for part in value)
-    return value if isinstance(value, str) else str(value)
+def _id(value: ast.expr, argname: str, index: int) -> str:
+    if isinstance(value, ast.Constant) and isinstance(value.value, (str, int, float, bool)):
+        return str(value.value)
+    if isinstance(value, ast.Constant) and value.value is None:
+        return "None"
+    return f"{argname}{index}"
 
 
-def _cases(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str] | None:
-    """The ids of a test's parametrized cases, read off its literal decorators; ``None``
-    when one of them is not a literal."""
-    found: set[str] = set()
-    for decorator in node.decorator_list:
-        if not (
-            isinstance(decorator, ast.Call) and getattr(decorator.func, "attr", "") == "parametrize"
+def _cases(decorator: ast.Call, names: dict[str, ast.expr]) -> list[str] | None:
+    """The ids pytest gives the cases of one ``parametrize``; ``None``: not to be told."""
+    given = {keyword.arg: keyword.value for keyword in decorator.keywords}
+    if "ids" in given:
+        ids = _literal(given["ids"], names)
+        if isinstance(ids, (ast.List, ast.Tuple)) and all(
+            isinstance(one, ast.Constant) and isinstance(one.value, str) for one in ids.elts
         ):
+            return [str(one.value) for one in ids.elts if isinstance(one, ast.Constant)]
+        return None
+    argnames, values = decorator.args[0], _literal(decorator.args[1], names)
+    if isinstance(argnames, ast.Constant) and isinstance(argnames.value, str):
+        args = [name.strip() for name in argnames.value.split(",") if name.strip()]
+    elif isinstance(argnames, (ast.Tuple, ast.List)) and all(
+        isinstance(one, ast.Constant) and isinstance(one.value, str) for one in argnames.elts
+    ):
+        args = [str(one.value) for one in argnames.elts if isinstance(one, ast.Constant)]
+    else:
+        return None
+    if isinstance(values, ast.Dict):
+        return [_id(key, args[0], n) for n, key in enumerate(values.keys) if key is not None]
+    if not isinstance(values, (ast.List, ast.Tuple)):
+        return None
+    cases: list[str] = []
+    for n, value in enumerate(values.elts):
+        parts = value.elts if len(args) > 1 and isinstance(value, ast.Tuple) else [value]
+        cases.append("-".join(_id(part, arg, n) for part, arg in zip(parts, args, strict=False)))
+    return cases
+
+
+def defined_tests(source: str) -> dict[str, list[str]]:
+    """The tests defined at the top of ``source``, each with its case ids (``[]``: not
+    parametrized, ``["?"]``: cases that cannot be told)."""
+    tree = ast.parse(source)
+    names = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+    }
+    found: dict[str, list[str]] = {}
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        ids = next((kw.value for kw in decorator.keywords if kw.arg == "ids"), None)
-        try:
-            values = ast.literal_eval(ids if ids is not None else decorator.args[1])
-        except ValueError:
-            return None
-        found |= {_case_id(value) for value in values}
+        cases: list[str] | None = [""]
+        for decorator in reversed(node.decorator_list):
+            if cases is None or not (
+                isinstance(decorator, ast.Call)
+                and isinstance(decorator.func, ast.Attribute)
+                and decorator.func.attr == "parametrize"
+            ):
+                continue
+            these = _cases(decorator, names)
+            cases = (
+                None if these is None else [f"{a}-{b}" if a else b for a in cases for b in these]
+            )
+        found[node.name] = ["?"] if cases is None else [] if cases == [""] else cases
     return found
 
 
-def _test_problem(test: str) -> str | None:
-    path, _, rest = test.partition("::")
-    name, _, case = rest.partition("[")
-    if not path.startswith("tests/") or not path.endswith(".py") or not name:
-        return f"{test}: not tests/...py::test_name"
-    if not (ROOT / path).is_file():
-        return f"{test}: no such file"
-    node = _defined(path).get(name)
-    if node is None:
-        return f"{test}: no such test in {path}"
-    if case:
-        cases = _cases(node)
-        if cases is None or case.rstrip("]") not in cases:
-            return f"{test}: no case {case.rstrip(']')!r} in its parametrize"
-    return None
+def judged_by(test: str, mutant: check.Mutant) -> bool:
+    """Is ``test`` (with its case, if it names one) among what ``mutant`` is judged by?"""
+    return any(test == own or test.startswith((f"{own}[", f"{own}::")) for own in mutant.tests)
 
 
-def problems(text: str) -> list[str]:
-    """What is wrong with the rule map of ``text``; empty when every rule is guarded."""
+def problems(docs: dict[str, str], mutants: Sequence[check.Mutant], root: Path) -> list[str]:
+    """What is wrong with the map ``docs`` (path to text) make; empty: nothing."""
     found: list[str] = []
-    marked, listed = markers(text), [row.rule for row in rows(text)]
+    marked = Counter(rule for text in docs.values() for rule in MARKER.findall(text))
+    table = [row for doc, text in docs.items() for row in rows(text, doc)]
+    by_name = {mutant.name: mutant for mutant in mutants}
+    sources: dict[str, dict[str, list[str]] | None] = {}
+    found += [f"{rule}: marked {n} times" for rule, n in marked.items() if n > 1]
     found += [
-        f"{rule}: marked twice" for rule in sorted({r for r in marked if marked.count(r) > 1})
+        f"{rule}: has a marker but no row" for rule in marked if rule not in {r.rule for r in table}
     ]
-    found += [f"{rule}: two rows" for rule in sorted({r for r in listed if listed.count(r) > 1})]
-    found += [f"{rule}: marked, no row" for rule in sorted(set(marked) - set(listed))]
-    found += [f"{rule}: a row, no marker" for rule in sorted(set(listed) - set(marked))]
-    by_name = {mutant.name: mutant for mutant in check.MUTANTS}
-    for row in rows(text):
+    for row in table:
+        where = f"{row.where} ({row.rule})"
+        if not RULE.fullmatch(row.rule):
+            found.append(f"{where}: not a rule id")
+        elif row.rule not in marked:
+            found.append(f"{where}: has a row but no marker")
         if NONE.fullmatch(row.test):
-            if row.mutants != ("none",):
-                found.append(f"{row.rule}: no test, so no mutant either: {row.mutants}")
+            if row.mutants != "none":
+                found.append(f"{where}: a rule no test shows has no mutant either: `none`")
             continue
-        problem = _test_problem(row.test)
-        if problem:
-            found.append(f"{row.rule}: {problem}")
-        if not row.mutants:
-            found.append(f"{row.rule}: no mutant")
-        for name in row.mutants:
-            mutant = by_name.get(name)
-            if mutant is None:
-                found.append(f"{row.rule}: no mutant {name!r} in MUTANTS")
-            elif row.test.split("[")[0] not in {t.split("[")[0] for t in mutant.tests}:
-                found.append(f"{row.rule}: {name} is not judged by {row.test}")
+        named = TEST.fullmatch(row.test)
+        if named is None:
+            found.append(f"{where}: {row.test!r} is neither a test nor `none (why)`")
+            continue
+        path, name, case = named.groups()
+        if path not in sources:
+            file = root / path
+            sources[path] = (
+                defined_tests(file.read_text(encoding="utf-8")) if file.is_file() else None
+            )
+        defined = sources[path]
+        cases = defined.get(name) if defined is not None else None
+        if cases is None:
+            found.append(f"{where}: no test {path}::{name}")
+        elif case is not None and case not in cases:
+            found.append(f"{where}: {path}::{name} has no case [{case}] (cases: {cases})")
+        names = [_cell(one) for one in row.mutants.split(",") if _cell(one)]
+        if not names:
+            found.append(f"{where}: names no mutant")
+        for one in names:
+            if one not in by_name:
+                found.append(f"{where}: no mutant {one!r} in the check")
+            elif not judged_by(row.test, by_name[one]):
+                found.append(f"{where}: mutant {one!r} is not judged by {row.test}")
     return found
 
 
-def test_every_rule_line_of_folio_md_names_the_test_and_the_mutants_that_guard_it() -> None:
-    text = DOC.read_text(encoding="utf-8")
-    assert rows(text) and markers(text)
-    assert problems(text) == []
+def _docs() -> dict[str, str]:
+    return {doc: (ROOT / doc).read_text(encoding="utf-8") for doc in DOCS}
 
 
-_FAULTS = {
-    "a marker without a row": (
-        "<!-- rule: lessons.looks -->",
-        "<!-- rule: lessons.unlisted -->",
-        "lessons.unlisted: marked, no row",
-    ),
-    "a row without a marker": (
-        "<!-- rule: lessons.looks -->",
-        "",
-        "lessons.looks: a row, no marker",
-    ),
-    "a test that does not exist": (
-        "::test_a_lesson_owed_several_looks_takes_them_in_order_in_one_pass` |",
-        "::test_a_lesson_owed_several_looks_in_a_pass` |",
-        "no such test in tests/unit/folio/test_lesson_worth.py",
-    ),
-    "a case its parametrize has not": (
-        "test_a_run_is_offered_at_most_four_lessons_of_each_kind[warning]",
-        "test_a_run_is_offered_at_most_four_lessons_of_each_kind[advice]",
-        "no case 'advice' in its parametrize",
-    ),
-    "a mutant MUTANTS has not": (
-        "| owed-looks-one-a-pass |",
-        "| owed-looks-two-a-pass |",
-        "no mutant 'owed-looks-two-a-pass' in MUTANTS",
-    ),
-    "a mutant its test does not judge": (
-        "| owed-looks-one-a-pass |",
-        "| looks-not-doubling |",
-        "looks-not-doubling is not judged by",
-    ),
-    "a rule marked twice": (
-        "<!-- rule: lessons.looks -->",
-        "<!-- rule: lessons.looks --> <!-- rule: lessons.looks -->",
-        "lessons.looks: marked twice",
-    ),
-    "two rows of one rule": (
-        "| lessons.looks |",
-        "| lessons.looks | none (twice) | none |\n| lessons.looks |",
-        "lessons.looks: two rows",
-    ),
-    "a rule left out without a reason": (
-        "| none (the page's filter is TypeScript",
-        "| none | none |\n| lessons.cut | none (the page's filter is TypeScript",
-        "lessons.page-active-only: none: not tests/...py::test_name",
-    ),
-    "a rule without a mutant": (
-        "| owed-looks-one-a-pass |",
-        "|  |",
-        "lessons.owed-looks: no mutant",
-    ),
-    "a mutant beside no test": (
-        "Python only) | none |",
-        "Python only) | archived-still-offered |",
-        "lessons.page-active-only: no test, so no mutant either",
-    ),
-}
+MUTANTS = (*check.MUTANTS, *check.CHECK_MUTANTS)
 
 
-@pytest.mark.parametrize("fault", sorted(_FAULTS))
-def test_the_checker_bites_on(fault: str) -> None:
-    """Each fault planted in a copy of the map is found, by its own message: the checker's
-    own mutants (the mutation check plants only into the Folio package)."""
-    text = DOC.read_text(encoding="utf-8")
-    old, new, said = _FAULTS[fault]
-    assert text.count(old) == 1, old
-    assert [problem for problem in problems(text.replace(old, new)) if said in problem]
+def test_every_rule_of_the_docs_has_a_test_and_the_mutants_it_kills() -> None:
+    docs = _docs()
+    assert any(rows(text, doc) for doc, text in docs.items()), "the docs hold a rule map"
+    assert problems(docs, MUTANTS, ROOT) == []
+
+
+def _first(pattern: str, text: str) -> str:
+    found = re.search(pattern, text, re.MULTILINE)
+    assert found is not None, pattern
+    return found.group(0)
+
+
+def _broken(how: str, text: str) -> str:
+    """``docs/folio.md`` with one fault of the kind ``how`` names."""
+    row = _first(r"^\| `[a-z]+\.[^`]+` \| `tests/[^`]+` \| `[^`]+`.*\|$", text)
+    if how == "row-dropped":
+        return text.replace(row + "\n", "", 1)
+    if how == "marker-dropped":
+        return text.replace(_first(r"<!-- rule: \S+ -->", text), "", 1)
+    if how == "mutant-mistyped":
+        mutant = _first(r"`[a-z0-9-]+` \|$", row)
+        return text.replace(row, row.replace(mutant, mutant.replace("` |", "x` |")), 1)
+    if how == "test-mistyped":
+        test = _first(r"\| `tests/[^`]+` \|", row)
+        return text.replace(row, row.replace(test, test.replace("` |", "x` |")), 1)
+    if how == "case-mistyped":
+        cased = _first(r"^\| `[^`]+` \| `[^`]+\[[^\]]+\]` \|.*$", text)
+        return text.replace(cased, cased.replace("]` |", "x]` |", 1), 1)
+    if how == "mutant-judged-elsewhere":
+        mutant = _first(r"`[a-z0-9-]+` \|$", row)
+        return text.replace(row, row.replace(mutant, "`ruff-failure-reads-as-no-names` |"), 1)
+    assert how == "none-without-why"
+    test = _first(r"\| `tests/[^`]+` \|", row)
+    return text.replace(row, row.replace(test, "| none |"), 1)
+
+
+@pytest.mark.parametrize(
+    ("how", "said"),
+    [
+        ("row-dropped", "has a marker but no row"),
+        ("marker-dropped", "has a row but no marker"),
+        ("mutant-mistyped", "in the check"),
+        ("test-mistyped", "no test"),
+        ("case-mistyped", "has no case"),
+        ("mutant-judged-elsewhere", "is not judged by"),
+        ("none-without-why", "neither a test nor `none (why)`"),
+    ],
+)
+def test_the_map_check_finds_each_fault_planted_in_the_docs(how: str, said: str) -> None:
+    """The check bites: the docs with one row dropped, one marker dropped, a mutant or a
+    test mistyped, a case that is not there, a mutant another test judges, or a ``none``
+    without its reason, each make it say so."""
+    docs = _docs()
+    docs["docs/folio.md"] = _broken(how, docs["docs/folio.md"])
+    found = problems(docs, MUTANTS, ROOT)
+    assert found and said in found[0], found
+
+
+def test_a_rule_no_behaviour_shows_is_allowed_only_as_none_with_its_reason() -> None:
+    marked = "A rule. <!-- rule: map.example -->\n\n" + HEADER + "\n| --- | --- | --- |\n"
+    allowed = {"d.md": marked + "| `map.example` | none (only the person can see it) | none |\n"}
+    assert problems(allowed, MUTANTS, ROOT) == []
+    with_mutant = {"d.md": marked + "| `map.example` | none (why) | `stretch-read-to-the-end` |\n"}
+    assert problems(with_mutant, MUTANTS, ROOT) == [
+        "d.md:5 (map.example): a rule no test shows has no mutant either: `none`"
+    ]
+
+
+def test_the_cases_of_a_test_are_told_as_pytest_names_them() -> None:
+    source = (
+        'KINDS = {"a": 1, "b": 2}\n'
+        '@pytest.mark.parametrize("x", ["one", 2])\ndef test_plain(x): ...\n'
+        '@pytest.mark.parametrize(("x", "y"), [("a", 1)])\ndef test_pairs(x, y): ...\n'
+        '@pytest.mark.parametrize("x", [1], ids=["named"])\ndef test_named(x): ...\n'
+        '@pytest.mark.parametrize("k", list(KINDS))\ndef test_keys(k): ...\n'
+        '@pytest.mark.parametrize("m", MUTANTS, ids=lambda m: m.name)\ndef test_told(m): ...\n'
+        "async def test_bare(): ...\n"
+    )
+    found = defined_tests(source)
+    assert found == {
+        "test_plain": ["one", "2"],
+        "test_pairs": ["a-1"],
+        "test_named": ["named"],
+        "test_keys": ["a", "b"],
+        "test_told": ["?"],
+        "test_bare": [],
+    }

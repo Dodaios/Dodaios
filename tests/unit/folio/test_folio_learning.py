@@ -3,27 +3,52 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import random
 import sqlite3
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Final
+from typing import Any
 
 import pytest
 
-from dodaios.folio import capability, choice, goals, loop, record, scouts
+from dodaios.folio import capability, choice, goals, loop, policy, record, scouts
 from dodaios.folio import store as store_mod
+from dodaios.folio.github import Pull
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from dodaios.i18n import t
 from dodaios.i18n.locales import SUPPORTED_LOCALES
 from tests.unit.self_build.code_sandbox import git, sandbox
 
-from .test_folio_runs import only_run, ready
+from .test_folio_runs import build_mul, only_run, ready
 from .world import FakeThread, World, make_world
 
 DAY = 86_400_000
+#: What a settled run's row and entry of the history read: the past rows of the list
+#: (``views/FolioView.tsx``, ``views/folio/Inbox.tsx``) and ``PastDetail`` in
+#: ``views/folio/Records.tsx`` with its ``RunWho`` line. Its work (``proposal``: the page
+#: finds the title and the kind of work by it), its project, how it ended (``state``) and
+#: when (``updated_ms``), the agent that built it (``provider``, ``agent_id``), its pull
+#: request or, without one, its ``branch`` (also the title once its work has left the page),
+#: its ``thread``, Folio's ``note`` and the ``summary`` of what a merge changed. A settled
+#: run comes without its journal and review facts and keeps every other fact besides these.
+ENTRY_FACTS = (
+    "proposal",
+    "project",
+    "state",
+    "updated_ms",
+    "provider",
+    "agent_id",
+    "branch",
+    "pr",
+    "thread",
+    "note",
+    "summary",
+)
 #: A stub detector: the marker words are its search patterns, not open notes.
 DETECTOR = '''"""Finds stubs.
 
@@ -83,10 +108,6 @@ def proposal(
     )
 
 
-#: The cell of a run of a :func:`proposal` made with its defaults.
-CELL: Final[str] = "scout/fix/1"
-
-
 def ended(
     ident: str,
     of: str,
@@ -95,21 +116,132 @@ def ended(
     *,
     corrected: bool = False,
     nudges: int = 0,
-    cell: str = CELL,
+    level: int = 1,
 ) -> Run:
-    """A settled run of proposal ``of``, started in ``cell``, that ended at ``at``."""
+    """A settled run of proposal ``of`` that ended at ``at``, opened at ``level``."""
     data = {"corrected": corrected, "nudges": nudges}
-    return Run(id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at, cell=cell)
+    return Run(
+        id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at, level=level
+    )
 
 
-def history(of: str, states: str, *, start: int = 1, cell: str = CELL) -> list[Run]:
-    """Runs of proposal ``of``, started in ``cell``, the oldest first: ``c`` clean, ``x``
-    corrected, ``f`` failed, ``r`` closed, ``d`` declined."""
+def history(of: str, states: str, *, start: int = 1) -> list[Run]:
+    """Runs of proposal ``of``, the oldest first: ``c`` clean, ``x`` corrected, ``f`` failed,
+    ``r`` closed, ``d`` declined."""
     kinds = {"c": "merged", "x": "merged", "f": "failed", "r": "closed", "d": "declined"}
     return [
-        ended(f"{of}-{start + n}", of, kinds[mark], start + n, corrected=mark == "x", cell=cell)
+        ended(f"{of}-{start + n}", of, kinds[mark], start + n, corrected=mark == "x")
         for n, mark in enumerate(states)
     ]
+
+
+def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Proposal] = ()) -> None:
+    """Write ``runs`` and ``proposals`` into ``folio.db`` as they are: the table then holds the
+    page of the record a test passes, as it does in Folio. A run of one of ``proposals`` is
+    in that proposal's cell and at its level, as ``FolioStore.open_run`` records it."""
+    for rows in (runs, proposals):
+        assert len({row.id for row in rows}) == len(rows), "a page holds each row once"
+    levels = {p.id: p.level for p in proposals}
+    cells = {p.id: store_mod.scope(p.source, p.kind, p.level) for p in proposals}
+    conn, lock = store.database()
+    with lock, conn:
+        for p in proposals:
+            conn.execute(
+                f"INSERT OR REPLACE INTO proposals ({store_mod._PROPOSAL_COLS})"  # noqa: S608 - fixed columns
+                f" VALUES ({', '.join('?' * 20)})",
+                (
+                    *(p.id, p.project, p.source, p.kind, p.title, p.why, p.prompt),
+                    *(p.hypothesis, p.measure, p.objection, p.size, p.level),
+                    *(json.dumps(p.evidence), p.state, int(p.sealed), p.note, p.run),
+                    *(p.dedupe or p.id, p.created_ms, p.updated_ms),
+                ),
+            )
+        for run in runs:
+            run.level = levels.get(run.proposal, run.level)
+            run.cell = cells.get(run.proposal, run.cell)
+            conn.execute(
+                f"INSERT OR REPLACE INTO runs ({store_mod._RUN_COLS}, corrected, nudges)"  # noqa: S608 - fixed columns
+                f" VALUES ({', '.join('?' * 15)})",
+                (
+                    *(run.id, run.proposal, run.project, run.mode, run.state, run.stage),
+                    *(json.dumps(run.data), run.note, run.started_ms, run.updated_ms),
+                    *(run.cell, run.level, int(run.keeps_record)),
+                    *(int(store_mod.corrected(run.data)), store_mod.nudges(run.data)),
+                ),
+            )
+
+
+def kept(runs: Sequence[Run] = (), proposals: Sequence[Proposal] = ()) -> FolioStore:
+    """A ``folio.db`` in memory that holds ``runs`` and ``proposals`` (:func:`keep`)."""
+    store = FolioStore(Path(":memory:"))
+    keep(store, runs, proposals)
+    return store
+
+
+def cells_of(runs: Sequence[Run], proposals: Sequence[Proposal]) -> dict[Any, record.Cell]:
+    """The kinds of work of project ``k`` as ``record.cells`` reads them from ``folio.db``
+    once it holds ``runs`` and ``proposals``."""
+    return record.cells(kept(runs, proposals), "k")
+
+
+def shown_of(runs: Sequence[Run], proposals: Sequence[Proposal], now: int) -> dict[str, Any]:
+    """Project ``k``'s record as the page draws it once ``folio.db`` holds ``runs`` and
+    ``proposals``."""
+    return record.to_json(cells_of(runs, proposals), list(proposals), {}, now)
+
+
+def reviewed(
+    store: FolioStore, runs: list[Run], proposals: list[Proposal], now: int, **kwargs: Any
+) -> bool:
+    """``goals.review`` once ``folio.db`` holds ``runs`` and ``proposals`` (:func:`keep`)."""
+    keep(store, runs, proposals)
+    return goals.review(store, "k", now, **kwargs)
+
+
+#: Goal values a learned policy might hold: a source goal asking for none of 6 next
+#: proposals, from 6 before it, and a follow-up goal over 7 runs from 7.
+_GOAL_VALUES: dict[str, int] = {
+    "goal.source_target": 0,
+    "goal.source_span": 6,
+    "goal.source_look": 6,
+    "goal.nudges_span": 7,
+    "goal.nudges_look": 7,
+}
+
+
+def _source_goal_record() -> list[Proposal]:
+    """Six decided proposals of the issues, the newest 2 declined: the shipped rule asks for
+    a source goal on the last 4."""
+    older = [proposal(f"m{n}", source="issue", state="merged", at=10 + n) for n in range(4)]
+    newer = [proposal(f"d{n}", source="issue", state="declined", at=20 + n) for n in range(2)]
+    for one in [*older, *newer]:
+        one.updated_ms = one.created_ms
+    return [*older, *newer]
+
+
+@pytest.mark.parametrize("held", ["in-the-store", "in-effect"])
+def test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """A goal's target, window and baseline are its yardstick: never the policy's, whatever
+    its store holds. Goal values written into the learned values' file have no effect, and
+    neither do they when a policy in effect holds them: the source goal opens with the
+    shipped target, span and look (docs/folio.md, "Goals Folio sets itself")."""
+    if held == "in-the-store":
+        path = tmp_path / policy.FILE_NAME
+        path.write_text(
+            json.dumps({name: policy.text_for(name, v) for name, v in _GOAL_VALUES.items()}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(policy, "current", policy.PolicyStore(path).policy)
+    else:
+        learned = policy.Policy.of(_GOAL_VALUES)
+        monkeypatch.setattr(policy, "current", lambda: learned)
+    store = FolioStore(tmp_path / "f.db")
+    reviewed(store, [], _source_goal_record(), 100)
+    (goal,) = [g for g in store.goals("k", states=("open",)) if g.kind == "source"]
+    assert (goal.target, goal.span) == (goals.SOURCE_TARGET, goals.SOURCE_SPAN) == (1, 4)
+    assert goal.baseline["counted"] == goals.SOURCE_LOOK == 4
 
 
 # ------------------------------------------------------------------ open notes are comments
@@ -287,13 +419,13 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         proposal("dropped", source="idea", kind="feature", level=2, state="discarded", at=5),
     ]
     runs = history("fix", "cxrfd") + [
-        ended("idea-1", "idea", "declined", 20, nudges=4, cell="idea/feature/2"),
-        ended("idea-2", "idea", "merged", 21, nudges=1, cell="idea/feature/2"),
-        ended("held", "idea", "stopped", 22, nudges=9, cell="idea/feature/2"),
-        ended("gone", "nobody", "merged", 23, cell=""),  # kept without a cell: not counted
+        ended("idea-1", "idea", "declined", 20, nudges=4, level=2),
+        ended("idea-2", "idea", "merged", 21, nudges=1, level=2),
+        ended("held", "idea", "stopped", 22, nudges=9, level=2),
+        ended("gone", "nobody", "merged", 23),
     ]
     runs[0].data["nudges"], runs[1].data["nudges"], runs[2].data["nudges"] = 3, 1, 2
-    known = record.to_json(runs, proposals, {}, 30)
+    known = shown_of(runs, proposals, 30)
     fix, idea = known["cells"]
     assert (fix["source"], fix["kind"], fix["level"]) == ("scout", "fix", 1)
     assert {name: fix[name] for name in record.OUTCOMES} == {
@@ -321,8 +453,10 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
 
 
 def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
+    proposals = [proposal("p")]
+
     def progress(states: str) -> dict[str, Any]:
-        return record.cells(history("p", states))[("scout", "fix", 1)].progress()
+        return cells_of(history("p", states), proposals)[("scout", "fix", 1)].progress()
 
     assert progress("ccfcc") == {"verdict": "too_few", "settled": 5, "needed": 8}
     better = progress("fcffcccx")  # oldest first: 1 of 4 clean, then 3 of 4
@@ -341,8 +475,10 @@ def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
 
 
 def test_a_kind_of_work_is_mastered_after_four_clean_runs_of_the_last_five() -> None:
+    proposals = [proposal("p")]
+
     def cell(states: str) -> record.Cell:
-        return record.cells(history("p", states))[("scout", "fix", 1)]
+        return cells_of(history("p", states), proposals)[("scout", "fix", 1)]
 
     assert cell("cccc").mastered is False, "four runs are too few"
     assert cell("fcccc").mastered is True
@@ -355,13 +491,14 @@ def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests(
     proposals = [proposal("p")]
 
     def shown(states: str, now: int = 100) -> dict[str, Any]:
-        (cell,) = record.to_json(history("p", states), proposals, {}, now)["cells"]
+        (cell,) = shown_of(history("p", states), proposals, now)["cells"]
         return cell
 
     # Oldest first. Mastered after five clean runs; one failed run since, then two more.
     assert (shown("ccccc")["mastered"], shown("ccccc")["standing"]) == (True, "")
     assert (shown("cccccf")["mastered"], shown("cccccf")["standing"]) == (False, "losing")
     assert shown("cccccfff")["standing"] == "losing"
+    assert shown("cccccfffff")["standing"] == "losing", "mastered just before the fifth since"
     assert shown("ccccf")["standing"] == "", "four clean runs were never mastered"
     assert shown("cccccfffff" + "c")["standing"] == "", "six runs since it was mastered"
     assert shown("cfcfcfcf")["standing"] == ""
@@ -373,16 +510,93 @@ def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests(
     assert shown("xfffrd", 6 + record.REST_MS)["standing"] == "", "fourteen days later"
     assert shown("xfffrdc")["standing"] == ""
     assert shown("cccccffffff")["standing"] == "resting", "a rest goes before losing ground"
-    found = record.cells(history("p", "ffffff"))
+    found = cells_of(history("p", "ffffff"), proposals)
     assert record.resting_cells(found, 100) == {("scout", "fix", 1)}
     assert record.resting_cells(found, 6 + record.REST_MS) == frozenset()
+
+
+def test_declined_runs_count_in_neither_direction_of_the_level(tmp_path: Path) -> None:
+    """Level-1 runs, the oldest first: 4 clean, 1 failed, then 2 the coding agent declined
+    and 1 that was stopped. The level is read from the last 5 counted runs of the level in
+    folio.db, and a declined or stopped run is not one: 4 clean and 1 failed, so the project
+    is at level 2."""
+    store = FolioStore(tmp_path / "f.db")
+    keep(store, [*history("p", "ccccfdd"), ended("p-held", "p", "stopped", 8)], [proposal("p")])
+    looked = capability.last_runs(store, "k")
+    assert [run.state for run in looked] == ["failed", *["merged"] * 4]
+    assert capability.level(looked)["now"] == 2
+
+
+def test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten() -> None:
+    """Fifteen old runs that failed after 3 follow-up orders each, then ten clean runs without
+    one: folio.db gives the kind of work its newest 10 one by one, and counts all 25, the
+    median of their follow-up orders too (3, as 15 of 25 needed 3)."""
+    runs = [ended(f"o{n:02d}", "p", "failed", 1 + n, nudges=3) for n in range(15)]
+    runs += [ended(f"n{n:02d}", "p", "merged", 100 + n) for n in range(10)]
+    ((key, cell),) = cells_of(runs, [proposal("p")]).items()
+    assert key == ("scout", "fix", 1) and record.NEWEST == 10
+    assert cell.outcomes == ("clean",) * 10 and cell.runs[0] == "n09"
+    assert (cell.settled, cell.clean, cell.count("failed"), cell.nudges) == (25, 10, 15, 3.0)
+    assert cell.older == (0, 0, 0, 15, 0)
+
+
+def test_how_a_run_ended_is_counted_as_it_was_saved(tmp_path: Path) -> None:
+    """``save_run`` keeps whether the person changed a merge and how many follow-up orders
+    the run needed where a kind of work's runs are counted, so its counts say what its runs
+    say."""
+    store = FolioStore(tmp_path / "f.db")
+    work = store.add_proposal(replace(proposal("p"), dedupe="p"))
+    assert work is not None
+    for corrected, nudges in ((True, 2), (False, 4), (False, 0)):
+        store.save_run(store.open_run(work, 1), state="merged", corrected=corrected, nudges=nudges)
+    (cell,) = record.cells(store, "k").values()
+    assert (cell.count("clean"), cell.count("corrected"), cell.nudges) == (2, 1, 2.0)
+    assert cell.outcomes.count("corrected") == 1
+
+
+def test_a_cell_is_read_from_folio_db_as_the_choice_tests_build_it() -> None:
+    """The choice's tests build each kind of work without a file (:func:`_cell`); folio.db
+    gives the same for the same runs, also past the newest it reads one by one."""
+    for states in ("", "c", "cfx", "ccccfcccc", "fdrxc" * 4):
+        runs = history("p", states)
+        built = _cell(runs, proposal("p"))
+        read = cells_of(runs, [proposal("p")]).get(("scout", "fix", 1))
+        assert (built is None) == (read is None), states
+        if built is not None and read is not None:
+            assert (built.outcomes, built.runs, built.ended_ms) == (
+                read.outcomes,
+                read.runs,
+                read.ended_ms,
+            )
+            assert [built.count(n) for n in record.OUTCOMES] == [
+                read.count(n) for n in record.OUTCOMES
+            ]
+
+
+async def test_what_the_person_sealed_starts_oldest_first_and_by_id_in_one_millisecond(
+    world: World, tmp_path: Path
+) -> None:
+    """Two proposals sealed in the same millisecond: the one whose id comes first starts
+    first, the order every read of the store gives (``store.end_key``)."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    (work,) = store.proposals(project=key)
+    for ident in ("b-sealed", "a-sealed"):
+        store.add_proposal(replace(work, id=ident, dedupe=ident, title=ident))
+    conn, lock = store.database()
+    with lock, conn:
+        conn.execute(
+            "UPDATE proposals SET state = 'queued', updated_ms = 5 WHERE id LIKE '%-sealed'"
+        )
+    chosen = world.folio._next()
+    assert chosen is not None and (chosen.proposal.id, chosen.reason) == ("a-sealed", "sealed")
 
 
 def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     proposals = [proposal("p")]
 
     def last(states: str) -> list[dict[str, object]]:
-        (cell,) = record.to_json(history("p", states), proposals, {}, 10)["cells"]
+        (cell,) = shown_of(history("p", states), proposals, 10)["cells"]
         return cell["last"]
 
     # Oldest first: clean, corrected, failed, closed, declined, clean, clean.
@@ -399,7 +613,7 @@ def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     ]
     assert len(last("c" * 9)) == record.LAST_RUNS == 5
     held = [*history("p", "c"), ended("held", "p", "stopped", 9)]
-    (cell,) = record.to_json(held, proposals, {}, 10)["cells"]
+    (cell,) = shown_of(held, proposals, 10)["cells"]
     assert cell["last"] == [{"id": "p-1", "outcome": "clean", "at_ms": 1}], (
         "a stopped run is no end"
     )
@@ -410,46 +624,92 @@ async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
 ) -> None:
     """A cell's last runs open on the page, each named by its work, even when newer runs and
     proposals of other work have filled the page's window. They come apart from the window
-    (``named_runs``), so the history stays a whole slice of the newest runs."""
+    (``named_runs``), so the history stays a whole slice of the newest runs. That holds in
+    every project that is switched on, not only the first: two projects here, each with its
+    own old work that the window has lost. A project switched off has old work too; neither
+    its record nor its runs come."""
     key = await ready(world, tmp_path, mode=1)
+    other = world.add(sandbox(tmp_path / "other", name="other"), threads=3)
+    off = world.add(sandbox(tmp_path / "off", name="off"), threads=3)
+    await world.folio.sync()
+    await world.folio.set_project(other, choice="on", mode=1)
+    await world.folio.set_project(off, choice="on", mode=1)
     store = world.store
+    for scouted in (other, off):
+        store.set_project(scouted, scouted_ms=10**15)  # the scouts stay out of it
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
     monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
     monkeypatch.setattr(loop, "PAGE_RUNS", 6)
     monkeypatch.setattr(loop, "PAGE_PROPOSALS", 3)
 
-    def work(title: str, kind: str, ends: str, runs: int) -> tuple[Proposal, list[Run]]:
+    def work(
+        title: str, kind: str, ends: str, runs: int, *, project: str = key
+    ) -> tuple[Proposal, list[Run]]:
         added = store.add_proposal(
-            Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
+            Proposal(id="", project=project, source="scout", kind=kind, title=title, prompt="p")
         )
         assert added is not None
         return added, [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
 
+    # The oldest work: done in a project the person has since switched off.
+    _, off_runs = work("Drop the old cache", "fix", "merged", 5, project=off)
+    await world.folio.set_project(off, choice="off")
+    assert {p.key for p in store.projects() if p.enabled} == {key, other}
     old, old_runs = work("Sort by the day written", "fix", "merged", 5)
+    theirs, their_runs = work("Name the export", "docs", "merged", 5, project=other)
     work("Tidy the imports", "chore", "failed", loop.PAGE_RUNS)
     for n in range(loop.PAGE_PROPOSALS):
         work(f"Later idea {n}", "test", "failed", 0)
 
     page = await world.folio.overview()
-    fix = next(
-        cell
-        for known in page["record"]
-        if known["project"] == key
-        for cell in known["cells"]
-        if cell["kind"] == "fix"
-    )
+
+    def cell(project: str, kind: str) -> dict[str, Any]:
+        (found,) = [
+            cell
+            for known in page["record"]
+            if known["project"] == project
+            for cell in known["cells"]
+            if cell["kind"] == kind
+        ]
+        return found
+
+    fix, docs = cell(key, "fix"), cell(other, "docs")
     assert [entry["id"] for entry in fix["last"]] == [run.id for run in reversed(old_runs)]
+    assert [entry["id"] for entry in docs["last"]] == [run.id for run in reversed(their_runs)]
     shown = [run["id"] for run in page["runs"]]
-    newest = {run.id for run in store.runs(limit=loop.PAGE_RUNS)}
-    assert len(shown) == loop.PAGE_RUNS and set(shown) == newest, "the history: the newest, whole"
-    named = {run["id"]: run for run in page["named_runs"]}
-    assert set(named) == {run.id for run in old_runs}, "every run the cell names can be opened"
-    assert not set(named) & set(shown), "a run is on the page once"
-    assert {run["title"] for run in named.values()} == {"Sort by the day written"}, (
-        "and named by its work"
+    newest = {run.id: run.proposal for run in store.runs(limit=loop.PAGE_RUNS)}
+    assert len(shown) == loop.PAGE_RUNS and set(shown) == set(newest), (
+        "the history: the newest, whole"
     )
+    assert {run["id"]: run["proposal"] for run in page["runs"]} == newest, (
+        "each run of the window names its work"
+    )
+    assert {known["project"] for known in page["record"]} == {key, other}, (
+        "a project switched off has no record on the page"
+    )
+    assert not {run.id for run in off_runs} & set(shown), "its old work has left the window"
+    named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once, in every project"
+    cells = sum(len(known["cells"]) for known in page["record"])
+    assert len(page["named_runs"]) <= record.LAST_RUNS * cells, "the named runs are bounded"
+    assert set(named) == {run.id for run in [*old_runs, *their_runs]}, (
+        "every run a cell names can be opened, in each project that is switched on"
+    )
+    assert not {run.id for run in off_runs} & set(named), "none of a switched-off project"
+    for known in page["record"]:
+        held = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        assert held <= set(shown) | set(named), f"{known['project']}: a cell names a lost run"
+    assert not set(named) & set(shown), "a run is on the page once"
+    # The page finds a run's title and kind of work by its proposal: the named run's title
+    # is filed under it, and every row and entry looks it up there.
+    assert {
+        run["id"]: (run["project"], run["proposal"], run["title"]) for run in named.values()
+    } == {
+        **{run.id: (key, old.id, "Sort by the day written") for run in old_runs},
+        **{run.id: (other, theirs.id, "Name the export") for run in their_runs},
+    }, "and named by its own work, in its own project"
     titles = {p["id"]: p["title"] for p in page["proposals"]}
-    assert len(titles) == loop.PAGE_PROPOSALS and old.id not in titles, (
+    assert len(titles) == loop.PAGE_PROPOSALS and not {old.id, theirs.id} & set(titles), (
         "the proposals' window holds as well"
     )
 
@@ -459,20 +719,58 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
 ) -> None:
     """The page carries the window of the newest runs and, apart from it, at most the last
     runs of each kind of work. A settled run, in either, is an entry of the history: it comes
-    without its journal and review facts, and its journal is not even read. Work in hand and
-    in review keeps them: its detail shows them."""
+    without its journal and review facts, and its journal is not even read. It keeps every
+    other fact, and its row and entry still say what the run was (:data:`ENTRY_FACTS`): its
+    work, how and when it ended, the agent that built it, its pull request or branch, its
+    thread, Folio's note (why it failed, was declined or closed) and the summary of what a
+    merge changed. Work in hand and in review keeps the journal and review facts: its detail
+    shows them."""
     key = await ready(world, tmp_path, mode=1)
     store = world.store
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
     monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
     monkeypatch.setattr(loop, "PAGE_RUNS", 4)
+    #: Per run, what its entry of the history must say, as the page reads it.
+    told: dict[str, dict[str, Any]] = {}
 
     def work(title: str, kind: str, ends: str, runs: int) -> list[Run]:
         added = store.add_proposal(
             Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
         )
         assert added is not None
-        made = [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
+        made = []
+        for _ in range(runs):
+            run = store.open_run(added, 1)
+            number = len(told) + 1
+            url = f"https://github.com/me/proj/pull/{number}"
+            pull = Pull(id=f"PR_{number}", number=number, url=url, state="OPEN").to_json()
+            told[run.id] = {
+                "proposal": added.id,
+                "project": key,
+                "state": ends,
+                "provider": f"Agent {number}",
+                "agent_id": f"cli-{number}",
+                "branch": f"folio/run-{number}",
+                # Every other run stayed on its local branch: its entry shows the branch.
+                "pr": pull if number % 2 else None,
+                "thread": f"thread-{number}",
+                "note": f"{title}: why run {number} ended",
+                "summary": f"{title}: what run {number} changed",
+            }
+            facts = told[run.id]
+            made.append(
+                store.save_run(
+                    run,
+                    state=ends,
+                    note=facts["note"],
+                    summary=facts["summary"],
+                    pr=facts["pr"],
+                    session_id=facts["thread"],
+                    branch=facts["branch"],
+                    agent=facts["provider"],
+                    provider=facts["agent_id"],
+                )
+            )
         for run in made:
             store.write(run.id, "stage", f"{title}: a line of its journal")
             store.write(run.id, "note", f"{title}: why it ended")
@@ -481,6 +779,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     fixes = work("Sort by the day written", "fix", "merged", 5)
     docs = work("Say how to back up", "docs", "failed", 7)
     (building,) = work("Add a mul function", "feature", "building", 1)
+    building = store.save_run(building, nudges=2)
     (review,) = work("Name the export", "chore", "review", 1)
     read: list[str] = []
     journal = store.journal
@@ -495,6 +794,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     shown = {run["id"]: run for run in page["runs"]}
     assert set(shown) == {review.id, building.id, docs[-1].id, docs[-2].id}, "the window, whole"
     named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once"
     last_docs = [run.id for run in reversed(docs)][: record.LAST_RUNS]
     assert set(named) == {run.id for run in fixes} | set(last_docs[2:]), (
         "the runs a kind of work names that the window lacks, and no other"
@@ -502,17 +802,168 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     (known,) = [known for known in page["record"] if known["project"] == key]
     cells = known["cells"]
     assert {entry["id"] for cell in cells for entry in cell["last"]} <= set(shown) | set(named)
-    assert len(named) <= record.LAST_RUNS * len(cells)
+    assert len(page["named_runs"]) <= record.LAST_RUNS * len(cells)
 
-    for run in [*shown.values(), *named.values()]:
-        if run["state"] in store_mod.RUN_SETTLED:
-            assert not set(loop.REVIEW_FACTS) & set(run), f"{run['id']} is a history entry"
+    every = [*shown.values(), *named.values()]
+    entries = [run for run in every if run["state"] in store_mod.RUN_SETTLED]
+    assert {run["id"] for run in entries} & set(shown), "settled runs in the window"
+    assert {run["id"] for run in entries} >= set(named), "and every named run is settled"
+    live = set(shown[review.id])
+    for run in entries:
+        assert not set(loop.REVIEW_FACTS) & set(run), f"{run['id']} is a history entry"
+        assert set(run) - {"title"} == live - set(loop.REVIEW_FACTS), (
+            f"{run['id']}: a history entry keeps every fact but the journal and review facts"
+        )
+        stored = store.run(run["id"])
+        assert stored is not None and stored.updated_ms > stored.started_ms
+        assert {fact: run.get(fact) for fact in ENTRY_FACTS} == {
+            **told[run["id"]],
+            "updated_ms": stored.updated_ms,
+        }, f"{run['id']}: its entry names its work, who built it, how and when it ended"
     for run in (shown[building.id], shown[review.id]):
         assert set(loop.REVIEW_FACTS) <= set(run), "work in hand and in review keep their facts"
         assert [line["kind"] for line in run["journal"]] == ["stage", "note"]
+    assert [shown[building.id]["nudges"], shown[review.id]["nudges"]] == [2, 0], (
+        "work in hand says how often the agent was nudged"
+    )
     assert sorted(read) == sorted([building.id, review.id]), "a settled run's journal is not read"
     assert {named[run.id]["title"] for run in fixes} == {"Sort by the day written"}
     assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
+
+
+async def test_every_way_a_run_settles_makes_it_an_entry_of_the_history(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However a run settled (``RUN_SETTLED``: merged, closed, failed, declined or stopped),
+    the page carries it as its entry of the history: without its journal and review facts,
+    and its journal is not read. A run that never left this computer says so (``host``)."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    added = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Sort", prompt="p")
+    )
+    assert added is not None
+    ended: dict[str, str] = {}
+    for state in store_mod.RUN_SETTLED:
+        run = store.save_run(store.open_run(added, 1), state=state)
+        store.write(run.id, "stage", f"a line of the journal of a {state} run")
+        ended[run.id] = state
+    read: list[str] = []
+    journal = store.journal
+
+    def reading(run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        read.append(run_id)
+        return journal(run_id, limit)
+
+    monkeypatch.setattr(store, "journal", reading)
+    page = await world.folio.overview()
+    shown = {run["id"]: run for run in page["runs"] if run["id"] in ended}
+    assert {run_id: run["state"] for run_id, run in shown.items()} == ended
+    for run in shown.values():
+        assert not set(loop.REVIEW_FACTS) & set(run), f"a {run['state']} run is a history entry"
+        assert run["host"] == "local", f"a {run['state']} run stayed on this computer"
+    assert not set(read) & set(ended), "a settled run's journal is not read"
+
+
+#: Folio's note on a run whose follow-up found its work gone (``builder.execute``).
+GONE = "its proposal or project is gone"
+
+
+@pytest.mark.parametrize("ends", ["closed", "rejected", "failed", "merged"])
+async def test_after_a_refused_merge_the_entry_says_why_the_run_ended(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """A rule refused the merge, and the pull request waited: meanwhile the run says that
+    refusal. What came next is what the run's entry of the history says. Closed on GitHub,
+    the run ended for that reason, and Folio wrote no other note: the entry says the
+    refusal. Rejected by the person, or failed because the follow-up the person asked for
+    found its work gone, Folio's own note says why, never the old refusal. Merged after all,
+    the refusal is over: the entry says what the merge changed. The refusal stays on the run
+    in every case."""
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks="passing")
+    world.host.refuse_merge = "At least 1 approving review is required"
+    await world.folio.tick()
+    waiting = world.store.run(run.id)
+    assert waiting is not None and waiting.state == "review"
+    refusal = str(waiting.data["merge_refused"])
+    assert "approving review" in refusal
+    page = await world.folio.overview()
+    (shown,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert shown["note"] == refusal, "while it waits, the run says why its merge was refused"
+    assert shown["host"] == "github", "its pull request is on GitHub"
+
+    if ends == "closed":
+        world.host.set(1, state="CLOSED")  # closed on GitHub
+        await world.folio.tick()
+    elif ends == "rejected":
+        await world.folio.reject(run.id)
+    elif ends == "failed":
+        with monkeypatch.context() as gone:
+            gone.setattr(world.store, "proposal", lambda _id: None)  # its work left the store
+            await world.folio.changes(run.id, "Also add sub(a, b).")
+            await world.finish_runs()
+    else:
+        world.host.refuse_merge = ""  # the review the rule asked for was given
+        await world.folio.tick()
+    state, note, says = {
+        "closed": ("closed", "", refusal),
+        "rejected": ("closed", "rejected", "rejected"),
+        "failed": ("failed", GONE, GONE),
+        "merged": ("merged", "", ""),
+    }[ends]
+    settled = world.store.run(run.id)
+    assert settled is not None and (settled.state, settled.note) == (state, note)
+    assert settled.data["merge_refused"] == refusal
+    summary = str(settled.data["summary"])
+    assert summary
+
+    page = await world.folio.overview()
+    (entry,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert "journal" not in entry, "an entry of the history"
+    assert entry["summary"] == summary
+    assert entry["note"] == says, "why it ended, as Folio knows it; a merge ends a refusal"
+
+
+async def test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note(
+    world: World, tmp_path: Path
+) -> None:
+    """What :func:`test_after_a_refused_merge_the_entry_says_why_the_run_ended` drives through
+    a coding run and the fake GitHub, read straight from the store: no coding agent, so the
+    folio-mutants gate judges by it in its light environment, where the coding threads'
+    store (aiosqlite) is not installed. Every run here had its merge refused
+    (``merge_refused``, as ``review`` writes it). Waiting, or closed without a note of
+    Folio's, it says the refusal; rejected or failed, Folio's own note; merged, nothing:
+    its entry says what the merge changed."""
+    key = await ready(world, tmp_path, mode=3)
+    store = world.store
+    work = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Add mul", prompt="p")
+    )
+    assert work is not None
+    refusal = "At least 1 approving review is required"
+    says: dict[str, str] = {}
+    for state, note, said in [
+        ("review", "", refusal),
+        ("closed", "", refusal),
+        ("closed", "rejected", "rejected"),
+        ("failed", GONE, GONE),
+        ("merged", "", ""),
+    ]:
+        run = store.save_run(
+            store.open_run(work, 3),
+            state=state,
+            note=note,
+            merge_refused=refusal,
+            summary="Adds mul with a test.",
+        )
+        says[run.id] = said
+    page = await world.folio.overview()
+    assert {run["id"]: run["note"] for run in page["runs"] if run["id"] in says} == says
 
 
 # ------------------------------------------------------------------ a source rests
@@ -528,51 +979,55 @@ def _three_unwanted(source: str = "scout") -> list[Proposal]:
 
 def test_a_source_rests_after_three_unwanted_proposals_in_a_row(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    two = _three_unwanted()[:2]
-    assert record.sync_rests(store, "k", two, 250) is False
+    keep(store, proposals=_three_unwanted()[:2])
+    assert record.sync_rests(store, "k", 250) is False
     assert record.resting(store, "k", 250) == {}
 
     proposals = _three_unwanted()
-    assert record.sync_rests(store, "k", proposals, 400) is True
+    keep(store, proposals=proposals)
+    assert record.sync_rests(store, "k", 400) is True
     rest = record.resting(store, "k", 400)["scout"]
     assert (rest.since_ms, rest.until_ms) == (300, 300 + 14 * DAY)
     assert (rest.declined, rest.discarded) == (2, 1)
-    shown = record.to_json([], proposals, record.resting(store, "k", 400), 400)["sources"][0]
+    shown = record.to_json({}, proposals, record.resting(store, "k", 400), 400)["sources"][0]
     assert shown["rest"] == {
         "since_ms": 300,
         "until_ms": 300 + 14 * DAY,
         "declined": 2,
         "discarded": 1,
     }
-    assert record.sync_rests(store, "k", proposals, 500) is False, "the same three count once"
+    assert record.sync_rests(store, "k", 500) is False, "the same three count once"
 
     # A failed run in between breaks the row: three in a row are needed.
     other = FolioStore(tmp_path / "g.db")
     broken = [*_three_unwanted()[:2], proposal("f", state="failed", at=250), _three_unwanted()[2]]
-    assert record.sync_rests(other, "k", broken, 400) is False
+    keep(other, proposals=broken)
+    assert record.sync_rests(other, "k", 400) is False
 
     # The person's own ideas are never rested.
-    assert record.sync_rests(other, "k", _three_unwanted("person"), 400) is False
+    mine = FolioStore(tmp_path / "h.db")
+    keep(mine, proposals=_three_unwanted("person"))
+    assert record.sync_rests(mine, "k", 400) is False
 
 
 def test_a_rest_ends_with_a_merge_or_after_fourteen_days(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    proposals = _three_unwanted()
-    record.sync_rests(store, "k", proposals, 400)
+    keep(store, proposals=_three_unwanted())
+    record.sync_rests(store, "k", 400)
 
     late = 300 + 14 * DAY + 1
     assert record.resting(store, "k", late - 2) != {}
     assert record.resting(store, "k", late) == {}, "fourteen days are over"
-    assert record.sync_rests(store, "k", proposals, late) is False, "and no second rest begins"
+    assert record.sync_rests(store, "k", late) is False, "and no second rest begins"
     assert record.resting(store, "k", late) == {}
 
-    merged = [*proposals, proposal("d", state="merged", at=500, run="rd")]
-    assert record.sync_rests(store, "k", merged, 600) is True
+    keep(store, proposals=[proposal("d", state="merged", at=500, run="rd")])
+    assert record.sync_rests(store, "k", 600) is True
     assert record.resting(store, "k", 600) == {} and store.rests("k") == []
 
     # Three more unwanted ones after the merge begin a new rest.
-    again = [*merged, *(proposal(f"n{n}", state="discarded", at=700 + n) for n in range(3))]
-    assert record.sync_rests(store, "k", again, 800) is True
+    keep(store, proposals=[proposal(f"n{n}", state="discarded", at=700 + n) for n in range(3)])
+    assert record.sync_rests(store, "k", 800) is True
     assert record.resting(store, "k", 800)["scout"].discarded == 3
 
 
@@ -661,26 +1116,23 @@ def _numbers(goal: Goal) -> dict[str, Any]:
 def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p"), proposal("big", level=2)]
-    assert goals.review(store, "k", [], proposals, 1_000) is True
+    assert reviewed(store, [], proposals, 1_000) is True
     (goal,) = _open(store)
     assert (goal.kind, goal.subject, goal.metric) == ("level", "1", "clean_runs")
     assert (goal.target, goal.span, goal.unit) == (3, 5, "runs")
     assert goal.baseline == {"counted": 0, "value": 0}
-    assert goals.review(store, "k", [], proposals, 1_001) is False, "one such goal at a time"
+    assert reviewed(store, [], proposals, 1_001) is False, "one such goal at a time"
 
     # Runs at another level, declined runs and runs from before the goal do not count.
     early = history("p", "cc", start=10)
-    noise = [
-        *history("big", "cc", start=2_000, cell="scout/fix/2"),
-        ended("d", "p", "declined", 2_050),
-    ]
+    noise = [*history("big", "cc", start=2_000), ended("d", "p", "declined", 2_050)]
     four = history("p", "cxfc", start=3_000)
-    assert goals.review(store, "k", early + noise + four, proposals, 4_000) is False
-    (shown,) = goals.page(store, "k", early + noise + four, proposals)
+    assert reviewed(store, early + noise + four, proposals, 4_000) is False
+    (shown,) = goals.page(store, "k")
     assert shown["state"] == "open" and shown["progress"] == {"counted": 4, "value": 2}
 
     five = [*four, *history("p", "c", start=3_100)]
-    assert goals.review(store, "k", early + noise + five, proposals, 5_000) is True
+    assert reviewed(store, early + noise + five, proposals, 5_000) is True
     settled = store.goals("k", states=("met",))
     assert [(_numbers(g), g.target, g.settled_ms) for g in settled] == [
         ({"counted": 5, "value": 3}, 3, 5_000)
@@ -692,19 +1144,22 @@ def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) ->
     assert following.baseline == {"counted": 2, "value": 2}
 
 
-def test_a_missed_level_goal_stays_in_the_history_and_leaves_a_lesson(tmp_path: Path) -> None:
+def test_a_missed_level_goal_stays_in_the_history_with_its_cause(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p")]
-    goals.review(store, "k", [], proposals, 1_000)
+    reviewed(store, [], proposals, 1_000)
     runs = history("p", "cfxrc", start=2_000)
-    assert goals.review(store, "k", runs, proposals, 3_000) is True
+    assert reviewed(store, runs, proposals, 3_000) is True
     (missed,) = store.goals("k", states=("missed",))
     assert _numbers(missed) == {"counted": 5, "value": 2} and missed.target == 3
-    lesson = store.lessons("k")[0]["text"]
+    # Nothing ran before the goal: too few runs to tell, so chance, and chance teaches nothing.
+    assert (missed.reason["cause"], missed.reason["counts"]["too_few"]) == ("chance", True)
+    assert store.lessons("k") == []
+    lesson = goals.lesson(missed, missed.result)
     assert "2 of 5 level-1 runs merged unchanged, the goal was 3" in lesson
     (again,) = _open(store, "level")
     assert again.subject == "1" and again.baseline == {"counted": 5, "value": 2}
-    shown = goals.page(store, "k", runs, proposals)
+    shown = goals.page(store, "k")
     assert [g["state"] for g in shown] == ["open", "missed"], "the open goal first"
     assert shown[1]["progress"] == {"counted": 5, "value": 2}
 
@@ -729,9 +1184,9 @@ def test_a_source_is_asked_to_propose_better_work(
 ) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = _unwanted_twice()
-    goals.review(store, "k", [], proposals[:2], 100)
+    reviewed(store, [], proposals[:2], 100)
     assert _open(store, "source") == [], "one unwanted proposal is not enough"
-    goals.review(store, "k", [], proposals, 200)
+    reviewed(store, [], proposals, 200)
     (goal,) = _open(store, "source")
     assert (goal.subject, goal.metric, goal.unit) == ("scout", "bad_proposals", "proposals")
     assert (goal.target, goal.span) == (1, 4)
@@ -739,17 +1194,21 @@ def test_a_source_is_asked_to_propose_better_work(
 
     later = [proposal(f"n{n}", state=end, at=300 + n) for n, end in enumerate(ends)]
     other = [proposal("i", source="idea", state="declined", at=250)]
-    goals.review(store, "k", [], proposals + other + later[:3], 400)
+    reviewed(store, [], proposals + other + later[:3], 400)
     assert _open(store, "source") != [], "three of four: the window is not full yet"
-    goals.review(store, "k", [], proposals + other + later, 500)
+    reviewed(store, [], proposals + other + later, 500)
     (done,) = store.goals("k", states=(state,))
     assert done.kind == "source" and _numbers(done) == {"counted": 4, "value": value}
     lessons = [row["text"] for row in store.lessons("k")]
+    assert lessons == [], "a met goal teaches nothing, and neither does a miss by chance"
     if state == "missed":
-        assert "2 of 4 proposals from the source 'scout' were declined or discarded" in lessons[0]
+        # 2 of 4 went well against 1 of 3 before: within what the baseline explains.
+        assert done.reason["cause"] == "chance"
+        said = goals.lesson(done, done.result)
+        assert "2 of 4 proposals from the source 'scout' were declined or discarded" in said
         assert _open(store, "source") != [], "two of its last four: the goal is set again"
     else:
-        assert lessons == [] and _open(store, "source") == []
+        assert _open(store, "source") == []
 
 
 @pytest.mark.parametrize(
@@ -761,23 +1220,27 @@ def test_many_follow_up_orders_become_a_goal(
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p")]
     calm = [ended(f"c{n}", "p", "merged", 10 + n, nudges=2) for n in range(5)]
-    goals.review(store, "k", calm, proposals, 100)
+    reviewed(store, calm, proposals, 100)
     assert _open(store, "nudges") == [], "a median of 2 is not above 2"
 
-    pushed = [ended(f"h{n}", "p", "merged", 200 + n, nudges=n) for n in (3, 4, 3, 0, 5)]
-    goals.review(store, "k", calm + pushed, proposals, 300)
+    pushed = [
+        ended(f"h{i}", "p", "merged", 200 + i, nudges=n) for i, n in enumerate((3, 4, 3, 0, 5))
+    ]
+    reviewed(store, calm + pushed, proposals, 300)
     (goal,) = _open(store, "nudges")
     assert (goal.metric, goal.target, goal.span, goal.unit) == ("median_nudges", 1, 5, "runs")
     assert goal.baseline == {"counted": 5, "value": 3.0}
 
     next_runs = [ended(f"n{n}", "p", "merged", 400 + n, nudges=x) for n, x in enumerate(after)]
-    goals.review(store, "k", calm + pushed + next_runs, proposals, 500)
+    reviewed(store, calm + pushed + next_runs, proposals, 500)
     done = [g for g in store.goals("k", states=(state,)) if g.kind == "nudges"]
     assert [_numbers(g) for g in done] == [{"counted": 5, "value": value}]
-    told = [row["text"] for row in store.lessons("k") if "follow-up orders" in row["text"]]
-    assert bool(told) is (state == "missed")
-    if told:
-        assert "the median over 5 runs was 2, the goal was at most 1" in told[0]
+    assert store.lessons("k") == [], "a met goal teaches nothing, and neither does chance"
+    if state == "missed":
+        (missed,) = done
+        assert missed.reason["cause"] == "chance"
+        said = goals.lesson(missed, missed.result)
+        assert "the median over 5 runs was 2, the goal was at most 1" in said
 
 
 def test_never_more_than_two_goals_are_open(tmp_path: Path) -> None:
@@ -789,16 +1252,18 @@ def test_never_more_than_two_goals_are_open(tmp_path: Path) -> None:
         proposal("i2", source="idea", state="declined", at=50),
     ]
     pushed = [ended(f"h{n}", "p", "failed", 60 + n, nudges=5) for n in range(5)]
-    assert len(goals._wanted("k", pushed, proposals)) == 4
-    goals.review(store, "k", pushed, proposals, 100)
-    goals.review(store, "k", pushed, proposals, 200)
+    keep(store, pushed, proposals)
+    levels = capability.last_runs(store, "k")
+    assert len(goals._wanted(store, "k", levels, 100)) == 4
+    reviewed(store, pushed, proposals, 100)
+    reviewed(store, pushed, proposals, 200)
     opened = sorted((g.kind, g.subject) for g in _open(store))
     assert opened == [("level", "1"), ("source", "scout")]
 
 
 def test_a_goal_keeps_what_it_asked_for(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    goals.review(store, "k", [], [proposal("p")], 1_000)
+    reviewed(store, [], [proposal("p")], 1_000)
     (goal,) = _open(store)
     store.settle_goal(goal, "missed", {"counted": 5, "value": 0}, 2_000)
     (kept,) = store.goals("k", states=("missed",))
@@ -846,11 +1311,28 @@ def _candidate(
     kind = kind or ident
     offered = proposal(ident, source=source, kind=kind, at=at, level=level, project=project)
     done = proposal(f"{ident}-done", source=source, kind=kind, level=level, project=project)
-    cells = record.cells(
-        history(done.id, states or "", start=since, cell=f"{source}/{kind}/{level}")
+    runs = history(done.id, states or "", start=since)
+    return choice.Candidate(offered, SimpleNamespace(key=project), _cell(runs, done), place)
+
+
+def _cell(runs: list[Run], done: Proposal) -> record.Cell | None:
+    """The kind of work of ``done`` as ``record.cells`` reads it from ``folio.db`` once it holds
+    ``runs`` (its newest ``record.NEWEST`` settled runs one by one, the rest counted), built
+    without a file: the choice's tests draw thousands of them
+    (:func:`test_a_cell_is_read_from_folio_db_as_the_choice_tests_build_it`)."""
+    ended = sorted(
+        (r for r in runs if r.state in record.SETTLED), key=store_mod.end_key, reverse=True
     )
-    return choice.Candidate(
-        offered, SimpleNamespace(key=project), cells.get(record.cell_of(offered)), place
+    if not ended:
+        return None
+    newest, every = ended[: record.NEWEST], [record.outcome(run) for run in ended]
+    shown = tuple(record.outcome(run) for run in newest)
+    return record.Cell(
+        *record.cell_of(done),
+        outcomes=shown,
+        runs=tuple(run.id for run in newest),
+        ended_ms=tuple(run.updated_ms for run in newest),
+        older=tuple(every.count(name) - shown.count(name) for name in record.OUTCOMES),
     )
 
 

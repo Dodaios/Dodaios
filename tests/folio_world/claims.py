@@ -11,9 +11,12 @@ is what it is (``docs/folio-verification.md``, "Margins").
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
+from math import comb
 from typing import Final
 
+from dodaios.folio import worth
 from dodaios.folio.decisions import (
     STOPPED,
     WINDOW,
@@ -44,6 +47,14 @@ LOT_TOLERANCE: Final[float] = 0.07
 LOT_MIN_STARTS: Final[int] = 200
 #: The words every lesson a missed goal leaves begins with (``goals.lesson``).
 MISSED_LESSON: Final[str] = "Folio missed its own goal"
+#: The causes of a missed goal that leave no lesson ("What Folio keeps", lessons).
+UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
+#: The chance rule's bar ("once in twenty", ``docs/folio.md``) is its false-alarm rate: a
+#: miss that truly was chance falls past it, and goes to the reviewer, about this often ...
+CHANCE_FALSE_ALARM: Final[float] = 1 / 20
+#: ... so of the planted-chance misses no more may go there than so many draws at that rate
+#: stay at or under 99 times in 100 (the one-sided upper limit, :func:`binomial_upper`).
+CHANCE_UPPER: Final[float] = 0.99
 
 
 def chosen(trace: Trace) -> list[Start]:
@@ -252,7 +263,8 @@ def predictions_from_the_past(trace: Trace) -> list[str]:
 
 def goals_judged_by_the_rule(trace: Trace) -> list[str]:
     """Every goal that ended on its numbers ended as the doc's table says, and only a
-    missed goal left a lesson."""
+    missed goal left a lesson: every one, unless its cause was chance or the surroundings
+    (#2348), which teach nothing about the work (#2350)."""
     broken: list[str] = []
     for project in trace.keys.values():
         runs, proposals = facts(trace, project)
@@ -262,7 +274,7 @@ def goals_judged_by_the_rule(trace: Trace) -> list[str]:
             if goal.state not in ("met", "met_at_a_cost", "missed"):
                 continue
             judged += 1
-            missed += goal.state == "missed"
+            missed += goal.state == "missed" and adapters.cause_of(goal) not in UNTAUGHT
             verdict = oracles.judge(goal, runs, proposals)
             if verdict is None or verdict.state != goal.state:
                 broken.append(f"goal {goal.id} ended {goal.state}, the rule says {verdict}")
@@ -378,17 +390,49 @@ def planted_causes(trace: Trace) -> dict[str, str]:
     return planted
 
 
-def causes_named(trace: Trace) -> list[str]:
-    """A missed goal gets the cause the world planted behind it."""
+def binomial_upper(n: int, rate: float, level: float) -> int:
+    """The fewest ``k`` such that ``n`` draws at ``rate`` give ``k`` or fewer hits at least
+    ``level`` of the time: the one-sided upper limit of the binomial distribution."""
+    held = 0.0
+    for k in range(n + 1):
+        held += comb(n, k) * rate**k * (1 - rate) ** (n - k)
+        if held >= level:
+            return k
+    return n
+
+
+def causes_named(traces: Sequence[Trace]) -> list[str]:
+    """A missed goal gets the cause the world planted behind it, as far as the chance rule
+    allows, over every planted miss of ``traces`` pooled.
+
+    A planted cause other than chance is named exactly, so such a miss is never put down
+    to chance. Of the misses planted as chance, the rule's bar (:data:`CHANCE_FALSE_ALARM`)
+    sends about one in twenty to the reviewer by design: no more may go there than
+    :func:`binomial_upper` allows at :data:`CHANCE_UPPER`; each that goes ends with the
+    reviewer's cause or not examined, never with a cause the counts named.
+    """
     broken: list[str] = []
-    planted = planted_causes(trace)
-    for project in trace.keys.values():
-        for goal in goals(trace, project):
-            want = planted.get(goal.id)
-            if want is not None and adapters.cause_of(goal) != want:
-                broken.append(
-                    f"goal {goal.id} missed with cause {adapters.cause_of(goal)}, planted {want}"
-                )
+    chance: list[Goal] = []
+    for trace in traces:
+        planted = planted_causes(trace)
+        for project in trace.keys.values():
+            for goal in goals(trace, project):
+                want, got = planted.get(goal.id), adapters.cause_of(goal)
+                if want == "chance":
+                    chance.append(goal)
+                elif want is not None and got != want:
+                    broken.append(f"goal {goal.id} missed with cause {got}, planted {want}")
+    reviewed = [goal for goal in chance if adapters.cause_of(goal) != "chance"]
+    for goal in reviewed:
+        got = adapters.cause_of(goal)
+        if goal.reason.get("by") != "review" and got != "not_examined":
+            broken.append(f"goal {goal.id} planted chance, named {got} without its reviewer")
+    most = binomial_upper(len(chance), CHANCE_FALSE_ALARM, CHANCE_UPPER)
+    if len(reviewed) > most:
+        broken.append(
+            f"{len(reviewed)} of {len(chance)} misses planted as chance were not named chance,"
+            f" more than the {most} its bar of 1 in 20 allows"
+        )
     return broken
 
 
@@ -652,6 +696,127 @@ def checks_archived_by_the_rule(trace: Trace) -> list[str]:
 def worktrees_removed(trace: Trace) -> list[str]:
     """Every run removes the worktree it made once it has ended."""
     return [f"the worktree {path} was never removed" for path in trace.leftovers]
+
+
+# ------------------------------------------------------------------ was it worth it (#2363)
+
+
+def asked_about_worth(trace: Trace) -> list[worth.Question]:
+    """Every question about worth Folio asked, the oldest first."""
+    return sorted(worth.questions(store_of(trace)), key=lambda q: (q.asked_ms, q.id))
+
+
+def worth_at_most_weekly(trace: Trace) -> list[str]:
+    """Never more than one question in seven days."""
+    asked = [q.asked_ms for q in asked_about_worth(trace)]
+    return [
+        f"a question was asked {(later - earlier) // 3_600_000} hours after the one before"
+        for earlier, later in zip(asked, asked[1:], strict=False)
+        if later - earlier < oracles.WORTH_WEEK_MS
+    ]
+
+
+def worth_counted_from_answers(trace: Trace) -> list[str]:
+    """What Folio counts per kind of goal and per cell is what the person answered; a
+    question they left unanswered is counted nowhere and ended unanswered."""
+    store = store_of(trace)
+    broken: list[str] = []
+    wanted = oracles.worth_tally(trace.answers)
+    for key in trace.keys.values():
+        counted = worth.counts(store, key, 0)
+        found = {
+            (key, f"goal:{row['kind']}"): (row["worth"], row["not_worth"])
+            for row in counted["goals"]
+            if row["answered"]
+        }
+        found.update(
+            {
+                (key, f"cell:{row['source']}/{row['kind']}/{row['level']}"): (
+                    row["worth"],
+                    row["not_worth"],
+                )
+                for row in counted["cells"]
+            }
+        )
+        mine = {topic: numbers for topic, numbers in wanted.items() if topic[0] == key}
+        if found != mine:
+            broken.append(f"{key}: Folio counted {found}, the person answered {mine}")
+    for _moment, _project, ident, _topic, said in trace.answers:
+        kept = worth.question(store, ident)
+        state = kept.state if kept is not None else "missing"
+        if not said and state != "unanswered":
+            broken.append(f"the question {ident} the person left is {state}, not unanswered")
+        if said and (state != "answered" or kept is None or kept.answer != said):
+            broken.append(f"the question {ident} was answered {said}; Folio kept it {state}")
+    return broken
+
+
+def worth_rests_kept(trace: Trace) -> list[str]:
+    """No goal of a kind the person called not worth it twice in a row opens in its
+    project while that kind rests."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for key in trace.keys.values():
+        for goal in goals(trace, key):
+            for since, until in spans.get((key, goal.kind), []):
+                if since <= goal.opened_ms < until:
+                    broken.append(
+                        f"the {goal.kind} goal {goal.id} opened while its kind rested "
+                        f"({(goal.opened_ms - since) // 3_600_000} hours into the rest)"
+                    )
+    return broken
+
+
+def worth_asks_where_least_known(trace: Trace) -> list[str]:
+    """Each question is about something that finished in the last 14 days and was never
+    asked about, of a topic with the fewest answers so far and, among those, the most
+    evenly split."""
+    broken: list[str] = []
+    asked_before: set[tuple[str, str]] = set()
+    for question in asked_about_worth(trace):
+        at = question.asked_ms
+        known = oracles.worth_tally(trace.answers, before=at)
+        found = {
+            (about, ident): oracles.worth_topic(about, what)
+            for moment, project, about, ident, what in trace.finished
+            if at - oracles.WORTH_PERIOD_MS < moment <= at and (about, ident) not in asked_before
+        }
+        projects = {(about, ident): project for _m, project, about, ident, _w in trace.finished}
+        mine = (question.about, question.ref)
+        if mine not in found:
+            broken.append(f"the question {question.id} is about nothing that could be asked")
+        else:
+            best = min(
+                oracles.worth_rank(known.get((projects[item], topic), (0, 0)))
+                for item, topic in found.items()
+            )
+            rank = oracles.worth_rank(known.get((question.project, found[mine]), (0, 0)))
+            if rank != best:
+                broken.append(
+                    f"the question {question.id} is about a topic answered {rank} "
+                    f"while one answered {best} could have been asked"
+                )
+        asked_before.add(mine)
+    return broken
+
+
+def worth_rests_follow_the_rule(trace: Trace) -> list[str]:
+    """At every step, the kinds of goal Folio held to be resting are the ones the rule
+    rests: two "not worth it" in a row, for 28 days, ended by a "worth it"."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for step, (moment, rested) in enumerate(zip(trace.moments, trace.worth_resting, strict=True)):
+        for key, kinds in rested.items():
+            wanted = tuple(
+                sorted(
+                    kind
+                    for (project, kind), found in spans.items()
+                    if project == key and any(since <= moment < until for since, until in found)
+                )
+            )
+            if kinds != wanted:
+                broken.append(f"step {step}: Folio rested {kinds} in {key}, the rule {wanted}")
+    return broken
 
 
 # ------------------------------------------------------------------ the decision log (#2347)

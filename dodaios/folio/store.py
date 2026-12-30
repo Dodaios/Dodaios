@@ -14,11 +14,13 @@
 | ``meta`` | single values: paused, the first visit, holds |
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
-by words. A run keeps the cell it was started in. A lesson also holds the cell
-it was learned in, how many prompts held it and the cells of their runs, and
-whether it is still offered (``lesson_worth.py``). What a lesson is judged by is
-counted as runs end (``cell_ends``, ``lesson_ends``), so reading it never reads
-the history.
+by words. A run keeps the cell it was started in, and the level of that cell;
+how it ended (whether the person corrected it, how many follow-up orders it
+needed) is also kept in columns, so a cell's runs are counted over an index. A
+lesson also holds the cell it was learned in, how many prompts held it and the
+cells of their runs, and whether it is still offered (``lesson_worth.py``). What
+a lesson is judged by is counted as runs end (``cell_ends``, ``lesson_ends``), so
+reading it never reads the history.
 
 The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
 creates and reads it on its own connection. So is ``decisions``, Folio's decision
@@ -116,7 +118,16 @@ _PROPOSAL_COLS: Final[str] = (
 )
 _RUN_COLS: Final[str] = (
     "id, proposal, project, mode, state, stage, data, note, started_ms, updated_ms, cell,"
-    " keeps_record"
+    " level, keeps_record"
+)
+#: A ``folio.db`` from before a run held its level reads each run at the level of its cell
+#: (the digits after its last ``/``, :func:`cell_parts`), else, for a run kept without one,
+#: the level the run kept in its data, else 1: as the level was read then.
+_RUN_LEVEL: Final[str] = (
+    "UPDATE runs SET level = COALESCE("
+    "NULLIF(CAST(substr(cell, length(rtrim(cell, '0123456789')) + 1) AS INTEGER), 0),"
+    " CASE WHEN json_valid(data) THEN NULLIF(CAST(json_extract(data, '$.level') AS INTEGER), 0)"
+    " END, 1)"
 )
 _PROJECT_COLS: Final[str] = (
     "key, folder, name, repo, choice, mode, active, activity, blocked, has_tests, gone,"
@@ -169,17 +180,29 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
-def _loads(raw: Any, default: Any) -> Any:
-    try:
-        value = json.loads(raw or "")
-    except (TypeError, ValueError):  # a damaged cell reads as empty, never as a crash
-        return default
-    return value if isinstance(value, type(default)) else default
+def _narrowed(
+    project: str, states: Collection[str] | None, ids: Collection[str] = (), **equal: Any
+) -> tuple[list[str], list[Any]]:
+    """``WHERE`` conditions and their values: rows of ``project``, in one of ``states``,
+    named in ``ids``, with each column named in ``equal`` at its value; each only when
+    given (``None`` is not given)."""
+    where: list[str] = []
+    args: list[Any] = []
+    for column, values in (
+        ("project", [project] if project else []),
+        ("state", states),
+        ("id", ids),
+        *((name, [] if value is None else [value]) for name, value in equal.items()),
+    ):
+        if values:
+            where.append(f"{column} IN ({', '.join('?' for _ in values)})")
+            args.extend(values)
+    return where, args
 
 
 def scope(source: str, kind: str, level: int) -> str:
-    """A cell (``record.py``) as one word, ``"source/kind/level"``: where a lesson was
-    learned, and so where it applies."""
+    """A cell (``record.py``) as one word, ``"source/kind/level"``: the kind of work a run was
+    started in, where a lesson was learned and so where it applies."""
     return f"{source}/{kind}/{level}"
 
 
@@ -189,6 +212,33 @@ def cell_parts(cell: str) -> tuple[str, str, int] | None:
     source, _, rest = cell.partition("/")
     kind, _, level = rest.rpartition("/")
     return (source, kind, int(level)) if source and kind and level.isdigit() else None
+
+
+def end_key(row: Run | Proposal) -> tuple[int, str]:
+    """The order runs and proposals are read in, in Python as in every ``ORDER BY`` of this
+    store: when they ended (``updated_ms``), then their id among those that ended in the
+    same millisecond."""
+    return (row.updated_ms, row.id)
+
+
+def corrected(data: dict[str, Any]) -> bool:
+    """Did the person change a run's work before it merged (``data.corrected``)? The one
+    reading of it: ``capability.clean`` and the column ``runs.corrected`` both use it."""
+    return bool(data.get("corrected"))
+
+
+def nudges(data: dict[str, Any]) -> int:
+    """How many follow-up orders a run needed (``data.nudges``). The one reading of it:
+    ``record.nudges_of`` and the column ``runs.nudges`` both use it."""
+    return int(data.get("nudges") or 0)
+
+
+def _loads(raw: Any, default: Any) -> Any:
+    try:
+        value = json.loads(raw or "")
+    except (TypeError, ValueError):  # a damaged cell reads as empty, never as a crash
+        return default
+    return value if isinstance(value, type(default)) else default
 
 
 class FolioStore:
@@ -211,11 +261,15 @@ class FolioStore:
     def _migrate(self) -> None:
         """Bring a file from an earlier version up to date in one transaction: the columns it
         lacks, what fills them and the counts its runs say, with what marks each as done.
-        Broken off anywhere (a crash, a full disk, a lock), the file stays as it was and the
-        next open does it all again."""
+        Every step looks for its columns after ``BEGIN IMMEDIATE`` took the write lock, so two
+        processes opening one file never both add them. Broken off anywhere (a crash, a full
+        disk, a lock), the file stays as it was and the next open does it all again."""
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._add_run_cells()
+            self._add_run_level()
+            self._add_run_ends()
+            self._order_runs_project_by_id()
             self._add_lesson_columns()
             marked = self._add_run_mark()
             self._adopt_goal_bets()
@@ -224,6 +278,9 @@ class FolioStore:
                 " (SELECT value FROM meta WHERE key = ?)",
                 (_COUNTED_THROUGH,),
             ).fetchone()
+            if through is not None and written != through:
+                # An earlier version wrote runs since this one counted the file (a downgrade).
+                self._fill_earlier_runs()
             if marked or written != through:
                 # What an earlier version wrote down is read anew, then everything is counted.
                 self._adopt_declined()
@@ -233,13 +290,6 @@ class FolioStore:
         except BaseException:  # broad-except: whatever broke it off, keep nothing of it
             self._conn.rollback()
             raise
-
-    def _add_run_cells(self) -> None:
-        """A file from before runs kept their cell gets each run's from its proposal, once."""
-        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(runs)")}
-        if "cell" not in have:
-            self._conn.execute("ALTER TABLE runs ADD COLUMN cell TEXT NOT NULL DEFAULT ''")
-            self._conn.execute(f"UPDATE runs SET cell = COALESCE(({_PROPOSAL_CELL}), '')")  # noqa: S608 - fixed clause
 
     def _add_lesson_columns(self) -> None:
         """A file from before lessons had a kind gets the columns; its lessons are warnings.
@@ -323,6 +373,90 @@ class FolioStore:
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (_COUNTED_THROUGH,),
         )
+
+    def _add_run_columns(self, declared: dict[str, str], fill: str | None = None) -> None:
+        """A file from before runs held the columns ``declared`` gets them, and ``fill`` (SQL,
+        else :meth:`_fill_run_ends`) sets them, once, inside :meth:`_migrate`'s transaction:
+        columns that are there were filled, whatever stopped an earlier opening of the file."""
+        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(runs)")}
+        if set(declared) <= have:
+            return
+        for name, kind in declared.items():
+            self._conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        if fill is None:
+            self._fill_run_ends()
+        else:
+            self._conn.execute(fill)
+
+    def _add_run_cells(self) -> None:
+        """A file from before runs kept their cell gets each run's from its proposal, once."""
+        self._add_run_columns(
+            {"cell": "TEXT NOT NULL DEFAULT ''"},
+            f"UPDATE runs SET cell = COALESCE(({_PROPOSAL_CELL}), '')",  # noqa: S608 - fixed clause
+        )
+
+    def _add_run_level(self) -> None:
+        """A file from before a run held its level gets the column, each run the level of its
+        cell, or the one it was read at then (:data:`_RUN_LEVEL`), once; and the indexes that
+        read runs by level and by cell."""
+        self._add_run_columns({"level": "INTEGER NOT NULL DEFAULT 1"}, _RUN_LEVEL)
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS runs_level ON runs(project, level, updated_ms, id)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS runs_cell ON runs(project, cell, updated_ms, id)"
+        )
+
+    def _add_run_ends(self) -> None:
+        """A file from before runs kept how they ended in columns gets ``corrected`` and
+        ``nudges``, each run's read from its data (:func:`corrected`, :func:`nudges`), once;
+        and the index a cell's runs are counted over (:meth:`cell_record`)."""
+        self._add_run_columns(
+            {"corrected": "INTEGER NOT NULL DEFAULT 0", "nudges": "INTEGER NOT NULL DEFAULT 0"}
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS runs_ends ON runs(project, cell, state, corrected, nudges)"
+        )
+
+    def _order_runs_project_by_id(self) -> None:
+        """The index a project's runs in one state are read over, in the order every read of
+        runs keeps (:func:`end_key`): ``runs_project``. As an earlier version wrote it, it
+        lacked ``id``, so such a read went past every run of the project; it is built again
+        with it, once."""
+        have = [str(row[2]) for row in self._conn.execute("PRAGMA index_info(runs_project)")]
+        if have and "id" not in have:
+            self._conn.execute("DROP INDEX runs_project")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms, id)"
+        )
+
+    def _fill_run_ends(self) -> None:
+        """Each run's ``corrected`` and ``nudges`` read from its data, as :meth:`save_run`
+        writes them."""
+        rows = self._conn.execute("SELECT id, data FROM runs").fetchall()
+        self._conn.executemany(
+            "UPDATE runs SET corrected = ?, nudges = ? WHERE id = ?",
+            [
+                (int(corrected(found)), nudges(found), str(row[0]))
+                for row in rows
+                for found in (_loads(row[1], {}),)
+            ],
+        )
+
+    def _fill_earlier_runs(self) -> None:
+        """What an earlier version that wrote runs since this one counted the file (a
+        downgrade) may not have kept in the columns this version reads: the cell of its
+        proposal and that cell's level for a run it opened (``keeps_record`` 0) without them
+        (:data:`_RUN_LEVEL`), and, for every run, since it may have ended one this version
+        opened, how it ended (:meth:`_fill_run_ends`). A file counted for the first time gets
+        them from the steps that add the columns. Only inside :meth:`_migrate`, before the
+        counts, which read every run all the same."""
+        self._conn.execute(
+            f"UPDATE runs SET cell = COALESCE(({_PROPOSAL_CELL}), '')"  # noqa: S608 - fixed clause
+            " WHERE keeps_record = 0 AND cell = ''"
+        )
+        self._conn.execute(f"{_RUN_LEVEL} WHERE keeps_record = 0")
+        self._fill_run_ends()
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
@@ -704,22 +838,18 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
-        limit: int = 200,
+        ids: Collection[str] = (),
+        limit: int | None = 200,
     ) -> list[Proposal]:
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
+        """Proposals, the last changed first (:func:`end_key`); only those named in ``ids`` when
+        it names any. ``limit=None``: every one."""
+        where, args = _narrowed(project, states, ids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
                 f"SELECT {_PROPOSAL_COLS} FROM proposals{clause}"  # noqa: S608 - fixed columns, bound values
-                " ORDER BY updated_ms DESC LIMIT ?",
-                (*args, int(limit)),
+                " ORDER BY updated_ms DESC, id DESC LIMIT ?",
+                (*args, -1 if limit is None else int(limit)),
             ).fetchall()
         return [self._proposal(r) for r in rows]
 
@@ -766,10 +896,12 @@ class FolioStore:
             started_ms=int(row[8]),
             updated_ms=int(row[9]),
             cell=str(row[10]),
-            keeps_record=bool(row[11]),
+            level=int(row[11]),
+            keeps_record=bool(row[12]),
         )
 
     def open_run(self, proposal: Proposal, mode: int) -> Run:
+        """A new run of ``proposal``, in the proposal's cell and at its level, as it is now."""
         stamp = now_ms()
         run = Run(
             id=new_id(),
@@ -779,10 +911,11 @@ class FolioStore:
             started_ms=stamp,
             updated_ms=stamp,
             cell=scope(proposal.source, proposal.kind, proposal.level),
+            level=proposal.level,
         )
         with self._lock:
             self._conn.execute(
-                f"INSERT INTO runs ({_RUN_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+                f"INSERT INTO runs ({_RUN_COLS}) VALUES ({', '.join('?' * 13)})",  # noqa: S608 - fixed column list
                 (
                     run.id,
                     run.proposal,
@@ -795,6 +928,7 @@ class FolioStore:
                     stamp,
                     stamp,
                     run.cell,
+                    run.level,
                     1,
                 ),
             )
@@ -815,23 +949,142 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
+        ids: Collection[str] = (),
         limit: int = 100,
+        updated_after: int | None = None,
     ) -> list[Run]:
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
+        """Runs, the last changed first (:func:`end_key`); only those named in ``ids`` when it
+        names any; with ``updated_after``, only those updated later."""
+        where, args = _narrowed(project, states, ids)
+        if updated_after is not None:
+            where.append("updated_ms > ?")
+            args.append(updated_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT {_RUN_COLS} FROM runs{clause} ORDER BY updated_ms DESC LIMIT ?",  # noqa: S608 - fixed columns, bound values
+                f"SELECT {_RUN_COLS} FROM runs{clause} ORDER BY updated_ms DESC, id DESC LIMIT ?",  # noqa: S608 - fixed columns, bound values
                 (*args, int(limit)),
             ).fetchall()
         return [self._run(r) for r in rows]
+
+    # ------------------------------------------------------------ what ended, in order
+
+    def _ended(
+        self,
+        cols: str,
+        table: str,
+        where: list[str],
+        args: list[Any],
+        *,
+        after_ms: int | None,
+        until_ms: int | None,
+        oldest_first: bool,
+        limit: int | None,
+    ) -> list[Any]:
+        """The rows of ``table`` that ``where`` holds, in the order they ended
+        (:func:`end_key`), within ``after_ms`` (not at it) and ``until_ms`` (at it too)."""
+        where, args = [*where], [*args]
+        if after_ms is not None:
+            where.append("updated_ms > ?")
+            args.append(after_ms)
+        if until_ms is not None:
+            where.append("updated_ms <= ?")
+            args.append(until_ms)
+        order = "ASC" if oldest_first else "DESC"
+        with self._lock:
+            return self._conn.execute(
+                f"SELECT {cols} FROM {table} WHERE {' AND '.join(where)}"  # noqa: S608 - fixed columns and tables, bound values
+                f" ORDER BY updated_ms {order}, id {order} LIMIT ?",
+                (*args, -1 if limit is None else int(limit)),
+            ).fetchall()
+
+    def runs_ended(
+        self,
+        project: str,
+        *,
+        states: Collection[str],
+        level: int | None = None,
+        cell: str | None = None,
+        after_ms: int | None = None,
+        until_ms: int | None = None,
+        oldest_first: bool = False,
+        limit: int | None = None,
+    ) -> list[Run]:
+        """The runs of ``project`` that ended in one of ``states``, in the order they ended
+        (:func:`end_key`): the newest first, or the oldest with ``oldest_first``. Only those
+        that ended after ``after_ms`` and at or before ``until_ms`` when given, at ``level``
+        (:attr:`Run.level`) and in ``cell`` (:attr:`Run.cell`) when given; at most
+        ``limit``, every one with ``None``. Read from the table itself, never from a page of
+        it: what a goal is judged by is read here (``goals.window``)."""
+        where, args = _narrowed(project, states, level=level, cell=cell)
+        rows = self._ended(
+            _RUN_COLS,
+            "runs",
+            where,
+            args,
+            after_ms=after_ms,
+            until_ms=until_ms,
+            oldest_first=oldest_first,
+            limit=limit,
+        )
+        return [self._run(r) for r in rows]
+
+    def cell_record(
+        self, project: str, *, states: Collection[str], cells: Collection[str] | None, newest: int
+    ) -> dict[str, tuple[list[tuple[str, bool, int, int]], list[Run]]]:
+        """Per cell of ``project`` (those named in ``cells``, else every cell a run was kept
+        in): how its runs that ended in one of ``states`` ended, counted as ``(state,
+        corrected, nudges, runs)`` over the index ``runs_ends``, and the ``newest`` of them
+        one by one (:meth:`runs_ended`, over ``runs_cell``). One hold of the lock, so the
+        counts and the runs agree. Blocking."""
+        if cells is not None and not cells:
+            return {}
+        where, args = _narrowed(project, states)
+        if cells is None:
+            where.append("cell != ''")
+        else:
+            where.append(f"cell IN ({', '.join('?' for _ in cells)})")
+            args.extend(cells)
+        found: dict[str, tuple[list[tuple[str, bool, int, int]], list[Run]]] = {}
+        clause = " AND ".join(where)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT cell, state, corrected, nudges, COUNT(*) FROM runs WHERE {clause}"  # noqa: S608 - fixed columns, bound values
+                " GROUP BY 1, 2, 3, 4",
+                args,
+            ).fetchall()
+            for row in rows:
+                counted = (str(row[1]), bool(row[2]), int(row[3]), int(row[4]))
+                found.setdefault(str(row[0]), ([], []))[0].append(counted)
+            for cell, (_counted, runs) in found.items():
+                runs.extend(self.runs_ended(project, states=states, cell=cell, limit=newest))
+        return found
+
+    def proposals_ended(
+        self,
+        project: str,
+        *,
+        states: Collection[str],
+        source: str | None = None,
+        after_ms: int | None = None,
+        until_ms: int | None = None,
+        oldest_first: bool = False,
+        limit: int | None = None,
+    ) -> list[Proposal]:
+        """:meth:`runs_ended` for proposals: those of ``project`` in one of ``states``, of
+        ``source`` when given, in the order they were last changed (:func:`end_key`)."""
+        where, args = _narrowed(project, states, source=source)
+        rows = self._ended(
+            _PROPOSAL_COLS,
+            "proposals",
+            where,
+            args,
+            after_ms=after_ms,
+            until_ms=until_ms,
+            oldest_first=oldest_first,
+            limit=limit,
+        )
+        return [self._proposal(r) for r in rows]
 
     def save_run(
         self,
@@ -856,14 +1109,16 @@ class FolioStore:
                 "SELECT state, data, cell FROM runs WHERE id = ?", (run.id,)
             ).fetchone()
             self._conn.execute(
-                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
-                " WHERE id = ?",
+                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?,"
+                " corrected = ?, nudges = ? WHERE id = ?",
                 (
                     run.state,
                     run.stage,
                     json.dumps(run.data),
                     redact_secrets(run.note),
                     run.updated_ms,
+                    int(corrected(run.data)),
+                    nudges(run.data),
                     run.id,
                 ),
             )
@@ -980,11 +1235,12 @@ class FolioStore:
             )
             self._conn.commit()
 
-    def journal(self, run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+    def journal(self, run_id: str, limit: int | None = 80) -> list[dict[str, Any]]:
+        """A run's newest journal lines, the oldest of them first; every one with ``None``."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT ts_ms, kind, text FROM journal WHERE run = ? ORDER BY id DESC LIMIT ?",
-                (run_id, int(limit)),
+                (run_id, -1 if limit is None else int(limit)),
             ).fetchall()
         return [{"ts_ms": int(r[0]), "kind": str(r[1]), "text": str(r[2])} for r in reversed(rows)]
 
@@ -1144,23 +1400,26 @@ class FolioStore:
         )
 
     def goals(
-        self, project: str = "", *, states: tuple[str, ...] = (), limit: int = 200
+        self,
+        project: str = "",
+        *,
+        states: tuple[str, ...] = (),
+        ids: tuple[str, ...] = (),
+        settled_after: int = 0,
+        limit: int | None = 200,
     ) -> list[Goal]:
-        """Goals, the newest first."""
-        where: list[str] = []
-        args: list[Any] = []
-        if project:
-            where.append("project = ?")
-            args.append(project)
-        if states:
-            where.append(f"state IN ({', '.join('?' for _ in states)})")
-            args.extend(states)
+        """Goals, the newest first; only those named in ``ids`` when it names any, only those
+        that ended after ``settled_after`` when it is set. ``limit=None``: every one."""
+        where, args = _narrowed(project, states, ids)
+        if settled_after:
+            where.append("settled_ms > ?")
+            args.append(settled_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
                 f"SELECT {_GOAL_COLS} FROM goals{clause}"  # noqa: S608 - fixed columns, bound values
                 " ORDER BY opened_ms DESC, rowid DESC LIMIT ?",
-                (*args, int(limit)),
+                (*args, -1 if limit is None else int(limit)),
             ).fetchall()
         return [self._goal(r) for r in rows]
 

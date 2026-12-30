@@ -1,7 +1,9 @@
 import type {
+  AccountPlatformGroup,
   AccountUsage,
   AgentAccount,
   AgentAccountsResponse,
+  SingleLogin,
   UsageWindow,
 } from "@/lib/agentAccountsApi";
 
@@ -62,6 +64,31 @@ export function groupSubscriptions(
     if (rows.length === 0) return [];
     return [{ platform: group.platform, displayName: group.display_name || group.platform, rows }];
   });
+}
+
+/**
+ * The account list and readings with the signed-in single logins added, so
+ * they get a block like every other subscription. One the backend already
+ * lists (it reads that plan's limits) is left as it is.
+ */
+export function withSingleLogins(
+  accounts: AgentAccountsResponse | null,
+  usage: readonly AccountUsage[],
+): [AgentAccountsResponse | null, AccountUsage[]] {
+  if (!accounts) return [accounts, [...usage]];
+  const extra = (accounts.single_logins ?? []).filter((login) => login.account.connected
+    && !accounts.platforms.some((group) => group.platform === login.platform));
+  return [
+    { platforms: [...accounts.platforms, ...extra.map(loginGroup)] },
+    [...usage, ...extra.map(({ platform, account }): AccountUsage => ({
+      account_id: account.id, platform, status: "unsupported", windows: [], source: "live", as_of: null, message: "", plan: null,
+    }))],
+  ];
+}
+
+/** A single login as the group of accounts it would be if the CLI could hold several. */
+export function loginGroup({ platform, display_name, account }: SingleLogin): AccountPlatformGroup {
+  return { platform, display_name, active_account: account.id, accounts: [account] };
 }
 
 /** The plan name to show: the usage reading's, else the one the login reports. */

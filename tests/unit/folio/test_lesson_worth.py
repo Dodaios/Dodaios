@@ -13,6 +13,7 @@ import heapq
 import importlib.util
 import inspect
 import itertools
+import json
 import math
 import random
 import re
@@ -28,7 +29,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from dodaios.folio import capability, goals, lesson_worth, record, supervisor
+from dodaios.folio import capability, goals, lesson_worth, policy, record, supervisor
 from dodaios.folio import investigate as inv
 from dodaios.folio import store as store_mod
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
@@ -860,6 +861,57 @@ def test_a_lesson_is_judged_only_when_its_runs_with_it_reach_8_16_32(tmp_path: P
     assert row.state == "archived" and row.worth["look"] == 3
 
 
+def _learnable_extremes() -> list[tuple[str, Any]]:
+    """Every learnable value of Folio's policy at the ends of its limits (an order turned
+    round), as far as the policy takes it on its own."""
+    found: list[tuple[str, Any]] = []
+    for setting in policy.SETTINGS:
+        ends: list[Any] = (
+            [tuple(reversed(setting.default))]
+            if isinstance(setting.default, tuple)
+            else [setting.low, setting.high]
+        )
+        for value in ends:
+            try:
+                policy.Policy.of({setting.name: value})
+            except policy.PolicyError:  # outside what the others allow beside it: not learnable
+                continue
+            found.append((setting.name, value))
+    return found
+
+
+def _judged_life(tmp_path: Path) -> list[tuple[Any, ...]]:
+    """A lesson's life through the store, its looks at 8 and 16 runs: what each look said."""
+    store = _store(tmp_path)
+    for n in range(20):
+        _shown(store, _proposal(store), clean=n % 2 == 0, held=[])
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    said = []
+    for n in range(2 * MIN_RUNS):
+        _shown(store, _proposal(store), clean=n % 8 == 0, held=[lesson.id])
+        _review(store)
+        worth = _row(store, lesson).worth
+        said.append((worth.get("look"), worth.get("verdict"), str(worth.get("with"))))
+    store.close()
+    return said
+
+
+@pytest.mark.parametrize(("name", "value"), _learnable_extremes())
+def test_no_learnable_value_of_folios_policy_moves_how_a_lesson_is_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: Any
+) -> None:
+    """A lesson's looks, bars and counts are its yardstick (``MIN_RUNS``, ``bar``,
+    ``CHANCE``, ``WAIT_MS``), written in ``lesson_worth.py`` and no value of the policy: a
+    policy in effect with any learnable value at the end of its limits judges a lesson as
+    the policy Folio ships with does (docs/folio.md, "A lesson earns its place")."""
+    _ticking(monkeypatch)
+    shipped = _judged_life(tmp_path / "shipped")
+    learned = policy.Policy.of({name: value})
+    monkeypatch.setattr(policy, "current", lambda: learned)
+    assert _judged_life(tmp_path / "learned") == shipped
+    assert shipped[-1][:2] == (2, "worse")
+
+
 def test_a_lesson_owed_several_looks_takes_them_in_order_in_one_pass(tmp_path: Path) -> None:
     """When its runs allow several looks at once (a file from before, or runs that ended
     together), one pass takes each of them in order, each on its own runs."""
@@ -972,7 +1024,7 @@ async def test_folios_pass_takes_the_look_and_an_archive_tells_the_page(
     assert world.folio.learn() is False, "the rest of the record is up to date, no look due"
     ended(held=True, clean=False)
     # The run that brings the look can move a goal too: here only the look may say so.
-    monkeypatch.setattr(goals, "review", lambda *args: False)
+    monkeypatch.setattr(goals, "review", lambda *args, **kwargs: False)
     monkeypatch.setattr(record, "sync_rests", lambda *args: False)
 
     assert world.folio.learn() is True, "an archived lesson changes the page"
@@ -1017,12 +1069,17 @@ def test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of(
     assert store.offer("p", words, cell=SCOUT_TEST) == [], "no longer offered there"
 
 
+#: The newest runs one reading of the record held before the record read ``folio.db``
+#: (``record.RUNS_READ`` until #2424): what a lesson's counts reach past.
+_PAGE_RUNS = 400
+
+
 @pytest.mark.parametrize("past", ["runs", "proposals", "its own runs"])
 def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, past: str
 ) -> None:
     """A verdict never rests on a capped read: the overview's lists read the newest
-    ``record.RUNS_READ`` runs and ``record.PROPOSALS_READ`` proposals, a lesson's counts are
+    ``_PAGE_RUNS`` runs and ``record.PROPOSALS_READ`` proposals, a lesson's counts are
     kept from every run as it ends."""
     store = _store(tmp_path)
     _ticking(monkeypatch)
@@ -1041,7 +1098,7 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
     # scouts propose far more than is run).
     if past != "proposals":
         later = _proposal(store, "scout") if past == "runs" else _proposal(store)
-        for _ in range(record.RUNS_READ + 1):
+        for _ in range(_PAGE_RUNS + 1):
             _ended(store, later, clean=True, held=[])
     for n in range(record.PROPOSALS_READ + 1 if past == "proposals" else 0):
         added = store.add_proposal(
@@ -1057,7 +1114,7 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
         )
         assert added is not None
     # Read through the newest pages, its runs with it are gone: too few runs to say.
-    runs = store.runs(project="p", limit=record.RUNS_READ)
+    runs = store.runs(project="p", limit=_PAGE_RUNS)
     cells = {
         p.id: store_mod.scope(p.source, p.kind, p.level)
         for p in store.proposals(project="p", limit=record.PROPOSALS_READ)
@@ -1065,7 +1122,7 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
     capped = [run for run in runs if cells.get(run.proposal) == ISSUE_FIX]
     assert _definition(lesson, capped).too_few
 
-    more = record.RUNS_READ + 1 if past == "its own runs" else 0
+    more = _PAGE_RUNS + 1 if past == "its own runs" else 0
     counts = {
         "with": {"clean": 1, "of": MIN_RUNS},
         "without": {"clean": 8 + more, "of": 10 + more},
@@ -1091,9 +1148,9 @@ def test_runs_that_end_in_the_same_millisecond_are_all_counted(
     for n in range(MIN_RUNS):
         _shown(store, _proposal(store), clean=n < 1, held=[lesson.id])
     later = _proposal(store)
-    for _ in range(record.RUNS_READ + 1):
+    for _ in range(_PAGE_RUNS + 1):
         _shown(store, later, clean=True, held=[])
-    without = record.RUNS_READ + 1
+    without = _PAGE_RUNS + 1
     counts = {"with": {"clean": 1, "of": MIN_RUNS}, "without": {"clean": without, "of": without}}
     (row,) = lesson_worth.page(store, store.lesson_rows("p"))
     assert {side: row["worth"]["now"][side] for side in counts} == counts
@@ -1671,16 +1728,16 @@ def test_a_run_keeps_the_cell_it_was_started_in(tmp_path: Path) -> None:
     ]
     # The record and the choice file it in the cell it was started in, the level reads that
     # cell's level, and the record GET /api/folio carries says the same.
-    runs, proposals = store.runs(project="p"), store.proposals(project="p")
-    assert list(record.cells(runs)) == [("issue", "fix", 1)]
-    (cell,) = record.to_json(runs, proposals, {}, store_mod.now_ms())["cells"]
+    found = record.cells(store, "p")
+    assert list(found) == [("issue", "fix", 1)]
+    (cell,) = record.to_json(found, store.proposals(project="p"), {}, store_mod.now_ms())["cells"]
     assert (cell["source"], cell["kind"], cell["level"], cell["clean"]) == ("issue", "fix", 1, 1)
-    assert capability.level_of(kept) == 1
-    assert capability.level(runs)["clean"] == 1
-    assert record.cells(runs).get(record.cell_of(moved)) is None, "nothing ran in its new cell"
+    assert kept.level == 1
+    assert capability.level(capability.last_runs(store, "p"))["clean"] == 1
+    assert found.get(record.cell_of(moved)) is None, "nothing ran in its new cell"
     # A run the proposal starts now is of its new cell.
     again = store.open_run(moved, 2)
-    assert again.cell == "issue/feature/3" and capability.level_of(again) == 3
+    assert again.cell == "issue/feature/3" and again.level == 3
 
 
 async def test_get_api_folio_files_a_run_in_the_cell_it_was_started_in(
@@ -2095,6 +2152,29 @@ def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path
     assert _counts(again, goal) == Worth()
 
 
+#: The run columns each earlier version kept: ``main`` before both #2418 and #2424, and
+#: ``#2424`` (the cell, the level and how a run ended, but no ``keeps_record``).
+_RUN_COLUMNS_LACKED: dict[str, tuple[str, ...]] = {
+    "main": ("keeps_record", "cell", "level", "corrected", "nudges"),
+    "#2424": ("keeps_record",),
+}
+
+
+def _drop_run_columns(old: sqlite3.Connection, version: str) -> None:
+    """Take from ``runs`` the columns ``version`` did not keep, with the indexes over them."""
+    have = {str(row[1]) for row in old.execute("PRAGMA table_info(runs)")}
+    lacked = [column for column in _RUN_COLUMNS_LACKED[version] if column in have]
+    for (name,) in old.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'runs'"
+        " AND sql IS NOT NULL"
+    ).fetchall():
+        sql = old.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0]
+        if any(re.search(rf"\b{column}\b", sql.split("(", 1)[1]) for column in lacked):
+            old.execute(f"DROP INDEX {name}")
+    for column in lacked:
+        old.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+
+
 def _old_file(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A ``folio.db`` as ``origin/main`` writes it: runs without their cell, lessons with
     only the columns main has, no counts, and runs whose notes an earlier version wrote."""
@@ -2116,8 +2196,7 @@ def _old_file(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         old.execute(f"DROP TRIGGER {name}")
     for name in ("lessons_run", "lessons_written"):
         old.execute(f"DROP INDEX {name}")
-    old.execute("ALTER TABLE runs DROP COLUMN keeps_record")
-    old.execute("ALTER TABLE runs DROP COLUMN cell")
+    _drop_run_columns(old, "main")
     old.execute("ALTER TABLE lessons RENAME TO lessons_now")
     old.execute(
         "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"
@@ -2136,7 +2215,7 @@ def _dump(path: Path) -> dict[str, list[tuple[Any, ...]]]:
     """Everything the migration writes, as it stands in ``path``."""
     db = sqlite3.connect(path)
     queries = {
-        "runs": "SELECT id, state, note, cell FROM runs ORDER BY id",
+        "runs": "SELECT id, state, note, cell, level, corrected, nudges FROM runs ORDER BY id",
         "lessons": "SELECT * FROM lessons ORDER BY id",
         "cell_ends": "SELECT * FROM cell_ends ORDER BY project, cell",
         "lesson_ends": "SELECT * FROM lesson_ends ORDER BY lesson, cell",
@@ -2183,6 +2262,12 @@ class _BrokenOff:
     [
         "ALTER TABLE runs ADD COLUMN cell",
         "UPDATE runs SET cell",
+        "ALTER TABLE runs ADD COLUMN level",
+        "UPDATE runs SET level",
+        "CREATE INDEX IF NOT EXISTS runs_level",
+        "ALTER TABLE runs ADD COLUMN corrected",
+        "UPDATE runs SET corrected",
+        "CREATE INDEX IF NOT EXISTS runs_ends",
         "ALTER TABLE runs ADD COLUMN keeps_record",
         "ALTER TABLE lessons ADD COLUMN",
         "UPDATE lessons SET cell",
@@ -2357,46 +2442,92 @@ _STEP = st.one_of(
         st.just("earlier"),
         st.sampled_from(["merges", "fails", "crashes", "ends"]),
         st.integers(0, 9),
+        st.sampled_from(["main", "#2424"]),
     ),
 )
 
 
-def _earlier_version_writes(path: Path, what: str, which: int) -> None:
-    """An earlier version (a downgrade) writes ``runs`` with its clock behind and keeps no
-    counts: it opens a run of its own that merges, fails, or fails as a crash, or it ends a
-    run that was under way, as a crash."""
+def _earlier_version_writes(path: Path, what: str, which: int, version: str) -> None:
+    """An earlier version (a downgrade, ``version`` as in :data:`_RUN_COLUMNS_LACKED`)
+    writes ``runs`` with its clock behind and keeps no counts, and none of the columns it
+    did not have: it opens a run of its own that merges (corrected when ``which`` is even),
+    fails, or fails as a crash, or it ends a run that was under way, as a crash after two
+    follow-up orders."""
     old = sqlite3.connect(path)
+    kept = version != "main"  # #2424 keeps the cell, the level and how a run ended
     if what == "ends":
         open_ = old.execute(
             "SELECT id FROM runs WHERE state IN ('building', 'review') ORDER BY id"
         ).fetchall()
         if open_:
+            ending = open_[which % len(open_)][0]
             old.execute(
-                "UPDATE runs SET state = 'failed', note = ?, updated_ms = 1 WHERE id = ?",
-                (_STANDSTILL, open_[which % len(open_)][0]),
+                "UPDATE runs SET state = 'failed', note = ?, updated_ms = 1,"
+                " data = json_set(data, '$.nudges', 2) WHERE id = ?",
+                (_STANDSTILL, ending),
             )
+            if kept:
+                old.execute("UPDATE runs SET nudges = 2 WHERE id = ?", (ending,))
     else:
         state, note = {"merges": ("merged", ""), "fails": ("failed", "")}.get(
             what, ("failed", _STANDSTILL)
         )
+        data = {"corrected": what == "merges" and which % 2 == 0, "nudges": which % 3}
+        ident = f"old{which}-{store_mod.new_id()}"
         old.execute(
-            "INSERT INTO runs (id, proposal, project, state, note, started_ms, updated_ms, cell)"
-            " SELECT ?, id, project, ?, ?, 1, 1, ? FROM proposals LIMIT 1",
-            (f"old{which}-{store_mod.new_id()}", state, note, ISSUE_FIX),
+            "INSERT INTO runs (id, proposal, project, state, note, data, started_ms, updated_ms)"
+            " SELECT ?, id, project, ?, ?, ?, 1, 1 FROM proposals ORDER BY id LIMIT 1",
+            (ident, state, note, json.dumps(data)),
         )
+        if kept:
+            old.execute(
+                "UPDATE runs SET cell = (SELECT source || '/' || kind || '/' || level FROM"
+                " proposals WHERE id = runs.proposal), level = (SELECT level FROM proposals"
+                " WHERE id = runs.proposal), corrected = ?, nudges = ? WHERE id = ?",
+                (int(data["corrected"]), data["nudges"], ident),
+            )
     old.commit()
     old.close()
 
 
+def _runs_as_kept(store: FolioStore) -> list[tuple[Any, ...]]:
+    """Every run's cell, level and how it ended as its columns hold them, beside what they
+    should be: its proposal's cell (when it has a proposal), that cell's level, and its data
+    read as ``store_mod.corrected`` and ``store_mod.nudges`` read it."""
+    found = []
+    for row in store._conn.execute(
+        "SELECT runs.id, runs.cell, runs.level, runs.corrected, runs.nudges, runs.data,"
+        " p.source || '/' || p.kind || '/' || p.level FROM runs"
+        " LEFT JOIN proposals p ON p.id = runs.proposal ORDER BY runs.id"
+    ):
+        data = json.loads(row[5])
+        cell = row[6] or ""
+        level = store_mod.cell_parts(cell)
+        wanted = (
+            cell,
+            level[2] if level else 1,
+            int(store_mod.corrected(data)),
+            store_mod.nudges(data),
+        )
+        found.append((row[0], tuple(row[1:5]), wanted))
+    return found
+
+
 @settings(max_examples=60, derandomize=True, database=None, deadline=None)
-@given(from_main=st.booleans(), steps=st.lists(_STEP, min_size=4, max_size=22), seed=st.integers())
+@given(
+    from_main=st.sampled_from(["", *sorted(_RUN_COLUMNS_LACKED)]),
+    steps=st.lists(_STEP, min_size=4, max_size=22),
+    seed=st.integers(),
+)
 def test_the_kept_counts_are_a_recount_of_the_table_after_every_step(
-    tmp_path_factory: pytest.TempPathFactory, from_main: bool, steps: list[Any], seed: int
+    tmp_path_factory: pytest.TempPathFactory, from_main: str, steps: list[Any], seed: int
 ) -> None:
     """Whatever this version, an earlier one and the restarts between them do, the counts
-    kept as runs end are those a recount of the table gives, after every step: runs of every
-    end (the supervisor's standstill note too), the app opening the file again, a recount,
-    an earlier version writing runs after the first count, and a file origin/main wrote."""
+    kept as runs end are those a recount of the table gives, and each run's cell, level and
+    how it ended are kept in its columns, after every step: runs of every end (the
+    supervisor's standstill note too), the app opening the file again, a recount, an earlier
+    version (main before #2418 and #2424, or #2424) writing runs after the first count, and
+    a file such a version wrote."""
     tmp_path = tmp_path_factory.mktemp("steps")
     clock = itertools.count(store_mod.now_ms())
     real = store_mod.now_ms
@@ -2411,7 +2542,7 @@ def test_the_kept_counts_are_a_recount_of_the_table_after_every_step(
             _lesson(store, "Parser rewrite: an old note")
             path = store.path
             store.close()
-            _old_file_from(path)
+            _old_file_from(path, from_main)
             store = FolioStore(path)
         opened: list[str] = []
         for step in steps:
@@ -2439,26 +2570,27 @@ def test_the_kept_counts_are_a_recount_of_the_table_after_every_step(
                     db.commit()
                     db.close()
                 elif kind == "earlier":
-                    _earlier_version_writes(path, step[1], step[2])
+                    _earlier_version_writes(path, step[1], step[2], step[3])
                 store = FolioStore(path)
             assert _kept_tables(store._conn) == _recounted(store, tmp_path), step
+            assert [(ident, kept) for ident, kept, _ in _runs_as_kept(store)] == [
+                (ident, wanted) for ident, _, wanted in _runs_as_kept(store)
+            ], step
         store.close()
     finally:
         store_mod.now_ms = real
 
 
-def _old_file_from(path: Path) -> None:
-    """Make ``path`` a file as origin/main's store writes it: no counts, no marks."""
+def _old_file_from(path: Path, version: str) -> None:
+    """Make ``path`` a file as an earlier version's store writes it (``version``, as in
+    :data:`_RUN_COLUMNS_LACKED`): no counts, no marks."""
     old = sqlite3.connect(path)
-    have = {str(row[1]) for row in old.execute("PRAGMA table_info(runs)")}
     for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
         old.execute(f"DROP TABLE IF EXISTS {table}")
     old.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%' OR key = 'runs_written'")
     for name in ("runs_written_by_insert", "runs_written_by_update"):
         old.execute(f"DROP TRIGGER IF EXISTS {name}")
-    for column in ("keeps_record", "cell"):
-        if column in have:
-            old.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+    _drop_run_columns(old, version)
     old.execute("ALTER TABLE lessons RENAME TO lessons_now")
     old.execute(
         "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"

@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     UNIQUE (project, dedupe)
 );
 CREATE INDEX IF NOT EXISTS proposals_state ON proposals(project, state);
+CREATE INDEX IF NOT EXISTS proposals_ended ON proposals(project, updated_ms, id);
+CREATE INDEX IF NOT EXISTS proposals_source ON proposals(project, source, updated_ms, id);
+CREATE INDEX IF NOT EXISTS proposals_waiting ON proposals(project, state, updated_ms, id);
 CREATE TABLE IF NOT EXISTS runs (
     id         TEXT PRIMARY KEY,
     proposal   TEXT NOT NULL,
@@ -59,9 +62,14 @@ CREATE TABLE IF NOT EXISTS runs (
     started_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL,
     cell       TEXT NOT NULL DEFAULT '',
+    level      INTEGER NOT NULL DEFAULT 1,
+    corrected  INTEGER NOT NULL DEFAULT 0,
+    nudges     INTEGER NOT NULL DEFAULT 0,
     keeps_record INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
+CREATE INDEX IF NOT EXISTS runs_ended ON runs(project, updated_ms, id);
+CREATE INDEX IF NOT EXISTS runs_started ON runs(project, started_ms);
 CREATE TABLE IF NOT EXISTS journal (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     run   TEXT NOT NULL,
@@ -172,6 +180,7 @@ CREATE TABLE IF NOT EXISTS goals (
     reason     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
+CREATE INDEX IF NOT EXISTS goals_settled ON goals(project, state, settled_ms);
 CREATE TABLE IF NOT EXISTS investigations (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, question TEXT NOT NULL,
     revision TEXT NOT NULL, basis TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
@@ -269,17 +278,22 @@ class Run:
     state: str = "building"
     stage: str = "worktree"
     #: Everything a step needs to carry on or to undo: branch, worktree, base,
-    #: base_sha, head, session_id, provider, pr, tests, changed, summary, critic,
-    #: nudges, answers, released, ci_fixes.
+    #: base_sha, head, session_id, provider, seat (the background seat its coding CLI
+    #: bills), pr, tests, changed, summary, critic, nudges, answers, released, ci_fixes.
     data: dict[str, Any] = field(default_factory=dict)
     note: str = ""
     started_ms: int = 0
     updated_ms: int = 0
     #: The cell of its proposal when it was opened (``store.scope``): the kind of work it was
     #: started in, never changed after, also when its proposal's kind or level is. Everything
-    #: that files a run reads it from here: the lessons it is offered and counted for, the
-    #: record of its kind of work, the choice, and its level (``record.py``, ``capability.py``).
+    #: that files a run by its kind of work reads it from here: the lessons it is offered and
+    #: counted for, the record of its kind of work and the choice (``record.py``, ``choice.py``).
     cell: str = ""
+    #: The level of that cell (``FolioStore.open_run``), never moved since; for a run kept
+    #: without a cell (its proposal was gone before runs kept theirs), the level it was read
+    #: at then. The one fact everything that files a run by level reads: the project's level,
+    #: the goals and the page.
+    level: int = 1
     #: Opened by this version (``FolioStore.open_run`` writes it, never changed after), which
     #: writes down what a run's first prompt held (``data["lessons"]``). A run of an earlier
     #: version, before or after a downgrade, has it unset (``runs.keeps_record`` 0): with no

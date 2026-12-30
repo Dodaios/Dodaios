@@ -98,7 +98,7 @@ request, merge queue, and again on the push of the same commit).
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
 | `tests linux 1..6` | The whole suite in six shards. Batches of files run in fresh processes with a wall-clock budget; a failed batch is re-run file by file, a failed file once more (a pass there is reported as flaky). A file that runs out of its budget alone gets one more attempt with twice that budget, capped at the file ceiling: a file without history starts on the generic floor, and a pass there is reported as flaky and enters the history with its real duration. | `scripts/ci/run_tests_parallel.py` |
-| `tests windows 1..6` | Merge queue, main and nightly: the whole suite in six shards. Pull request: the tests the change can reach, selected once in `detect`, on one runner (two for more than 450 files); a change that reaches everything runs the six shards, one that reaches no test runs the smoke tests. Six shards on every push held a third of the 60-job pool on 2026-11-09, while 21 of 30 merged changes reached fewer than 900 of 2809 test files. The price: a Windows-only failure in a test the change does not reach shows up in the merge queue, not on the pull request. | `scripts/ci/select_tests.py`, `scripts/ci/run_tests_parallel.py` |
+| `tests windows 1..8` | The merge queue, main and nightly run the whole suite in eight shards. On pull requests, `detect` selects the tests the change can reach. A change that reaches everything runs all eight shards. A smaller selection runs on one runner, or two above 450 files. A change that reaches no test runs the smoke tests. The merge queue catches Windows-only failures outside the selection. | `scripts/ci/select_tests.py`, `scripts/ci/plan_run.py`, `scripts/ci/run_tests_parallel.py` |
 | `tests macos 1..3` | The whole suite on macOS: nightly, release and manual runs with macOS only. | — |
 | `tests macos impact` | Merge queue: the macOS tests the change can reach, before it lands, on one runner. A change that reaches everything (the pipeline, conftest, the lockfile) runs the macOS-focused set instead: the tests of the code that asks for or acts on a macOS facility, about 200 files. Either selection is filled up to about five minutes with the tests that name macOS or belong to the macOS lane. Selected once, in `detect`. | `scripts/ci/select_tests.py --one-runner` |
 | `test report + floor` | Proves the six Linux shards cover every discovered file exactly once, enforces the min-passed floor. Detection freezes one shared duration snapshot for all shards, including partial reruns. | `scripts/ci/ratchet_tests.py` |
@@ -120,6 +120,36 @@ Their fake credentials and transports also prove that a selected subscription
 cannot fall through to a retained API-key provider when its account is absent
 or unavailable. They make no paid inference calls. Real-account voice tests
 remain separate acceptance evidence.
+
+### Real Git tests on Windows
+
+The default runner schedules files. A new file has four seconds of estimated work
+until main records a duration. A large file can therefore exhaust a batch
+and then its own five-minute budget before passing on retry. In queue run
+[52741046072](https://github.com/Dodaios/Dodaios/actions/runs/52741046072)
+the final attempt of `test_git_safe.py` alone took 381 seconds.
+
+Windows uses `--shard-batches` to group neighboring files in the same
+directory before assigning work to runners. This avoids starting
+a separate pytest process on each runner for the same small directory.
+Each runner starts its longest estimated batches first. With a duration
+snapshot, a new file gets one batch to itself for scheduling. Without a
+snapshot, the runner groups files at the usual four-second estimate.
+The original history still sets the timeout and retry budgets.
+
+Even after splitting the Git tests, [a full run on six shards](https://github.com/Dodaios/Dodaios/actions/runs/52756925210)
+exceeded twelve minutes on Windows. The full matrix now has eight shards.
+With that run's 3,182 files and duration snapshot, grouping before sharding
+reduces the number of initial pytest processes from 764 to 473.
+
+The command matrix, partial-clone callers and mission worktree tests now
+have separate files so the Windows shards can run them independently.
+`tests/fakes/canary_repository.py` builds the unarmed Git histories once per
+pytest process under its temporary root. Each case gets a full copy with
+private objects, index, config and marks. Submodule paths are relative and
+Git creates the linked worktree in the copy because its pointers are absolute.
+Only the installed Git version is memoized. Every command, filter, hook and
+positive control still runs against real Git.
 
 ### macOS after the merge: `.github/workflows/macos-main-sweep.yml`
 

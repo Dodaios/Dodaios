@@ -402,3 +402,28 @@ def test_git_calls_survive_deep_windows_paths(monkeypatch: pytest.MonkeyPatch) -
     )
     diff = next(argv for argv in seen if "--name-only" in argv)
     assert diff[-2:] == ["abc..HEAD", "--"]
+
+
+def test_git_reads_the_folder_it_is_given_whatever_git_the_app_was_started_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``GIT_DIR`` the app inherited points none of its own git calls at another
+    repository, also a call that is given its input on standard input."""
+    from dodaios.self_build.code import gitcmd
+    from tests.unit.self_build.code_sandbox import git
+
+    heads = {}
+    for name in ("own", "other"):
+        folder = tmp_path / name
+        folder.mkdir()
+        git(folder, "init", "-q")
+        (folder / "name.txt").write_text(name, encoding="utf-8")
+        git(folder, "add", "-A")
+        git(folder, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", name)
+        heads[name] = git(folder, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))
+    assert (
+        gitcmd.git(["rev-parse", "--verify", "HEAD"], tmp_path / "own").out.strip() == heads["own"]
+    )
+    asked = gitcmd.git(["cat-file", "--batch-check"], tmp_path / "own", stdin=heads["own"] + "\n")
+    assert asked.out.split()[:2] == [heads["own"], "commit"]

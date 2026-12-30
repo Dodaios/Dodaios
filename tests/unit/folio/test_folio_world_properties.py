@@ -12,6 +12,7 @@ and ``dodaios.folio.review``; the records go straight to
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from hypothesis import HealthCheck, given, settings
@@ -19,10 +20,11 @@ from hypothesis import strategies as st
 
 from dodaios.folio import capability, goals, record
 from dodaios.folio.decisions import current, replay
-from dodaios.folio.store import Proposal, Run
+from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from tests.folio_world import claims, oracles, worlds
 from tests.folio_world.driver import Outage, Plan, Trace, World
 from tests.folio_world.truth import NATURES, CellSpec
+from tests.unit.folio.test_folio_learning import keep
 
 #: Derandomized (the same draws every run), no example database, no per-example deadline
 #: (a world takes a tenth of a second or more), and few enough worlds to stay in seconds.
@@ -95,20 +97,25 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
     for project in trace.keys.values():
         runs, by_id = claims.facts(trace, project)
         proposals = list(by_id.values())
-        rests = record.resting(claims.store_of(trace), project, trace.moments[-1])
-        shown = record.to_json(runs, proposals, rests, trace.moments[-1])
+        store = claims.store_of(trace)
+        rests = record.resting(store, project, trace.moments[-1])
+        cells = record.cells(store, project)
+        shown = record.to_json(cells, proposals, rests, trace.moments[-1])
         assert all(number >= 0 for number in _numbers(shown))
         for cell in shown["cells"]:
             assert sum(cell[name] for name in record.OUTCOMES) == cell["settled"]
         for source in shown["sources"]:
             assert source["proposed"] >= source["started"]
             assert source["proposed"] >= source["declined"] + source["discarded"] + source["merged"]
-        cells = record.cells(runs)
-        assert {key: cell.outcomes for key, cell in cells.items()} == _outcomes_by_cell(
-            trace, project
-        )
+        ended = _outcomes_by_cell(trace, project)
+        assert {key: cell.outcomes for key, cell in cells.items()} == {
+            key: ends[: record.NEWEST] for key, ends in ended.items()
+        }, "the newest of each kind of work one by one"
+        assert {
+            key: [cell.count(name) for name in record.OUTCOMES] for key, cell in cells.items()
+        } == {key: [ends.count(name) for name in record.OUTCOMES] for key, ends in ended.items()}
         for goal in claims.goals(trace, project):
-            measured = goals.measure(goal, runs, proposals)
+            measured = goals.measure(goal, goals.window(claims.store_of(trace), goal))
             assert 0 <= measured["counted"] <= goal.span and measured["value"] >= 0
 
 
@@ -117,11 +124,11 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
 def test_a_cell_is_mastered_only_with_4_of_its_last_5(plan: Plan) -> None:
     trace = World(plan).run()
     for project in trace.keys.values():
-        runs, _ = claims.facts(trace, project)
-        for cell in record.cells(runs).values():
-            assert cell.mastered == oracles.mastered(cell.outcomes)
-            assert cell.losing == oracles.losing(cell.outcomes)
-            assert cell.progress()["verdict"] == oracles.progress(cell.outcomes)
+        ended = _outcomes_by_cell(trace, project)
+        for key, cell in record.cells(claims.store_of(trace), project).items():
+            assert cell.mastered == oracles.mastered(ended[key])
+            assert cell.losing == oracles.losing(ended[key])
+            assert cell.progress()["verdict"] == oracles.progress(ended[key])
 
 
 @WORLDS
@@ -242,9 +249,18 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
                 data=data,
                 updated_ms=stamps[index],
                 cell=f"issue/fix/{level}",
+                level=level,
             )
         )
     return runs, proposals
+
+
+def _stored(history: tuple[list[Run], dict[str, Proposal]]) -> FolioStore:
+    """``folio.db`` holding a generated record."""
+    store = FolioStore(Path(":memory:"))
+    runs, proposals = history
+    keep(store, runs, list(proposals.values()))
+    return store
 
 
 @RECORDS
@@ -253,6 +269,8 @@ def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]
     runs, proposals = history
     levels = {run.id: proposals[run.proposal].level for run in runs}
     assert capability.level(runs)["now"] == oracles.level(runs, levels)
+    decided_from = capability.last_runs(_stored(history), "p")
+    assert capability.level(decided_from)["now"] == oracles.level(runs, levels)
 
 
 @RECORDS
@@ -260,8 +278,19 @@ def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]
 def test_a_prediction_over_any_record(
     history: tuple[list[Run], dict[str, Proposal]], metric: str, span: int
 ) -> None:
-    runs, proposals = history
-    said = goals.predict("nudges", "", metric, span, runs, list(proposals.values()))
+    runs, _ = history
+    goal = Goal(
+        id="",
+        project="p",
+        kind="nudges",
+        subject="",
+        metric=metric,
+        target=1,
+        span=span,
+        unit="runs",
+        after_ms=len(runs),  # every run of the record had ended
+    )
+    said = goals._predicted(_stored(history), goal)
     ended = [run for run in runs if run.state in oracles.RUN_ENDS]
     value = oracles.metric(metric, ended)
     assert said["so_far"] == {"counted": len(ended), "value": value}

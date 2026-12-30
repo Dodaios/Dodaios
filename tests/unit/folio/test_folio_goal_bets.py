@@ -15,7 +15,7 @@ from dodaios.folio import goals, record
 from dodaios.folio.store import GOAL_ENDS, FolioStore, Goal, Proposal, Run
 from dodaios.ui.web.folio_routes import router
 
-from .test_folio_learning import ended, history, proposal
+from .test_folio_learning import ended, history, proposal, reviewed
 from .test_folio_runs import ready
 from .world import World, make_world
 
@@ -90,7 +90,7 @@ def test_a_level_goal_opens_with_trigger_prediction_and_guardrail(tmp_path: Path
     store = _store(tmp_path)
     # Nine level-1 runs so far, four of them merged as built; the last five hold two.
     runs = history("p", "ccffrxcfc", start=10)
-    goals.review(store, "k", runs, [proposal("p")], 1_000)
+    reviewed(store, runs, [proposal("p")], 1_000)
     goal = _open(store, "level")
     assert goal.baseline == {"counted": 5, "value": 2}
     assert goal.trigger == {
@@ -121,7 +121,7 @@ def test_a_source_goal_opens_with_trigger_prediction_and_guardrail(tmp_path: Pat
         _scout("b", "discarded", 40, started=False),
         _scout("m3", "merged", 50, started=True),
     ]
-    goals.review(store, "k", [], decided, 100)
+    reviewed(store, [], decided, 100)
     goal = _open(store, "source")
     assert goal.baseline == {"counted": 4, "value": 2}
     assert goal.trigger == {"kind": "unwanted_proposals", "runs": [], "proposals": ["b", "a"]}
@@ -137,7 +137,7 @@ def test_a_nudges_goal_opens_with_trigger_prediction_and_guardrail(tmp_path: Pat
     store = _store(tmp_path)
     runs = [*_pushed(10, (0, 0)), *_pushed(20, (3, 4, 3, 0, 5))]
     runs[-1].data["corrected"] = True
-    goals.review(store, "k", runs, [proposal("p")], 100)
+    reviewed(store, runs, [proposal("p")], 100)
     goal = _open(store, "nudges")
     assert goal.trigger == {
         "kind": "many_follow_ups",
@@ -153,7 +153,7 @@ def test_a_nudges_goal_opens_with_trigger_prediction_and_guardrail(tmp_path: Pat
 def test_with_too_few_runs_the_prediction_says_so(tmp_path: Path) -> None:
     store = _store(tmp_path)
     runs = history("p", "cc", start=10)
-    goals.review(store, "k", runs, [proposal("p")], 1_000)
+    reviewed(store, runs, [proposal("p")], 1_000)
     goal = _open(store, "level")
     assert goal.prediction == {
         "value": None,
@@ -162,7 +162,7 @@ def test_with_too_few_runs_the_prediction_says_so(tmp_path: Path) -> None:
         "too_few": True,
         "needed": 3,
     }
-    (shown,) = goals.page(store, "k", runs, [proposal("p")])
+    (shown,) = goals.page(store, "k")
     assert shown["prediction"]["too_few"] is True and shown["prediction"]["value"] is None
     # A guardrail whose baseline is shorter than the window cannot be compared either.
     assert shown["guardrails"][0]["too_few"] is True and shown["guardrails"][0]["fell"] is False
@@ -180,7 +180,7 @@ def test_every_metric_has_a_direction_and_every_kind_a_guardrail() -> None:
 def test_what_a_goal_asked_for_and_expected_cannot_be_written_again(tmp_path: Path) -> None:
     store = _store(tmp_path)
     runs = history("p", "ccffrxcfc", start=10)
-    goals.review(store, "k", runs, [proposal("p")], 1_000)
+    reviewed(store, runs, [proposal("p")], 1_000)
     goal = _open(store, "level")
 
     # The store offers one call that reads, one that opens and one that ends a goal.
@@ -223,12 +223,12 @@ def test_fewer_follow_up_orders_bought_with_fewer_clean_merges_is_met_at_a_cost(
 ) -> None:
     store = _store(tmp_path)
     before = _pushed(20, (3, 4, 3, 0, 5))
-    goals.review(store, "k", before, [proposal("p")], 100)
+    reviewed(store, before, [proposal("p")], 100)
     assert _open(store, "nudges").guardrails[0]["baseline"] == {"counted": 5, "value": 5}
 
     # Few follow-up orders, but only because the runs failed early.
     after = [*_pushed(200, (0, 0, 1), state="failed"), *_pushed(210, (1, 0))]
-    goals.review(store, "k", before + after, [proposal("p")], 300)
+    reviewed(store, before + after, [proposal("p")], 300)
     (done,) = [g for g in store.goals("k", states=("met_at_a_cost",)) if g.kind == "nudges"]
     assert done.reason == {"code": "guardrail_fell", "guardrails": ["clean_runs"]}
     assert (done.result["counted"], done.result["value"]) == (5, 0.0)
@@ -236,9 +236,7 @@ def test_fewer_follow_up_orders_bought_with_fewer_clean_merges_is_met_at_a_cost(
         {"metric": "clean_runs", "counted": 5, "value": 2, "fell": True, "too_few": False}
     ]
     assert [g.kind for g in store.goals("k", states=("met",))] == []
-    shown = next(
-        g for g in goals.page(store, "k", before + after, [proposal("p")]) if g["id"] == done.id
-    )
+    shown = next(g for g in goals.page(store, "k") if g["id"] == done.id)
     assert shown["state"] == "met_at_a_cost" and shown["progress"] == {"counted": 5, "value": 0.0}
     assert shown["guardrails"] == [
         {
@@ -259,7 +257,7 @@ def test_better_proposals_bought_with_fewer_started_ones_is_met_at_a_cost(tmp_pa
         _scout("b", "declined", 30, started=True),
         _scout("m2", "merged", 40, started=True),
     ]
-    goals.review(store, "k", [], decided, 100)
+    reviewed(store, [], decided, 100)
     assert _open(store, "source").guardrails[0]["baseline"] == {"counted": 4, "value": 4}
 
     # Nothing was declined any more, because hardly anything was started: three of the
@@ -270,7 +268,7 @@ def test_better_proposals_bought_with_fewer_started_ones_is_met_at_a_cost(tmp_pa
         _scout("n3", "merged", 220, started=True),
         _scout("n4", "rejected", 230, started=False),
     ]
-    goals.review(store, "k", [], decided + later, 300)
+    reviewed(store, [], decided + later, 300)
     (done,) = store.goals("k", states=("met_at_a_cost",))
     assert done.kind == "source"
     assert done.reason == {"code": "guardrail_fell", "guardrails": ["started_proposals"]}
@@ -281,9 +279,9 @@ def test_better_proposals_bought_with_fewer_started_ones_is_met_at_a_cost(tmp_pa
 def test_a_goal_that_holds_its_guardrail_is_plainly_met(tmp_path: Path) -> None:
     store = _store(tmp_path)
     before = _pushed(20, (3, 4, 3, 0, 5))
-    goals.review(store, "k", before, [proposal("p")], 100)
+    reviewed(store, before, [proposal("p")], 100)
     after = _pushed(200, (0, 0, 1, 1, 0))
-    goals.review(store, "k", before + after, [proposal("p")], 300)
+    reviewed(store, before + after, [proposal("p")], 300)
     (done,) = [g for g in store.goals("k", states=("met",)) if g.kind == "nudges"]
     assert done.reason == {"code": "target_met"}
     assert done.result["guardrails"][0]["fell"] is False
@@ -291,11 +289,16 @@ def test_a_goal_that_holds_its_guardrail_is_plainly_met(tmp_path: Path) -> None:
 
 def test_a_missed_goal_says_so_in_its_reason(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    goals.review(store, "k", [], [proposal("p")], 1_000)
-    goals.review(store, "k", history("p", "cfxrc", start=2_000), [proposal("p")], 3_000)
+    reviewed(store, [], [proposal("p")], 1_000)
+    reviewed(store, history("p", "cfxrc", start=2_000), [proposal("p")], 3_000)
     (missed,) = store.goals("k", states=("missed",))
-    assert missed.reason == {"code": "target_missed"}
-    assert len(store.lessons("k")) == 1
+    assert (missed.reason["code"], missed.reason["cause"]) == ("target_missed", "chance")
+    assert missed.reason["counts"] == {
+        "window": {"value": 2, "of": 5},
+        "before": {"value": 0, "of": 0},
+        "too_few": True,
+    }
+    assert store.lessons("k") == [], "a miss by chance teaches nothing"
 
 
 def test_a_goal_for_a_source_folio_no_longer_answers_for_is_given_up(
@@ -306,12 +309,12 @@ def test_a_goal_for_a_source_folio_no_longer_answers_for_is_given_up(
         _scout("a", "declined", 20, started=True),
         _scout("b", "discarded", 30, started=False),
     ]
-    goals.review(store, "k", [], decided, 100)
+    reviewed(store, [], decided, 100)
     goal = _open(store, "source")
     one_more = [*decided, _scout("c", "merged", 200, started=True)]
 
     monkeypatch.setattr(record, "OWN_SOURCES", ("issue", "signal", "idea"))
-    assert goals.review(store, "k", [], one_more, 300) is True
+    assert reviewed(store, [], one_more, 300) is True
     (gone,) = store.goals("k", states=("given_up",))
     assert gone.id == goal.id and gone.reason == {"code": "source_off"}
     assert (gone.result["counted"], gone.result["value"], gone.settled_ms) == (1, 0, 300)
@@ -346,17 +349,13 @@ def test_a_level_goal_is_superseded_when_the_project_falls_below_its_level(
     store = _store(tmp_path)
     proposals = [proposal("p"), proposal("big", level=2)]
     risen = history("p", "ccc", start=10)
-    goals.review(store, "k", risen, proposals, 100)
+    reviewed(store, risen, proposals, 100)
     old = _open(store, "level")
     assert old.subject == "2"
 
     # One level-2 run is in, then three level-1 runs fail: the project is at level 1 again.
-    fallen = [
-        *risen,
-        *history("big", "c", start=200, cell="scout/fix/2"),
-        *history("p", "fff", start=300),
-    ]
-    assert goals.review(store, "k", fallen, proposals, 400) is True
+    fallen = [*risen, *history("big", "c", start=200), *history("p", "fff", start=300)]
+    assert reviewed(store, fallen, proposals, 400) is True
     new = _open(store, "level")
     assert new.subject == "1" and new.parents == [{"kind": "goal", "id": old.id}]
     (replaced,) = store.goals("k", states=("superseded",))
@@ -365,7 +364,7 @@ def test_a_level_goal_is_superseded_when_the_project_falls_below_its_level(
     assert (replaced.result["counted"], replaced.result["value"]) == (1, 1)
     assert replaced.settled_ms == 400 and replaced.target == 3
     assert store.lessons("k") == [], "a goal that was replaced teaches nothing"
-    assert goals.review(store, "k", fallen, proposals, 500) is False
+    assert reviewed(store, fallen, proposals, 500) is False
 
 
 def test_the_ends_a_goal_can_have() -> None:
@@ -419,14 +418,14 @@ def test_a_file_from_before_opens_without_loss(tmp_path: Path) -> None:
     # Opened a second time, the step is not taken twice and nothing is lost.
     store = FolioStore(path)
     assert len(store.goals("k")) == 3
-    shown = {g["id"]: g for g in goals.page(store, "k", [], [proposal("p")])}
+    shown = {g["id"]: g for g in goals.page(store, "k")}
     assert set(shown["old-missed"]) == GOAL_FIELDS
     assert shown["old-missed"]["progress"] == {"counted": 4, "value": 3}
     assert shown["old-missed"]["guardrails"] == [] and shown["old-missed"]["prediction"] == {}
 
     # The goal that was open before is counted and ended like any other, with no guardrail.
     runs = history("p", "ccxcc", start=100)
-    assert goals.review(store, "k", runs, [proposal("p")], 500) is True
+    assert reviewed(store, runs, [proposal("p")], 500) is True
     (ended_now,) = [g for g in store.goals("k") if g.id == "old-open"]
     assert (ended_now.state, ended_now.reason) == ("met", {"code": "target_met"})
     assert ended_now.result == {"counted": 5, "value": 4, "guardrails": []}

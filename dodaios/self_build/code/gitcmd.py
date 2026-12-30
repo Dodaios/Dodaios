@@ -36,9 +36,10 @@ def run(
     *,
     timeout: float = GIT_TIMEOUT_S,
     env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
 ) -> Result:
-    """Run ``argv`` in ``cwd``. Never raises: a missing program or a timeout is a
-    non-zero :class:`Result` whose ``err`` says which."""
+    """Run ``argv`` in ``cwd``, with ``stdin`` as its input when given. Never raises: a
+    missing program or a timeout is a non-zero :class:`Result` whose ``err`` says which."""
     child = dict(os.environ if env is None else env)
     # Never wait on a credential or editor prompt nobody can see.
     child["GIT_TERMINAL_PROMPT"] = "0"
@@ -59,6 +60,7 @@ def run(
             check=False,
             env=child,
             creationflags=NO_WINDOW_CREATIONFLAGS,
+            input=stdin,
         )
     except FileNotFoundError:  # reported in the Result, which every caller checks
         return Result(127, "", f"{argv[0]} is not installed")
@@ -69,11 +71,17 @@ def run(
     return Result(done.returncode, done.stdout or "", done.stderr or "")
 
 
-def git(args: Sequence[str], cwd: str | Path, *, timeout: float = GIT_TIMEOUT_S) -> Result:
+def git(
+    args: Sequence[str],
+    cwd: str | Path,
+    *,
+    timeout: float = GIT_TIMEOUT_S,
+    stdin: str | None = None,
+) -> Result:
     """Run git so that nothing the repository names starts, but for two things.
 
     A server needs the repository's own ssh command and credentials, and a new
-    folder that someone commits in needs its filters.
+    folder that someone commits in needs its filters. ``stdin`` is git's input when given.
     """
     from dodaios.core.git_safe import passive_git, person_git_prefix
 
@@ -83,13 +91,17 @@ def git(args: Sequence[str], cwd: str | Path, *, timeout: float = GIT_TIMEOUT_S)
     args = ["-c", "core.longpaths=true", *args]
     command = args[2]
     filled = args[2:4] == ["worktree", "add"] and "--no-checkout" not in args
+    env: dict[str, str] | None = None
     if filled or command in ("fetch", "ls-remote", "push"):
-        return run([*person_git_prefix(hooks=False), *args], cwd, timeout=timeout)
-    try:
-        argv, env = passive_git(cwd, args, exact=command in ("add", "commit"))
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:  # reported in the Result
-        return Result(126, "", str(exc))
-    return run(argv, cwd, timeout=timeout, env=env)
+        argv = [*person_git_prefix(hooks=False), *args]
+    else:
+        try:
+            argv, env = passive_git(cwd, args, exact=command in ("add", "commit"))
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:  # reported in the Result
+            return Result(126, "", str(exc))
+    if stdin is None:
+        return run(argv, cwd, timeout=timeout, env=env)
+    return run(argv, cwd, timeout=timeout, env=env, stdin=stdin)
 
 
 def out(args: Sequence[str], cwd: str | Path) -> str:

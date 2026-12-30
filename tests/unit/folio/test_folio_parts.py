@@ -120,6 +120,7 @@ def _settled(level: int, state: str, n: int, *, corrected: bool = False) -> Run:
         data={"corrected": corrected},
         updated_ms=n,
         cell=f"scout/fix/{level}",
+        level=level,
     )
 
 

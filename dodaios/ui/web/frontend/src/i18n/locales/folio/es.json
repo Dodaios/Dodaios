@@ -483,6 +483,7 @@
       },
       "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
       "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios, también la más reciente.",
+      "mastered_title_at": "Al menos {clean} de sus últimas {of} ejecuciones se fusionaron sin cambios, también la más reciente.",
       "sources": "De dónde vienen las propuestas",
       "source": {
         "proposed": "propuestas: {n}",
@@ -511,7 +512,8 @@
       },
       "standing": {
         "losing": "Pierde terreno: estaba dominado antes de una de sus últimas cinco ejecuciones, y ya no lo está.",
-        "resting": "En pausa: por ahora {name} no empieza este trabajo por su cuenta."
+        "resting": "En pausa: por ahora {name} no empieza este trabajo por su cuenta.",
+        "losing_at": "Pierde terreno: estaba dominado antes de una de sus últimas {n} ejecuciones, y ya no lo está."
       },
       "last_one": "Su última ejecución",
       "last": "Sus últimas {n} ejecuciones, la más reciente primero"
@@ -567,6 +569,33 @@
       "collapse_all": "Contraer todo",
       "expand_all": "Expandir todo",
       "viewed": "Revisado"
+    },
+    "worth": {
+      "state": "Una pregunta para ti",
+      "title": "¿Valió la pena «{what}»?",
+      "asked": "preguntada {when}",
+      "label": "¿Valió la pena?",
+      "about_run": "Un cambio fusionado",
+      "about_goal": "Una meta cumplida",
+      "finished_run": "fusionado el {when}",
+      "finished_goal": "terminada el {when}",
+      "worth": "Valió la pena",
+      "not_worth": "No valió la pena",
+      "note": "Una frase, si quieres",
+      "stop": "Dejar de preguntar",
+      "count": "valió la pena: {n} de {total} respuestas",
+      "count_one": "valió la pena: {n} de {total} respuesta",
+      "count_few": "valió la pena: {n} de {total} respuestas, muy pocas para decir algo",
+      "count_few_one": "valió la pena: {n} de {total} respuesta, muy pocas para decir algo",
+      "rest": "No valió la pena dos veces seguidas: {name} no se pone ninguna meta de este tipo hasta el {until}.",
+      "off": "Apagaste la pregunta semanal sobre si valió la pena.",
+      "on": "Volver a preguntar",
+      "refused": {
+        "wrong_answer": "La respuesta es «Valió la pena» o «No valió la pena».",
+        "too_long": "La frase tiene más de {n} caracteres.",
+        "no_question": "Esta pregunta ya no existe.",
+        "not_open": "Esta pregunta está cerrada: ya se respondió o se acabó su plazo."
+      }
     }
   }
 }

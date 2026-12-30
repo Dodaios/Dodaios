@@ -855,8 +855,11 @@ def test_the_log_keeps_the_newest_500_decisions_of_a_project(tmp_path: Path) -> 
     assert [d.run for d in log.decisions("one")] == runs[:0:-1], "the oldest goes"
 
 
-def test_the_bound_folio_keeps_is_more_than_the_record_reads() -> None:
-    assert decisions.KEEP > record.RUNS_READ
+def test_the_bound_folio_keeps_holds_four_months_of_its_own_choices() -> None:
+    """The newest 500 decisions of a project are four months of its runs at the cap of four
+    self-started runs a day. (The bound once followed the 400 runs the record read; the
+    record now counts every run of a kind of work, so only the months are left.)"""
+    assert decisions.KEEP >= 4 * 30 * loop.MAX_AUTO_RUNS_PER_DAY
 
 
 def test_no_private_text_is_stored(tmp_path: Path) -> None:

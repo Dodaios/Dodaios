@@ -214,6 +214,18 @@ there decide what happens at a limit:
 Without the last switch, a stopped answer offers **Continue at** the reset time when the
 provider names one.
 
+### Add a Subscription
+
+Select **Add subscription** at the end of that tab and pick the tool. A tool that is not
+installed is installed first. How you sign in depends on the tool:
+
+| Tool | Sign-in | Several accounts |
+|---|---|---|
+| Claude Code, Codex, Grok Build | In the app, through your browser | Yes |
+| Kimi Code | In the app, through your browser | No |
+| Antigravity, Devin | In the tool's own terminal window, so the computer needs a screen | No |
+| GLM Coding Plan | With its API key | No |
+
 ## How It Fits Together
 
 1. You, your assistant, or another agent starts a coding chat.

@@ -576,6 +576,7 @@ def spawn_external(
         path_refresh_command,
         spawn_external_terminal,
     )
+    from dodaios.clis.installer import command_line
 
     reg = _require_registry(request)
     spec = reg.catalog().get(name)
@@ -595,7 +596,7 @@ def spawn_external(
                 ok=False,
                 error=f"No install method '{body.method}' for {name}",
             )
-        steps = [" ".join(cmd_argv)]
+        steps = [command_line(cmd_argv)]
         if spec.auth.type == "oauth_cli" and spec.auth.login_command:
             steps += [path_refresh_command(), " ".join(spec.auth.login_command)]
         command = chain_commands(steps)
