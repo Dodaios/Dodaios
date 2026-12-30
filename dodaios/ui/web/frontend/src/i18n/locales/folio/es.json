@@ -484,7 +484,7 @@
         "same": "Sin cambio: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores."
       },
       "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
-      "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios. {name} empieza antes otros tipos de trabajo.",
+      "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios, también la más reciente.",
       "sources": "De dónde vienen las propuestas",
       "source": {
         "proposed": "propuestas: {n}",
@@ -512,7 +512,7 @@
         "declined": "Declinada por el agente"
       },
       "standing": {
-        "losing": "Pierde terreno: sus ejecuciones recientes salieron peor que las anteriores.",
+        "losing": "Pierde terreno: estaba dominado antes de una de sus últimas cinco ejecuciones, y ya no lo está.",
         "resting": "En pausa: por ahora {name} no empieza este trabajo por su cuenta."
       },
       "last_one": "Su última ejecución",

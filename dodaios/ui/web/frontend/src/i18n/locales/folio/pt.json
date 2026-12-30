@@ -484,7 +484,7 @@
         "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
-      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
+      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações, incluindo a mais recente.",
       "sources": "De onde vêm as propostas",
       "source": {
         "proposed": "propostas: {n}",
@@ -512,7 +512,7 @@
         "declined": "Recusada pelo agente"
       },
       "standing": {
-        "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
+        "losing": "A perder terreno: estava dominado antes de uma das suas últimas cinco execuções, e já não está.",
         "resting": "Em pausa: por agora {name} não começa este trabalho por si."
       },
       "last_one": "A sua última execução",

@@ -698,13 +698,23 @@
     },
     "choice": {
       "sealed": "Started because you approved it.",
+      "lot": "Drawn by lot among the {n} proposals that may start by themselves right now: one start in five is, so that no kind of work is left out for good.",
+      "goal_level": "Chosen because it counts toward the open goal to reach level {level}.",
+      "goal_source": "Chosen because it counts toward the open goal for better proposals from the source '{source}'.",
+      "goal_nudges": "Chosen because it counts toward the open goal to need fewer follow-up orders.",
       "only": "Chosen because it is the only proposal that may start by itself right now.",
       "new": "Chosen because no run of this kind of work has finished here yet.",
-      "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",
-      "uncertain": "Chosen because the outcome of this kind of work is the least certain here: {clean} of {n} runs merged unchanged.",
-      "unmastered": "Chosen because every other kind of work that could start is mastered here. Runs of this kind finished so far: {n}.",
-      "mastered": "Chosen although this kind of work is mastered here ({clean} of the last {n} runs merged unchanged): nothing else may start by itself.",
-      "order": "Chosen in the usual order: every kind of work that could start is known equally well here. Runs finished of each: {n}."
+      "fewest": "Chosen because fewer runs of this kind have finished here than of any other kind of work that may start by itself right now. Runs of this kind finished so far: {n}.",
+      "losing": "Chosen because this kind of work is losing ground here: it was mastered before one of its last {n} runs and is not now; {clean} of those {n} merged unchanged.",
+      "learning": "Chosen because, of the kinds of work still being learned that may start by themselves right now, the record of this one moves the most: among its newest runs, {recent} of {n} merged unchanged, against {before} of {n} among the runs before them.",
+      "learning_fewest": "Chosen because, of the kinds of work still being learned that may start by themselves right now, this one has the fewest finished runs ({runs}), so its record says the least yet: among its newest runs, {recent} of {n} merged unchanged, against {before} of {n} among the runs before them.",
+      "learning_waited": "Chosen because, of the kinds of work still being learned that may start by themselves right now, this one has waited the longest since a run of it finished: among its newest runs, {recent} of {n} merged unchanged, against {before} of {n} among the runs before them.",
+      "learning_only": "Chosen because it is the only kind of work still being learned that may start by itself right now; every other kind that may is mastered, or its record moves too little to learn from: among its newest runs, {recent} of {n} merged unchanged, against {before} of {n} among the runs before them.",
+      "learning_weighed": "Chosen because, of the kinds of work still being learned that may start by themselves right now, this one comes first once its learning progress, its number of finished runs and how long it waited are weighed together: among its newest runs, {recent} of {n} merged unchanged, against {before} of {n} among the runs before them.",
+      "due": "Chosen to look at mastered work again: {clean} of its last {n} runs merged unchanged, and none has finished for {days} days. A skill left alone can slip.",
+      "mastered": "Chosen because this kind of work is mastered here ({clean} of its last {n} runs merged unchanged), and every other kind that may start by itself right now is mastered too, or its record moves too little to learn from.",
+      "flat": "Chosen although the record of this kind of work moves too little to learn from here ({clean} of {n} runs merged unchanged): so does the record of every other kind that may start by itself right now.",
+      "order": "Chosen in the usual order, the project, the source and the oldest first: by the record, another proposal that may start by itself right now stands as high as this one. Runs of this kind finished so far: {n}."
     },
     "status": {
       "paused": "Paused: nothing new starts.",
