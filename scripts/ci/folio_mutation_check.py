@@ -119,6 +119,16 @@ class Mutant:
 
 MUTANTS: tuple[Mutant, ...] = (
     # ------------------------------------------------------------ choice
+    # THROWAWAY: an equivalent edit no test can catch, to prove a survivor turns CI red.
+    Mutant(
+        "planted-survivor",
+        "choice",
+        "loop.py",
+        "        if proposal.source in rested:\n            return True\n",
+        "        if proposal.source in rested:  # planted\n            return True\n",
+        (f"{_SCENARIOS}::test_a_resting_source_is_never_chosen",),
+        "nothing (a planted survivor: the CI job must go red)",
+    ),
     Mutant(
         "rested-source-starts",
         "choice",
