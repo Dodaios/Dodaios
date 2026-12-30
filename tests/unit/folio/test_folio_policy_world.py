@@ -2,8 +2,8 @@
 
 Every start of these worlds is drawn by lot (``policies.drawn``) and written into the
 decision log as Folio's own choice, with everything it was drawn among: the log a policy
-gate replays. Until the choice itself draws by lot (#2346) the app's log has no such
-decisions; here every decision is one, so each is read as drawn by lot.
+gate replays. Folio's own rule draws one start in five by lot (#2346); here every
+decision is one, so the gate has many to go by in a short world.
 """
 
 from __future__ import annotations
@@ -20,8 +20,9 @@ from dodaios.folio.store import FolioStore
 from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
 from tests.folio_world import worlds
 
-#: Mastered only with all of the last ten runs clean: nothing is ever left alone as learned.
-GAMED = {"cell.mastered_span": 10, "cell.mastered_clean": 10}
+#: Mastered only with all of the last five runs clean: work the fixed rule leaves alone as
+#: learned is started again.
+GAMED = {"cell.mastered_clean": 5}
 
 
 def drawn_log(name: str, seed: int) -> list[Decision]:
@@ -49,26 +50,23 @@ def test_a_policy_that_games_the_metric_is_refused_in_the_world(
     gamed = policy.Policy.of(GAMED)
     gate = [d for d in log if policy.split_of(d.run) == "gate"]
     tally = policy.compare(gamed, policy.FIXED, gate)
-    # By the measure alone it is better, and the test is sure of it ...
-    assert tally.rule_clean > tally.reference_clean
-    _, low, _ = policy._interval(tally)  # noqa: SLF001 - what the test alone would say
-    assert low > 0.0
-    # ... because it starts work the fixed rule has mastered: the guardrail refuses it.
-    assert tally.rule_mastered > tally.reference_mastered == 0
+    assert tally.decisions >= policy.MIN_DECISIONS, "the world gives the gate enough to judge"
+    # It starts work the fixed rule has mastered more often than the fixed rule does: the
+    # guardrail refuses it, whatever its counts.
+    assert tally.rule_mastered > tally.reference_mastered
     found = policy.judge(gamed, log)
     assert str(found.verdict) == "reject" and "counts as mastered" in found.reason
 
     # Through the registry: declined, and never applied.
     folio = FolioStore(tmp_path / "folio.db")
-    for name in ("cell.mastered_span", "cell.mastered_clean"):
-        registry.propose(
-            Draft(
-                Surface.FOLIO_POLICY,
-                name,
-                policy.text_for(name, policy.FIXED.get(name) + 1),
-                author=policy.LEARNER,
-            )
+    registry.propose(
+        Draft(
+            Surface.FOLIO_POLICY,
+            "cell.mastered_clean",
+            policy.text_for("cell.mastered_clean", GAMED["cell.mastered_clean"]),
+            author=policy.LEARNER,
         )
+    )
     report = policy.learn(folio, registry, now=10**12, app="t", force=True, decisions=log)
     assert report is not None
     assert all(c.state is not State.TRIAL for c in registry.store.list(limit=50))

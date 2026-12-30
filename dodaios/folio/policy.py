@@ -1,13 +1,12 @@
 """Folio's choice and goal rules as one policy: values a learner may move, limits it may not.
 
-The thresholds Folio's rules used to hold as constants (the windows of the
-record, the rest of a source, the band of a goal's target, the order of
-preferences in the choice) are declared here, each as a :class:`Setting` with
-the value the app ships with and its limits. :func:`current` is the one place
-the rest of Folio reads them from (:mod:`.record`, :mod:`.goals`,
-:mod:`.choice`). With nothing learned it answers :data:`FIXED`, the defaults,
-and Folio behaves exactly as it did before (docs/folio.md, "Folio changes its
-own rules only by measurement").
+The thresholds Folio's rules used to hold as constants (the numbers and the order
+of the choice, the windows of the record, the rests, the band of a goal's
+target) are declared here, each as a :class:`Setting` with the value the app
+ships with and its limits. :func:`current` is the one place the rest of Folio
+reads them from (:mod:`.choice`, :mod:`.record`, :mod:`.goals`). With nothing
+learned it answers :data:`FIXED`, the defaults, and Folio behaves exactly as it
+did before (docs/folio.md, "Folio changes its own rules only by measurement").
 
 A changed value is a self-change of the surface ``folio_policy``
 (``dodaios/self_change``): versioned, measured, undone and locked like every
@@ -18,46 +17,47 @@ other. Its flow, all of it in this file:
    surface waits or is on trial (a value the person locked is theirs and does not
    count). It picks the neighbour of the policy in effect that did best on the
    *practice* half of the decisions drawn by lot, and leaves out for
-   :data:`SKIP_MS` every value that was turned down or taken back.
+   :data:`SKIP_MS` every value that was turned down or taken back, counted from
+   when that happened.
 2. **The gate** (:func:`judge`) replays the candidate on the decision log
-   (:mod:`.decisions`), on the other half of the decisions drawn by lot, the
-   half no learner looked at. Only there was the run picked without any rule,
-   so the runs a rule agrees with are a fair sample of what it would start.
-   Per decision the candidate scores the run's clean merge when it would have
-   picked it, the fixed rule the same, and the difference goes into the
-   sequential test of ``dodaios/rsi/sequential.py``. It passes only when the
-   range of the mean difference lies above zero, the candidate picks work the
-   fixed rule counts as mastered no more often than the fixed rule does (the
-   guardrail), and it is not worse than the policy in effect. Otherwise it
-   stays a candidate and is never applied; one that is clearly worse, games
-   the guardrail or waited :data:`WAIT_MS` is declined.
+   (:mod:`.decisions`), on the other half of the decisions drawn by lot, the half
+   no learner looked at. Only there was the run picked without any rule, so the
+   runs a rule agrees with are a fair sample of what it would start. Per
+   decision the candidate scores the run's clean merge when it would have picked
+   it, the fixed rule the same, and the difference goes into the sequential test
+   of ``dodaios/rsi/sequential.py``. It passes only when the range of the mean
+   difference lies above zero, the candidate picks work the fixed rule counts as
+   mastered no more often than the fixed rule does (the guardrail), and it is not
+   behind the policy in effect on the same decisions. Otherwise it stays a
+   candidate and is never applied; one that is clearly worse, games the guardrail
+   or waited :data:`WAIT_MS` is declined.
 3. **On trial** (:func:`hold`): a passed candidate is applied through the
-   registry and compared again, on the decisions drawn by lot after it went in,
-   with the fixed rule and with the rules without it. It is kept once the range
-   against the fixed rule lies above zero, or after :data:`TRIAL_DECISIONS`
-   decisions when its runs merged as built more often than the fixed rule's;
-   never while it is behind the rules without it. It is taken back as soon as it
-   is clearly worse than either or the guardrail falls, and after
-   :data:`TRIAL_DECISIONS` decisions that did not show it better.
+   registry and judged again on the decisions drawn by lot after it went in,
+   twice: against the fixed rule, and against the rules in effect without it, so
+   the value is judged by what it adds and an earlier learned value cannot carry
+   it. It is kept once the range against the fixed rule lies above zero, or after
+   :data:`TRIAL_DECISIONS` such decisions when its runs merged as built more
+   often than the fixed rule's; never while it is behind the rules without it.
+   It is taken back as soon as it is clearly worse than either or the guardrail
+   falls, and after :data:`TRIAL_DECISIONS` decisions that did not show it
+   better. A value the person locked is neither kept nor taken back.
 4. **After an app update** (:func:`recheck`) every learned value in effect is
    judged again on the gate's half of the whole log, the newest first, each with
-   and without itself: taken back when the rules are worse with it.
+   and without itself: taken back when the rules do worse with it.
 
 **The yardstick never moves.** What a run counts as (``record.outcome``, a merge
-as built), which decisions were drawn by lot, the split, the test and the
-guardrail's idea of "mastered" (always :data:`FIXED`'s) are fixed here and in
-the files the kernel reads its evidence through. A policy is data: a value per
-setting, checked against the limits below by the gate's own check before
-anything is recorded (``dodaios/self_change/gate.py``). No setting names what a
-run is measured with, and a setting the log cannot measure is refused: nothing
-could tell whether a change of it helped. This file and the limits in it are
-kernel paths (``dodaios/self_change/surfaces.py``): no self-change may edit them.
-
-A second measure is shown and decides nothing yet (:func:`calibration`): how
-often a goal's prediction was right, by the measure of the Folio page's own
-calibration (#2353): within :data:`CALIBRATION_CLOSE` of its result, a miss the
-surroundings caused left out; for the goals opened before the first learned
-value went in and after.
+as built), which decisions were drawn by lot (the lot of :mod:`.choice`, which
+reads only what ships), the split, the test and the guardrail's idea of
+"mastered" (always :data:`FIXED`'s) are fixed here and in the files the kernel
+reads its evidence through. A policy is data: a value per setting, checked
+against the limits below by the gate's own check before anything is recorded
+(``dodaios/self_change/gate.py``). No setting names what a run is measured
+with, and a setting the log cannot measure is refused: nothing could tell
+whether a change of it helped. The limits keep every value the log measures
+within what it stores of each kind of work (:data:`.decisions.WINDOW`, its newest
+10 runs), so a replay never reads further back than the log holds. This file and
+the limits in it are kernel paths (``dodaios/self_change/surfaces.py``): no
+self-change may edit them.
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -78,8 +79,9 @@ if TYPE_CHECKING:
     from dodaios.self_change import SelfChangeRegistry
     from dodaios.self_change.store import Change
 
+    from .choice import Candidate
     from .decisions import Decision
-    from .store import FolioStore
+    from .store import FolioStore, Goal
 
 log = logging.getLogger(__name__)
 
@@ -90,31 +92,24 @@ LEARNER: Final[str] = "folio-learner"
 #: The file the values learned so far live in, in the data folder.
 FILE_NAME: Final[str] = "folio_policy.json"
 
-#: A learning round runs at most this often: once a day, like the assistant's own round
-#: (``dodaios/rsi/night.py``, ``EVERY_S``). Slow on purpose: a round proposes one value.
+#: A learning round runs at most this often: about once a day, like the assistant's own
+#: round (``dodaios/rsi/night.py``). Slow on purpose: a round proposes one value.
 ROUND_MS: Final[int] = 20 * 3_600_000
-#: Decisions drawn by lot, with a known end, the gate's half must hold before it says
-#: anything but "too few": with fewer, one run moves a count by a twentieth or more.
+#: Decisions drawn by lot, with a known end, a half must hold before the gate says anything
+#: but "too few", and before the learner proposes: with fewer, one run moves a count by a
+#: twentieth or more.
 MIN_DECISIONS: Final[int] = 20
 #: A candidate the log cannot decide in this long is declined, so the learner can try
 #: another; a month is about 25 decisions drawn by lot at Folio's pace.
 WAIT_MS: Final[int] = 30 * 86_400_000
 #: Decisions drawn by lot after a value went in that settle its trial when the range has
-#: not settled it before: kept when it is still not behind the fixed rule, else taken back.
+#: not settled it before: kept when it is ahead of the fixed rule and not behind the rules
+#: without it, else taken back.
 TRIAL_DECISIONS: Final[int] = 30
 #: A value the gate declined, or that was taken back (by its trial, by a recheck or by the
-#: person), is not proposed again for this long after that happened: the night learner's
-#: skip (``dodaios/rsi/night.py``, ``_SKIP_MS``).
+#: person), is not proposed again for this long after that happened, and one that waits is
+#: not proposed twice: the night learner's skip (``dodaios/rsi/night.py``, ``_SKIP_MS``).
 SKIP_MS: Final[int] = 30 * 86_400_000
-#: A goal's prediction is right when its result lies within this of it: ``CLOSE`` of the
-#: Folio page's calibration (#2353, ``dodaios/folio/calibration.py``), so both pages count
-#: the same goals the same way. A prediction is rounded to a whole run or proposal.
-CALIBRATION_CLOSE: Final[float] = 0.5
-#: The ends of a goal whose window was measured to the end (``SCORED`` of #2353).
-_SCORED: Final[frozenset[str]] = frozenset({"met", "met_at_a_cost", "missed"})
-#: Causes of a miss that say nothing about the prediction: the surroundings broke
-#: (``NOT_THE_BET`` of #2353).
-_NOT_THE_BET: Final[frozenset[str]] = frozenset({"surroundings"})
 
 _DAY_MS: Final[int] = 86_400_000
 
@@ -130,27 +125,29 @@ class PolicyError(ValueError):
 class Setting:
     """One value of the policy: what it ships with and the limits a learner never moves.
 
-    A whole number has ``low`` and ``high`` (both allowed); an order is any arrangement of
-    its default's items, nothing added and nothing left out.
+    A number has ``low`` and ``high`` (both allowed) and moves by ``step``; an order is
+    any arrangement of its default's items, nothing added and nothing left out.
     """
 
     name: str
-    default: int | tuple[str, ...]
-    low: int = 0
-    high: int = 0
-    #: ``runs``, ``proposals``, ``days``, ``orders`` or ``order``.
+    default: int | float | tuple[str, ...]
+    low: float = 0
+    high: float = 0
+    #: ``runs``, ``proposals``, ``days``, ``orders``, ``weight`` or ``order``.
     unit: str = ""
     #: One sentence: what a higher value (or the order) does.
     doc: str = ""
     #: The decision log can show what a change of it does to a choice. A setting it cannot
     #: show is never proposed and a proposal of it is refused: nothing could measure it.
     replayed: bool = False
+    #: How far one move of the learner goes: one for a whole number.
+    step: float = 1
 
     @property
     def is_order(self) -> bool:
         return isinstance(self.default, tuple)
 
-    def coerce(self, value: Any) -> int | tuple[str, ...]:
+    def coerce(self, value: Any) -> int | float | tuple[str, ...]:
         """``value`` as this setting holds it, or :class:`PolicyError`."""
         if isinstance(self.default, tuple):
             if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
@@ -159,38 +156,48 @@ class Setting:
             if sorted(found) != sorted(self.default):
                 raise PolicyError(f"{self.name} orders {list(self.default)}, not {list(found)}")
             return found
-        if isinstance(value, bool) or not isinstance(value, int):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise PolicyError(f"{self.name} is a number, not {value!r}")
+        if isinstance(self.default, int) and not isinstance(value, int):
             raise PolicyError(f"{self.name} is a whole number, not {value!r}")
-        if not self.low <= value <= self.high:
+        if not math.isfinite(value) or not self.low <= value <= self.high:
             raise PolicyError(f"{self.name} must be {self.low} to {self.high}, not {value}")
-        return int(value)
+        steps = (value - self.low) / self.step
+        if abs(steps - round(steps)) > 1e-9:
+            raise PolicyError(f"{self.name} moves in steps of {self.step}, not to {value}")
+        return int(value) if isinstance(self.default, int) else float(value)
 
-    def neighbours(self, value: Any) -> list[int | tuple[str, ...]]:
+    def neighbours(self, value: Any) -> list[int | float | tuple[str, ...]]:
         """The values one step from ``value`` within the limits: the learner's moves."""
         if isinstance(value, tuple):
-            swaps: list[int | tuple[str, ...]] = []
+            swaps: list[int | float | tuple[str, ...]] = []
             for i in range(len(value) - 1):
                 moved = list(value)
                 moved[i], moved[i + 1] = moved[i + 1], moved[i]
                 swaps.append(tuple(moved))
             return swaps
-        return [v for v in (value - 1, value + 1) if self.low <= v <= self.high]
+        moves = (value - self.step, value + self.step)
+        return [self.coerce(v) for v in moves if self.low <= v <= self.high]
 
     def choices(self) -> int:
         """How many values the limits allow."""
         if isinstance(self.default, tuple):
             return len(list(permutations(self.default)))
-        return self.high - self.low + 1
+        return round((self.high - self.low) / self.step) + 1
 
 
-#: Every setting, with the value Folio's rules had as a constant and the limits.
+#: Every setting, with the value Folio's rules had as a constant and the limits. The
+#: windows the decision log replays stay within the newest 10 runs it keeps of a kind of
+#: work: "mastered" and "losing ground" read twice the mastered span, the progress twice its
+#: span.
 SETTINGS: Final[tuple[Setting, ...]] = (
-    # ---- the choice of the next run (choice.py); after a mastered kind of work is skipped
+    # ---- the choice of the next run (choice.py)
     Setting(
-        "choice.order",
-        ("fewest", "uncertain"),
+        "choice.standings",
+        ("new", "losing", "due", "learning", "mastered", "flat"),
         unit="order",
-        doc="Which preference decides first: the fewest settled runs, or the least certain.",
+        doc="Which standing of a kind of work starts first: new, losing ground, due again, "
+        "still being learned, mastered, flat.",
         replayed=True,
     ),
     Setting(
@@ -200,12 +207,68 @@ SETTINGS: Final[tuple[Setting, ...]] = (
         doc="Among equal kinds of work, whose proposal starts first.",
         replayed=True,
     ),
+    Setting(
+        "choice.try_first",
+        2,
+        2,
+        5,
+        "runs",
+        "How often every kind of work is tried before any is preferred to another.",
+        replayed=True,
+    ),
+    Setting(
+        "choice.flat_after",
+        10,
+        6,
+        20,
+        "runs",
+        "From how many runs on a kind of work must show a change to stay one to learn from.",
+        replayed=True,
+    ),
+    Setting(
+        "choice.flat_gain",
+        2,
+        1,
+        4,
+        "runs",
+        "The change in clean merges it must show, up or down.",
+        replayed=True,
+    ),
+    Setting(
+        "choice.look_again_days",
+        12,
+        4,
+        30,
+        "days",
+        "After how many days without a run mastered work is looked at again.",
+        replayed=True,
+    ),
+    Setting(
+        "choice.wait_weight",
+        0.5,
+        0.25,
+        2.0,
+        "weight",
+        "How much weight work still being learned gains for every such wait.",
+        replayed=True,
+        step=0.25,
+    ),
+    Setting(
+        "choice.doubt",
+        1.0,
+        0.5,
+        2.0,
+        "weight",
+        "How much weight few runs give work still being learned.",
+        replayed=True,
+        step=0.25,
+    ),
     # ---- the record (record.py)
     Setting(
         "cell.mastered_span",
         5,
         3,
-        10,
+        5,
         "runs",
         "Over how many of its last settled runs a kind of work is called mastered.",
         replayed=True,
@@ -214,7 +277,7 @@ SETTINGS: Final[tuple[Setting, ...]] = (
         "cell.mastered_clean",
         4,
         2,
-        10,
+        5,
         "runs",
         "How many of those must have merged as built.",
         replayed=True,
@@ -223,9 +286,18 @@ SETTINGS: Final[tuple[Setting, ...]] = (
         "cell.progress_span",
         4,
         2,
-        8,
+        5,
         "runs",
         "How many newest runs learning progress compares with as many before.",
+        replayed=True,
+    ),
+    Setting(
+        "cell.rest_after",
+        6,
+        3,
+        10,
+        "runs",
+        "How many runs in a row without a clean merge rest a kind of work.",
     ),
     Setting(
         "rest.after",
@@ -235,7 +307,7 @@ SETTINGS: Final[tuple[Setting, ...]] = (
         "proposals",
         "How many unwanted proposals in a row rest a source.",
     ),
-    Setting("rest.days", 14, 3, 30, "days", "How long a rested source starts nothing by itself."),
+    Setting("rest.days", 14, 3, 30, "days", "How long a source or a kind of work rests."),
     # ---- the goals Folio sets itself (goals.py)
     Setting(
         "goal.source_look",
@@ -308,14 +380,20 @@ INDEX: Final[dict[str, Setting]] = {setting.name: setting for setting in SETTING
 def _limits(values: Mapping[str, Any]) -> list[str]:
     """What breaks the limits between values (each value is within its own already).
 
-    A kind of work is mastered only when more than half of its window merged as built,
-    and a goal always asks for better than what opened it: otherwise a policy could make
-    a goal "met" by moving its band instead of by doing better.
+    A kind of work is mastered only when more than half of its window merged as built; a
+    flat kind of work must be able to show the change it is asked for within the span its
+    progress compares; and a goal always asks for better than what opened it: otherwise a
+    policy could make a goal "met" by moving its band instead of by doing better.
     """
     broken: list[str] = []
     span, clean = values["cell.mastered_span"], values["cell.mastered_clean"]
     if not span < 2 * clean <= 2 * span:
         broken.append(f"mastered needs more than half of {span} runs and at most all: {clean}")
+    if values["choice.flat_gain"] > values["cell.progress_span"]:
+        broken.append(
+            f"a change of {values['choice.flat_gain']} cannot show among "
+            f"{values['cell.progress_span']} runs"
+        )
     look, opened = values["goal.source_look"], values["goal.source_open_at"]
     if opened > look:
         broken.append(f"a source goal opens at {opened} of {look} looked at")
@@ -338,6 +416,7 @@ class Policy:
     """A value for every setting, within the limits. Build one with :meth:`of`."""
 
     values: tuple[tuple[str, Any], ...]
+    _index: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def of(cls, values: Mapping[str, Any] | None = None) -> Policy:
@@ -351,16 +430,13 @@ class Policy:
         broken = _limits(merged)
         if broken:
             raise PolicyError("; ".join(broken))
-        return cls(tuple(sorted(merged.items())))
+        return cls(tuple(sorted(merged.items())), merged)
+
+    def __getitem__(self, name: str) -> Any:
+        return self._index[name]
 
     def get(self, name: str) -> Any:
-        for key, value in self.values:
-            if key == name:
-                return value
-        raise KeyError(name)
-
-    def as_dict(self) -> dict[str, Any]:
-        return dict(self.values)
+        return self._index[name]
 
     def changed(self) -> dict[str, Any]:
         """The settings whose value is not the default."""
@@ -374,21 +450,20 @@ class Policy:
         text = json.dumps([[k, list(v) if isinstance(v, tuple) else v] for k, v in self.values])
         return hashlib.sha256(f"{app}\n{text}".encode()).hexdigest()[:16]
 
-    # ---- what the rules read
-
-    def mastered(self, outcomes: Sequence[str]) -> bool:
-        """A kind of work whose settled runs ended so (newest first) counts as mastered."""
-        span = int(self.get("cell.mastered_span"))
-        last = tuple(outcomes[:span])
-        return len(last) >= span and last.count("clean") >= int(self.get("cell.mastered_clean"))
+    # ---- what the rules read besides the plain values
 
     def source_rank(self, source: str) -> int:
-        order = tuple(self.get("choice.sources"))
-        return order.index(source) if source in order else len(order) + 5
+        """Where ``source`` stands in ``choice.sources``; a source it does not name last."""
+        order = tuple(self["choice.sources"])
+        return order.index(source) if source in order else 9
 
     @property
     def rest_ms(self) -> int:
-        return int(self.get("rest.days")) * _DAY_MS
+        return int(self["rest.days"]) * _DAY_MS
+
+    @property
+    def look_again_ms(self) -> int:
+        return int(self["choice.look_again_days"]) * _DAY_MS
 
 
 #: The fixed rule: Folio's rules as the app ships them. The yardstick compares with it.
@@ -406,7 +481,6 @@ def text_for(name: str, value: Any) -> str:
     if setting is None:
         raise PolicyError(f"no setting is called {name!r}")
     held = setting.coerce(value)
-
     data = {"base": _plain(setting.default), "value": _plain(held)}
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
@@ -458,9 +532,7 @@ class Entry:
 
     name: str
     value: Any
-    base: Any
-    #: ``live`` (in effect), ``restale`` (in effect; the default changed since: judged
-    #: again in the next round) or ``dormant`` (no effect, with ``why``).
+    #: ``live`` (in effect) or ``dormant`` (no effect, with ``why``).
     status: str
     why: str = ""
 
@@ -468,7 +540,6 @@ class Entry:
         return {
             "name": self.name,
             "value": _plain(self.value),
-            "base": _plain(self.base),
             "status": self.status,
             "why": self.why,
         }
@@ -567,41 +638,35 @@ def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
     or that cannot stand beside the others rests (``dormant``) and has no effect. Values
     are first taken together, since two of them may only stand beside each other (a
     longer window with more clean runs); only when the whole set breaks a limit between
-    values are they taken one by one, each kept while it fits beside those kept so far.
+    values are they taken one by one, as many kept as fit beside each other.
     """
     entries: dict[str, Entry] = {}
-    found: dict[str, tuple[Any, Any]] = {}
+    found: dict[str, Any] = {}
     for name in sorted(texts):
         try:
             value = value_of(texts[name])
-            base = json.loads(texts[name]).get("base")
-        except (PolicyError, ValueError, AttributeError) as exc:  # rests; the page shows why
-            entries[name] = Entry(name, None, None, "dormant", str(exc))
+        except PolicyError as exc:  # rests; the page shows why
+            entries[name] = Entry(name, None, "dormant", str(exc))
             continue
-        base = tuple(base) if isinstance(base, list) else base
         setting = INDEX.get(name)
         if setting is None:
-            entries[name] = Entry(name, value, base, "dormant", "this version has no such setting")
+            entries[name] = Entry(name, value, "dormant", "this version has no such setting")
             continue
         try:
-            found[name] = (setting.coerce(value), base)
+            found[name] = setting.coerce(value)
         except PolicyError as exc:  # outside today's limits: rests, the page says why
-            entries[name] = Entry(name, value, base, "dormant", str(exc))
-    held = {name: value for name, (value, _base) in found.items()}
+            entries[name] = Entry(name, value, "dormant", str(exc))
     try:
-        Policy.of(held)
+        Policy.of(found)
+        held = dict(found)
     except PolicyError:  # the set breaks a limit between values: keep the most that fit
-        held = _fitting(held, entries, found)
-    for name in held:
-        value, base = found[name]
-        status = "restale" if base != INDEX[name].default else "live"
-        entries[name] = Entry(name, value, base, status)
+        held = _fitting(found, entries)
+    for name, value in held.items():
+        entries[name] = Entry(name, value, "live")
     return [entries[name] for name in sorted(entries)], Policy.of(held)
 
 
-def _fitting(
-    values: Mapping[str, Any], entries: dict[str, Entry], found: Mapping[str, tuple[Any, Any]]
-) -> dict[str, Any]:
+def _fitting(values: Mapping[str, Any], entries: dict[str, Entry]) -> dict[str, Any]:
     """The most values that stand beside each other: as few as possible are left out, the
     first by name among equals. Each one left out rests (an entry in ``entries`` with why).
     """
@@ -617,7 +682,7 @@ def _fitting(
                 try:
                     Policy.of({**held, name: values[name]})
                 except PolicyError as exc:  # cannot stand beside the others: rests, says why
-                    entries[name] = Entry(name, values[name], found[name][1], "dormant", str(exc))
+                    entries[name] = Entry(name, values[name], "dormant", str(exc))
             return held
     return {}
 
@@ -675,24 +740,58 @@ def split_of(run: str) -> str:
     return "gate" if hashlib.sha256(run.encode()).digest()[0] & 1 else "practice"
 
 
-def _gate_half(decisions: Iterable[Decision]) -> list[Decision]:
-    """The gate's half of ``decisions``: the one no learner looked at."""
-    return [d for d in decisions if split_of(d.run) == "gate"]
+def _half(decisions: Iterable[Decision], half: str) -> list[Decision]:
+    return [d for d in decisions if split_of(d.run) == half]
+
+
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    """One decision drawn by lot as a rule is given it, rebuilt once for every rule."""
+
+    decision: Decision
+    candidates: tuple[Candidate, ...]
+    goals: tuple[Goal, ...]
+    #: The proposals whose kind of work the fixed rule counts as mastered.
+    mastered: frozenset[str]
+
+
+def _seen(decisions: Iterable[Decision]) -> list[_Seen]:
+    """The decisions drawn by lot, oldest first, each rebuilt as the rule was given it."""
+    out: list[_Seen] = []
+    for decision in sorted(decisions, key=lambda d: d.n):
+        if not decision.lot:
+            continue
+        candidates = tuple(decision.candidates())
+        mastered = frozenset(
+            c.proposal.id for c in candidates if c.cell is not None and c.cell.mastered_by(FIXED)
+        )
+        out.append(_Seen(decision, candidates, tuple(decision.open_goals()), mastered))
+    return out
+
+
+def _picks(rules: Policy, seen: Sequence[_Seen]) -> list[str | None]:
+    """The proposal ``rules`` would have started at each decision, choosing without a lot:
+    the lot drawn there is what is measured, so a rule that could draw it again would
+    agree with every draw (:func:`.decisions.replay`)."""
+    from .choice import choose
+
+    out: list[str | None] = []
+    for one in seen:
+        chosen = choose(
+            list(one.candidates),
+            goals=one.goals,
+            now=one.decision.at_ms,
+            seed=None,
+            rules=rules,
+        )
+        out.append(chosen.proposal.id if chosen is not None else None)
+    return out
 
 
 def pick(rules: Policy, decision: Decision) -> str | None:
-    """The proposal ``rules`` would have started, given what the decision knew."""
-    from .choice import choose
-
-    chosen = choose(decision.candidates(), rules=rules)
-    return chosen.proposal.id if chosen is not None else None
-
-
-def _mastered_pick(rules: Policy, decision: Decision) -> bool:
-    """Would ``rules`` have started work the fixed rule counts as mastered?"""
-    picked = pick(rules, decision)
-    found = next((o for o in decision.offered if o.proposal == picked), None)
-    return found is not None and FIXED.mastered(found.outcomes)
+    """The proposal ``rules`` would have started at ``decision``, choosing without a lot."""
+    seen = _seen([replace(decision, lot=True)])
+    return _picks(rules, seen)[0]
 
 
 @dataclass(slots=True)
@@ -718,6 +817,11 @@ class Tally:
     def guard_fell(self) -> bool:
         return self.rule_mastered > self.reference_mastered
 
+    @property
+    def behind(self) -> bool:
+        """The rule's runs ended clean less often than the reference's."""
+        return self.rule_clean < self.reference_clean
+
     def public(self) -> dict[str, Any]:
         return {
             "decisions": self.decisions,
@@ -733,28 +837,27 @@ class Tally:
         }
 
 
-def compare(rule: Policy, reference: Policy, decisions: Iterable[Decision]) -> Tally:
-    """Replay both rules on the decisions drawn by lot, oldest first.
+def _tally(
+    seen: Sequence[_Seen], mine: Sequence[str | None], theirs: Sequence[str | None]
+) -> Tally:
+    """Count ``mine`` (a rule's picks) against ``theirs`` (the reference's) on ``seen``.
 
-    Per decision with a known end: the rule scores 1 when it would have started the run that
-    was started and that run merged as built, the reference the same, and the difference of
-    the two goes into the test. Only the start drawn by lot was picked without any rule, so
-    only there is the run a rule agrees with a fair sample of what that rule starts.
+    Per decision with a known end: a rule scores 1 when it would have started the run that
+    was started and that run merged as built, and the difference of the two scores goes
+    into the test.
     """
     from . import record
 
     tally = Tally()
-    for decision in sorted(decisions, key=lambda d: d.n):
-        if not decision.lot:
-            continue
-        mine, theirs = pick(rule, decision), pick(reference, decision)
+    for one, rule, reference in zip(seen, mine, theirs, strict=True):
+        decision = one.decision
         tally.looked += 1
-        tally.rule_mastered += int(_mastered_pick(rule, decision))
-        tally.reference_mastered += int(_mastered_pick(reference, decision))
+        tally.rule_mastered += int(rule in one.mastered)
+        tally.reference_mastered += int(reference in one.mastered)
         if decision.outcome not in record.OUTCOMES:
             continue
         clean = int(decision.outcome == "clean")
-        agree, agreed = int(mine == decision.proposal), int(theirs == decision.proposal)
+        agree, agreed = int(rule == decision.proposal), int(reference == decision.proposal)
         tally.decisions += 1
         tally.rule_agree += agree
         tally.reference_agree += agreed
@@ -763,6 +866,44 @@ def compare(rule: Policy, reference: Policy, decisions: Iterable[Decision]) -> T
         tally.differences.append(float(agree * clean - agreed * clean))
         tally.runs.append(decision.run)
     return tally
+
+
+def compare(rule: Policy, reference: Policy, decisions: Iterable[Decision]) -> Tally:
+    """Replay both rules on the decisions drawn by lot, oldest first (:func:`_tally`). Only
+    the start drawn by lot was picked without any rule, so only there is the run a rule
+    agrees with a fair sample of what that rule starts."""
+    seen = _seen(decisions)
+    return _tally(seen, _picks(rule, seen), _picks(reference, seen))
+
+
+def _ordered(tally: Tally) -> list[float]:
+    """The differences in the order the test reads them: shuffled by a hash of the run ids.
+
+    ``dodaios/rsi/sequential.py`` asks for an order that does not depend on how the runs
+    ended. Time order would let a rule that was better once and is worse now keep a range
+    from its good days; the hash gives the same log the same range every time.
+    """
+    order = sorted(
+        range(len(tally.differences)), key=lambda i: hashlib.sha256(tally.runs[i].encode()).digest()
+    )
+    return [tally.differences[i] for i in order]
+
+
+def _range(differences: Sequence[float]) -> tuple[float, float, float]:
+    """The mean of ``differences`` and its range by the kernel's sequential test. A range
+    that came apart (the lower bound above the upper) says the decisions disagree: nothing
+    is certain."""
+    from dodaios.rsi.sequential import interval_of
+
+    found = interval_of(differences)
+    if found.low > found.high:
+        return found.mean, -1.0, 1.0
+    return found.mean, found.low, found.high
+
+
+def _interval(tally: Tally) -> tuple[float, float, float]:
+    """The mean difference of ``tally`` and its range (:func:`_ordered`, :func:`_range`)."""
+    return _range(_ordered(tally))
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,10 +936,6 @@ class Evidence:
     def accepted(self) -> bool:
         return str(self.verdict) == "accept"
 
-    @property
-    def certain(self) -> bool:
-        return self.low > 0.0 or self.high < 0.0
-
     def public(self) -> dict[str, Any]:
         return {
             "verdict": str(self.verdict),
@@ -827,24 +964,31 @@ def _verdict(name: str) -> Any:
     return Verdict(name)
 
 
-def _interval(tally: Tally) -> tuple[float, float, float]:
-    """The mean difference and its range by the kernel's sequential test.
-
-    The test reads the differences in an order that does not depend on how the runs ended
-    (``dodaios/rsi/sequential.py`` asks for it): shuffled by a hash of the run ids, so the
-    same log always gives the same range. Time order would let a rule that was better once
-    and is worse now keep a range from its good days. A range that came apart (the lower
-    bound above the upper) says the decisions disagree: nothing is certain.
-    """
-    from dodaios.rsi.sequential import interval_of
-
-    order = sorted(
-        range(len(tally.differences)), key=lambda i: hashlib.sha256(tally.runs[i].encode()).digest()
+def _found(
+    verdict: str,
+    reason: str,
+    *,
+    baseline: Policy,
+    split: str,
+    tally: Tally,
+    ranged: tuple[float, float, float],
+    app: str,
+    decisions: Sequence[Decision],
+) -> Evidence:
+    mean, low, high = ranged
+    newest = max((d.n for d in decisions), default=0)
+    return Evidence(
+        _verdict(verdict),
+        reason,
+        baseline.fingerprint(app),
+        split,
+        tally,
+        low,
+        high,
+        mean,
+        app,
+        newest,
     )
-    found = interval_of(tally.differences[i] for i in order)
-    if found.low > found.high:
-        return found.mean, -1.0, 1.0
-    return found.mean, found.low, found.high
 
 
 def judge(
@@ -853,32 +997,33 @@ def judge(
     *,
     in_effect: Policy = FIXED,
     app: str = "",
-    split: str = "gate",
 ) -> Evidence:
     """The gate: the candidate against the fixed rule on the gate's half of the decisions
-    drawn by lot (``split`` only names why it was measured: ``gate`` or ``recheck``).
+    drawn by lot.
 
-    ``accept`` only when the range of the mean difference lies above zero, the guardrail
-    holds and the candidate is not behind the policy in effect on the same decisions;
-    ``reject`` when it is clearly worse or the guardrail fell; else ``undecided``.
+    ``accept`` only when at least :data:`MIN_DECISIONS` of them ended, the range of the mean
+    difference lies above zero, the guardrail holds and the candidate is not behind the
+    policy in effect on the same decisions; ``reject`` when it is clearly worse or the
+    guardrail fell; else ``undecided``.
     """
-    pool = _gate_half(decisions)
-    tally = compare(candidate, FIXED, pool)
-    mean, low, high = _interval(tally)
-    newest = max((d.n for d in decisions), default=0)
+    pool = _half(decisions, "gate")
+    seen = _seen(pool)
+    fixed = _picks(FIXED, seen)
+    picked = _picks(candidate, seen)
+    tally = _tally(seen, picked, fixed)
+    ranged = _interval(tally)
+    _mean, low, high = ranged
 
     def found(verdict: str, reason: str) -> Evidence:
-        return Evidence(
-            _verdict(verdict),
+        return _found(
+            verdict,
             reason,
-            in_effect.fingerprint(app),
-            split,
-            tally,
-            low,
-            high,
-            mean,
-            app,
-            newest,
+            baseline=in_effect,
+            split="gate",
+            tally=tally,
+            ranged=ranged,
+            app=app,
+            decisions=decisions,
         )
 
     if tally.guard_fell:
@@ -895,10 +1040,8 @@ def judge(
         )
     if low <= 0.0:
         return found("undecided", "not certain yet: the range includes zero")
-    if in_effect != FIXED:
-        ahead = compare(candidate, in_effect, pool)
-        if ahead.rule_clean < ahead.reference_clean:
-            return found("undecided", "behind the policy in effect on the same decisions")
+    if in_effect != FIXED and _tally(seen, picked, _picks(in_effect, seen)).behind:
+        return found("undecided", "behind the policy in effect on the same decisions")
     return found(
         "accept",
         f"its runs ended clean {tally.rule_clean} times of {tally.rule_agree}, the fixed "
@@ -910,55 +1053,52 @@ def hold(
     candidate: Policy,
     since: Sequence[Decision],
     *,
-    without: Policy | None = None,
+    without: Policy = FIXED,
     app: str = "",
 ) -> Evidence:
     """A value on trial, on the decisions drawn by lot since it went in (no learner saw
     them, so all count): ``accept`` keeps it, ``reject`` takes it back, ``undecided`` waits.
 
     ``candidate`` is the policy in effect, ``without`` the same with the value on trial
-    taken out (``None``: the fixed rule). The value is judged twice, against the fixed rule
-    (the yardstick) and against the rules without it (the gate's "not behind the policy in
-    effect"): a value an earlier learned value carries ahead of the fixed rule is still
-    taken back when the rules do worse with it than without it.
+    taken out (the fixed rule when it is the only learned value). The value is judged
+    twice, against the fixed rule (the yardstick) and against the rules without it, so it
+    is judged by what it adds: a value an earlier learned value carries ahead of the fixed
+    rule is still taken back when the rules do worse with it than without it.
     """
-    tally = compare(candidate, FIXED, since)
-    mean, low, high = _interval(tally)
-    # The value alone: the rules with it against the same rules without it.
-    alone = compare(candidate, without if without is not None else FIXED, since)
-    _alone_mean, _alone_low, alone_high = _interval(alone)
-    behind = without is not None and alone.rule_clean < alone.reference_clean
-    newest = max((d.n for d in since), default=0)
+    seen = _seen(since)
+    picked = _picks(candidate, seen)
+    tally = _tally(seen, picked, _picks(FIXED, seen))
+    alone = _tally(seen, picked, _picks(without, seen)) if without != FIXED else tally
+    ranged = _interval(tally)
+    _mean, low, high = ranged
 
     def found(verdict: str, reason: str) -> Evidence:
-        return Evidence(
-            _verdict(verdict),
+        return _found(
+            verdict,
             reason,
-            candidate.fingerprint(app),
-            "trial",
-            tally,
-            low,
-            high,
-            mean,
-            app,
-            newest,
+            baseline=candidate,
+            split="trial",
+            tally=tally,
+            ranged=ranged,
+            app=app,
+            decisions=since,
         )
 
     if tally.guard_fell:
         return found("reject", "on new decisions it would start mastered work more often")
     if high < 0.0:
         return found("reject", "on new decisions its runs ended clean less often")
-    if without is not None and alone_high < 0.0:
+    if alone is not tally and _interval(alone)[2] < 0.0:
         return found(
             "reject",
             f"on new decisions the rules without it did better: clean {alone.reference_clean} "
             f"times, with it {alone.rule_clean}",
         )
-    if low > 0.0 and not behind:
+    if low > 0.0 and not alone.behind:
         return found("accept", "held on new decisions: the range lies above zero")
     if tally.decisions < TRIAL_DECISIONS:
         return found("undecided", f"on trial: {tally.decisions} of {TRIAL_DECISIONS} new decisions")
-    if behind:
+    if alone.behind:
         return found(
             "reject",
             f"did not hold on {tally.decisions} new decisions: the rules without it ended "
@@ -981,40 +1121,37 @@ def recheck(
     candidate: Policy,
     decisions: Sequence[Decision],
     *,
-    without: Policy | None = None,
+    without: Policy = FIXED,
     app: str = "",
 ) -> Evidence:
-    """One learned value in effect, judged again after an app update (or when this version
-    ships another default for it) on the gate's half of the whole log: ``reject`` takes it
-    back, ``accept`` keeps it. A recheck only ever takes back.
+    """One learned value in effect, judged again after an app update on the gate's half of
+    the whole log: ``reject`` takes it back, ``accept`` keeps it. A recheck only ever takes
+    back.
 
-    ``candidate`` is the policy in effect, ``without`` the same with the value taken out
-    (``None``: the fixed rule). The value is taken back when the rules with it start work
-    the fixed rule counts as mastered more often than without it and more often than the
-    fixed rule (the guardrail), when they end clean less often than without it, or when the
-    rules in effect are now behind the fixed rule and the value does not help them. Judged
-    value by value, the newest first (:func:`_check_in_effect`), so a good older value is
-    never taken back for a newer one that hurts.
+    ``candidate`` is the policy in effect, ``without`` the same with the value taken out.
+    The value is taken back when the rules with it start work the fixed rule counts as
+    mastered more often than without it and more often than the fixed rule (the
+    guardrail), when they end clean clearly less often than without it, or when the rules
+    in effect are now clearly behind the fixed rule and the value does not help them.
+    Judged value by value, the newest first (:func:`_check_in_effect`), so a good older
+    value is never taken back for a newer one that hurts.
     """
-    pool = _gate_half(decisions)
-    tally = compare(candidate, FIXED, pool)
-    mean, low, high = _interval(tally)
-    alone = compare(candidate, without, pool) if without is not None else tally
-    _alone_mean, _alone_low, alone_high = _interval(alone)
-    newest = max((d.n for d in decisions), default=0)
+    seen = _seen(_half(decisions, "gate"))
+    picked = _picks(candidate, seen)
+    tally = _tally(seen, picked, _picks(FIXED, seen))
+    alone = _tally(seen, picked, _picks(without, seen)) if without != FIXED else tally
+    ranged = _interval(tally)
 
     def found(verdict: str, reason: str) -> Evidence:
-        return Evidence(
-            _verdict(verdict),
+        return _found(
+            verdict,
             reason,
-            candidate.fingerprint(app),
-            "recheck",
-            tally,
-            low,
-            high,
-            mean,
-            app,
-            newest,
+            baseline=candidate,
+            split="recheck",
+            tally=tally,
+            ranged=ranged,
+            app=app,
+            decisions=decisions,
         )
 
     if tally.guard_fell and alone.guard_fell:
@@ -1023,13 +1160,13 @@ def recheck(
             f"with it the rules would start work the fixed rule counts as mastered "
             f"{alone.rule_mastered} times of {alone.looked}, without it {alone.reference_mastered}",
         )
-    if alone_high < 0.0:
+    if _interval(alone)[2] < 0.0:
         return found(
             "reject",
             f"the rules ended clean less often with it: {alone.rule_clean} times, without it "
             f"{alone.reference_clean}",
         )
-    if high < 0.0 and alone.rule_clean <= alone.reference_clean:
+    if ranged[2] < 0.0 and not alone.rule_clean > alone.reference_clean:
         return found(
             "reject",
             "the rules in effect ended clean less often than the fixed rule's, and it does "
@@ -1043,7 +1180,7 @@ def recheck(
 
 
 def refused(reason: str, *, in_effect: Policy, app: str, split: str = "gate") -> Evidence:
-    """Evidence that turns a candidate down without a measurement (it cannot be built)."""
+    """Evidence that turns a value down without a measurement (it cannot be built)."""
     return Evidence(_verdict("reject"), reason, in_effect.fingerprint(app), split, Tally(), app=app)
 
 
@@ -1057,6 +1194,7 @@ def _surface() -> Any:
 
 
 def _ours(registry: SelfChangeRegistry, states: tuple[Any, ...]) -> list[Change]:
+    """This surface's changes in ``states``, the oldest first."""
     surface = _surface()
     return sorted(
         (c for c in registry.store.list(states=states, limit=2000) if c.surface is surface),
@@ -1075,16 +1213,6 @@ def _placed(in_effect: Policy, target: str, text: str | None) -> Policy | None:
         return in_effect.with_value(target, value_of(text))
     except PolicyError:  # the caller says why ("does not fit the policy")
         return None
-
-
-def _candidate_of(change: Change, in_effect: Policy) -> Policy | None:
-    """The policy a change would make: the one in effect with its value in place."""
-    return _placed(in_effect, change.target, change.after)
-
-
-def _without(change: Change, in_effect: Policy) -> Policy | None:
-    """The policy in effect with ``change`` taken out: its target as it was before it."""
-    return _placed(in_effect, change.target, change.before)
 
 
 def _resting(change: Change) -> str:
@@ -1138,19 +1266,16 @@ def _check_in_effect(
     """Every learned value in effect, the newest first: taking one back also takes back what
     was built on it, so the later ones are looked at before the one they rest on.
 
-    After an app update (or when this version ships another default for it) each value is
-    judged again on the gate's half of the whole log, with and without itself
-    (:func:`recheck`), and taken back when the rules are worse with it. A value on trial is
-    then judged on the decisions since it went in (:func:`hold`), against the fixed rule and
-    against the rules without it. A value the person locked is theirs: neither judged nor
-    moved. A value on trial that has no effect in this version rests, and is taken back:
-    nothing could measure it.
+    After an app update each value is judged again on the gate's half of the whole log,
+    with and without itself (:func:`recheck`), and taken back when the rules are worse
+    with it. A value on trial is then judged on the decisions since it went in
+    (:func:`hold`), against the fixed rule and against the rules without it. A value the
+    person locked is theirs: neither judged nor moved. A value on trial that has no effect
+    in this version rests, and is taken back: nothing could measure it.
     """
     from dodaios.self_change import OWNER, State
 
     done: list[dict[str, Any]] = []
-    store = installed()
-    restale = {e.name for e in store.entries() if e.status == "restale"} if store else set()
     locks = registry.lock_snapshot()
     for listed in reversed(_ours(registry, (State.TRIAL, State.LIVE))):
         change = registry.store.get(listed.id) or listed
@@ -1158,8 +1283,7 @@ def _check_in_effect(
             continue  # the person's own, or taken back with a newer one this round
         if locks.covers(change.surface, change.target):
             continue  # locked: only the person moves it (registry.settle would not either)
-        again = updated or change.target in restale
-        done.extend(_check_one(registry, change, log_, app=app, now=now, again=again))
+        done.extend(_check_one(registry, change, log_, app=app, now=now, again=updated))
     return done
 
 
@@ -1173,7 +1297,7 @@ def _check_one(
     again: bool,
 ) -> list[dict[str, Any]]:
     """One learned value in effect (:func:`_check_in_effect`), what moved of it. ``again``:
-    judge it again on the whole log first (after an app update or a changed default)."""
+    judge it again on the whole log first (after an app update)."""
     from dodaios.self_change import State
 
     in_effect = current()
@@ -1182,12 +1306,14 @@ def _check_one(
         found = refused(f"it has no effect in this version: {rests}", in_effect=in_effect, app=app)
         moved = _settle(registry, change, replace(found, split="trial", at_ms=now), "trial")
         return [moved] if moved is not None else []
+    if rests:
+        return []  # kept, and resting: it has no effect to judge
+    without = _placed(in_effect, change.target, change.before) or FIXED
     done: list[dict[str, Any]] = []
-    without = _without(change, in_effect)
     if again:
         found = replace(recheck(in_effect, log_, without=without, app=app), at_ms=now)
         # A recheck only takes back: a trial is kept on new decisions alone.
-        if str(found.verdict) == "reject" or (found.accepted and change.state is State.LIVE):
+        if str(found.verdict) == "reject" or change.state is State.LIVE:
             moved = _settle(registry, change, found, "recheck")
             if moved is not None:
                 done.append(moved)
@@ -1213,7 +1339,7 @@ def _decide(
         if change.surface is not _surface():
             continue
         in_effect = current()
-        candidate = _candidate_of(change, in_effect)
+        candidate = _placed(in_effect, change.target, change.after)
         if candidate is None:
             evidence = refused("it does not fit the policy in effect", in_effect=in_effect, app=app)
         else:
@@ -1242,8 +1368,9 @@ def _decide(
 
 
 def _moved_ms(registry: SelfChangeRegistry, change: Change) -> int:
-    """When ``change`` was turned down or taken back: the round's own clock where a round
-    did it (:attr:`Evidence.at_ms`), else the moment the registry moved it."""
+    """When ``change`` was turned down or taken back: the moment the registry moved it, or
+    the round's own clock where a round measured it later (:attr:`Evidence.at_ms`), so a
+    round that runs on another clock than the registry's (a test) counts from its own."""
     moved = change.updated_ms
     for row in registry.store.evidence(change.id):
         found = row.get("evidence")
@@ -1253,22 +1380,30 @@ def _moved_ms(registry: SelfChangeRegistry, change: Change) -> int:
 
 
 def _recently_declined(registry: SelfChangeRegistry, now: int) -> set[tuple[str, str]]:
-    """The values the learner leaves out: turned down by the gate, or taken back by their
-    trial, a recheck or the person, less than :data:`SKIP_MS` before ``now``. Counted from
-    when that happened, not from when the value was proposed: a candidate declined after
-    waiting :data:`WAIT_MS` is left out for :data:`SKIP_MS` more. A proposal refused only
-    because the person locked the setting is not: the lock itself keeps the learner away."""
+    """The values the learner leaves out: one that waits, and one turned down by the gate or
+    taken back by its trial, a recheck or the person, less than :data:`SKIP_MS` before
+    ``now``. Counted from when that happened, not from when the value was proposed: a
+    candidate declined after waiting :data:`WAIT_MS` is left out for :data:`SKIP_MS` more.
+    A proposal refused only because the person locked the setting or stopped
+    self-improvement is not: the lock or the stop itself keeps the learner away."""
     from dodaios.self_change import LOCKED_REASON, State
-    from dodaios.self_change.registry import UNREADABLE_REASON
+    from dodaios.self_change.registry import STOPPED_REASON, UNREADABLE_REASON
 
     skip: set[tuple[str, str]] = set()
-    for change in registry.store.list(
-        states=(State.BLOCKED, State.REVERTED), by_move=True, limit=2000
-    ):
-        if change.surface is not _surface():
+    surface = _surface()
+    states = (State.BLOCKED, State.REVERTED, State.PROPOSED)
+    for change in registry.store.list(states=states, by_move=True, limit=2000):
+        if change.surface is not surface:
             continue
-        if change.state is State.BLOCKED and change.note in (LOCKED_REASON, UNREADABLE_REASON):
-            continue  # the lock refused it: the gate never turned it down
+        if change.state is State.PROPOSED:
+            skip.add((change.target, change.after or ""))
+            continue
+        if change.state is State.BLOCKED and change.note in (
+            LOCKED_REASON,
+            STOPPED_REASON,
+            UNREADABLE_REASON,
+        ):
+            continue  # the person's lock or stop refused it: the gate never turned it down
         if _moved_ms(registry, change) >= now - SKIP_MS:
             skip.add((change.target, change.after or ""))
     return skip
@@ -1279,26 +1414,28 @@ def propose(
 ) -> dict[str, Any] | None:
     """The learner: one changed value, the neighbour of the policy in effect whose runs
     ended clean most often more than the policy's on the practice half of the decisions
-    drawn by lot. ``None`` when no neighbour did better there."""
+    drawn by lot. ``None`` when no neighbour did better there, or the half is too small."""
     from dodaios.self_change import Draft
 
-    practice = [d for d in log_ if split_of(d.run) == "practice"]
-    if sum(1 for d in practice if d.lot and d.known) < MIN_DECISIONS:
+    seen = _seen(_half(log_, "practice"))
+    if sum(1 for one in seen if one.decision.known) < MIN_DECISIONS:
         return None
     in_effect = current()
+    base = _picks(in_effect, seen)
     skip = _recently_declined(registry, now)
+    locks = registry.lock_snapshot()
     best: tuple[int, int, str, Any] | None = None
     for order, setting in enumerate(SETTINGS):
-        if not setting.replayed or registry.is_locked(_surface(), setting.name):
+        if not setting.replayed or locks.covers(_surface(), setting.name):
             continue
-        for value in setting.neighbours(in_effect.get(setting.name)):
+        for value in setting.neighbours(in_effect[setting.name]):
             try:
                 moved = in_effect.with_value(setting.name, value)
             except PolicyError:
                 continue  # outside the limits between values
             if (setting.name, text_for(setting.name, value)) in skip:
                 continue
-            tally = compare(moved, in_effect, practice)
+            tally = _tally(seen, _picks(moved, seen), base)
             gain = tally.rule_clean - tally.reference_clean
             if tally.guard_fell or gain <= 0:
                 continue
@@ -1322,6 +1459,29 @@ def propose(
 _META_ROUND: Final[str] = "policy_round"
 
 
+def _last_round(store: FolioStore) -> dict[str, Any]:
+    """What the last round wrote down; empty before the first or for a damaged mark."""
+    try:
+        last = json.loads(store.meta(_META_ROUND) or "{}")
+    except ValueError:  # a damaged mark: the round runs and writes a good one
+        return {}
+    return last if isinstance(last, dict) else {}
+
+
+def _measure(in_effect: Policy, log_: Sequence[Decision]) -> dict[str, Any]:
+    """The rules in effect against the fixed rule on the gate's half, as the page shows them
+    (no replay while they are the fixed rule)."""
+    tally = compare(in_effect, FIXED, _half(log_, "gate")) if in_effect != FIXED else Tally()
+    mean, low, high = _interval(tally) if tally.decisions else (0.0, -1.0, 1.0)
+    return {
+        **tally.public(),
+        "low": round(low, 4),
+        "high": round(high, 4),
+        "certain": low > 0.0 or high < 0.0,
+        "learned_differs": in_effect != FIXED,
+    }
+
+
 def learn(
     store: FolioStore,
     registry: SelfChangeRegistry | None,
@@ -1333,13 +1493,14 @@ def learn(
     decisions: Sequence[Decision] | None = None,
 ) -> dict[str, Any] | None:
     """One learning round for the policy, at most every :data:`ROUND_MS`; ``None`` when none
-    ran. ``stopped``: the person stopped self-improvement, and nothing is done.
+    ran. ``stopped``: the person stopped self-improvement or Folio, and nothing is done.
     ``decisions``: the log to go by; the store's own decision log when none is given.
 
-    In this order: what is in effect is checked (a value on trial against the fixed rule
-    on new decisions; after an app update everything, on the whole log); every candidate
-    that waits is measured; then, when nothing of this surface waits or is on trial, the
-    learner may propose one changed value.
+    In this order: what is in effect is checked (a value on trial on new decisions; after
+    an app update everything, on the whole log); every candidate that waits is measured;
+    then, when nothing of this surface waits or is on trial, the learner may propose one
+    changed value. Last the rules in effect are measured against the fixed rule for the
+    page, which reads that and never replays the log itself.
     """
     from dodaios.self_change import State
 
@@ -1347,11 +1508,7 @@ def learn(
 
     if registry is None or stopped:
         return None
-    try:
-        last = json.loads(store.meta(_META_ROUND) or "{}")
-    except ValueError:  # a damaged mark: the round runs and writes a good one
-        last = {}
-    last = last if isinstance(last, dict) else {}
+    last = _last_round(store)
     if not force and now - int(last.get("last_ms") or 0) < ROUND_MS:
         return None
     updated = bool(last.get("app")) and last.get("app") != app
@@ -1366,42 +1523,19 @@ def learn(
     busy = [*registry.candidates(), *_ours(registry, (State.TRIAL,))]
     waiting = any(c.surface is _surface() and not locks.covers(c.surface, c.target) for c in busy)
     report["proposed"] = None if waiting else propose(registry, log_, now=now)
-    store.set_meta(_META_ROUND, json.dumps({"last_ms": now, "app": app}))
+    in_effect = current()
+    mark = {
+        "last_ms": now,
+        "app": app,
+        "policy": in_effect.fingerprint(),
+        "measure": _measure(in_effect, log_),
+        "log": {"decisions": len(log_), "lot": sum(1 for d in log_ if d.lot)},
+    }
+    store.set_meta(_META_ROUND, json.dumps(mark))
     return report
 
 
 # ------------------------------------------------------------------ what the page shows
-
-
-def calibration(store: FolioStore, since_ms: int) -> dict[str, Any]:
-    """How often a goal's prediction was right, for the goals opened before ``since_ms`` and
-    after (``after`` is ``None`` while no learned value was in effect, ``since_ms`` 0).
-    Shown; it decides nothing.
-
-    The measure of the Folio page's calibration (#2353): a goal counts once it was measured
-    to the end (met, met at a cost or missed, never one missed because the surroundings
-    broke) with a prediction and a result; its prediction is right within
-    :data:`CALIBRATION_CLOSE` of the result. ``at_ms``: when the newest counted goal ended.
-    """
-    before, after = {"hit": 0, "of": 0}, {"hit": 0, "of": 0}
-    newest = 0
-    for goal in store.goals(states=tuple(sorted(_SCORED)), limit=5000):
-        if str(goal.reason.get("cause") or "") in _NOT_THE_BET:
-            continue
-        said = goal.prediction.get("value")
-        if said is None or not goal.result:
-            continue
-        got = float(goal.result.get("value") or 0)
-        part = after if since_ms and goal.opened_ms >= since_ms else before
-        part["of"] += 1
-        part["hit"] += int(abs(got - float(said)) <= CALIBRATION_CLOSE)
-        newest = max(newest, goal.settled_ms)
-    return {
-        "close": CALIBRATION_CLOSE,
-        "before": before,
-        "after": after if since_ms else None,
-        "at_ms": newest,
-    }
 
 
 def _plain(value: Any) -> Any:
@@ -1424,7 +1558,7 @@ def _settings_shown(in_effect: Policy) -> list[dict[str, Any]]:
     return [
         {
             "name": s.name,
-            "value": _plain(in_effect.get(s.name)),
+            "value": _plain(in_effect[s.name]),
             "default": _plain(s.default),
             "unit": s.unit,
             "learned": s.name in changed,
@@ -1438,23 +1572,20 @@ def _settings_shown(in_effect: Policy) -> list[dict[str, Any]]:
 
 def _changes_shown(
     registry: SelfChangeRegistry | None, resting: Mapping[str, Entry]
-) -> tuple[list[dict[str, Any]], int]:
-    """Every change of this surface that waits, is on trial or is kept, as the page reads it,
-    and when the first learned value went in (0: none is in effect). A change whose value
-    has no effect in this version says why in ``rests``."""
-    from dodaios.self_change import OWNER, State
+) -> list[dict[str, Any]]:
+    """Every change of this surface that waits, is on trial or is kept, the newest first, as
+    the page reads it. A change in effect whose value has no effect in this version says
+    why in ``rests``."""
+    from dodaios.self_change import State
 
     changes: list[dict[str, Any]] = []
-    first_ms = 0
     if registry is None:
-        return changes, first_ms
+        return changes
     locks = registry.lock_snapshot()
     surface = _surface()
     for change in _ours(registry, (State.PROPOSED, State.TRIAL, State.LIVE)):
         applied = registry.store.applied_ms(change.id)
         in_effect = change.state in (State.TRIAL, State.LIVE)
-        if in_effect and change.author != OWNER and applied:
-            first_ms = min(first_ms or applied, applied)
         changes.append(
             {
                 "id": change.id,
@@ -1470,52 +1601,36 @@ def _changes_shown(
                 else "",
             }
         )
-    return changes, first_ms
+    return sorted(changes, key=lambda c: c["since_ms"], reverse=True)
 
 
-def overview(
-    store: FolioStore,
-    registry: SelfChangeRegistry | None,
-    *,
-    decisions: Sequence[Decision] | None = None,
-) -> dict[str, Any]:
+def overview(store: FolioStore, registry: SelfChangeRegistry | None) -> dict[str, Any]:
     """The Self-improvement page's part about Folio's rules (``folio_policy`` of
-    ``GET /api/self-improvement``): the policy in effect against the fixed rule, the
-    newest measurement in counts, the calibration, and the stored values that rest
-    (no effect in this version, with why; a change whose value rests says so in
-    ``rests``). Read-only. ``decisions``: the log to go by; the store's own decision log
-    when none is given."""
-    from .decisions import DecisionLog
-
+    ``GET /api/self-improvement``): the policy in effect against the fixed rule in counts
+    as the last round measured it (``measure`` is ``None`` while the rules in effect were
+    not measured yet), the size of the decision log then, every value that waits, is on
+    trial or is kept (newest first), and the stored values that rest (no effect in this
+    version, with why). Read-only, and cheap: it replays nothing."""
     in_effect = current()
-    changed = in_effect.changed()
     held = installed()
     resting = {
         e.name: e for e in (held.entries() if held is not None else ()) if e.status == "dormant"
     }
-    settings = _settings_shown(in_effect)
-    found = DecisionLog(store).decisions() if decisions is None else decisions
-    log_ = sorted(found, key=lambda d: d.n)
-    gate = judge(in_effect, log_, app="", split="recheck")
-    lot = sum(1 for d in log_ if d.lot)
-    changes, first_ms = _changes_shown(registry, resting)
-    try:
-        last = json.loads(store.meta(_META_ROUND) or "{}")
-    except ValueError:  # shown as "no round yet"
-        last = {}
+    last = _last_round(store)
+    measured = last.get("policy") == in_effect.fingerprint()
+    found = last.get("measure") if measured and isinstance(last.get("measure"), dict) else None
+    stored = last.get("log")
+    counted: dict[str, Any] = stored if isinstance(stored, dict) else {}
     return {
-        "settings": settings,
-        "changes": changes,
-        "measure": {
-            **gate.tally.public(),
-            "low": round(gate.low, 4),
-            "high": round(gate.high, 4),
-            "certain": gate.low > 0.0 or gate.high < 0.0,
-            "learned_differs": bool(changed),
+        "settings": _settings_shown(in_effect),
+        "changes": _changes_shown(registry, resting),
+        "learned_differs": in_effect != FIXED,
+        "measure": found,
+        "log": {
+            "decisions": int(counted.get("decisions") or 0),
+            "lot": int(counted.get("lot") or 0),
         },
-        "log": {"decisions": len(log_), "lot": lot},
         "resting": [resting[name].public() for name in sorted(resting)],
-        "calibration": calibration(store, first_ms),
-        "last_round_ms": int(last.get("last_ms") or 0) if isinstance(last, dict) else 0,
+        "last_round_ms": int(last.get("last_ms") or 0),
         "round_ms": ROUND_MS,
     }

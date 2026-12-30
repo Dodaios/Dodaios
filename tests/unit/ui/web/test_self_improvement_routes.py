@@ -431,22 +431,24 @@ def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
         assert set(section) == {
             "settings",
             "changes",
+            "learned_differs",
             "measure",
             "log",
             "resting",
-            "calibration",
             "last_round_ms",
             "round_ms",
         }
-        assert section["log"] == {"decisions": 0, "lot": 0}
-        assert section["measure"]["too_few"] is True and section["changes"] == []
+        assert section["log"] == {"decisions": 0, "lot": 0} and section["last_round_ms"] == 0
+        assert section["measure"] is None, "no learning round has measured anything yet"
+        assert section["changes"] == [] and section["learned_differs"] is False
 
-        name = "choice.order"
+        name = "choice.sources"
+        scout_first = ("scout", "issue", "signal", "idea")
         change = box.registry.propose(
             Draft(
                 Surface.FOLIO_POLICY,
                 name,
-                policy.text_for(name, ("uncertain", "fewest")),
+                policy.text_for(name, scout_first),
                 author=policy.LEARNER,
             )
         )
@@ -464,11 +466,13 @@ def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
         body = http.get("/api/self-improvement").json()
         row = next(r for r in body["stack"] if r["id"] == change.id)
         assert (row["surface"], row["state"], row["lockable"]) == ("folio_policy", "trial", True)
-        assert row["after"] == ["uncertain", "fewest"] and row["default"] == ["fewest", "uncertain"]
+        assert row["after"] == list(scout_first)
+        assert row["default"] == ["issue", "scout", "signal", "idea"]
         assert row["doc"] == policy.INDEX[name].doc
         assert row["admitted"]["counts"]["learned"] == {"agree": 10, "clean": 9}
         section = body["folio_policy"]
         assert [(c["target"], c["state"]) for c in section["changes"]] == [(name, "trial")]
+        assert section["learned_differs"] is True
 
         assert http.post(LOCKS, json=_lock_body(name, "folio_policy")).status_code == 200
         (lock,) = http.get("/api/self-improvement").json()["locks"]

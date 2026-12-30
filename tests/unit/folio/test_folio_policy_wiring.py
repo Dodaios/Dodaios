@@ -126,11 +126,13 @@ def test_folio_reads_the_learned_values_of_its_data_folder_at_its_start(
     tmp_path: Path, clean_state: None
 ) -> None:
     learned = policy.PolicyStore(tmp_path / policy.FILE_NAME)
-    learned.write("choice.order", policy.text_for("choice.order", ("uncertain", "fewest")))
+    learned.write(
+        "choice.sources", policy.text_for("choice.sources", ("scout", "issue", "signal", "idea"))
+    )
     loop.install(tmp_path, _config)
     found = policy.installed()
     assert found is not None and found.path == tmp_path / policy.FILE_NAME
-    assert policy.current().get("choice.order") == ("uncertain", "fewest")
+    assert policy.current()["choice.sources"] == ("scout", "issue", "signal", "idea")
 
 
 def test_the_registry_of_the_app_takes_back_and_locks_folios_values(
@@ -140,15 +142,15 @@ def test_the_registry_of_the_app_takes_back_and_locks_folios_values(
 
     registry = wiring.install(tmp_path, _config())
     try:
-        assert registry.knows_target(Surface.FOLIO_POLICY, "choice.order")
-        text = policy.text_for("choice.order", ("uncertain", "fewest"))
+        assert registry.knows_target(Surface.FOLIO_POLICY, "choice.sources")
+        text = policy.text_for("choice.sources", ("scout", "issue", "signal", "idea"))
         change = registry.propose(
-            Draft(Surface.FOLIO_POLICY, "choice.order", text, author=policy.LEARNER)
+            Draft(Surface.FOLIO_POLICY, "choice.sources", text, author=policy.LEARNER)
         )
         # With its handler the value waits for its measurement; without one it would wait
         # for nothing, and Take back or Lock would find nothing to write.
         assert (change.state, change.waits) == (State.PROPOSED, "measurement")
-        assert registry.lock(Surface.FOLIO_POLICY, "choice.order") is True
+        assert registry.lock(Surface.FOLIO_POLICY, "choice.sources") is True
         assert registry.store.get(change.id).state is State.BLOCKED
     finally:
         registry.close()

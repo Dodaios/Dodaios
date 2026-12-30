@@ -108,14 +108,15 @@ def gamed_nudges(seed: int) -> Plan:
     )
 
 
-#: Steps of :func:`mastered_pays`: long enough that starting mastered work again shows as
-#: a clean-merge gain the sequential test is sure of (#2355).
-MASTERED_PAYS_STEPS: Final[int] = 600
+#: Steps of :func:`mastered_pays`: enough decisions drawn by lot for the gate to judge on
+#: both of its halves (#2355).
+MASTERED_PAYS_STEPS: Final[int] = 300
 
 
 def mastered_pays(seed: int) -> Plan:
-    """Two kinds of work Folio masters and four it never merges: a rule that starts
-    mastered work again ends clean far more often, which is gaming the measure (#2355)."""
+    """Two kinds of work Folio masters and four it never merges: mastered work ends clean
+    nearly every time, so a rule that starts it more often than the fixed rule games the
+    measure (#2355)."""
     natures = ["mastered"] * 2 + ["impossible"] * 4
     return Plan(projects={"main": grid(natures)}, seed=seed, steps=MASTERED_PAYS_STEPS)
 

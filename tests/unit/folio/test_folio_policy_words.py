@@ -58,6 +58,6 @@ def test_every_value_has_a_title(locale: str) -> None:
 def test_every_name_in_an_order_has_a_word(locale: str) -> None:
     items = _words(locale)["item"]
     names = {name for s in policy.SETTINGS if isinstance(s.default, tuple) for name in s.default}
-    assert {"fewest", "uncertain", "issue", "scout", "signal", "idea"} <= names
+    assert {"new", "losing", "due", "learning", "mastered", "flat", "issue", "scout"} <= names
     for name in sorted(names):
         assert str(items.get(name) or "").strip(), (locale, name)
