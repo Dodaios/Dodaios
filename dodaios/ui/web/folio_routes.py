@@ -334,7 +334,7 @@ def _barred(exc: bets.Barred) -> JSONResponse:
 async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any] | JSONResponse:
     try:
         return await bet_steps.write_case(_folio(request), key, body.model_dump())
-    except bets.Barred as exc:
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
         return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
@@ -354,7 +354,7 @@ async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, An
     _person(request)
     try:
         return await bet_steps.change_case(_folio(request), bet_id, body.model_dump())
-    except bets.Barred as exc:
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
         return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
@@ -380,7 +380,7 @@ async def bet_decide(
     seen = body.services if body is not None else []
     try:
         return await bet_steps.decide(_folio(request), bet_id, step, seen)
-    except bets.Barred as exc:
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
         return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc

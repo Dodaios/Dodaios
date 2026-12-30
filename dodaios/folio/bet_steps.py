@@ -147,7 +147,7 @@ async def watch(deps: Deps) -> None:
             else:  # GitHub not answering: the next pass looks again
                 logger.opt(exception=True).info("folio: stopped prototype {} not seen", run.id)
             continue
-        except review.Unreadable:
+        except review.Unreadable:  # logged by review.unread at the first such look, at the end here
             if await asyncio.to_thread(review.unread, store, run, ("stopped",), stamp):
                 why = "git has not read its folder for a day"
                 await asyncio.to_thread(_unwatch, store, run, why)

@@ -394,9 +394,9 @@ def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] |
     The charter bars, the person allows: nothing reads what a sentence means. Without a
     confirmed charter a case that names a service cannot pass its case stage
     (``bet_needs_charter``). A hard limit or a "not" line that names a service, or a word of
-    its name, bars the case (``bet_crosses_limit``, :func:`bar`), whatever else it says.
-    No line is a yes, whatever it says: a
-    service the charter does not bar is allowed only by the person's go (:func:`allow`).
+    its name, bars the case (``bet_crosses_limit``, :func:`bar`), whatever else it says. No
+    line is a yes, whatever it says: a service the charter does not bar is allowed only by
+    the person's go (:func:`allow`).
     """
     if not case.get("services"):
         return ""
