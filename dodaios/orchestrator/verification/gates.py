@@ -200,7 +200,9 @@ def work_area(
         run.get("isolated") and base
     ) else None
     if worked is None:
-        from dodaios.agentic_ide.session_branches import worked_folders as worked
+        from dodaios.agentic_ide.session_branches import worked_folders
+
+        worked = worked_folders
     started_s = float(run.get("started_ms") or 0) / 1000
     touched = {
         top

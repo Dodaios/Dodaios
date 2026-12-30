@@ -53,10 +53,10 @@ class PlanMonitor:
         self.outputs: dict[str, SeniorHandoffSummary] = {}
 
     def rules(self) -> str:
-        return "".join(
-            f"Project rule [{d.id}]: {d.rule} ({d.reason})\n"
-            for d in getattr(self.ticket, "decisions", ())
-        )
+        from dodaios.briefs.decisions import for_brief
+
+        block = for_brief(getattr(self.ticket, "decisions", ()))
+        return block + "\n" if block else ""
 
     async def writer(
         self, job_id: str, node: Assignment, session: Any, made: WorkDir,

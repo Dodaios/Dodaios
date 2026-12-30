@@ -72,7 +72,7 @@ async def test_real_tool_saves_a_source_link_and_reuses_it_in_the_delivery(lead)
     order = Order("lead", BriefDraft("Update sync/client.py"), Recipient(folder=str(folder)))
     result = await asyncio.to_thread(gate.review, order, record=False)
     delivery = handoff.delivery_for(result)
-    assert ref["id"] in delivery.text and "Keep SQLite" in delivery.text
+    assert f"[{ref['id']}] (sync) Keep SQLite (Offline usage)" in delivery.text
     assert delivery.ticket.meta()["decisions"][0]["id"] == ref["id"]
     turn, _ = _message(
         service, f"Replace {ref['id']} in {folder}. Use files. Offline usage.", "second",

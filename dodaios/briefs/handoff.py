@@ -321,11 +321,11 @@ def _user_intent(order: Order) -> str:
 
 
 def _with_decisions(decision: gate.Decision, text: str, profile: Profile, limit: int) -> str:
-    decisions = decision.kit.decisions
-    if not decisions:
+    from dodaios.briefs.decisions import for_brief
+
+    block = for_brief(decision.kit.decisions)
+    if not block:
         return text
-    lines = [f"- [{d.id}] {d.rule} ({d.reason})" for d in decisions]
-    block = "Active decisions for this repository\n" + "\n".join(lines)
     if limit and len(text) + len(block) + 2 > limit:
         return text
     return f"{block}\n\n{text}" if profile.task_last else f"{text}\n\n{block}"

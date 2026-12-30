@@ -144,7 +144,7 @@ def read(events: Iterable[dict[str, Any]], since_ms: int = 0) -> dict[str, Any]:
         reason = "the agent ran no test, lint or type check in its turn"
     elif not all(run["ok"] for run in runs):
         reason = "the agent's own newest " + ", ".join(
-            run["kind"] for run in runs if not run["ok"]
+            str(run["kind"]) for run in runs if not run["ok"]
         ) + " run failed"
     elif not after_edit:
         reason = "the agent's own checks ran before its last edit"

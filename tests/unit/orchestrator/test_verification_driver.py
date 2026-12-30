@@ -322,3 +322,17 @@ def test_a_failing_local_check_uses_the_same_limits_and_a_local_order():
 def test_an_inconclusive_due_review_downgrades_all_weaker_proof(checks, review):
     got = _decide(scan=CHANGED, found=None, review_trigger="sensitive", **checks, **review)
     assert got.verdict == driver.UNVERIFIED
+
+
+@pytest.mark.parametrize("history", ["bad JSON", "null", "{}", "[0]", '[""]'])
+def test_unreadable_history_never_reissues_an_order(history):
+    decision = _decide(run=_run(signatures_json=history), scan=WEAKENED)
+    assert (decision.action, decision.verdict) == (CLOSE, "failed")
+    assert "cannot be confirmed" in decision.reason
+
+
+@pytest.mark.parametrize("policy", ["broken", "null", "[]", '{"p_max":null}'])
+def test_invalid_stored_limits_cannot_authorize_a_retry(policy):
+    decision = _decide(run=_run(policy_json=policy), found=FAILING)
+    assert (decision.action, decision.verdict) == (CLOSE, "failed")
+    assert "no further follow-up" in decision.reason

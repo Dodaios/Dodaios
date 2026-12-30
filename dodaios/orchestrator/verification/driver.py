@@ -132,18 +132,19 @@ def result_line(text: str) -> tuple[str, str]:
 def _policy_limits(run: dict[str, Any]) -> tuple[int, int]:
     """``(follow-up orders, seconds to wait for checks)`` the run's policy allows.
 
-    A policy chooses less than the code's limits, never more; a run without a
-    readable policy has the code's limits.
+    A policy can choose smaller limits. A damaged policy allows no retry.
     """
     text = str(run.get("policy_json") or "")
     if not text:
         return MAX_FOLLOW_UPS, EVIDENCE_WAIT_S
     try:
         data = json.loads(text)
+        if not isinstance(data, dict):
+            return 0, EVIDENCE_WAIT_S
         p_max = int(data.get("p_max", MAX_FOLLOW_UPS))
         wait = int(data.get("evidence_wait_s", EVIDENCE_WAIT_S))
-    except (TypeError, ValueError):  # an unreadable policy leaves the code's own limits
-        return MAX_FOLLOW_UPS, EVIDENCE_WAIT_S
+    except (TypeError, ValueError, OverflowError):  # a damaged policy cannot authorize an order
+        return 0, EVIDENCE_WAIT_S
     return max(0, min(p_max, MAX_FOLLOW_UPS)), max(60, min(wait, EVIDENCE_WAIT_S))
 
 
@@ -163,8 +164,13 @@ def _follow_up_budget(run: dict[str, Any], root_follow_ups: int, same_boot: bool
     return ""
 
 
-def _previous_findings(run: dict[str, Any]) -> set[str]:
-    batches = json.loads(run.get("signatures_json") or "[]")
+def _previous_findings(run: dict[str, Any]) -> set[str] | None:
+    try:
+        batches = json.loads(run.get("signatures_json") or "[]")
+    except (TypeError, ValueError, RecursionError):  # unreadable history forbids a retry
+        return None
+    if not isinstance(batches, list) or not all(isinstance(s, str) and s for s in batches):
+        return None
     return {entry for batch in batches for entry in batch.split(",")}
 
 
@@ -259,6 +265,8 @@ def decide(
     def ask_again(template: str, signature: str, prompt: str, what: str) -> Decision:
         if unchanged:
             return _close(FAILED, f"{what}, and the follow-up order changed nothing")
+        if seen is None:
+            return _close(FAILED, f"{what}, and earlier follow-up orders cannot be confirmed")
         if not seen.isdisjoint(signature.split(",")):
             return _close(FAILED, f"{what} again after a follow-up order")
         if budget:

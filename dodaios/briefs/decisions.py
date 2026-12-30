@@ -139,6 +139,17 @@ def entries(folder: str | Path, *, active_only: bool = True) -> tuple[ProjectDec
         return tuple(_read(row) for row in rows)
 
 
+def for_brief(items: Sequence[ProjectDecision]) -> str:
+    """Keep each rule beside the paths that constrain it, including in multi-task plans."""
+    lines = []
+    for decision in items:
+        if decision.status != "active":
+            continue
+        scope = f" ({', '.join(decision.paths)})" if decision.paths else ""
+        lines.append(f"- [{decision.id}]{scope} {decision.rule} ({decision.reason})")
+    return "Active decisions for this repository\n" + "\n".join(lines) if lines else ""
+
+
 def by_id(decision_id: str) -> ProjectDecision | None:
     """A stable reference includes superseded decisions so old reports stay legible."""
     path = _path()
