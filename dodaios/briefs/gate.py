@@ -403,7 +403,7 @@ def review(
                 profiles=families,
                 standing=standing,
             )
-            paths = risk_pushback.targets(order.draft.task)
+            paths = risk_pushback.targets(order.draft.task, order.recipient.folder)
             warning = risk_pushback.assess(order, gathered, brief_id, paths)
             if warning:
                 findings.append(Finding(

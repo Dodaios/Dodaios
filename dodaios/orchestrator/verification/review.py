@@ -129,10 +129,15 @@ def audit_draw(run_id: str, output: int) -> int:
     return int(digest[:8], 16) % 100
 
 
-def trigger(run_id: str, output: int, scan: dict[str, Any], files: list[str]) -> str:
+def trigger(
+    run_id: str, output: int, scan: dict[str, Any], files: list[str], *,
+    decisions: Sequence[ProjectDecision] = (),
+) -> str:
     """Why this output gets a review, or ``""`` when it does not."""
     if str(scan.get("status") or "") == "findings":
         return "the scan left points to look at"
+    if any(d.status == "active" for d in decisions):
+        return "the order carries an active project decision"
     risky = next((path for path in files if _RISK_PATH.search(path)), "")
     if risky:
         return f"the change touches {risky}"
@@ -404,6 +409,7 @@ async def _ask_api(seat: Seat, prompt: str) -> str:
                     messages=(BrainMessage(role="user", content=prompt),),
                     tools=(),
                     temperature=0.0,
+                    max_tokens=4_096,
                 )
             ):
                 if delta.tool_call:
@@ -412,7 +418,7 @@ async def _ask_api(seat: Seat, prompt: str) -> str:
         finally:
             close = getattr(brain, "aclose", None) or getattr(brain, "close", None)
             if callable(close):
-                done = close()
+                done = await asyncio.to_thread(close)
                 if hasattr(done, "__await__"):
                     await done
     return output

@@ -5410,7 +5410,7 @@
     "clean": "Keine Verstöße im geprüften Diff",
     "approved": "Diff-Prüfung bestanden",
     "agent_checks": "Prüfungen des Agenten bestanden",
-    "local": "Lokale Prüfungen bestanden · {passed}/{total}",
+    "local": "Lokale Prüfungen · {passed}/{total} bestanden",
     "ci_passed": "CI bestanden",
     "ci_failed": "CI fehlgeschlagen",
     "ci_running": "CI läuft noch",

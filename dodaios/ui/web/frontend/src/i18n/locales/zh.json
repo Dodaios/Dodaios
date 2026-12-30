@@ -5410,7 +5410,7 @@
     "clean": "已扫描的差异中未发现违规",
     "approved": "差异审查通过",
     "agent_checks": "智能体自行检查通过",
-    "local": "本地检查通过 · {passed}/{total}",
+    "local": "本地检查 · {passed}/{total} 通过",
     "ci_passed": "CI 通过",
     "ci_failed": "CI 失败",
     "ci_running": "CI 仍在运行",

@@ -74,3 +74,21 @@ def test_a_changed_checkout_never_gets_a_green_check(tmp_path: Path, where: str)
     )
     [check] = result["checks"]
     assert check["status"] == "error" and "checkout changed" in check["reason"]
+
+
+def test_review_can_cite_a_final_blank_context_line(tmp_path):
+    from dodaios.orchestrator.verification import intent_review
+    from tests.fakes.canary_repository import git
+
+    git(tmp_path, "init", "-q")
+    source = tmp_path / "worker.py"
+    source.write_text("answer = 0\n\n", encoding="utf-8")
+    git(tmp_path, "add", "worker.py")
+    old = git(tmp_path, "write-tree").strip()
+    source.write_text("answer = 42\n\n", encoding="utf-8")
+    git(tmp_path, "add", "worker.py")
+    current = git(tmp_path, "write-tree").strip()
+    patch = gates.diff_of({"folder": str(tmp_path), "base": old, "tree_id": current})
+    index = intent_review.citations(patch)
+    assert not index.incomplete
+    assert index.contains("worker.py", 1) and index.contains("worker.py", 2)

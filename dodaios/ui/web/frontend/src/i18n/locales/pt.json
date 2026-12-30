@@ -5410,7 +5410,7 @@
     "clean": "Nenhuma violação nas alterações analisadas",
     "approved": "Revisão das alterações aprovada",
     "agent_checks": "Verificações do agente aprovadas",
-    "local": "Verificações locais aprovadas · {passed}/{total}",
+    "local": "Verificações locais · {passed}/{total} aprovadas",
     "ci_passed": "CI aprovada",
     "ci_failed": "Falha na CI",
     "ci_running": "CI em curso",

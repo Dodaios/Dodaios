@@ -959,7 +959,10 @@ class RunRecorder:
             reviewed = {"verdict": review.NONE, "reason": "the review did not finish"}
         trigger = ""
         if self._review_mode == "triggered":
-            trigger = review.trigger(run_id, output, scan, list(scan.get("paths") or []))
+            trigger = review.trigger(
+                run_id, output, scan, list(scan.get("paths") or []),
+                decisions=run.context.decisions if run.context else (),
+            )
         spent = review.budget(
             root_reviews=self.store.root_reviews(str(row.get("root_span_id") or "")),
             day_reviews=self.store.reviews_since(review.day_window(now)),

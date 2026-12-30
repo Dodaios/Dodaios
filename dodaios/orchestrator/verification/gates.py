@@ -143,7 +143,9 @@ def _git(folder: str, *args: str) -> str:
     from dodaios.agentic_ide.git_local import git_out
 
     try:
-        return (git_out(list(args), Path(folder)) or "").strip()
+        text = git_out(list(args), Path(folder)) or ""
+        # A final blank context line is still part of the diff's line coordinates.
+        return text if args[0] == "diff" else text.strip()
     except Exception:  # noqa: BLE001 - an unreadable folder has no git facts
         log.debug("gates: git %s failed in %s", args[:1], folder, exc_info=True)
         return ""
@@ -391,12 +393,24 @@ def check_run(
         tree = snapshot(area.folder) or ""
     if not tree:
         return GateResult(UNREADABLE, area=area, reason="the work area could not be read")
+    return _scan_area(area, tree)
+
+
+def _scan_area(area: WorkArea, tree: str) -> GateResult:
+    """Check the patch from the same immutable trees used for attribution."""
     files, added, deleted = _numstat(area.folder, area.base, tree, area.paths)
     patch = (
         _git(area.folder, *_limited(["diff", "-M", area.base, tree], area.paths))
         if area.paths is None or area.paths else ""
     )
-    truncated = len(patch) > _PATCH_MAX
+    if files and not patch:
+        return GateResult(
+            UNREADABLE, area=area, files=files, tree_id=tree,
+            reason="the changed files were listed but their diff could not be read",
+        )
+    truncated = len(patch) > _PATCH_MAX or (
+        area.paths is not None and len(files) > _PATHS_KEPT
+    )
     own_repo = (Path(area.folder) / "dodaios" / "self_change" / "surfaces.py").is_file()
     found = [
         *scope.check(files, own_repo=own_repo),

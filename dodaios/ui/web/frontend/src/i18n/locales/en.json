@@ -5410,7 +5410,7 @@
     "clean": "No violations in the scanned diff",
     "approved": "Diff review passed",
     "agent_checks": "Agent’s checks passed",
-    "local": "Local checks passed · {passed}/{total}",
+    "local": "Local checks · {passed}/{total} passed",
     "ci_passed": "CI passed",
     "ci_failed": "CI failed",
     "ci_running": "CI still running",

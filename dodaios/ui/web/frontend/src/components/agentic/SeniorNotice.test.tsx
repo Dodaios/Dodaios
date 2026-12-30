@@ -73,7 +73,7 @@ it("keeps the run's intervention visible and replaces the pending result on repl
     .toEqual(["Changed", "Caught & Verified", "Needs your call"]);
   expect(handoff.textContent).toContain("No CI result is available.");
   expect(handoff.textContent).toContain("Agent reports “Handled missing keys.”");
-  expect(handoff.textContent).toContain("Local checks passed · 1/1");
+  expect(handoff.textContent).toContain("Local checks · 1/1 passed");
   fireEvent.click(within(handoff).getByText("Diff & decision history"));
   expect(handoff.querySelector("details")?.open).toBe(true);
   for (const fact of ["Stable sorting", "D17", "ev:9", "test_clock.py:42", "pytest", "52 ms", "abc123"]) {
@@ -209,4 +209,19 @@ it("preserves the structured cards in the lead's compact chat", async () => {
   const rows = withoutSuppressedDodaiosNotices(conversationHistory(timeline(events.map(notice)).items));
   render(<>{rows.map(item => <DodaiosMessageRow key={item.id} item={item} onDecide={async () => undefined} />)}</>);
   for (const event of events) expect(await screen.findByTestId(event.kind)).toBeTruthy();
+});
+
+it("counts failed and skipped checks without claiming success", async () => {
+  render(chat(timeline([notice({
+    ...summary, verdict: "failed", reason_code: "local_failed",
+    local_checks: [
+      { command: "pytest", duration_ms: 52, exit_code: 1, status: "failed" },
+      { command: "ruff check", duration_ms: 0, exit_code: null, status: "skipped" },
+    ],
+  })])));
+  const handoff = await screen.findByTestId("senior_handoff");
+  expect(handoff.textContent).toContain("Local checks · 0/2 passed");
+  expect(handoff.textContent).toContain("Local checks failed.");
+  expect(handoff.textContent).toContain("pytest · Failed (1)");
+  expect(handoff.textContent).toContain("ruff check · Skipped");
 });

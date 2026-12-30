@@ -31,8 +31,11 @@ _VAGUE = re.compile(
 )
 
 
-def targets(task: str) -> tuple[str, ...]:
+def targets(task: str, folder: str = "") -> tuple[str, ...]:
     text = task.replace("\\", "/")
+    root = folder.replace("\\", "/").rstrip("/")
+    if root:
+        text = text.replace(root + "/", "./")
     return tuple(dict.fromkeys(
         m[0].rstrip(".").removeprefix("./") for m in _PATH.finditer(text)
         if not _EXCLUDED.search(text[max(0, m.start() - 48):m.start()])

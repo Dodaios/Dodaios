@@ -137,3 +137,23 @@ def test_unspecified_input_in_every_supported_language(prompt, briefs_on):
     first = gate.review(_order(prompt))
     assert not first.send and first.warning and first.warning.reason == "missing_intent"
     assert gate.review(_order(prompt)).send
+
+
+async def test_sensitive_absolute_target_and_nested_plan_ownership_are_checked(briefs_on, tmp_path):
+    from dodaios.briefs import handoff
+    from dodaios.core.coding_plan import CodingPlan
+
+    sensitive = tmp_path / "auth" / "session.py"
+    sensitive.parent.mkdir()
+    sensitive.touch()
+    recipient = Recipient(folder=str(tmp_path))
+    first = await handoff.check({"prompt": f"Change {sensitive}"}, [recipient])
+    assert first.warning and first.warning.paths == ("auth/session.py",)
+    gate.forget_pending()
+    plan = CodingPlan.parse([
+        {"id": "change", "task": "Update validation", "owns": ["auth/session.py"]},
+        {"id": "review", "task": "Review the complete result"},
+    ])
+    response = await handoff.check({"prompt": "Update the service", "_plan": plan}, [recipient])
+    assert response.warning and response.warning.reason == "high_risk"
+    assert response.warning.paths == ("auth/session.py",)

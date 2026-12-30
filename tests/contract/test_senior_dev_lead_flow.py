@@ -117,7 +117,8 @@ async def lead(workspace: Rig, tmp_path, monkeypatch, briefs_on):  # noqa: F811 
         return harness_probe.Harness(runner, "1.0.0", "1.0")
 
     monkeypatch.setattr(harness_probe, "for_runner", probe)
-    monkeypatch.setattr(review, "audit_draw", lambda *_: 0)
+    # A recorded decision, not a random audit, must trigger the grounded review.
+    monkeypatch.setattr(review, "audit_draw", lambda *_: 99)
     monkeypatch.setattr(review, "pick_seat", lambda *_, **kw: review.Seat("fake", "demo", False))
     monkeypatch.setattr(review, "_ask", cache_project.review)
     worker = recorder.RunRecorder(

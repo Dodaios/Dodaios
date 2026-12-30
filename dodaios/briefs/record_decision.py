@@ -46,7 +46,7 @@ def _folder(options: dict[str, Any], words: str) -> Path:
 
     name = str(options.get("folder") or "").strip()
     folder = Path(name).expanduser()
-    if not folder.is_absolute() or (
+    if not folder.is_absolute() or ".." in folder.parts or (
         name not in words
         and not any(Path(p.path) == folder and not p.scratch for p in library.list_projects())
     ):

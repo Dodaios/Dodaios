@@ -387,12 +387,14 @@ turn ends -> scan -> GitHub -> eligible local checks -> decide
   The note that a thread finished waits for the verdict the same way.
 - **A model's second opinion, on fixed triggers** (`review.py`, with
   `review = "triggered"`, on by default). An otherwise eligible output gets a review
-  for an ambiguous finding, a sensitive path (access, sessions, secrets,
-  permissions, payments, billing, migrations or SQL), a truncated scan, more
+  for a matching active project decision, an ambiguous finding, a sensitive
+  path (access, sessions, secrets, permissions, payments, billing, migrations
+  or SQL), a truncated scan, more
   than 400 changed lines or 15 files, or a 10% audit draw fixed per output.
   The reviewer sees the brief, recorded user intent, active decisions, done-when
   criteria, check results and up to 60,000 characters of diff. Missing context
-  stays missing. The call has no tools and a five-minute timeout. A suitable
+  stays missing. The call has no tools and a five-minute timeout. The API
+  path also requests a maximum of 4,096 output tokens. A suitable
   local worker can use a local model. Otherwise the app looks for a signed-in
   read-only subscription, preferring another model family. A subscription
   review can send this material to a provider and use plan quota. A paid API
