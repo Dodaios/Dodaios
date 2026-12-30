@@ -135,7 +135,7 @@ describe("the detail of a kind of work", () => {
     const { rerender } = render(<CellDetail cell={cell({}, "cf")} shared={false} locale="en" runs={new Map()} onOpenRun={() => undefined} />);
     expect(screen.getByTestId("folio-cell-state").getAttribute("title")).toBeNull();
     expect(screen.getByTestId("folio-cell-progress").dataset.verdict).toBe("too_few");
-    const meant = { losing: "Losing ground: its recent runs went worse than the ones before.", resting: "Resting: Nova starts none of this work by itself for now." };
+    const meant = { losing: "Losing ground: it was mastered before one of its last five runs, and is not now.", resting: "Resting: Nova starts none of this work by itself for now." };
     for (const standing of ["losing", "resting"] as const) {
       rerender(<CellDetail cell={cell({ standing }, "cxcfcxrd")} shared locale="en" runs={new Map()} onOpenRun={() => undefined} />);
       const detail = screen.getByTestId("folio-cell");
