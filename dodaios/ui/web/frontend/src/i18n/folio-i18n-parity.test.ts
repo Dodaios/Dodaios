@@ -165,6 +165,9 @@ describe("folio strings", () => {
       "folio.first.": ["title", "body"],
       "folio.sync.": ["reading", "refreshing"],
       "folio.projects.": ["title", "body"],
+      // `worthCount` (views/folio/Worth.tsx) and the codes of a refused answer (dodaios/folio/worth.py `REFUSALS`).
+      "folio.worth.": ["count", "count_one", "count_few", "count_few_one"],
+      "folio.worth.refused.": ["wrong_answer", "too_long", "no_question", "not_open"],
     };
     for (const [prefix, suffixes] of Object.entries(expand)) {
       for (const suffix of suffixes) expect(source.has(`${prefix}${suffix}`), `${prefix}${suffix}`).toBe(true);

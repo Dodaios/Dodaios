@@ -14,15 +14,37 @@ import pytest
 
 from dodaios.folio import capability, choice, goals, loop, record, scouts
 from dodaios.folio import store as store_mod
+from dodaios.folio.github import Pull
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from dodaios.i18n import t
 from dodaios.i18n.locales import SUPPORTED_LOCALES
 from tests.unit.self_build.code_sandbox import git, sandbox
 
-from .test_folio_runs import only_run, ready
+from .test_folio_runs import build_mul, only_run, ready
 from .world import FakeThread, World, make_world
 
 DAY = 86_400_000
+#: What a settled run's row and entry of the history read: the past rows of the list
+#: (``views/FolioView.tsx``, ``views/folio/Inbox.tsx``) and ``PastDetail`` in
+#: ``views/folio/Records.tsx`` with its ``RunWho`` line. Its work (``proposal``: the page
+#: finds the title and the kind of work by it), its project, how it ended (``state``) and
+#: when (``updated_ms``), the agent that built it (``provider``, ``agent_id``), its pull
+#: request or, without one, its ``branch`` (also the title once its work has left the page),
+#: its ``thread``, Folio's ``note`` and the ``summary`` of what a merge changed. A settled
+#: run comes without its journal and review facts and keeps every other fact besides these.
+ENTRY_FACTS = (
+    "proposal",
+    "project",
+    "state",
+    "updated_ms",
+    "provider",
+    "agent_id",
+    "branch",
+    "pr",
+    "thread",
+    "note",
+    "summary",
+)
 #: A stub detector: the marker words are its search patterns, not open notes.
 DETECTOR = '''"""Finds stubs.
 
@@ -393,46 +415,92 @@ async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
 ) -> None:
     """A cell's last runs open on the page, each named by its work, even when newer runs and
     proposals of other work have filled the page's window. They come apart from the window
-    (``named_runs``), so the history stays a whole slice of the newest runs."""
+    (``named_runs``), so the history stays a whole slice of the newest runs. That holds in
+    every project that is switched on, not only the first: two projects here, each with its
+    own old work that the window has lost. A project switched off has old work too; neither
+    its record nor its runs come."""
     key = await ready(world, tmp_path, mode=1)
+    other = world.add(sandbox(tmp_path / "other", name="other"), threads=3)
+    off = world.add(sandbox(tmp_path / "off", name="off"), threads=3)
+    await world.folio.sync()
+    await world.folio.set_project(other, choice="on", mode=1)
+    await world.folio.set_project(off, choice="on", mode=1)
     store = world.store
+    for scouted in (other, off):
+        store.set_project(scouted, scouted_ms=10**15)  # the scouts stay out of it
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
     monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
     monkeypatch.setattr(loop, "PAGE_RUNS", 6)
     monkeypatch.setattr(loop, "PAGE_PROPOSALS", 3)
 
-    def work(title: str, kind: str, ends: str, runs: int) -> tuple[Proposal, list[Run]]:
+    def work(
+        title: str, kind: str, ends: str, runs: int, *, project: str = key
+    ) -> tuple[Proposal, list[Run]]:
         added = store.add_proposal(
-            Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
+            Proposal(id="", project=project, source="scout", kind=kind, title=title, prompt="p")
         )
         assert added is not None
         return added, [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
 
+    # The oldest work: done in a project the person has since switched off.
+    _, off_runs = work("Drop the old cache", "fix", "merged", 5, project=off)
+    await world.folio.set_project(off, choice="off")
+    assert {p.key for p in store.projects() if p.enabled} == {key, other}
     old, old_runs = work("Sort by the day written", "fix", "merged", 5)
+    theirs, their_runs = work("Name the export", "docs", "merged", 5, project=other)
     work("Tidy the imports", "chore", "failed", loop.PAGE_RUNS)
     for n in range(loop.PAGE_PROPOSALS):
         work(f"Later idea {n}", "test", "failed", 0)
 
     page = await world.folio.overview()
-    fix = next(
-        cell
-        for known in page["record"]
-        if known["project"] == key
-        for cell in known["cells"]
-        if cell["kind"] == "fix"
-    )
+
+    def cell(project: str, kind: str) -> dict[str, Any]:
+        (found,) = [
+            cell
+            for known in page["record"]
+            if known["project"] == project
+            for cell in known["cells"]
+            if cell["kind"] == kind
+        ]
+        return found
+
+    fix, docs = cell(key, "fix"), cell(other, "docs")
     assert [entry["id"] for entry in fix["last"]] == [run.id for run in reversed(old_runs)]
+    assert [entry["id"] for entry in docs["last"]] == [run.id for run in reversed(their_runs)]
     shown = [run["id"] for run in page["runs"]]
-    newest = {run.id for run in store.runs(limit=loop.PAGE_RUNS)}
-    assert len(shown) == loop.PAGE_RUNS and set(shown) == newest, "the history: the newest, whole"
-    named = {run["id"]: run for run in page["named_runs"]}
-    assert set(named) == {run.id for run in old_runs}, "every run the cell names can be opened"
-    assert not set(named) & set(shown), "a run is on the page once"
-    assert {run["title"] for run in named.values()} == {"Sort by the day written"}, (
-        "and named by its work"
+    newest = {run.id: run.proposal for run in store.runs(limit=loop.PAGE_RUNS)}
+    assert len(shown) == loop.PAGE_RUNS and set(shown) == set(newest), (
+        "the history: the newest, whole"
     )
+    assert {run["id"]: run["proposal"] for run in page["runs"]} == newest, (
+        "each run of the window names its work"
+    )
+    assert {known["project"] for known in page["record"]} == {key, other}, (
+        "a project switched off has no record on the page"
+    )
+    assert not {run.id for run in off_runs} & set(shown), "its old work has left the window"
+    named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once, in every project"
+    cells = sum(len(known["cells"]) for known in page["record"])
+    assert len(page["named_runs"]) <= record.LAST_RUNS * cells, "the named runs are bounded"
+    assert set(named) == {run.id for run in [*old_runs, *their_runs]}, (
+        "every run a cell names can be opened, in each project that is switched on"
+    )
+    assert not {run.id for run in off_runs} & set(named), "none of a switched-off project"
+    for known in page["record"]:
+        held = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        assert held <= set(shown) | set(named), f"{known['project']}: a cell names a lost run"
+    assert not set(named) & set(shown), "a run is on the page once"
+    # The page finds a run's title and kind of work by its proposal: the named run's title
+    # is filed under it, and every row and entry looks it up there.
+    assert {
+        run["id"]: (run["project"], run["proposal"], run["title"]) for run in named.values()
+    } == {
+        **{run.id: (key, old.id, "Sort by the day written") for run in old_runs},
+        **{run.id: (other, theirs.id, "Name the export") for run in their_runs},
+    }, "and named by its own work, in its own project"
     titles = {p["id"]: p["title"] for p in page["proposals"]}
-    assert len(titles) == loop.PAGE_PROPOSALS and old.id not in titles, (
+    assert len(titles) == loop.PAGE_PROPOSALS and not {old.id, theirs.id} & set(titles), (
         "the proposals' window holds as well"
     )
 
@@ -442,20 +510,58 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
 ) -> None:
     """The page carries the window of the newest runs and, apart from it, at most the last
     runs of each kind of work. A settled run, in either, is an entry of the history: it comes
-    without its journal and review facts, and its journal is not even read. Work in hand and
-    in review keeps them: its detail shows them."""
+    without its journal and review facts, and its journal is not even read. It keeps every
+    other fact, and its row and entry still say what the run was (:data:`ENTRY_FACTS`): its
+    work, how and when it ended, the agent that built it, its pull request or branch, its
+    thread, Folio's note (why it failed, was declined or closed) and the summary of what a
+    merge changed. Work in hand and in review keeps the journal and review facts: its detail
+    shows them."""
     key = await ready(world, tmp_path, mode=1)
     store = world.store
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
     monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
     monkeypatch.setattr(loop, "PAGE_RUNS", 4)
+    #: Per run, what its entry of the history must say, as the page reads it.
+    told: dict[str, dict[str, Any]] = {}
 
     def work(title: str, kind: str, ends: str, runs: int) -> list[Run]:
         added = store.add_proposal(
             Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
         )
         assert added is not None
-        made = [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
+        made = []
+        for _ in range(runs):
+            run = store.open_run(added, 1)
+            number = len(told) + 1
+            url = f"https://github.com/me/proj/pull/{number}"
+            pull = Pull(id=f"PR_{number}", number=number, url=url, state="OPEN").to_json()
+            told[run.id] = {
+                "proposal": added.id,
+                "project": key,
+                "state": ends,
+                "provider": f"Agent {number}",
+                "agent_id": f"cli-{number}",
+                "branch": f"folio/run-{number}",
+                # Every other run stayed on its local branch: its entry shows the branch.
+                "pr": pull if number % 2 else None,
+                "thread": f"thread-{number}",
+                "note": f"{title}: why run {number} ended",
+                "summary": f"{title}: what run {number} changed",
+            }
+            facts = told[run.id]
+            made.append(
+                store.save_run(
+                    run,
+                    state=ends,
+                    note=facts["note"],
+                    summary=facts["summary"],
+                    pr=facts["pr"],
+                    session_id=facts["thread"],
+                    branch=facts["branch"],
+                    agent=facts["provider"],
+                    provider=facts["agent_id"],
+                )
+            )
         for run in made:
             store.write(run.id, "stage", f"{title}: a line of its journal")
             store.write(run.id, "note", f"{title}: why it ended")
@@ -464,6 +570,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     fixes = work("Sort by the day written", "fix", "merged", 5)
     docs = work("Say how to back up", "docs", "failed", 7)
     (building,) = work("Add a mul function", "feature", "building", 1)
+    building = store.save_run(building, nudges=2)
     (review,) = work("Name the export", "chore", "review", 1)
     read: list[str] = []
     journal = store.journal
@@ -478,6 +585,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     shown = {run["id"]: run for run in page["runs"]}
     assert set(shown) == {review.id, building.id, docs[-1].id, docs[-2].id}, "the window, whole"
     named = {run["id"]: run for run in page["named_runs"]}
+    assert len(page["named_runs"]) == len(named), "each named run comes once"
     last_docs = [run.id for run in reversed(docs)][: record.LAST_RUNS]
     assert set(named) == {run.id for run in fixes} | set(last_docs[2:]), (
         "the runs a kind of work names that the window lacks, and no other"
@@ -485,17 +593,168 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     (known,) = [known for known in page["record"] if known["project"] == key]
     cells = known["cells"]
     assert {entry["id"] for cell in cells for entry in cell["last"]} <= set(shown) | set(named)
-    assert len(named) <= record.LAST_RUNS * len(cells)
+    assert len(page["named_runs"]) <= record.LAST_RUNS * len(cells)
 
-    for run in [*shown.values(), *named.values()]:
-        if run["state"] in store_mod.RUN_SETTLED:
-            assert not set(loop.REVIEW_FACTS) & set(run), f"{run['id']} is a history entry"
+    every = [*shown.values(), *named.values()]
+    entries = [run for run in every if run["state"] in store_mod.RUN_SETTLED]
+    assert {run["id"] for run in entries} & set(shown), "settled runs in the window"
+    assert {run["id"] for run in entries} >= set(named), "and every named run is settled"
+    live = set(shown[review.id])
+    for run in entries:
+        assert not set(loop.REVIEW_FACTS) & set(run), f"{run['id']} is a history entry"
+        assert set(run) - {"title"} == live - set(loop.REVIEW_FACTS), (
+            f"{run['id']}: a history entry keeps every fact but the journal and review facts"
+        )
+        stored = store.run(run["id"])
+        assert stored is not None and stored.updated_ms > stored.started_ms
+        assert {fact: run.get(fact) for fact in ENTRY_FACTS} == {
+            **told[run["id"]],
+            "updated_ms": stored.updated_ms,
+        }, f"{run['id']}: its entry names its work, who built it, how and when it ended"
     for run in (shown[building.id], shown[review.id]):
         assert set(loop.REVIEW_FACTS) <= set(run), "work in hand and in review keep their facts"
         assert [line["kind"] for line in run["journal"]] == ["stage", "note"]
+    assert [shown[building.id]["nudges"], shown[review.id]["nudges"]] == [2, 0], (
+        "work in hand says how often the agent was nudged"
+    )
     assert sorted(read) == sorted([building.id, review.id]), "a settled run's journal is not read"
     assert {named[run.id]["title"] for run in fixes} == {"Sort by the day written"}
     assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
+
+
+async def test_every_way_a_run_settles_makes_it_an_entry_of_the_history(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However a run settled (``RUN_SETTLED``: merged, closed, failed, declined or stopped),
+    the page carries it as its entry of the history: without its journal and review facts,
+    and its journal is not read. A run that never left this computer says so (``host``)."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    added = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Sort", prompt="p")
+    )
+    assert added is not None
+    ended: dict[str, str] = {}
+    for state in store_mod.RUN_SETTLED:
+        run = store.save_run(store.open_run(added, 1), state=state)
+        store.write(run.id, "stage", f"a line of the journal of a {state} run")
+        ended[run.id] = state
+    read: list[str] = []
+    journal = store.journal
+
+    def reading(run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        read.append(run_id)
+        return journal(run_id, limit)
+
+    monkeypatch.setattr(store, "journal", reading)
+    page = await world.folio.overview()
+    shown = {run["id"]: run for run in page["runs"] if run["id"] in ended}
+    assert {run_id: run["state"] for run_id, run in shown.items()} == ended
+    for run in shown.values():
+        assert not set(loop.REVIEW_FACTS) & set(run), f"a {run['state']} run is a history entry"
+        assert run["host"] == "local", f"a {run['state']} run stayed on this computer"
+    assert not set(read) & set(ended), "a settled run's journal is not read"
+
+
+#: Folio's note on a run whose follow-up found its work gone (``builder.execute``).
+GONE = "its proposal or project is gone"
+
+
+@pytest.mark.parametrize("ends", ["closed", "rejected", "failed", "merged"])
+async def test_after_a_refused_merge_the_entry_says_why_the_run_ended(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """A rule refused the merge, and the pull request waited: meanwhile the run says that
+    refusal. What came next is what the run's entry of the history says. Closed on GitHub,
+    the run ended for that reason, and Folio wrote no other note: the entry says the
+    refusal. Rejected by the person, or failed because the follow-up the person asked for
+    found its work gone, Folio's own note says why, never the old refusal. Merged after all,
+    the refusal is over: the entry says what the merge changed. The refusal stays on the run
+    in every case."""
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks="passing")
+    world.host.refuse_merge = "At least 1 approving review is required"
+    await world.folio.tick()
+    waiting = world.store.run(run.id)
+    assert waiting is not None and waiting.state == "review"
+    refusal = str(waiting.data["merge_refused"])
+    assert "approving review" in refusal
+    page = await world.folio.overview()
+    (shown,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert shown["note"] == refusal, "while it waits, the run says why its merge was refused"
+    assert shown["host"] == "github", "its pull request is on GitHub"
+
+    if ends == "closed":
+        world.host.set(1, state="CLOSED")  # closed on GitHub
+        await world.folio.tick()
+    elif ends == "rejected":
+        await world.folio.reject(run.id)
+    elif ends == "failed":
+        with monkeypatch.context() as gone:
+            gone.setattr(world.store, "proposal", lambda _id: None)  # its work left the store
+            await world.folio.changes(run.id, "Also add sub(a, b).")
+            await world.finish_runs()
+    else:
+        world.host.refuse_merge = ""  # the review the rule asked for was given
+        await world.folio.tick()
+    state, note, says = {
+        "closed": ("closed", "", refusal),
+        "rejected": ("closed", "rejected", "rejected"),
+        "failed": ("failed", GONE, GONE),
+        "merged": ("merged", "", ""),
+    }[ends]
+    settled = world.store.run(run.id)
+    assert settled is not None and (settled.state, settled.note) == (state, note)
+    assert settled.data["merge_refused"] == refusal
+    summary = str(settled.data["summary"])
+    assert summary
+
+    page = await world.folio.overview()
+    (entry,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert "journal" not in entry, "an entry of the history"
+    assert entry["summary"] == summary
+    assert entry["note"] == says, "why it ended, as Folio knows it; a merge ends a refusal"
+
+
+async def test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note(
+    world: World, tmp_path: Path
+) -> None:
+    """What :func:`test_after_a_refused_merge_the_entry_says_why_the_run_ended` drives through
+    a coding run and the fake GitHub, read straight from the store: no coding agent, so the
+    folio-mutants gate judges by it in its light environment, where the coding threads'
+    store (aiosqlite) is not installed. Every run here had its merge refused
+    (``merge_refused``, as ``review`` writes it). Waiting, or closed without a note of
+    Folio's, it says the refusal; rejected or failed, Folio's own note; merged, nothing:
+    its entry says what the merge changed."""
+    key = await ready(world, tmp_path, mode=3)
+    store = world.store
+    work = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Add mul", prompt="p")
+    )
+    assert work is not None
+    refusal = "At least 1 approving review is required"
+    says: dict[str, str] = {}
+    for state, note, said in [
+        ("review", "", refusal),
+        ("closed", "", refusal),
+        ("closed", "rejected", "rejected"),
+        ("failed", GONE, GONE),
+        ("merged", "", ""),
+    ]:
+        run = store.save_run(
+            store.open_run(work, 3),
+            state=state,
+            note=note,
+            merge_refused=refusal,
+            summary="Adds mul with a test.",
+        )
+        says[run.id] = said
+    page = await world.folio.overview()
+    assert {run["id"]: run["note"] for run in page["runs"] if run["id"] in says} == says
 
 
 # ------------------------------------------------------------------ a source rests

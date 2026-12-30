@@ -29,6 +29,10 @@
                                              removal back); a go carries the services
                                              the page showed with it
     POST   /bets/{id}/uses                   The person used a trial once
+    POST   /worth                      The person's answer to "was it worth it?"
+                                       (``{"question", "answer", "note"}``), or the switch
+                                       for the question (``{"asking": false}``); a refused
+                                       answer is 409 ``{"detail": {"code", "message"}}``
 
 A case, an edit, a go or an undo the charter bars answers 409 ``bet_crosses_limit``
 with ``barred``: the service, the line that bars it and the word of the service it
@@ -41,7 +45,8 @@ apart). An agent that presents the control key can read the page, add an idea an
 ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
-draft, which is in force for nothing.
+draft, which is in force for nothing. Whether a piece of work was worth it is the
+person's judgement: only the person at the window answers, or switches the question off.
 A feature bet moves only by the person's word: every decision on it, its case's
 words, a reported use and the shares need the person at the window. Anyone who
 may read the page may write a case, which waits for the person.
@@ -57,7 +62,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, bet_steps, bets, charter
+from dodaios.folio import Folio, bet_steps, bets, charter, worth
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -113,6 +118,16 @@ class CharterBody(BaseModel):
 
 class SeenBody(BaseModel):
     seen: int = 0
+
+
+class WorthBody(BaseModel):
+    """An answer (``question`` and ``answer``, ``note`` kept word for word) or the switch
+    (``asking``); one of the two."""
+
+    question: str = Field(default="", max_length=200)
+    answer: Literal["worth", "not_worth"] | None = None
+    note: str = Field(default="", max_length=worth.NOTE_CHARS)
+    asking: bool | None = None
 
 
 def _folio(request: Request) -> Folio:
@@ -384,3 +399,23 @@ async def bet_decide(
         return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
+
+
+@router.post("/worth")
+async def worth_answer(request: Request, body: WorthBody) -> dict[str, Any]:
+    _person(request)
+    folio = _folio(request)
+    answering = body.answer is not None
+    if answering == (body.asking is not None) or (answering and not body.question):
+        raise HTTPException(
+            status_code=422, detail="send a question with its answer, or the switch"
+        )
+    if body.answer is None:
+        return await folio.ask_worth(bool(body.asking))
+    try:
+        return await folio.answer_worth(body.question, body.answer, body.note)
+    except worth.Refused as exc:
+        # The code is for the page, which words it in the person's language.
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc)}
+        ) from exc

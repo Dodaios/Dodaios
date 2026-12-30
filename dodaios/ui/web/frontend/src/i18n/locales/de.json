@@ -7637,7 +7637,9 @@
         "done": "{account} ist verbunden.",
         "duplicate": "{account} war schon verbunden, diese Anmeldung bringt also kein zusätzliches Budget. Öffne den Link für ein anderes Konto in einem privaten Fenster.",
         "other_account": "Anderes Konto verwenden",
-        "keep": "Trotzdem behalten"
+        "keep": "Trotzdem behalten",
+        "connected": "Verbunden",
+        "key_hint": "Dieses Abo nutzt einen API-Schlüssel statt einer Anmeldung im Browser."
       },
       "error": "Abos konnten nicht geladen werden ({error}).",
       "active": "Aktiv",

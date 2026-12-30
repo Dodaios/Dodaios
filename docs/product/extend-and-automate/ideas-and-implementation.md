@@ -144,15 +144,39 @@ ends its bet; take the change back in the repository.
 
 A feature bet that names a service (a database, a server, a hosted API) needs a
 confirmed charter. The charter can only stop it: a hard limit, or a line of what
-the project is not, that names the service stops the bet. No line of the charter
-allows a service, whatever it says; you do. Your go allows exactly the services
-the bet shows beside it, each with the charter's lines that name it, in every
-mode. A service added after your first go waits for your go before the trial.
+the project is not, that names the service or a word of its name ("Never Redis."
+stops "Redis server") stops the bet, and stops taking back its removal. The bet
+shows the line and the word that stop it, so you can reword the bet or the
+charter. No line of the charter allows a service, whatever it says; you do. Your
+go allows exactly the services the bet shows beside it, each with the charter's
+lines that name it, in every mode. A service added after your first go waits for
+your go before the trial.
 
-**History** keeps finished and abandoned work. **Learned** shows what your
-assistant counted about its own work: which kinds go well, which it has mastered
-or is losing ground on, which kinds of work and sources of ideas it is resting,
-and the lessons it gives the next coding agent.
+**History** keeps finished and abandoned work. A row with a pull request opens it
+in the side panel; any other row opens its entry. The entry says what a merge
+changed, or why the work ended without one, such as a merge that was refused.
+**Learned** shows what your assistant counted about its own work: which kinds go
+well, which it has mastered or is losing ground on, which kinds of work and
+sources of ideas it is resting, and the lessons it gives the next coding agent.
+
+## Answer the Weekly Question
+
+At most once a week, **Needs you** asks about one finished piece of work: a
+change that was merged, or a goal your assistant reached, in the last 14 days.
+The row reads **Was "..." worth it?**, and the line under it says the kind of
+work, or how the goal ended, and when it was asked, such as "Fix · Merged ·
+asked 3 hours ago". It never shows while work waits for your review. Nothing is
+spoken and no notification is sent.
+
+1. Open the row and select **Worth it** or **Not worth it**.
+2. Add a sentence if you like, up to 1,000 characters. It is kept word for word.
+
+A question you leave disappears after 3 days. That counts as no answer, not as
+"no". Your answers show as counts, such as "worth it: 2 of 3 answers", in the
+detail of a goal or a kind of work under **Learned**. After two "Not worth it"
+in a row on one kind of goal, your assistant sets no goal of that kind in that
+project for 28 days. **Stop asking** in the question switches it off, and **Ask
+again** in the detail of a goal or a kind of work switches it back on.
 
 ## Write a Charter
 

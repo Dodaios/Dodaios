@@ -442,6 +442,7 @@ RUNS_FREELY: Final[frozenset[str]] = _table("""
     POST /api/folio/runs/{run_id}/changes
     POST /api/folio/runs/{run_id}/stop
     POST /api/folio/scout
+    POST /api/folio/worth
     POST /api/friends
     PATCH /api/friends/{friend_id}
     POST /api/friends/{friend_id}/channels

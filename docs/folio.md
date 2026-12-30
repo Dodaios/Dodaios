@@ -301,6 +301,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 | `bets` | feature bets: the case, the measure (fixed once the trial started), the stage, the removal prepared with the case, the person's decisions, and how the bet ended with its counts (`bets.py` owns this table) |
+| `worth` | the weekly question "was it worth it?": what was asked about, when, until when, and the answer and sentence if the person gave them (`worth.py` owns this table) |
 | `decisions` | every run Folio chose by itself: what it could have chosen, everything the choice read then, why it chose, whether by lot, and how the run ended (`decisions.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
@@ -407,11 +408,24 @@ runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 from it, as `named_runs`, come the runs a cell names that the window lacks,
 however old, each with the title of its work, so each of a cell's last runs
 can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
-run, in either list, is an entry of the history: it comes without its journal
-and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
-`loop.py`), which only the detail of work in hand or in review shows, and its
-journal is not read.
+cell, read from the project's 400 newest runs (`record.RUNS_READ`), in every
+project that is switched on. A settled run, in either list, is an entry of the
+history: it comes without its journal and the review facts (`tests`,
+`changed`, `critic`; `REVIEW_FACTS` in `loop.py`), which only the detail of
+work in hand or in review shows, and its journal is not read. It keeps every
+other fact of a run, and with them all its row and its entry show: its work
+(`proposal`, by which the page finds the title and the kind of work), its
+project, how and when it ended (`state`, `updated_ms`), the agent that built it
+(`provider`, `agent_id`), its `pr` or, without one, its `branch` (the title as
+well once its work has left the page), its `thread`, Folio's `note` (why it
+failed, was declined or closed) and the `summary` of what a merge changed.
+Without a note of Folio's, the `note` of a run that has not merged is why its
+merge was refused, if it was: a run closed after a rule refused its merge says
+that refusal, and one the person rejected after it says `rejected`. A merge ends
+a refusal: the entry of a run that merged after a refused attempt says what the
+merge changed; the refusal stays in its journal. The page shows that summary for
+a merge only: the entry of a run that ended any other way never says what its
+change would have done.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's
@@ -554,6 +568,93 @@ A goal is a measurement Folio commits to before the runs happen. What it
 changes is the choice of the next run: a proposal that counts toward an open
 goal of its project starts first (below).
 
+A kind of goal the person called "not worth it" twice in a row is **rested**
+in its project (see the next section): while it rests, Folio opens no goal of
+that kind. A goal of that kind that is already open stays open; its bet
+stands. While the level kind rests, a level goal is not `superseded` when the
+project falls a level: no goal for the new level takes its place, so it stays
+open.
+
+### Was it worth it? (`worth.py`)
+
+Learnable is not the same as worthwhile, and only the person can say which
+results were worth the effort. So once a week, at most, Folio asks about one
+finished piece of work. It is all counting; no model is asked.
+
+- **What can be asked about**: a goal of a project Folio looks after that
+  ended `met` or `met_at_a_cost`, and a merged run, from the last 14 days. Each
+  is asked about once and never again. Folio's pass reads runs and goals only
+  from those 14 days, through an index on the runs and one on the goals, so
+  while a question is due and nothing qualifies, a pass costs the same however
+  long the history of runs and goals. It also reads the questions asked so far,
+  which grow by at most one a week.
+- **Which one**: each candidate belongs to a *topic* in its project, its kind
+  of goal (`goal:level`) or its cell (`cell:scout/fix/1`). The topic with the
+  fewest answers comes first; among those, the one whose answers are most
+  evenly split between "worth it" and "not worth it"; then the newest piece of
+  work, by the moment it finished (a goal ended, a run was merged), not the
+  moment it started.
+- **When**: at most one question in 7 days, counted from the moment the last
+  one was asked, answered or not. Never while the switch is off. Never while a
+  run of a project Folio looks after waits for the person's review; a question
+  that is already open is not shown then either. A run of a project that was
+  switched off, is gone or is no longer active holds nothing back: the page no
+  longer shows that project, so the person could neither see nor decide it. A
+  blocked project (its folder is no git repository any more, say) is still
+  looked after: it keeps its tab and its reviews stay in "Needs you", so they
+  hold the question back. Folio's pass and the page take this one set of
+  projects (`worth.looked_after`), so a question is never asked that the page
+  would not show.
+- **How**: as an ordinary row of "Needs you". Nothing is spoken and no notice
+  is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
+  optional sentence of up to 1,000 characters, kept word for word (a longer one
+  is refused, never cut). The question the page gets carries that number
+  (`note_chars`), so the text box, the route and `worth.py` take the same.
+- **Unanswered**: the question disappears 3 days after it was asked: from that
+  moment the page no longer shows it and an answer is refused, even before
+  Folio's next pass ends it. That is no answer, not "no": it is counted
+  nowhere, rests nothing and does not break a run of answers.
+- **What follows**: the answers are counted per kind of goal and per cell, and
+  go into the record (`record[].worth`), each project's own. The page shows them
+  as "worth it: x of n answers" beside how a goal ended and beside a kind of
+  work's outcomes, in one line of text with the goal's state;
+  with fewer than 3 answers it says too few to say. Two "not worth it" in a row
+  on one kind of goal rest that kind in its project for 28 days, and the goal's
+  detail says until when. A "worth it" on that kind ends the rest at once.
+- **The switch**: "Stop asking" in the question's detail turns the question
+  off; "Ask again" in a goal's or a kind of work's detail turns it back on. Off,
+  nothing is asked and an open question ends unanswered, also when it is
+  pressed while Folio's pass is choosing one: the pass reads the switch again
+  as it writes the question. Nothing else changes: answers, counts and rests
+  stay as they were.
+
+An answer only counts. What a goal or a cell is measured with is not touched by
+it, and nothing the answers say can change how they are counted.
+
+| Constant (`worth.py`) | Value | Why |
+| --- | --- | --- |
+| `WEEK_MS` | 7 days | the most the person is asked |
+| `OPEN_MS` | 3 days | seen on the visits of an ordinary week, never beside the next question |
+| `PERIOD_MS` | 14 days | two weekly questions, so a week in which none could be shown loses nothing |
+| `REST_MS` | 28 days | four weekly questions; longer than a source rests, because the person said it twice |
+| `REST_AFTER` | 2 | "not worth it" this many times in a row rests a kind of goal |
+| `ANSWERS_NEEDED` | 3 | fewer answers than this are too few to say, as for a goal's prediction |
+| `NOTE_CHARS` | 1,000 | the longest sentence; refused rather than cut, because it is kept word for word |
+
+`folio.db` refuses an update of what a question asked, and of a question that
+ended (two triggers on the `worth` table). The switch lives in `meta`
+(`worth.asking`).
+
+`GET /api/folio` carries `worth`: `{"asking", "question"}`, the
+question being the one the page shows or `null`. `POST /api/folio/worth` takes
+either an answer (`{"question", "answer": "worth" | "not_worth", "note"}`) or
+the switch (`{"asking": true | false}`), only from the person at the app's
+window (403 otherwise). An answer to a question that has disappeared or was
+answered already is refused (409) with `{"detail": {"code", "message"}}`: the
+code (`wrong_answer`, `too_long`, `no_question`, `not_open`; `worth.REFUSALS`)
+is what the page says, in the person's language; the message is the English
+sentence for everyone else.
+
 ### Which run starts next (`choice.py`)
 
 What the person sealed always starts first. Folio starts by itself only what
@@ -681,10 +782,13 @@ tree, with the last revision they were seen at.
 It is built in steps, so no call reads a whole repository:
 
 1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
-   from the committed tree at one revision (`git ls-tree`, `git grep`), never
-   from the working tree. The collectors are small and generic: Markdown
+   from the committed tree at one revision (`git ls-tree`, `git grep`,
+   `git cat-file`), never from the working tree. Only a file a collector may read is asked for its
+   size, never every file of the tree: git reads a blob to tell its size, and
+   fetches one a partial clone lacks. The collectors are small and generic: Markdown
    headings down to the third level (not changelogs, licences or decision
-   records); the shell blocks of a README; the scripts
+   records); the shell blocks of a README (a binary file, a NUL in its first
+   8,000 bytes as `git grep -I` tells one, shows none); the scripts
    of `package.json` and `pyproject.toml`, `make` and `just` targets;
    sub-commands and routes found by one simple pattern per language (Python,
    JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
@@ -692,6 +796,26 @@ It is built in steps, so no call reads a whole repository:
    files by the folder they lie in. Tests, dependencies and build output are
    left out. A repository in a language no pattern knows yields a shorter
    list, never an error. At most 120 surfaces of each kind are put to a model.
+   Every README declares the commands it shows; a command that several show (a
+   translation repeats those of the README it is made from) is put to a model
+   once, from the shallowest README, of one folder the one without a language
+   in its name (`README.md` before `README.de.md`), and counts once: by depth,
+   never by the name of a folder (`README.de.md` at the root before
+   `Docs/README.md`). A manifest's script and a heading stay their own file's,
+   however many files declare the same: the `npm run dev` of `api/package.json`
+   and of `web/package.json` are two, as are a README's headings and those its
+   translation repeats.
+   What a survey holds is bounded whatever the repository commits: a file
+   larger than 512 KiB is not read, nor one in which more than 4,000 lines
+   match what a collector looks for, and a read of the whole tree keeps at most
+   20,000 such lines and 16 MiB (the files it reads, and what git prints before
+   each of their lines), the shallowest files first. Lines alone bound nothing:
+   a line can be as long as a file, and a thousand one-line files packed into a
+   few kilobytes of git once held gigabytes. Such a file declares nothing; it
+   is still a file of the tree. What git looks for starts with a literal or
+   is one character class at the start of a line, and every pattern Python
+   runs on a line takes time that grows with the length of the line, no
+   faster: a long line of `#[command(` once took git and Python each seconds.
 2. **A model groups them into jobs**, one call per round: at most 40 surfaces
    in, at most 12 jobs out. A round is shown the entries the map already has,
    so it can add evidence to one of them instead of wording the same job
@@ -702,28 +826,44 @@ It is built in steps, so no call reads a whole repository:
    waiting. The charter (below) keeps its turn in the same slot, after either.
 3. **Python keeps only what points at evidence.** A job must name surfaces of
    its own round by number; every evidence path must be a file of the
-   revision, and every route, command, setting or heading must be declared in
-   its file there. An entry with missing evidence is refused. An answer that
+   revision (a submodule is not: its files are not the tree's), and every
+   route, command, setting or heading must be declared in its file there. An entry with missing evidence is refused. An answer that
    cannot be read is asked again, and after 3 unreadable answers that batch of
    surfaces is left out.
 
 Each surface is put to a model once. **At a new revision** Python collects
-again and checks every entry. An evidence item is gone when its file is gone.
+again and checks every entry. An evidence item is gone when its file is gone,
+or is no longer a file (a submodule took its path).
 A route, command, setting or heading is still there while its file is byte for
 byte the one it was last seen in (git's object id); a file that changed is
 read again on its own, whatever the collectors leave out of the whole tree
 (they read at most 40 READMEs, manifests or settings files, the shallowest
-first), and the item is gone when the file no longer declares it. An entry is
+first), and the item is gone when the file no longer declares it: what other
+files declare, a translation of a README that repeats its commands among
+them, changes nothing. An item
+found gone keeps the id of the last file that held it, so it is read again at
+every later revision while its file exists, until it is back. The map as it
+first shipped gave such an item the id of the file that dropped it and read it
+back as there at the next revision; a map opened on rows it wrote forgets the
+ids of their routes, commands, settings and headings once, and surveys their
+projects again at the revision they were at, so each is read in its file. An entry is
 **current** exactly while some of its evidence is there, else **stale**; a
 stale entry is checked again at every later revision and is current again when
-its evidence returns or a round attaches new evidence to it. An entry keeps at
-most 24 evidence items, what is there before what is gone, so the cap only
-ever drops what is gone. Only surfaces that are new cost a model call.
+its evidence returns or a round attaches new evidence to it. An entry keeps
+every evidence item that is there (each surface is put to a model once, so one
+it dropped would never come back), and of what is gone only so much that it
+holds at most 24 items: the cap only ever drops what is gone. Only surfaces
+that are new cost a model call.
 
 **When git cannot read the tree** (a timeout, a missing object in a partial
 clone, no git), nothing is concluded from it: no entry changes, the revision is
-not noted as surveyed, and it is surveyed again. "Nothing found" is only ever
-git's own answer that nothing matched. A map step that fails for this or any
+not noted as surveyed, and it is surveyed again. That holds for one file as for
+the whole tree: a README or a guide whose blob git does not hold is never read
+as too large or as "no line matched", also when `git grep` went on with the
+other files, and an error line counts wherever git prints it, after a warning
+too. A README or manifest git could size and then not read (a damaged object)
+is never read as empty; a blob no collector reads costs nothing. "Nothing found" is only
+ever git's own answer that nothing matched. A map step that fails for this or any
 other reason (a hostile file, a model call that broke) is logged, and the map
 of that project rests for an hour; research and the charter keep their pass.
 Only the person's own sessions taking the seat make the whole pass wait. A
@@ -743,19 +883,96 @@ the one it was merged into. Evidence the person names is checked like any
 other. These calls have no route yet; the page for the map comes with a later
 step.
 
-`nearest(store, project, text)` returns the entries closest to a text by words,
-current and stale ones, each with its state and a score from 0 to 1: a
-weighted Dice coefficient over the words of the job and its area. Function
-words (English, German, Spanish, Portuguese), words under three letters and
-bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
-off; scripts written without spaces (Chinese, Japanese, Korean) are read as
-pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
-`n` of the project's `N` entries hold it, so a word every entry holds says
-almost nothing. Nothing scored under 0.15 is returned: an empty list means no
-entry shares a word that tells jobs apart. It is scored in Python over the
-project's list rather than with SQLite FTS5: the answer is the same on every
-SQLite build and platform, the weights need the whole list anyway, and FTS5's
-`bm25` gives no weight at all to a word held by half of a small map.
+`nearest(store, project, text)` returns the entries closest to the job a text
+names, current and stale ones, the closest first, at most 5 unless asked
+otherwise, each with its state and a score from 0 to 1. It compares a job with
+jobs: of the text it reads the first sentence or line that holds a word, cut to
+160 characters as a job is. Where a sentence ends is read in one pass, and
+each stop costs the same however long the text before it: only the word just
+before a stop and the word just after it are read, within 12 characters. A
+line break and the full stop, question and exclamation marks of Chinese and
+Japanese always end a sentence. A stop, a question or an exclamation mark
+before a space, the quotes and brackets it closes between them ('"Archive."
+Then', "(Archive.) Then", "»Archiv.« Dann"), ends it unless the next word <!-- i18n-allow -->
+starts with a small letter ("e.g. the team lead", "etc. from the trash", "a
+Yahoo! account"). For a full stop the word before it decides, in one of three
+kinds, and for the second kind the word after it too:
+
+- **Words that never end a sentence**: titles before a name, as a title is
+  written, a capital and then small letters ("Mr.", "Mrs.", "Ms.", "Dr.",
+  "Prof.", "St.", "Fr.", "Hr.", "Sr.", "Sra.": "Let Prof. Smith export",
+  "Erinnere Fr. Schmidt"), and abbreviations that always have a word after <!-- i18n-allow -->
+  them, in any form but capitals ("e.g.", "i.e.", "vs.", "approx.", "bzw.",
+  "z.B.", "ca.", "inkl.", "vgl.", "p. ej.", "p. ex."). So "500 ms.", "1 hr."
+  and "root CA." end a sentence, as any word does.
+- **Words that may end one, and what follows tells**: the short form of a
+  month ends no sentence beside a number ("Jan. 1", "Okt. 2027", "15. Dez.
+  Belege"; "with Jan. Export" ends). One letter or letters with stops between
+  them are an initial or the short form of the words after them ("J. R.
+  Smith", "U.S. Office", "z. B. Notizen") and end no sentence, but after a
+  number and a space or more, where they are its unit or its time ("at 3 a.m.
+  Export", "a las 8 a.m. Luego"), and before a word that starts a sentence: a
+  function word written with a capital, of one letter too ("Plan B. Then",
+  "plan B. A teammate", "in the U.S. In 2020"), as English, German, Spanish
+  and Portuguese write one only there. The words written with a capital
+  anywhere start nothing: the German forms of address ("Sie", "Ihr", "Ihre": <!-- i18n-allow -->
+  "Exportieren Sie z. B. Ihre Notizen") and English "I". Nor does one letter <!-- i18n-allow -->
+  with a stop after it, an initial ("J. A. Smith"), or a word joined to more by
+  a hyphen, a digit or `_`, which is not that word ("z. B. In-App-Käufe", <!-- i18n-allow -->
+  "A4", "In2Go"). A
+  number ends a sentence unless it dates or ranks the word after it, as German
+  writes them: a day (1 to 31) before a German month, whatever comes before
+  the day ("Am Freitag, 1. Mai", "seit 1. Januar"), or a number after an
+  article, a preposition joined with one or a form of "jede" of its sentence,
+  the two within those 12 characters ("jeden 1. Montag", "am 3. Tag", "jeden
+  100000. Kunden"), before a word that can name a job ("am 1. Und" ends). English never writes
+  a rank so: a number at the end of a sentence ends it after any other word
+  ("to 50. Users", "at 3. Send", "um 8. Teams", "bis 10.", "of 10. (Users"),
+  and "2027", "45", "1,15" or "v2" are no day. A list's "1. Export" has no
+  word before its number, and "socket AM4." no number of its own.
+- **Every other word ends it**: a unit, an acronym, "etc." and "usw.", or a
+  file name ("main.c.", "notes.md.").
+
+Some readings stay wrong, rare enough to keep the rules short (each is pinned
+by a test, so a change to it is a decision):
+
+- one letter or letters with stops between them at the end of a sentence
+  before a word with a capital that is no function word or before an initial
+  run on ("Plan B. Export notes.", "an office in the U.S. Export", "plan B. A.
+  Smith exports"), and one before a name that starts with a function word ends
+  ("J. De Souza");
+- a title at the end of a sentence runs on: a street, a suffix or a day
+  written so ("Main St. Then", "John Smith Sr. Then", "am Fr. Dann");
+- a number up to 31 before a sentence that starts with a German month runs on
+  ("to 20. August reviews them."), a rank before a word that starts with a
+  digit ends its sentence ("am 1. 100er Scheine"), and so does a rank whose <!-- i18n-allow -->
+  word and number take more than 12 characters ("jeden 1000000. Kunden").
+
+Callers pass what names the job first, a
+proposal's title or a candidate's job sentence; the rest of a page is not
+read. A page about one job mentions many others on its way ("share it with the
+team, export it to a file"), and read whole it held every word of a dozen short
+entries while the job it was about fell out of the first five. The score is
+the Dice measure of that sentence and the entry (its job and its area): twice
+the weight of the words both hold over the weight of the words of each, 1 only
+when they hold the same words. Function words (English, German, Spanish,
+Portuguese), words under three letters and bare numbers do not count; English
+plural, `-ing` and `-ed` endings are taken off; scripts written without spaces
+(Chinese, Japanese, Korean) are read as pairs of characters. A word weighs
+`log(1 + (N - n + 0.5) / (n + 0.5))` when `n` of the project's `N` entries
+hold it: a word every entry holds says almost nothing, and a word no entry
+holds weighs the most, because it is what a new job brings. So a sentence about
+a new job is far from an entry it mentions in passing, and a short entry a
+sentence holds in full is no match for that alone. Nothing scored under 0.15
+is returned: in a map of ten entries or more, a sentence and an entry of five
+words each that share one word only that entry holds are above it; sharing a
+word half of the entries hold instead, they are far below it. Equal scores keep
+the entry added to the map first in front, whatever its area or its time says
+(two entries of one round can carry the same millisecond, and a clock can step
+back), so a check of a later revision never reorders them. It is scored in Python over the project's list rather than with SQLite
+FTS5: the answer is the same on every SQLite build and platform, the weights
+need the whole list anyway, and FTS5's `bm25` gives no weight at all to a word
+held by half of a small map.
 
 `GET /api/folio` carries the map read-only as `capabilities`, per project that
 is switched on: the entries with their evidence, and counts, never a share:
@@ -782,17 +999,26 @@ research uses (`investigate.answer`): a subscription or a local model, never a
 per-token key. It reads four kinds of file from git at one fixed revision,
 never from the checkout: the README at the root, the docs index
 (`docs/README.md` or `docs/index.md`), the newest 12 decision records (a
-folder `adr`, `adrs` or `decisions`), and the agent instruction files the
-brief knows. Only regular tracked files are read, by their blob. The files are
-data in the call and cannot change its rules.
+folder `adr`, `adrs` or `decisions`, at most three folders deep), and the
+agent instruction files the brief knows; of two READMEs or docs indexes the
+Markdown one. Names count in any letter case. Only regular tracked text files
+(Markdown, reStructuredText or plain text; a decision record has a suffix
+that says so), executable or not, are read, by their blob: no symlink. A file
+without text counts as not found. A branch without a commit
+gets no draft, and neither does a project Folio holds as not a repository or
+as having no commit, until it reads the library again. The files are data in
+the call and cannot change its rules.
 
 **The evidence rule** is the learning notebook's: every drafted line names a
 file and quotes a passage of 12 characters or more, and Python looks that
 passage up in the part of that file the model was shown (whitespace and letter
-case aside). A line whose passage is not there is dropped (`grounded`). The
-page says how many lines were kept, as "x of n", and which kinds of file were
-not found. A project with none of the four gets a draft without lines that
-says so, and no model is asked.
+case aside). A line whose passage is not there is dropped (`grounded`). A
+draft keeps at most 6 lines a list, each sentence once and one line a
+passage (the first); of a model that
+writes more, Python looks at the first 12 entries a list. The page says how
+many of the sentences it looked at were kept, as "x of n", and which kinds of
+file were not found. A project with none of the four gets a draft without
+lines that says so, and no model is asked.
 
 **In force.** Nothing is in force until the person confirms it at the app's
 window. `charter.in_force(path, project)` is the one reading the rest of Folio
@@ -805,22 +1031,46 @@ without a charter.
 their own; their lines need no quote. Each change leaves a version that waits
 for their confirmation, also on a confirmed charter, which stays in force
 until then. A later draft keeps the person's lines, does not bring back a
-drafted line they removed, and leaves out a drafted line that rests on the
-passage of a line they reworded. An edit and a confirmation carry the stamp of
-what the person read; a charter that moved since is not touched. Every line
-carries the time it got its present words (`at_ms`: the draft's time for a
-drafted line, the edit's time for a line the person wrote or reworded), and
-the page says when what waits was made (`changed_ms`).
+drafted line they removed (in its own list, whatever passage the model quotes
+for it, nor in other words on the passage it rested on), and leaves out a
+drafted line that says what a line they kept says or rests on the passage of a
+line they reworded. Only drafted lines the person removed are remembered, the
+newest 200; a line of their own they removed may be drafted later.
+An edit and a confirmation carry the stamp of what the person read; a charter
+that moved since is not touched, also when it moved back: a discard takes the
+stamp back to the confirmed one, and a page that still shows what was
+discarded changes nothing. Every version gets a stamp of its own, later than
+the one before, also when the clock repeats a millisecond or steps back, and
+never the stamp of a version that was dropped (discarded, or edited back to the
+words in force), so a page that still shows an earlier version cannot confirm
+or change a later one. Every line
+carries the time it got its present words (`at_ms`: when the draft was made,
+for a drafted line; when the edit was made, for a line the person wrote or
+reworded in it), and the page says when what waits was made (`changed_ms`,
+0 when nothing waits), when the charter was confirmed (`confirmed_ms`) and
+when the files were last read (`drafted_ms`). Right after a draft, what waits
+was made when the files were read, so the page says "drafted" and not
+"changed"; the person's edits, a confirmation and a discard leave `drafted_ms`
+as it is, like what that reading kept and did not find. These times are read
+from the clock. The page sends every line with each change, so an edit gives its
+time only to the lines the person wrote or reworded in it: every line it gets
+back word for word, the person's own included, keeps its time. A later draft
+or an amendment gives its own time only to the lines it adds: a line it keeps,
+the person's or a confirmed one, keeps its time.
 
 **A changed revision** never rewrites a confirmed charter. When the files it
 was read from changed, Folio may draft an amendment, at most once in 7 days
-per project: a confirmed line stays word for word while its passage is still
+per project, counted from the last reading of the files (`drafted_ms`): a
+confirmed line stays word for word while its passage is still
 in its file, a line whose passage is gone is proposed for removal, and lines
 on new passages are proposed as additions. The amendment waits for the person
-and can be discarded; the same files are not read a second time.
+and can be discarded; the same files are not read a second time. Reading
+the files again on a confirmed charter whose files ask no change leaves it as
+it is: nothing waits.
 
 **When Folio drafts by itself.** Once per project, in the slot of a research
-pass, after its step. After that a new draft is the person's to ask for on the
+pass, after its step; lines the person wrote and discarded before that are no
+draft. After that a new draft is the person's to ask for on the
 page, except for the amendment above. While anything waits for the person,
 nothing is drafted. A model that gives no usable answer is not asked again by
 itself.
@@ -842,6 +1092,12 @@ force, new, changed, would be removed), the line, and where it comes from
 with its time. A click opens the line over the list with the passage and the
 file it rests on, and the person's reword and remove. A refusal is said beside
 the control that caused it: one on a line in that line's detail and no other.
+Where an action started is kept with its error (`useFolioActions`), so it
+stays there when the person leaves the charter and opens it again, and while
+other controls of Folio act, until the charter's next action starts. One
+change runs at a time: while one is under way, and until the page has read
+the charter again, every control that sends one waits, so the next change
+carries the stamp of what the person now reads.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
@@ -1290,6 +1546,9 @@ nothing.
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
   changed project).
+- The answers about worth steer nothing but the rest of a kind of goal: the
+  choice of the next run does not read them, and no cell rests for them. While
+  a kind of goal rests, no goal of that kind opens, so none puts its runs first.
 - The decision log is written and can be replayed, but nothing replays it on
   its own and the page does not show it: no other rule is judged on it yet.
 
@@ -1300,7 +1559,27 @@ repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
-`map`) are judged by those two files. Feature bets are tested on `folio.db` and
+`map`) are judged by those two files.
+The question about worth is tested on a fake clock (`test_folio_worth.py`):
+nine weeks of passes every three hours ask no more than one question in any
+7 days, an unanswered question counts nowhere, and two "not worth it" in a row
+rest the kind of goal. Its constants are pinned as "Was it worth it?" writes
+them (7 days, 3 days, 14 days, 28 days, 1,000 characters); Folio's own pass
+asks about a run merged 14 days less a millisecond ago and not about one merged
+14 days ago; a pass while nothing qualifies is counted in SQLite's own steps:
+ten times the history takes about as many; and a `folio.db` from before the
+two indexes gets them when it is opened. "Stop asking" and Folio's pass meet
+on a watched lock, not by chance: the switch lands the first moment the pass,
+writing its question, holds the store's lock no more, and the pass comes in
+the first moment the switch, having ended the open question, holds it no
+more. A question about a goal is tried for every kind of goal, ended either
+way that reaches its target, and one about a run for three cells. Every
+sentence of "Was it worth it?" and of its page in the user guide has an entry
+in `worth_rules.py` naming the tests that guard it and the mutants they kill,
+or why it has none; `test_folio_worth_rules.py` fails for a sentence without
+one, and for an entry whose test or mutant is gone. Its mutants are in the
+`folio-mutants` gate (area `worth`).
+Feature bets are tested on `folio.db` and
 once end to end on a project that is not on GitHub, from the case to the
 removal of an unused trial and back (`test_bets.py`); their mutants (area
 `bets`) are judged by `test_bets.py`, and the four of a prototype's pull

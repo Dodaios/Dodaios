@@ -43,10 +43,11 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
 page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
-mutants of the decision log that no world reaches), `tests/unit/folio/test_bets.py`
-and `tests/unit/folio/test_folio_github.py` (they judge the mutants of the
-feature bets) or the check itself changed since
-the merge base (`origin/main` without `--base`), and skips otherwise.
+mutants of the decision log that no world reaches),
+`tests/unit/folio/test_charter.py`, `tests/unit/folio/test_bets.py` and
+`tests/unit/folio/test_folio_github.py` (they judge the mutants of the feature
+bets) or the check itself changed since the merge base (`origin/main` without
+`--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
 `detect` turns its lane on from the same `WATCHED` list (and for the nightly
@@ -116,6 +117,14 @@ through (chance 0.95, five or six follow-up orders), a "fewer follow-up
 orders" goal is met by giving up early (no follow-ups, a quarter of the
 chance).
 
+In the `worth_asked` world the person also answers Folio's weekly question
+"was it worth it?" (`folio.md`, "Was it worth it?"): through
+`Folio.answer_worth`, as the page does, about the question the page would
+show, the first time they see it. They leave a share of the questions
+(`WORTH_UNANSWERED`), find one kind of goal not worth it, are of two minds
+about one kind of work (either answer, half the time each), and find the rest
+worth it. Their draws have a stream of their own.
+
 ### Determinism
 
 - The clock is simulated and moves 1 ms each time it is read, and a step at
@@ -172,6 +181,8 @@ and the reference rule's widens by 0.01.
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
 | `driver.OUTAGE_HELD` | 0.5 | Half the runs of an outage are held, half fail: both ends a broken CLI or CI cause. |
 | `Plan.regressions` in `reusable_checks` | 0.5 | Half the failing changes break a kept check: 22 and 26 regressions on the scenario seeds, while the other half fail for reasons of their own and the kept checks pass them. |
+| `worlds.NOT_WORTH`, `WORTH_SPLIT`, `WORTH_UNANSWERED` | `goal:nudges`, `cell:issue/fix/1`, 0.25 | In `worth_asked` the "fewer follow-up orders" goals are gamed and keep ending met at a cost: the person calls them not worth it, so the kind rests (two rests per seed). One coin-flip kind of work gets both answers, so the most even split decides between topics. A quarter of the questions are left, so some disappear unanswered (20 questions per seed). |
+| `oracles.WORTH_WEEK_MS`, `WORTH_PERIOD_MS`, `WORTH_REST_AFTER`, `WORTH_REST_MS` | 7 days, 14 days, 2, 28 days | The numbers of "Was it worth it?" in `folio.md`, written again from the doc. |
 | `oracles.ARCHIVE_AFTER_FAILS` | 3 | `checks.py`: the failure that puts a check's failures 3 above its passes archives it. |
 | `truth.*` | see the table above | A learnable cell's first runs cannot be told from an impossible cell's sooner; decay takes 30 days to bottom out. |
 
@@ -202,7 +213,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
-| Goals end as the doc's table says; at most 2 open | #2345 | five worlds | passes |
+| Goals end as the doc's table says; at most 2 open | #2345 | six worlds | passes |
 | Every bad end leaves a lesson; a note reaches its cell | — | `busy_life`, `resting`, `planted_lessons` | passes |
 | Every change of state is one the lifecycle allows | — | every world | passes |
 | A check a merged change passed is kept, whichever run named it first | — | `reusable_checks`, `mixed` | passes (fixed with the harness) |
@@ -210,13 +221,18 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
+| The question about worth comes at most once in 7 days | #2363 | `worth_asked` | passes |
+| Only what the person answered is counted; a question left is no answer | #2363 | `worth_asked` | passes |
+| Two "not worth it" in a row rest the kind of goal, and only then | #2363 | `worth_asked` | passes |
+| The question goes to the topic with the fewest answers, then the most even | #2363 | `worth_asked` | passes |
 | Every run Folio chose, by its rule or by lot, leaves a decision with all the choice read (every proposal it admitted with its project's place and the record of its kind of work at that moment, the open goals, the moment, the lot's seed) and gave (the reason with its fields, the lot as the run is marked), no sealed one does; replayed on the log, Folio's rule makes every choice again with its reason given the seed, and picks the same on every one not drawn by lot without it | #2347 | `busy_life`, `outage`, generated worlds | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
 against an honest baseline, a goal missed in an outage, enough measured
 predictions to count a hit rate, a check first named by a run that did not
-merge, five regressions a kept check stops, a check the world broke for good.
+merge, five regressions a kept check stops, a check the world broke for good,
+a question left unanswered, a kind of goal rested, a topic answered both ways.
 
 ## Adding a scenario
 
@@ -277,16 +293,22 @@ and in the bound (the newest 500, each project's apart).
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map` or
-  `bets`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map`,
+  `charter`, `worth` or `bets`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories; for the rules of the page
-  `test_folio_learning.py`; for the parts of the decision log no world reaches,
+  `test_reachable.py`, on real git repositories; for the charter, area
+  `charter`: `test_charter.py`; for the rules of the page
+  `test_folio_learning.py`; for the question about worth, area `worth`, its
+  scenarios and `test_folio_worth.py`, whose fake clock pins what a world of
+  8-hour steps cannot: the review hold, the switch and the moment a question
+  disappears; each of its mutants guards a sentence of its docs, as
+  `tests/unit/folio/worth_rules.py` maps them; for the parts of the decision
+  log no world reaches,
   such as the lot's weight in a replay, the seed a replay withholds, the cap
   per project, a proposal's size, a damaged row, a project switched off while
   its run was under way and the record call in `Folio._tick`, which the
@@ -325,7 +347,18 @@ reason in the pull request).
   and a pull request the agent opened itself are not exercised.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+  (area `map`), judged by its own tests on real git repositories, and so do
+  the charter's rules (area `charter`, judged by `test_charter.py`): its
+  times and stamps (a dropped version's too, and a table an earlier version
+  wrote), its limits by the numbers `folio.md` gives, the files a draft reads,
+  which lines a later draft brings back, what makes a change wait, and that a
+  change tells the window. The charter page's own test (`Charter.test.tsx`)
+  renders answers `test_charter.py` records from the real backend into
+  `tests/unit/folio/charter_pages.json`, so what the page reads from
+  `drafted_ms` and `changed_ms`, and the length at which its fields stop, are
+  checked against what the backend returns; after changing an answer on
+  purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
+  page's test.
 - Feature bets are not part of a world either: a world proposes no bet, and
   every proposal it makes is upkeep, so the shares of self-started work
   (`bets.within_shares`, mirrored in `policies.admitted`) leave its choice as

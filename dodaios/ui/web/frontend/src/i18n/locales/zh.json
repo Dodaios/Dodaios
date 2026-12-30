@@ -7637,7 +7637,9 @@
         "done": "{account} 已连接。",
         "duplicate": "{account} 之前已连接，因此这次登录不会增加额度。要添加其他账号，请在无痕窗口中打开链接。",
         "other_account": "使用其他账号",
-        "keep": "仍然保留"
+        "keep": "仍然保留",
+        "connected": "已连接",
+        "key_hint": "此套餐使用 API 密钥，而不是在浏览器中登录。"
       },
       "error": "无法加载订阅（{error}）。",
       "active": "当前使用",

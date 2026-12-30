@@ -11,7 +11,8 @@ call. From then on one pass every :data:`TICK_S`:
 3. carry on runs an app restart interrupted;
 4. count what the settled runs say (:meth:`Folio.learn`): which sources of
    proposals are rested, which of Folio's own goals are met or missed, which
-   goal the record asks for next;
+   goal the record asks for next, and whether this week's question about a
+   finished piece of work is due (:mod:`.worth`);
 5. while not paused: look for new work in one project (:meth:`Folio.scout`),
    then start the next run, one at a time: first what the person approved,
    then, in a project at mode 2 or 3, one start in five drawn by lot, else
@@ -57,6 +58,7 @@ from . import (
     review,
     scouts,
     signals,
+    worth,
 )
 from .choice import Candidate, Choice, choose
 from .context import META_CONFIRMED, META_HOLD_UNTIL, META_PAUSED, BuildError, Deps
@@ -99,6 +101,14 @@ _current: Folio | None = None
 
 def current() -> Folio | None:
     return _current
+
+
+def _run_note(run: Run) -> str:
+    """Why a run that has not merged stands where it is: Folio's note, else why its merge
+    was refused. A merge ends the refusal: its entry says what the merge changed."""
+    if run.note or run.state == "merged":
+        return run.note
+    return str(run.data.get("merge_refused") or "")
 
 
 class Folio:
@@ -238,6 +248,15 @@ class Folio:
         runs = self.store.runs(project=project, limit=record.RUNS_READ)
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
+    def _merged_since(self, project: str, since_ms: int) -> tuple[list[Run], list[Proposal]]:
+        """One project's runs merged after ``since_ms`` and their proposals, read through an
+        index: what the question about worth may ask about, and nothing older."""
+        runs = self.store.runs(
+            project=project, states=("merged",), updated_after=since_ms, limit=record.RUNS_READ
+        )
+        wanted = dict.fromkeys(run.proposal for run in runs)
+        return runs, [found for found in map(self.store.proposal, wanted) if found is not None]
+
     def _level(self, project: str) -> dict[str, Any]:
         runs, proposals = self._facts(project)
         return capability.level(runs, {p.id: p for p in proposals})
@@ -289,9 +308,16 @@ class Folio:
                 changed = self._learn(project, stamp) or changed
                 # A bet's prototype, trial and removal follow their runs (docs/folio.md).
                 changed = bets.review(self.store, project, say=self.deps.say) or changed
+        changed = self._ask_worth(stamp) or changed
         if changed:
             self.changed()
         return changed
+
+    def _ask_worth(self, stamp: int) -> bool:
+        """Blocking: end the question about worth whose time is up, and ask this week's if
+        one is due (:func:`.worth.step`). True when one was asked or ended."""
+        looked_after = worth.looked_after(self.store.projects())
+        return worth.step(self.store, looked_after, self._merged_since, stamp)
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
@@ -601,6 +627,42 @@ class Folio:
 
         await asyncio.to_thread(write)
         self.changed()
+
+    # ------------------------------------------------------------ was it worth it
+
+    async def answer_worth(self, question: str, said: str, note: str = "") -> dict[str, Any]:
+        """The person's answer to the question about a finished piece of work: ``worth`` or
+        ``not_worth``, and their sentence, kept word for word. :class:`.worth.Refused`, with
+        its code, when it cannot be taken."""
+
+        def write() -> dict[str, Any]:
+            stamp = now_ms()
+            worth.answer(self.store, question, said, note, stamp)
+            return self._worth_json(stamp, self.store.projects())
+
+        shown = await asyncio.to_thread(write)
+        self.changed()
+        return shown
+
+    async def ask_worth(self, on: bool) -> dict[str, Any]:
+        """The person's switch for the question. Off, nothing is asked and an open question
+        ends unanswered; nothing else changes."""
+
+        def write() -> dict[str, Any]:
+            stamp = now_ms()
+            worth.set_asking(self.store, on, stamp)
+            return self._worth_json(stamp, self.store.projects())
+
+        shown = await asyncio.to_thread(write)
+        self.changed()
+        return shown
+
+    def _worth_json(self, stamp: int, projects: Collection[Project]) -> dict[str, Any]:
+        """The question about worth as the page gets it, held back for the projects the page
+        shows (:func:`.worth.looked_after`): one builder for ``GET /api/folio`` and for the
+        answer to a ``POST /api/folio/worth``, so the two never disagree."""
+        looked_after = {p.key for p in worth.looked_after(projects)}
+        return worth.page(self.store, stamp, looked_after)
 
     # ------------------------------------------------------------ runs
 
@@ -925,7 +987,7 @@ class Folio:
             "summary": str(data.get("summary") or ""),
             "started_ms": run.started_ms,
             "updated_ms": run.updated_ms,
-            "note": run.note or str(data.get("merge_refused") or ""),
+            "note": _run_note(run),
         }
         if run.state in RUN_SETTLED:
             return shown
@@ -977,7 +1039,11 @@ class Folio:
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
             "resting_cells": record.resting_cells(record.cells(runs, by_id), stamp),
-            "record": {"project": project.key, **known},
+            "record": {
+                "project": project.key,
+                **known,
+                "worth": worth.counts(self.store, project.key, stamp),
+            },
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
@@ -1034,6 +1100,7 @@ class Folio:
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
+            "worth": self._worth_json(stamp, projects),
         }
 
 

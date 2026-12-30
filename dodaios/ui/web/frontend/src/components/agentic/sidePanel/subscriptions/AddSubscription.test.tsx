@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AccountPlatformGroup, AgentAccount, LoginFlowState } from "@/lib/agentAccountsApi";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadLocaleChunk } from "@/i18n";
+import type { AccountPlatformGroup, AgentAccount, LoginFlowState, SingleLogin } from "@/lib/agentAccountsApi";
 import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
 import { useSubscriptionLogins } from "@/lib/subscriptionLogin";
 import { useEventStore } from "@/store/events";
@@ -19,8 +20,21 @@ const flowState = (accountId: string, extra: Partial<LoginFlowState> = {}): Logi
   url: "https://login.example.com/authorize", code_expected: true, message: "", tail: "", finished: false, ...extra,
 });
 
+const single = (platform: string, display_name: string, sign_in: SingleLogin["sign_in"], connected = false): SingleLogin => ({
+  platform, display_name, sign_in, key_slot: sign_in === "key" ? "zai_api_key" : "", key_url: "",
+  account: seat(`${platform}:default`, platform, { label: display_name, builtin: true, connected, email: null }),
+});
+
+vi.mock("@/components/agentic/AgentInstallDialog", () => ({
+  AgentInstallDialog: ({ agent, onClose }: { agent: string; onClose: (installed: boolean) => void }) => (
+    <button data-testid={`installer-${agent}`} onClick={() => onClose(true)} />
+  ),
+}));
+
 /** A stand-in for the account routes: seats, and one sign-in whose state a test moves on. */
 let groups: AccountPlatformGroup[];
+let singles: SingleLogin[];
+let missing: string[];
 let flow: LoginFlowState | null;
 let startRefusal: string;
 let calls: string[];
@@ -32,6 +46,10 @@ const claude = () => groups[0].accounts;
 
 async function backend(url: string, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
+  if (url.endsWith("/recheck")) {
+    const name = url.split("/")[4];
+    return json({ name, display_name: name, installed: !missing.includes(name), version: null });
+  }
   if (method !== "GET") calls.push(`${method} ${decodeURIComponent(url)}`);
   if (url === "/api/agent-accounts" && method === "POST") {
     const { platform, label } = JSON.parse(String(init?.body)) as { platform: string; label: string };
@@ -62,7 +80,7 @@ const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(m
 const toasts = () => useEventStore.getState().toasts.map((item) => item.message);
 
 async function start(platform = "claude") {
-  render(<AddSubscription platforms={groups} />);
+  render(<AddSubscription accounts={{ platforms: groups, single_logins: singles }} />);
   fireEvent.click(screen.getByTestId("subscription-add"));
   fireEvent.click(screen.getByTestId(`subscription-add-${platform}`));
   await settle();
@@ -75,6 +93,8 @@ async function approve(email: string) {
   await settle(1200);
 }
 
+beforeAll(() => loadLocaleChunk("providers", "en"));
+
 beforeEach(() => {
   vi.useFakeTimers();
   groups = [
@@ -83,6 +103,11 @@ beforeEach(() => {
     { platform: "grok-build", display_name: "Grok Build", active_account: "g1",
       accounts: [seat("g1", "grok-build", { builtin: true, connected: false, email: null })] },
   ];
+  singles = [
+    single("antigravity", "Antigravity", "terminal", true), single("devin", "Devin", "terminal"),
+    single("kimi", "Kimi Code", "guided"), single("glm", "GLM Coding Plan", "key"),
+  ];
+  missing = [];
   flow = null;
   startRefusal = "";
   calls = [];
@@ -103,15 +128,57 @@ afterEach(() => {
 });
 
 describe("AddSubscription", () => {
-  it("offers every tool the backend lists, and the Google login only while it is missing", () => {
-    const { rerender } = render(<AddSubscription platforms={groups} />);
+  const picker = () => screen.getAllByTestId(/^subscription-add-(?!picker)/).map((row) => row.dataset.testid!.slice(17));
+
+  it("offers every subscription, and says which single login is already there", () => {
+    render(<AddSubscription accounts={{ platforms: groups, single_logins: singles }} />);
     fireEvent.click(screen.getByTestId("subscription-add"));
-    expect(screen.getByTestId("subscription-add-claude")).toBeTruthy();
-    expect(screen.getByTestId("subscription-add-grok-build")).toBeTruthy();
-    expect(screen.getByTestId("subscription-add-antigravity")).toBeTruthy();
-    rerender(<AddSubscription platforms={[...groups, { platform: "antigravity", display_name: "Antigravity",
-      active_account: "a", accounts: [seat("a", "antigravity")] }]} />);
-    expect(screen.queryByTestId("subscription-add-antigravity")).toBeNull();
+    expect(picker()).toEqual(["claude", "grok-build", "antigravity", "devin", "kimi", "glm"]);
+    const antigravity = screen.getByTestId("subscription-add-antigravity") as HTMLButtonElement;
+    expect(antigravity.disabled).toBe(true);
+    expect(antigravity.textContent).toContain("Connected");
+    expect(screen.getByTestId("subscription-add-devin").textContent).not.toContain("Connected");
+  });
+
+  it("offers what an older backend can sign in to", () => {
+    render(<AddSubscription accounts={{ platforms: [...groups, { platform: "antigravity", display_name: "Antigravity",
+      active_account: "a", accounts: [seat("a", "antigravity")] }] }} />);
+    fireEvent.click(screen.getByTestId("subscription-add"));
+    expect(picker()).toEqual(["claude", "grok-build"]);
+  });
+
+  it("signs in to a single login in the app", async () => {
+    await start("kimi");
+    expect(calls).toEqual(["POST /api/agent-accounts/kimi:default/login-flow"]);
+    expect(screen.getByTestId("login-flow-url")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Cancel sign-in"));
+    await settle();
+    expect(calls.at(-1)).toBe("DELETE /api/agent-accounts/login-flow/f1");
+  });
+
+  it("opens the tool's own sign-in where that is the only way", async () => {
+    await start("devin");
+    expect(calls).toEqual(["POST /api/devin/login"]);
+    expect(useSubscriptionLogins.getState().steps.devin).toBe("waiting");
+  });
+
+  it("takes the key of a plan that signs in with one", async () => {
+    await start("glm");
+    fireEvent.change(screen.getByTestId("provider-key-input"), { target: { value: "made-up" } });
+    fireEvent.click(screen.getByTestId("provider-key-save"));
+    await settle();
+    expect(calls).toEqual(["POST /api/secrets/zai_api_key"]);
+    expect(changes).toBe(1);
+    expect(screen.queryByTestId("subscription-add-key")).toBeNull();
+  });
+
+  it("installs a missing tool first, then signs in", async () => {
+    missing = ["kimi"];
+    await start("kimi");
+    expect(calls).toEqual([]);
+    fireEvent.click(await vi.waitFor(() => screen.getByTestId("installer-kimi")));
+    await settle();
+    expect(calls).toEqual(["POST /api/agent-accounts/kimi:default/login-flow"]);
   });
 
   it("mints a seat, shows the sign-in link and reports the new account", async () => {
@@ -139,7 +206,7 @@ describe("AddSubscription", () => {
     await start();
     cleanup();
     await settle(3000);
-    render(<AddSubscription platforms={groups} />);
+    render(<AddSubscription accounts={{ platforms: groups, single_logins: singles }} />);
     expect(screen.getByTestId("login-flow-new")).toBeTruthy();
   });
 
