@@ -716,7 +716,7 @@ every look, in up to 147. Through the store and the review after every run
 (*q* = 0.6, *p* = 0.5, 150 runs) it was archived in 11 of 300 lives. When a
 change that will merge waits for the person while a failure ends at once (40
 runs of its cell before it, 150 runs, *q* = 0.9, *p* = 0.5, the merge waiting 8
-or 20 runs on average), it was archived in 25 and 19 of 600 lives, against 26
+or 20 runs on average), it was archived in 25 and 23 of 600 lives, against 19
 with no wait; counted as runs ended, as before the looks took the runs in the
 order they opened, it was 73 and 188 of 600. A note
 that drops its cell from 1 in 2 to 1 in 5 (*q* = 0.6) is archived in 595 of
