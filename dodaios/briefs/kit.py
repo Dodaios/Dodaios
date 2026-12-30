@@ -48,6 +48,11 @@ ALREADY_KNOWN: Final[str] = (
 )
 
 
+def _request(order: Order) -> str:
+    parts = order.person_words.strip(), order.draft.task.strip()
+    return "\n".join(part for part in parts if part)
+
+
 @dataclass(slots=True)
 class Kit:
     """The facts for one request; see the module text."""
@@ -70,6 +75,13 @@ class Kit:
     @property
     def profile(self) -> Profile:
         return self.profiles[0] if self.profiles else NEUTRAL
+
+    def decisions_current(self, order: Order) -> bool:
+        """Check only the relevant choices before reusing a passed brief. Blocking."""
+        current = decisions.lookup(
+            order.recipient.folder, _request(order), context=order.draft.text(),
+        )
+        return current == (self.decisions, self.conflicts)
 
     def as_dict(self) -> dict[str, Any]:
         """Project evidence, glossary and optional technical advice for this request.
@@ -149,7 +161,7 @@ def build(
     ]
     said = order.person_words.strip()
     draft = order.draft.text() if with_draft else ""
-    request = "\n".join(part for part in (said, order.draft.task.strip()) if part)
+    request = _request(order)
     folder = order.recipient.folder
 
     if files is None:

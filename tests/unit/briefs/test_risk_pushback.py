@@ -84,6 +84,30 @@ def test_conflict_precedes_other_risks_and_survives_ticket_reload(
     assert loaded and loaded.decisions == ticket.decisions
 
 
+def test_identical_retry_respects_new_and_superseded_decisions(
+    project: Path, briefs_on: Any,
+) -> None:
+    order = _order("Use Redis in sync/client.py.", folder=str(project))
+    initially = gate.review(order)
+    assert initially.send and not initially.ticket().decisions
+    old = decisions.record(
+        project, rule="Never use Redis", reason="Offline usage",
+        paths=("sync/",), source_ev="ev:lead:1",
+    )
+    warning = gate.review(order)
+    assert not warning.send and warning.warning and warning.warning.conflicts[0].decision == old
+    revised = gate.review(order)
+    assert revised.send and revised.ticket().decisions == (old,)
+    assert gate.review(order) is revised
+    current = decisions.record(
+        project, rule="Use Redis", reason="Online only", paths=("sync/",),
+        source_ev="ev:lead:2", supersedes=old.id,
+    )
+    refreshed = gate.review(order)
+    assert refreshed.send and refreshed.ticket().decisions == (current,)
+    assert not refreshed.kit.conflicts
+
+
 @pytest.mark.parametrize("task", [
     "Fix the typo in src/author.ts.",
     "Review auth/login.py for stale tokens.",

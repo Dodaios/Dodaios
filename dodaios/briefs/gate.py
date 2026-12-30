@@ -300,7 +300,15 @@ def _passed_before(retry: _Retry) -> Decision | None:
         for key in [k for k, (_, at) in _PASSED.items() if now - at >= _PENDING_TTL_S]:
             del _PASSED[key]
         found = _PASSED.get(retry)
-    return found[0] if found else None
+    if not found:
+        return None
+    passed = found[0]
+    if retry.read_repository and retry.mode != MODE_OFF and retry.order.recipient.folder:
+        # A rule may have been recorded or replaced since the writer last tried.
+        # Repository work must stay outside the lock other orders need.
+        if not passed.kit.decisions_current(retry.order):
+            return None
+    return passed
 
 
 def _remember_passed(retry: _Retry, decision: Decision) -> None:
