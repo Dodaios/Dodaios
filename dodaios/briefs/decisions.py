@@ -176,10 +176,42 @@ _SCOPE = re.compile(r'`([^`\n]+)`|"([^"\n]+)"|([\w./-]+)')
 _CLAUSE = re.compile(r"(?:[.!]\s+|[;\n]+)")
 
 
+# Input vocabulary only. Preserve the target verbatim, so crossing languages
+# can match a shared library or filename but never guesses a translation.
+_VERBS = {
+    "use": ("verwende", "nutze", "benutze",  # i18n-allow: input vocabulary
+            "usa", "usar", "utiliza", "uses", "use", "utilize", "utilizar", "使用", "采用"),
+    "keep": ("behalte", "mantén", "conserva", "mantenha", "保留"),  # i18n-allow: input vocabulary
+    "replace": ("ersetze", "reemplaza", "sustituye", "substitua", "替换"),  # i18n-allow: input
+    "remove": ("entferne", "lösche", "elimina", "remova", "删除", "移除"),  # i18n-allow: input
+    "enable": ("aktiviere", "activa", "ative", "启用"),  # i18n-allow: input vocabulary
+    "disable": ("deaktiviere", "desactiva", "desative", "禁用"),  # i18n-allow: input vocabulary
+}
+_INPUT_VERBS = {word: action for action, words in _VERBS.items() for word in words}
+_CJK = re.compile(r"^(不要|禁止|不得|切勿)?(使用|采用|保留|替换|删除|移除|启用|禁用)\s*(.+)$")
+_INPUT = re.compile(
+    r"^(?:bitte )?(?:(nie|niemals|no|nunca|não) )?(\w+) "  # i18n-allow: input vocabulary
+    r"(?:(kein|keine|keinen|nie|niemals) )?(.+)$"  # i18n-allow: input vocabulary
+)
+
+
+def _translated(text: str) -> str:
+    if match := _CJK.fullmatch(text):
+        negative, verb, target = match.groups()
+    elif match := _INPUT.fullmatch(text):
+        before, verb, after, target = match.groups()
+        if verb not in _INPUT_VERBS or (verb == "uses" and not before):
+            return text
+        negative = before or after
+    else:
+        return text
+    return ("never " if negative else "") + _INPUT_VERBS[verb] + " " + target
+
+
 def _command(text: str) -> tuple[str, str, bool] | None:
     text = " ".join(text.strip(" -*.").casefold().split())
-    match = _ACTION.match(text.replace("\\", "/"))
-    if not match or "?" in text:
+    match = _ACTION.match(_translated(text.replace("\\", "/").rstrip("。")))
+    if not match or "?" in text or "？" in text:
         return None
     negative, verb, target = match.groups()
     target = target.replace("`", "")
@@ -198,7 +230,10 @@ def _opposes(rule: str, orders: list[tuple[str, tuple[str, str, bool]]]) -> str:
     for clause, (verb, obj, negated) in orders:
         if obj != target:
             suffix = obj.removeprefix(target)
-            if suffix == obj or not suffix.startswith((" in ", " for ", " with ", " to ", " as ")):
+            if suffix == obj or not suffix.startswith((
+                " in ", " for ", " with ", " to ", " as ", " en ", " em ", " por ",
+                " für ", " durch ", " para ", " 替换", " 来", " 用于",  # i18n-allow: input
+            )):
                 continue
         if (action == verb and negative != negated) or (
             not negative and not negated and verb in _OPPOSITE.get(action, set())
@@ -243,7 +278,9 @@ def lookup(
         return (), ()
     text = request[:8000]
     orders = [(part, cmd) for part in _CLAUSE.split(text) if (cmd := _command(part))]
-    names, explicit = _scope(text + "\n" + context[:4000])
+    prefix = str(folder).replace("\\", "/").rstrip("/") + "/"
+    marked = (text + "\n" + context[:4000]).replace("\\", "/")
+    names, explicit = _scope(marked.replace(prefix, "") if prefix != "/" else marked)
     topics = _topics(text)
     matches = []
     for decision in active:

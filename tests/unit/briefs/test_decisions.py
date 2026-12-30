@@ -151,3 +151,25 @@ async def test_live_kit_and_recall_read_off_loop_and_link_to_the_person(project,
     hidden = await Recall(Sources(), session="society:helper").recall(item.id)
     assert hidden["found"] is False
     assert len(calls) >= 2 and loop_thread not in calls
+
+
+@pytest.mark.parametrize(("rule", "opposing", "compatible"), [
+    ("Never use Redis", "Use Redis", "Never use Redis"),
+    ("Nutze kein Redis", "Nutze Redis", "Verwende kein Redis"),  # i18n-allow: input vocabulary
+    ("No uses Redis", "Usa Redis", "Nunca usar Redis"),
+    ("Não use Redis", "Use Redis", "Nunca utilize Redis"),
+    ("不要使用 Redis", "使用 Redis", "禁止使用 Redis"),
+])
+def test_direct_input_words_cross_the_order_language(project, rule, opposing, compatible):
+    decisions.record(project, rule=rule, reason="Offline usage", source_ev="ev:lead:1")
+    assert decisions.lookup(project, opposing)[1]
+    assert decisions.lookup(project, "Use Redis in the cache")[1]
+    assert not decisions.lookup(project, compatible)[1]
+
+
+def test_an_absolute_target_matches_its_repository_relative_decision(project):
+    item = decisions.record(
+        project, rule="Keep SQLite", reason="Offline usage", paths=["sync"], source_ev="ev:lead:1",
+    )
+    matches, _ = decisions.lookup(project, f"Update {project / 'sync' / 'client.py'}")
+    assert matches == (item,)

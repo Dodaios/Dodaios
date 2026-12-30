@@ -80,12 +80,16 @@ def test_only_confirmed_orders_and_bound_active_decisions_survive_a_retry():
     card = build(run, steps)
     assert card.verdict == "local_verified"
     assert card.decision_refs == ("D1",)
+    assert card.decisions == (decision,)
+    assert card.scan_status == "clean" and card.files == 1
+    assert not card.scan_findings and not card.findings
     assert card.local_checks == (LOCAL,)
     assert card.paths == ("calc.py",) and not card.commit
     assert "Local checks only" in card.needs_user_call[0]
     assert card.interventions == interventions(run, steps[:4])
     order, = card.interventions
     assert order.rules == ("C2",) and order.paths == ("tests/test_calc.py",)
+    assert order.scan_findings[0].rule == "C2"
     assert order.iteration == 0 and order.session_id == "worker"
     assert any("C2" in line for line in card.caught_and_verified)
     assert any("pytest" in line and "passed" in line for line in card.caught_and_verified)
@@ -176,3 +180,21 @@ async def test_tool_exposes_the_same_handoff_for_settled_jobs(tmp_path, ledger, 
     finally:
         recorder.set_recorder(old)
         store.close()
+
+def test_handoff_does_not_promote_a_truncated_green_diff():
+    card = build(dict(RUN, verdict="verified"), [
+        _step("gates", **dict(SCAN, truncated=True)), _step("evidence", checks="passing"),
+    ])
+    assert card.verdict == "unverified" and card.reason_code == "incomplete_diff"
+    assert card.truncated and card.needs_user_call
+
+
+def test_the_card_carries_outstanding_lines_and_the_actual_decision_question():
+    finding = IntentFinding("calc.py", 8, "Unexpected rounding")
+    card = build(dict(RUN, verdict="failed"), [
+        _step("gates", **SCAN), _step("review", verdict="object", findings=[asdict(finding)]),
+    ])
+    assert card.reason_code == "review_objected" and card.findings == (finding,)
+    assert not card.decision_question
+    question = build(dict(RUN, verdict="needs_decision", verdict_reason="Round up?"), [])
+    assert question.decision_question == "Round up?"

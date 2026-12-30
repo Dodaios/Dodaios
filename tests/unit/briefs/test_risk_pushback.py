@@ -127,3 +127,13 @@ def test_short_prompt_with_a_wide_assignment(briefs_on: Any) -> None:
     )
     first = gate.review(order)
     assert first.warning and first.warning.reason == "wide_scope"
+
+
+@pytest.mark.parametrize("prompt", [
+    "Make it better.", "Mach es besser.",  # i18n-allow: input vocabulary
+    "Mejora esto.", "Melhore isso.", "优化一下。",
+])
+def test_unspecified_input_in_every_supported_language(prompt, briefs_on):
+    first = gate.review(_order(prompt))
+    assert not first.send and first.warning and first.warning.reason == "missing_intent"
+    assert gate.review(_order(prompt)).send

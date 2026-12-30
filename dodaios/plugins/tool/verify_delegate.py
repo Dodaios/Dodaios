@@ -149,6 +149,31 @@ def _thread_result(job_id: str, state: str) -> Verification | None:
     return _ThreadVerification(judged, notice(card))
 
 
+def _plan_result(job_id: str, state: str) -> Verification | None:
+    from dodaios.orchestrator.async_tools import read_result
+
+    saved = read_result(job_id) or {}
+    result = saved.get("output")
+    card = result.get("handoff") if isinstance(result, dict) else None
+    if not isinstance(card, dict) or card.get("run_id") != job_id:
+        return None
+    # The combined checks are the reviewing worker's, even after an independent child check.
+    detail = " ".join(str(item) for item in card.get("needs_user_call") or ())
+    judged = Verification(
+        job_id, "coding", "failed" if state == "failed" else "unverified",
+        detail or "The combined result has no independent CI confirmation.",
+    )
+    return _ThreadVerification(judged, card)
+
+
+def _coding_result(job: Any) -> Verification | None:
+    if job.kind == "async_tool" and job.target == "coding_plan":
+        return _plan_result(job.id, job.state)
+    if job.kind == "ide_submission" and job.target.startswith("thread:"):
+        return _thread_result(job.id, job.state)
+    return None
+
+
 async def _resolve_ledger(job_id: str) -> Resolved:
     from dodaios.orchestrator import jobs
 
@@ -157,10 +182,10 @@ async def _resolve_ledger(job_id: str) -> Resolved:
         return "No such job in the ledger."
     if not job.settled:
         return f"The job is still {job.state}; there is nothing to verify yet."
-    if job.kind == "ide_submission" and job.target.startswith("thread:"):
-        judged = await asyncio.to_thread(_thread_result, job_id, job.state)
-        if judged is not None:
-            return judged
+    if job.kind in ("async_tool", "ide_submission"):
+        recorded = await asyncio.to_thread(_coding_result, job)
+        if recorded:
+            return recorded
     if job.state == "failed":
         return Verification(
             job_id,

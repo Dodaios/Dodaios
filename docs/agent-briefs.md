@@ -48,11 +48,44 @@ only (no prescriptive checklists):
 | Part | What it is |
 |---|---|
 | Starting points | Files whose names and contents fit the request, with the lines that made them fit. Candidates for the writer to choose from. |
+| Project decisions | Matching active rules, reasons and source event ids, with conflicting words when detected. |
 | Project checks | The commands the project's own files call the end of a change (its instruction files first, then its manifests). |
 | What their words mean | Entries of the project's glossary for words the person used. |
 | Their field | The field of work the request belongs to and that field's terms for what the person described in everyday words. |
 | Recipient | A concise note on the receiving model family. |
 | Effort | The effort the job calls for, when the person named none. |
+
+### Project decisions
+
+A person can tell the lead to remember a project rule and why it matters.
+For example, “Never use Redis. The app must work offline.” The lead can
+call `delegate` with target `coding_agent`, the task, an absolute
+`options.folder` and a value like this in `options.project_decision`.
+
+```json
+{"rule": "Never use Redis", "reason": "The app must work offline", "paths": ["cache.py"]}
+```
+
+Saving a choice starts no work. The tool checks the original message in
+the current lead turn. Both rule and reason must be exact quotes from the
+person, each on one line of at most 240 characters. The project must be
+registered locally or named by absolute path in that message. Up to eight
+repository-relative paths can narrow the rule. To replace a rule, the
+person names its `decision:…` id and the lead supplies that id as
+`supersedes` alongside the new rule. The old entry remains on record.
+
+The local `project_decisions.db` groups decisions by repository identity
+(origin without credentials or the main checkout for a local repository).
+There is room for 128 active rules per repository. The kit returns up to
+four matches by path or topic, prioritizing direct conflicts. The order
+“Use Redis in cache.py” conflicts with the example above. This comparison
+recognizes a limited set of direct actions and negations in English, German,
+Spanish, Portuguese and Chinese. The object of a rule (such as a library
+name) must match literally. Paraphrases and conflicts implied only by the
+implementation can pass. The worker receives matching
+decisions with the brief where space permits. The ticket keeps the selected
+rules for review. The lead can follow `recall("decision:…")` to the source
+event (see [recall](lead-recall.md)).
 
 ### The glossary
 
@@ -133,24 +166,33 @@ of them.
 
 ## Before the brief leaves
 
-Every brief passes a lean structural safety check before it is sent. Only real
-structural or scope hazards hold a brief back once for revision:
+By default a first coding assignment can come back with one pre-start
+question. A conflict with an active decision takes precedence. Other triggers
+include edits to sensitive paths (authentication, configuration, security,
+CI or schemas), a short vague change across three or more modules, an
+unresolved choice between a patch and a refactor, or a request with no
+discernible intent. The lead chat shows one question with the relevant
+paths or conflicting rule. A clear, low-risk assignment goes straight through.
+
+The structural check also covers these cases:
 
 - a path that does not exist in the project (and names the nearest real one);
 - a reference into a conversation the agent cannot see;
 - a git limit the person did not ask for, a "change nothing" on a request for a
   change, or a change ordered when they asked for an analysis only.
 
-Style observations (numbered procedures, vague words, missing or generic
+Style observations (numbered procedures, wording, missing or generic
 done-when lines, capital-letter rules, unlabelled guesses, non-English prose,
 missing starting points) are recorded passively as notes in `briefs.db` and
 never reject or bounce a brief back.
 
 A brief with a structural or scope hazard goes back to its writer **once**, with
-what to fix and the brief kit. Nothing was created or started. The next brief
-from the same conversation for the same folder is sent as it is, whatever the
-check still finds; what it found is recorded and shown with the receipt. A
-hand-off is delayed by one revision at most and never refused.
+what to fix and the brief kit. Nothing was created or started. The matching
+revision passes this check even if concerns remain. The receipt can still name them. Concurrent assignments
+with distinct target paths can each get their own question. A warning never
+supersedes a recorded decision. The independent [parallel order
+check](coding-run-verification.md#parallel-orders) can still refuse a
+conflicting delivery in a shared checkout.
 
 A create ordered in a live call is the exception for one fault. When the only
 finding is a missing "done", the app adds an acceptance check built from the
@@ -192,8 +234,8 @@ The thread shows the brief as it was written.
 ### Standing rules
 
 What holds for every order is not written into each brief. A coding agent that
-Dodaios starts gets it once: nobody is watching the run, the order sets the
-scope, a step is done and not announced, a claim rests on a result from this
+Dodaios starts gets it once. The agent should work without waiting for a
+person. The order sets the scope, a step is done and not announced, a claim rests on a result from this
 run, and the report leads with the outcome. It ends on the case that keeps the
 rules true: someone who writes in the thread is present and gets a direct
 answer.
@@ -204,6 +246,12 @@ has none. A thread or pane the person opened gets them with the first order
 Dodaios sends into it.
 
 ## While the agent works
+
+The lead chat can show repeated command failures, edits outside the brief
+or a repeated tool loop while the delegated turn is running. See
+[live supervision](coding-run-verification.md#live-supervision-and-chat-receipts)
+for the event thresholds, pause and steer controls, automatic corrections
+and final handoff.
 
 An agent's question goes to the one who handed the work over first. The
 assistant sees the question with its options and may answer it when the
@@ -289,7 +337,7 @@ brief must still come back with the right findings, and a good one must pass.
 
 | Key | Default | What it does |
 |---|---|---|
-| `check` | `"revise"` | `revise`: a brief with a fault goes back once. `note`: checked and recorded, never sent back. `off`: every brief goes out exactly as written; nothing is looked up, assembled or recorded. |
+| `check` | `"revise"` | `revise`: a brief with a fault goes back once. `note`: checked and recorded, never sent back. `off`: skip the brief pipeline. Independent checkout and verification checks still apply. |
 | `direct_mode` | `"auto"` | For direct coding chat choose `auto`, `local`, `research` or `off`. See [writer selection and data sharing](engineering-briefs.md#how-to-use-it). |
 | `auto_effort` | `true` | Pick the effort from the job when none was named. |
 | `standing_rules` | `true` | Give an agent the standing rules once. |

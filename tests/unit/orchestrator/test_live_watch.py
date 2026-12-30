@@ -199,6 +199,10 @@ async def test_release_on_failure_end_or_user_takeover(kind):
     assert not live_watch.latest(chat, "run")
     assert not live_watch.allows(chat, "run", "worker", "t", "pause", "lead")
     assert not chat._live_watch.active
+    await chat.drain()
+    assert chat.notices[-1] == ("lead", {
+        "kind": "drift_resolved", "run_id": "run", "session_id": "worker", "turn_id": "t",
+    })
 
 
 @pytest.mark.parametrize("started", [False, True])

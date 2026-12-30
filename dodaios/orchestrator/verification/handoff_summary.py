@@ -11,7 +11,14 @@ from typing import Any
 from dodaios.core.redact import redact_secrets
 
 from . import driver, evidence, gates, prompts
-from .senior_contracts import IntentFinding, Intervention, LocalCheckResult, SeniorHandoffSummary
+from .senior_contracts import (
+    IntentFinding,
+    Intervention,
+    LocalCheckResult,
+    ProjectDecision,
+    ScanFinding,
+    SeniorHandoffSummary,
+)
 from .store import ENDED
 
 Row = dict[str, Any]
@@ -20,6 +27,33 @@ Row = dict[str, Any]
 def _line(text: str) -> str:
     value = " ".join(redact_secrets(text).split())
     return value if len(value) <= 240 else value[:239] + "…"
+
+
+def reported_outcome(events: list[Row], turn_id: str) -> dict[str, str]:
+    """Take a bounded quote from this worker's final answer, never from a tool or sibling."""
+    for event in reversed(events):
+        if event.get("kind") != "assistant_text":
+            continue
+        payload = event.get("payload") or {}
+        if (
+            payload.get("turn_id") != turn_id or payload.get("agent_id")
+            or payload.get("phase") == "commentary" or payload.get("from_error")
+        ):
+            continue
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            continue
+        result, rest = driver.result_line(text)
+        summary = text[:512].split("\n", 1)[0].strip(" -*#")
+        if summary.casefold().startswith(("result:", "```")) or summary.casefold() in {
+            "done", "done.", "fixed", "fixed.", "ok",
+        }:
+            summary = ""
+        return {
+            "outcome": _line(summary),
+            "result": f"RESULT: {result}: {_line(rest)}" if result else "",
+        }
+    return {"outcome": "", "result": ""}
 
 
 def _output(steps: list[Row], iteration: int) -> dict[str, Row]:
@@ -58,6 +92,13 @@ def _objections(output: dict[str, Row]) -> tuple[IntentFinding, ...]:
     )
 
 
+def _locations(findings: list[Row]) -> tuple[ScanFinding, ...]:
+    return tuple(
+        ScanFinding(str(f["rule"]), _line(str(f["path"])), int(f.get("line") or 0))
+        for f in findings if f.get("rule") and f.get("path")
+    )
+
+
 def interventions(run: Row, steps: list[Row]) -> tuple[Intervention, ...]:
     sent: list[Intervention] = []
     for step in steps:
@@ -81,6 +122,7 @@ def interventions(run: Row, steps: list[Row]) -> tuple[Intervention, ...]:
             paths=tuple(dict.fromkeys(f["path"] for f in violations if f.get("path"))),
             checks=checks,
             findings=_objections(output) if template == prompts.T3 else (),
+            scan_findings=_locations(violations),
         ))
     return tuple(sent)
 
@@ -94,9 +136,11 @@ def _verdict(run: Row, output: dict[str, Row]) -> str:
         return str(verdict)
     scan = output.get("gates", {})
     ci = output.get("evidence", {})
+    if scan.get("truncated"):
+        return driver.UNVERIFIED
     if run.get("turn_status") != "done" or scan.get("status") != gates.CLEAN:
         return driver.UNVERIFIED
-    if "review_intent" in output or "review" in output:
+    if {"review_intent", "review", "review_skipped"}.intersection(output):
         if output.get("review", {}).get("verdict") != "approve":
             return driver.UNVERIFIED
     results = output.get("local_checks", {}).get("checks") or []
@@ -169,12 +213,76 @@ def _needs(run: Row, verdict: str, output: dict[str, Row]) -> tuple[str, ...]:
     return tuple(needs)
 
 
-def _decisions(steps: list[Row]) -> tuple[str, ...]:
+def _decisions(steps: list[Row]) -> tuple[ProjectDecision, ...]:
     bound = next((s.get("detail") for s in steps if s.get("step") == "bound"), None)
     return tuple(
-        d["id"] for d in (bound or {}).get("decisions") or []
-        if d.get("id") and d.get("status") == "active"
+        ProjectDecision(
+            d["id"], _line(d["rule"]), _line(d["reason"]), tuple(d.get("paths") or ()),
+            str(d.get("source_ev") or ""),
+        )
+        for d in (bound or {}).get("decisions") or []
+        if d.get("id") and d.get("status") == "active" and d.get("rule") and d.get("reason")
     )
+
+
+def _reason_code(run: Row, verdict: str, output: dict[str, Row]) -> str:
+    """The UI translates facts, never parsing human-readable verdict text."""
+    if verdict not in (driver.FAILED, driver.UNVERIFIED):
+        return ""
+    scan = output.get("gates", {})
+    status = scan.get("status")
+    if run.get("turn_status") != "done":
+        return "turn_failed"
+    if status in (gates.UNATTRIBUTED, gates.UNREADABLE):
+        return "unattributed"
+    if status == gates.VIOLATIONS:
+        return "scan_findings"
+    checks = output.get("evidence", {}).get("checks")
+    if checks == evidence.FAILING:
+        return "ci_failed"
+    if any(c.status == "failed" for c in _checks(output)):
+        return "local_failed"
+    if _objections(output):
+        return "review_objected"
+    if scan.get("truncated"):
+        return "incomplete_diff"
+    if status == gates.FINDINGS:
+        return "scan_findings"
+    if output.get("review", {}).get("verdict") == "none" or "review_skipped" in output:
+        return "review_unavailable"
+    if checks == evidence.RUNNING:
+        return "ci_running"
+    if checks == evidence.PASSING and not scan.get("committed"):
+        return "uncommitted"
+    return "not_confirmed" if verdict == driver.FAILED else "no_evidence"
+
+
+def _reported(output: dict[str, Row], verdict: str) -> str:
+    if verdict in (driver.VERIFIED, driver.LOCAL_VERIFIED, driver.SELF_CHECKED):
+        return _line(str(output.get("turn_finished", {}).get("outcome") or ""))
+    return ""
+
+
+def _question(run: Row, verdict: str) -> str:
+    return _line(str(run.get("verdict_reason") or "")) if verdict == driver.NEEDS_DECISION else ""
+
+
+def _proof(
+    output: dict[str, Row], verdict: str, refs: tuple[str, ...], sent: tuple[Intervention, ...],
+    local: tuple[LocalCheckResult, ...], ci: str, review: str,
+) -> tuple[str, ...]:
+    caught = [_line(f"Recalled decision {ref}") for ref in refs]
+    caught.extend(_sent_back(order) for order in sent)
+    if output.get("gates", {}).get("status") == gates.CLEAN:
+        caught.append("No violations found in the scanned diff.")
+    if ci == evidence.PASSING:
+        caught.append("CI passed on the checked commit.")
+    if verdict == driver.SELF_CHECKED:
+        caught.append("The agent's own checks passed.")
+    caught.extend(_line(f"Local check {c.status} · {c.command}") for c in local)
+    if review == "approve":
+        caught.append("The diff review approved the change.")
+    return tuple(caught)
 
 
 def build(run: Row, steps: list[Row]) -> SeniorHandoffSummary:
@@ -186,23 +294,17 @@ def build(run: Row, steps: list[Row]) -> SeniorHandoffSummary:
     local = _checks(output)
     verdict = _verdict(run, output)
     sent = interventions(run, steps)
-    refs = _decisions(steps)
-    caught = [_line(f"Recalled decision {ref}") for ref in refs]
-    caught.extend(_sent_back(order) for order in sent)
-    if scan.get("status") == gates.CLEAN:
-        caught.append("No violations found in the scanned diff.")
+    decisions = _decisions(steps)
+    refs = tuple(d.id for d in decisions)
     ci = str(output.get("evidence", {}).get("checks") or "")
-    if ci == evidence.PASSING:
-        caught.append("CI passed on the checked commit.")
-    if verdict == driver.SELF_CHECKED:
-        caught.append("The agent's own checks passed.")
-    caught.extend(_line(f"Local check {c.status} · {c.command}") for c in local)
     review = str(output.get("review", {}).get("verdict") or "")
-    if review == "approve":
-        caught.append("The diff review approved the change.")
+    caught = _proof(output, verdict, refs, sent, local, ci, review)
+    outcome = _reported(output, verdict)
+    change = _change(scan, paths, commit, verdict)
     return SeniorHandoffSummary(
-        changed=_change(scan, paths, commit, verdict),
-        caught_and_verified=tuple(caught),
+        changed=change + (f". Worker report: {outcome}" if outcome else ""),
+        outcome=outcome,
+        caught_and_verified=caught,
         needs_user_call=_needs(run, verdict, output),
         decision_refs=refs,
         run_id=run["run_id"],
@@ -211,4 +313,10 @@ def build(run: Row, steps: list[Row]) -> SeniorHandoffSummary:
         paths=paths, commit=commit,
         added=int(scan.get("added") or 0), deleted=int(scan.get("deleted") or 0),
         interventions=sent, local_checks=local, ci_status=ci, review_status=review,
+        scan_status=str(scan.get("status") or ""), files=scan.get("files"),
+        truncated=bool(scan.get("truncated")), findings=_objections(output),
+        scan_findings=_locations(scan.get("findings") or []), decisions=decisions,
+        decision_question=_question(run, verdict),
+        ci_failing=tuple(output.get("evidence", {}).get("failing") or []),
+        reason_code=_reason_code(run, verdict, output),
     )

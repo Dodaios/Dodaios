@@ -28,6 +28,29 @@ Answer them before they are asked:
    (`SafetyConfig.approval_mode`) still defaults to Bypass permissions unless
    changed in Settings or config.
 
+## Delegated coding work
+
+A fresh installation can ask once about an unclear or risky order, recall
+an explicit project decision, and send a coding thread back for a skipped
+test or failing checks. It shows what changed, what it caught and checked,
+and what still needs the person's judgment. State the relevant limits with
+the claim:
+
+- Decisions come from the person. Matching can miss a conflict. An order
+  can proceed after one revision with a risk still open.
+- Separate checkouts depend on local git and disk conditions. Instructions
+  about paths do not prevent arbitrary writes. Live alerts depend on the
+  tool events the runner provides.
+- Automatic correction is bounded and depends on the run's policy. A
+  confirmed retry and a successful fix are different events. A triggered
+  review may use a subscription and send the diff to that provider. Paid
+  API reviews need opt-in. A file and line citation shows where the reviewer
+  looked. A person still has to judge the objection.
+- Say which checks ran. A local lint pass alone can earn `local_verified`.
+  Local pytest requires explicit trust for the checkout. Neither local checks
+  nor checks reported by the worker establish that CI passed or the change
+  shipped. See [coding run verification](coding-run-verification.md).
+
 ## Do not claim
 
 - That Dodaios is better than a named product, or modelled on one. Naming the

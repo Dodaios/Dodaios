@@ -168,14 +168,15 @@ def _resolve(claim: ScopeClaim, others: list[ScopeClaim]) -> OverlapResolution:
 
 
 async def activate(
-    run_id: str, session_id: str, folder: str, prompt: str
+    run_id: str, session_id: str, folder: str, prompt: str, *,
+    owned: tuple[str, ...] | None = None,
 ) -> OverlapResolution:
     """Claim an existing thread or promote its reservation, preserving first-come priority."""
     with _lock:
         claim = _claims.get(run_id)
     if claim is None:
         claim = await asyncio.to_thread(_claim, run_id, folder, prompt)
-    claim = replace(claim, session_id=session_id)
+    claim = replace(claim, session_id=session_id, paths=claim.paths if owned is None else owned)
     with _lock:
         _claims[run_id] = claim
         earlier = []

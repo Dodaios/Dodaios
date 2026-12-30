@@ -55,6 +55,7 @@ def _folder(options: dict[str, Any], words: str) -> Path:
 
 
 def _record(options: dict[str, Any], turn: ChatTurn) -> dict[str, Any]:
+    from dodaios.core.redact import redact_secrets
     from dodaios.mcp.agents.context import chat_service
 
     data = options.get("project_decision")
@@ -65,6 +66,8 @@ def _record(options: dict[str, Any], turn: ChatTurn) -> dict[str, Any]:
     rule, reason = str(data.get("rule") or "").strip(), str(data.get("reason") or "").strip()
     if not rule or not reason or rule not in words or reason not in words:
         raise ValueError("Quote both the rule and its reason from the person's current message.")
+    if redact_secrets(rule) != rule or redact_secrets(reason) != reason:
+        raise ValueError("A project decision cannot contain credentials.")
     previous = str(data.get("supersedes") or "")
     if previous and previous not in words:
         raise ValueError("The person must name the decision id to supersede.")
@@ -86,6 +89,7 @@ async def save(target: str, options: dict[str, Any]) -> ToolResult:
             raise ValueError("A project decision needs a direct message from the person.")
         saved = await asyncio.to_thread(_record, options, turn)
     except ValueError as exc:
+        log.info("Project decision refused (%s)", exc)
         reason = str(exc)
     except (OSError, sqlite3.Error, EcosystemUnavailable):
         log.warning("Could not save a project decision", exc_info=True)

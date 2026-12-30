@@ -436,6 +436,12 @@ class DelegateTool:
             "target": str((args or {}).get("target") or ""),
             "task": str((args or {}).get("task") or "")[:240],
         }
+        options = (args or {}).get("options") or {}
+        choice = options.get("project_decision") if isinstance(options, dict) else None
+        if isinstance(choice, dict):
+            summary["project"] = str(options.get("folder") or "")[:400]
+            summary["rule"] = str(choice.get("rule") or "")[:240]
+            summary["reason"] = str(choice.get("reason") or "")[:240]
         if "tasks" in (args or {}):
             try:
                 plan = CodingPlan.parse(args["tasks"])

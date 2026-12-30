@@ -14,9 +14,31 @@ from typing import Any
 
 from dodaios.rsi.repo_identity import RepoRef
 
-from .senior_contracts import OverlapResolution, ProjectDecision, notice
+from .senior_contracts import OverlapResolution, ProjectDecision, SeniorHandoffSummary, notice
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class PlanMember:
+    """One writer in a plan. The coordinator awaits the verdict without polling."""
+
+    job_id: str
+    result: asyncio.Future[SeniorHandoffSummary]
+    retry_turn: str = ""
+
+    def settle(self, card: SeniorHandoffSummary | None) -> None:
+        if self.result.done():
+            return
+        if card is None:
+            self.result.set_exception(ValueError("Could not verify this assignment."))
+        else:
+            self.result.set_result(card)
+
+    def complete(self, card: SeniorHandoffSummary | None) -> None:
+        loop = self.result.get_loop()
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(self.settle, card)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +54,7 @@ class RunContext:
     start_tree: str = ""
     commands: tuple[str, ...] = ()
     trusted: bool = False
+    plan: PlanMember | None = None
 
     def bound(self) -> dict[str, Any]:
         return {
@@ -62,8 +85,9 @@ def prepare(
     """Blocking. Never fall back to probing a remote worker's path on this host."""
     from dodaios.agent_chat.lead import lead_session_id
 
-    from . import local_checks, recorder, workdir
+    from . import live_watch, local_checks, recorder, workdir
 
+    live_watch.signals()
     current = recorder.recorder()
     folder = scope.claim.folder if scope else ""
     cwd = str(session.cwd or "") if scope else ""
@@ -104,6 +128,21 @@ async def post(service: Any, session_id: str, payload: dict[str, Any]) -> None:
         log.warning("Could not deliver a delegated run notice", exc_info=True)
 
 
+async def unavailable(service: Any, lead: str, run_id: str, sid: str, kind: str) -> None:
+    """Still give the lead an honest result if the verification store could not start."""
+    from . import driver, handoff_summary
+
+    if not lead:
+        return
+    verdict = {"failed": driver.FAILED, "stopped": driver.SUPERSEDED}.get(kind, driver.UNVERIFIED)
+    card = handoff_summary.build({
+        "run_id": run_id, "session_id": sid, "state": "ended", "verdict": verdict,
+        "turn_status": "done" if kind == "completed" else kind,
+        "verdict_reason": "No verification record was available.",
+    }, [])
+    await post(service, lead, notice(card))
+
+
 async def pushback(service: Any, decision: Any) -> None:
     from dodaios.core.delegation import current_delegation_origin
 
@@ -116,19 +155,25 @@ async def pushback(service: Any, decision: Any) -> None:
 
 def publish(
     service: Any, loop: asyncio.AbstractEventLoop | None, store: Any, run_id: str, *, sent: bool,
+    plan: PlanMember | None = None,
 ) -> None:
     """Run on the recorder thread, after a confirmed retry or a final verdict."""
-    if loop is None or loop.is_closed() or not hasattr(service, "post_notice"):
-        return
     from . import handoff_summary
 
     try:
         row = store.get(run_id)
-        if not row or not row["owner_session"]:
+        if plan and not sent:
+            plan.complete(handoff_summary.build(row, store.steps(run_id)) if row else None)
+            return
+        if not row or not row["owner_session"] or not hasattr(service, "post_notice"):
+            return
+        if loop is None or loop.is_closed():
             return
         steps = store.steps(run_id)
         if sent:
             payload = notice(handoff_summary.interventions(row, steps)[-1])
+            if plan:
+                payload["run_id"] = plan.job_id
         else:
             payload = notice(handoff_summary.build(row, steps))
         loop.call_soon_threadsafe(
@@ -136,6 +181,8 @@ def publish(
         )
     except Exception:  # broad-except: a notice cannot delay the verdict listeners
         log.warning("Could not prepare a delegated run notice", exc_info=True)
+        if plan and not sent:
+            plan.complete(None)
 
 
 def _schedule_post(service: Any, session_id: str, payload: dict[str, Any]) -> None:

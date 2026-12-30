@@ -493,6 +493,7 @@ async def run(
         answer = await asyncio.wait_for(_ask(seat, prompt), REVIEW_TIMEOUT_S)
         found = await asyncio.to_thread(parse, answer, diff, truncated=truncated)
     except _Unavailable as exc:
+        log.info("Review skipped for %s (%s)", seat.provider, exc)
         return Review(NONE, str(exc), seat=seat.provider, other_family=seat.other_family)
     except asyncio.CancelledError:
         raise

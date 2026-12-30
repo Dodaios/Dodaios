@@ -12,6 +12,7 @@ Python isolation nor a minimal environment is a sandbox.
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 from .senior_contracts import LocalCheckResult
 
+log = logging.getLogger(__name__)
 _MAX_SECONDS = 60.0
 _LINT = ("ruff check", "ruff check .")
 _TESTS = (
@@ -121,8 +123,10 @@ def _check(root: Path, command: str, deadline: float) -> LocalCheckResult:
             return LocalCheckResult(shown, None, elapsed(), "timeout", "check budget exhausted")
         code = _execute(root, argv, left)
     except subprocess.TimeoutExpired:
+        log.info("Local verification reached its time limit for %s", command)
         return LocalCheckResult(shown, None, elapsed(), "timeout", "local check timed out")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        log.warning("Local verification could not run %s (%s)", command, type(exc).__name__)
         return LocalCheckResult(command, None, elapsed(), "error", type(exc).__name__)
     return LocalCheckResult(shown, code, elapsed(), "passed" if code == 0 else "failed")
 

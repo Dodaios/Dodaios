@@ -290,6 +290,24 @@ def passive_git(
     return [*argv, *args[:end], *options, *args[end:]], child
 
 
+def can_add_worktree(folder: Path) -> bool:
+    """A writable automatic checkout must not start a program named by this repository.
+
+    Unlike a snapshot a writable worktree needs the person's normal filters.
+    Refuse repositories that can introduce filters or hooks in the new folder,
+    including conditional includes that activate only on its new branch.
+    """
+    unsafe = re.compile(
+        r"^(?:filter\..*\.(?:process|smudge|clean)|hook\..*\.command|extensions\.partialclone|"
+        r"remote\..*\.promisor|include(?:if\..*)?\.path|lfs\.extension\..*)$",
+        re.IGNORECASE,
+    )
+    if (folder / ".worktrees").is_symlink():
+        return False
+    rows = _config(str(folder), _passive_env(None))
+    return not any(scope not in _PERSON and unsafe.fullmatch(key) for scope, _, key, _ in rows)
+
+
 def unchecked_files(
     folder: str | Path,
     names: Iterable[str] | None = None,

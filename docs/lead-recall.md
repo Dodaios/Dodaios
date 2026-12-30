@@ -14,6 +14,7 @@ inlined, everything else stays reachable behind an id.
 | `trg:<event id>` | a trigger event and what was decided about it |
 | `artifact:<id>` | a page or deliverable a job produced |
 | `agent:<id>` | a named agent |
+| `decision:<id>` | a repository rule the person asked the lead to remember |
 
 ## Inline and spill
 
@@ -44,6 +45,9 @@ ids hops from a message to the work it started and on to its result:
   report event);
 - a thread links to its jobs, the thread that started it and the threads it
   started.
+- a [project decision](agent-briefs.md#project-decisions) links to the
+  original message in the lead chat. Replacing a rule keeps the original
+  reference readable with status `superseded`. Only active rules enter new briefs.
 
 The re-read measure (`agent_chat/token_efficiency.py`) counts the notice cards,
 so the saving shows in `reread` on the costs panel.

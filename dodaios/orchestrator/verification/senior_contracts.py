@@ -68,6 +68,21 @@ class DriftAlert:
 
 
 @dataclass(frozen=True, slots=True)
+class DriftResolved:
+    kind: ClassVar[str] = "drift_resolved"
+    run_id: str
+    session_id: str
+    turn_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScanFinding:
+    rule: str
+    path: str
+    line: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class LocalCheckResult:
     command: str
     exit_code: int | None
@@ -97,6 +112,7 @@ class Intervention:
     paths: tuple[str, ...] = ()
     checks: tuple[str, ...] = ()
     findings: tuple[IntentFinding, ...] = ()
+    scan_findings: tuple[ScanFinding, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,10 +133,20 @@ class SeniorHandoffSummary:
     local_checks: tuple[LocalCheckResult, ...] = ()
     ci_status: str = ""
     review_status: str = ""
+    scan_status: str = ""
+    files: int | None = None
+    truncated: bool = False
+    findings: tuple[IntentFinding, ...] = ()
+    scan_findings: tuple[ScanFinding, ...] = ()
+    decisions: tuple[ProjectDecision, ...] = ()
+    decision_question: str = ""
+    ci_failing: tuple[str, ...] = ()
+    reason_code: str = ""
+    outcome: str = ""
 
 
 def notice(
-    value: PushbackWarning | DriftAlert | Intervention | SeniorHandoffSummary,
+    value: PushbackWarning | DriftAlert | DriftResolved | Intervention | SeniorHandoffSummary,
 ) -> dict[str, Any]:
     """Payload for the chat service's post_notice and for replay over /ws."""
     return {"kind": value.kind, **asdict(value)}

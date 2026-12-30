@@ -269,6 +269,8 @@ def decide(
 
     def after_review(close: Decision) -> Decision:
         """``close``, unless a review of this output is due or said otherwise."""
+        if scan.get("truncated"):
+            close = _close(UNVERIFIED, "the scan could not cover the whole diff")
         if status not in (gates.CLEAN, gates.FINDINGS) or not int(scan.get("files") or 0):
             return close
         if reviewed is not None:
@@ -294,11 +296,11 @@ def decide(
         if not review_trigger:
             return close
         if review_budget:
-            if close.verdict == UNVERIFIED:
-                return close
-            return _close(
-                UNVERIFIED, f"{close.reason}, but a review was due ({review_trigger}) and "
+            return Decision(
+                CLOSE, verdict=UNVERIFIED,
+                reason=f"{close.reason}, but a review was due ({review_trigger}) and "
                 f"{review_budget}",
+                detail={"review_skipped": review_budget},
             )
         return Decision(REVIEW, reason=review_trigger)
 

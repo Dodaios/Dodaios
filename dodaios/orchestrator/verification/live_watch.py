@@ -11,26 +11,38 @@ import asyncio
 import logging
 import ntpath
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import cache
 from itertools import islice
 from typing import Any
 
-from dodaios.agent_chat.factory_orders import command_of, diff_paths, is_diff_tool
-from dodaios.self_build.code.judge import PROTECTED
-
 from .scope_guard import normalize_path
 from .self_checks import SHELL_TOOLS
-from .senior_contracts import DriftAlert, notice
+from .senior_contracts import DriftAlert, DriftResolved, notice
 
 log = logging.getLogger(__name__)
 _sending: ContextVar[object | None] = ContextVar("delegated_send", default=None)
 _MAX_CALLS = 128
-_COMMANDS = SHELL_TOOLS | {
-    "exec", "execute", "runcommand", "run_command", "run_terminal_command", "run_terminal_cmd",
-}
+
+
+@dataclass(frozen=True, slots=True)
+class _Signals:
+    command_of: Callable[[Any], str]
+    diff_paths: Callable[[str, Any], list[str]]
+    is_diff_tool: Callable[[str], bool]
+    protected: Callable[[str], object]
+
+
+@cache
+def signals() -> _Signals:
+    """Load runner adapters on the preflight worker, never on a startup path."""
+    from dodaios.agent_chat.factory_orders import command_of, diff_paths, is_diff_tool
+    from dodaios.self_build.code.judge import PROTECTED
+
+    return _Signals(command_of, diff_paths, is_diff_tool, PROTECTED.search)
 
 
 @dataclass(frozen=True)
@@ -55,7 +67,7 @@ def _edit_paths(name: str, args: Any) -> tuple[str, ...]:
         args = fields
     elif isinstance(args, str):
         args = args[:12000]
-    return tuple(diff_paths(name, args)[:24])
+    return tuple(signals().diff_paths(name, args)[:24])
 
 
 def _small(args: Any) -> bool:
@@ -84,14 +96,15 @@ def _call(agent: str, payload: dict[str, Any]) -> _Call:
     """Keep local fingerprints, never raw arguments, command lines or output."""
     name = str(payload.get("name") or "").rsplit("__", 1)[-1].lower()
     args = payload.get("input")
-    if is_diff_tool(name):
+    tools = signals()
+    if tools.is_diff_tool(name):
         return _Call(edits=_edit_paths(name, args))
     if not name or not args or not _small(args):
         return _Call()
-    command = command_of(args)
+    command = tools.command_of(args)
     if isinstance(args, dict):
-        if not command and name in _COMMANDS:
-            command = command_of({"command": args.get("CommandLine") or args.get("input")})
+        if not command and name in SHELL_TOOLS:
+            command = tools.command_of({"command": args.get("CommandLine") or args.get("input")})
         if command:
             cwd = args.get("cwd") or args.get("workdir") or args.get("Cwd")
             return _Call(command=hash((agent, str(cwd), command)))
@@ -144,7 +157,7 @@ class _Turn:
         elif self.paths:
             outside = not _matches(key, self.paths)
         else:
-            outside = bool(PROTECTED.search(path))
+            outside = bool(signals().protected(path))
         if outside and len(self.examples) < 3 and path not in self.examples:
             self.examples.append(path[:240])
         return outside
@@ -210,6 +223,17 @@ class _Supervisor:
         if self.active.get(turn.session_id) is turn:
             del self.active[turn.session_id]
             del self.runs[turn.run_id]
+            if turn.latest and turn.latest.actions:
+                resolved = DriftResolved(turn.run_id, turn.session_id, turn.turn_id)
+                task = asyncio.create_task(self._post(turn.lead, notice(resolved)))
+                self.tasks.add(task)
+                task.add_done_callback(self.tasks.discard)
+
+    async def _post(self, lead: str, payload: dict[str, Any]) -> None:
+        try:
+            await self.service.post_notice(lead, payload)
+        except Exception:  # broad-except: a delivery error cannot abort a worker
+            log.warning("Could not post a delegated run alert", exc_info=True)
 
     def _start(self, sid: str, tid: str, cwd: str) -> None:
         turn = self.active.get(sid)
@@ -248,33 +272,30 @@ class _Supervisor:
                 task.add_done_callback(self.tasks.discard)
 
     async def _notify(self, turn: _Turn, alert: DriftAlert) -> None:
-        try:
-            actions = []
-            sid = turn.session_id
-            if callable(getattr(self.service, "cancel", None)):
-                actions.append("pause")
-            can_steer = getattr(self.service, "can_steer", None)
-            if callable(can_steer):
-                try:
-                    if await asyncio.to_thread(can_steer, sid):
-                        actions.append("steer")
-                except Exception:  # broad-except: a runner may not expose steering
-                    log.warning("Could not check steering capability", exc_info=True)
-            if self.active.get(sid) is not turn:
-                if turn.completed:
-                    await self.service.post_notice(turn.lead, notice(alert))
-                return
-            # Open the worker's existing picker. A manual switch itself
-            # requires the turn to stop and remains subject to access checks.
-            running = getattr(self.service, "running_turn_id", None)
-            if callable(running) and running(sid) == turn.turn_id:
-                actions.append("switch_model")
-            else:
-                actions.clear()
-            turn.latest = replace(alert, actions=tuple(actions))
-            await self.service.post_notice(turn.lead, notice(turn.latest))
-        except Exception:  # broad-except: keep failed notices out of the chat event loop
-            log.warning("Could not post a delegated run alert", exc_info=True)
+        actions = []
+        sid = turn.session_id
+        if callable(getattr(self.service, "cancel", None)):
+            actions.append("pause")
+        can_steer = getattr(self.service, "can_steer", None)
+        if callable(can_steer):
+            try:
+                if await asyncio.to_thread(can_steer, sid):
+                    actions.append("steer")
+            except Exception:  # broad-except: a runner may not expose steering
+                log.warning("Could not check steering capability", exc_info=True)
+        if self.active.get(sid) is not turn:
+            if turn.completed:
+                await self._post(turn.lead, notice(alert))
+            return
+        # Open the worker's existing picker. A manual switch itself
+        # requires the turn to stop and remains subject to access checks.
+        running = getattr(self.service, "running_turn_id", None)
+        if callable(running) and running(sid) == turn.turn_id:
+            actions.append("switch_model")
+        else:
+            actions.clear()
+        turn.latest = replace(alert, actions=tuple(actions))
+        await self._post(turn.lead, notice(turn.latest))
 
 
 @contextmanager

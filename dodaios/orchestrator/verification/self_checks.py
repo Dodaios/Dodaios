@@ -29,7 +29,11 @@ __all__ = ["SHELL_TOOLS", "kind_of", "read"]
 
 #: Tool names under which the CLIs run a shell command.
 SHELL_TOOLS: Final[frozenset[str]] = frozenset(
-    {"bash", "shell", "command_execution", "run_shell_command", "exec_command", "terminal"}
+    {
+        "bash", "shell", "command_execution", "run_shell_command", "exec_command", "terminal",
+        "exec", "execute", "runcommand", "run_command", "run_terminal_command", "run_terminal_cmd",
+        "run_shell",
+    }
 )
 #: Where a command starts, and where the program's name ends.
 _AT: Final[str] = r"(?:^|[\s;&|(])"
@@ -71,14 +75,27 @@ def kind_of(command: str) -> str:
 
 
 def _command(payload: dict[str, Any]) -> str:
-    args = payload.get("input") if isinstance(payload.get("input"), dict) else {}
-    for key in ("command", "cmd", "input"):
-        value = args.get(key)
-        if isinstance(value, list):
-            value = " ".join(str(part) for part in value)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
+    from dodaios.agent_chat.factory_orders import command_of
+
+    args = payload.get("input")
+    if not isinstance(args, dict):
+        return ""
+    return command_of(args) or command_of({"command": args.get("CommandLine") or args.get("input")})
+
+
+def _key(payload: dict[str, Any]) -> tuple[str, str]:
+    return str(payload.get("agent_id") or ""), str(payload.get("call_id") or "")
+
+
+def _passed(payload: dict[str, Any], command: str) -> bool:
+    from dodaios.agent_chat.factory_orders import check_summary, summary_reports_failure
+
+    if payload.get("is_error") or payload.get("exit_code") not in (None, 0, "0"):
+        return False
+    summary = check_summary(payload.get("output"))
+    if not summary and re.search(r"[|;\n]", command):
+        return False  # a successful last command cannot prove an earlier check passed
+    return not summary_reports_failure(summary)
 
 
 def read(events: Iterable[dict[str, Any]], since_ms: int = 0) -> dict[str, Any]:
@@ -87,29 +104,30 @@ def read(events: Iterable[dict[str, Any]], since_ms: int = 0) -> dict[str, Any]:
     ``passed`` is true only when at least one check ran after the last file
     the agent's tools wrote, and the newest run of every kind of check passed.
     """
-    from dodaios.society.coding_threads import _WRITING_TOOLS
+    from dodaios.agent_chat.factory_orders import check_kind, is_diff_tool
 
-    calls: dict[str, tuple[int, str, str]] = {}
-    results: dict[str, bool] = {}
+    calls: dict[tuple[str, str], tuple[int, str, str]] = {}
+    results: dict[tuple[str, str], bool] = {}
     last_write = -1
     order = 0
     for event in events:
         if int(event.get("ts_ms") or 0) < since_ms:
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = event["payload"] if isinstance(event.get("payload"), dict) else {}
         kind = event.get("kind")
         if kind == "tool_call":
             order += 1
-            name = str(payload.get("name") or "").lower()
-            if name in _WRITING_TOOLS:
+            name = str(payload.get("name") or "").rsplit("__", 1)[-1].lower()
+            if is_diff_tool(name):
                 last_write = order
             elif name in SHELL_TOOLS:
                 command = _command(payload)
                 check = kind_of(command)
-                if check and payload.get("call_id"):
-                    calls[str(payload["call_id"])] = (order, check, command)
-        elif kind == "tool_result" and str(payload.get("call_id") or "") in calls:
-            results[str(payload["call_id"])] = not bool(payload.get("is_error"))
+                if check and check_kind(command) and payload.get("call_id"):
+                    calls[_key(payload)] = (order, check, command)
+        elif kind == "tool_result" and _key(payload) in calls:
+            key = _key(payload)
+            results[key] = _passed(payload, calls[key][2])
     newest: dict[str, tuple[int, str, bool]] = {}
     for call_id, (at, check, command) in calls.items():
         if call_id not in results:

@@ -303,20 +303,17 @@ def _relative(paths: Iterable[str], cwd: str, top: str) -> set[str]:
 
 def written_paths(events: Iterable[dict[str, Any]], since_ms: int = 0) -> list[str]:
     """Files a thread's own tool calls wrote or edited from ``since_ms`` on."""
-    from dodaios.society.coding_threads import _WRITING_TOOLS
+    from dodaios.agent_chat.factory_orders import diff_paths, is_diff_tool
 
-    out: list[str] = []
+    out: dict[str, None] = {}
     for event in events:
         if event.get("kind") != "tool_call" or int(event.get("ts_ms") or 0) < since_ms:
             continue
         payload = event.get("payload") or {}
-        if str(payload.get("name") or "").lower() not in _WRITING_TOOLS:
-            continue
-        args = payload.get("input") or {}
-        path = str(args.get("file_path") or args.get("path") or "")
-        if path and path not in out:
-            out.append(path)
-    return out
+        name = str(payload.get("name") or "").rsplit("__", 1)[-1]
+        if is_diff_tool(name):
+            out.update(dict.fromkeys(diff_paths(name, payload.get("input"))))
+    return list(out)
 
 
 def shared_area(

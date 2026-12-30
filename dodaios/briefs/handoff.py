@@ -141,10 +141,20 @@ def order_from(
     args: dict[str, Any], recipient: Recipient, *, writer: str = "", session: str = ""
 ) -> Order:
     """The order a hand-off's arguments describe, for one recipient."""
+    from dodaios.core.coding_plan import CodingPlan
+
     asked_by, conversation, words = who_asks(args)
+    draft = _draft(args)
+    plan = args.get("_plan")
+    if isinstance(plan, CodingPlan):
+        # The short parent title alone can hide a risky assignment or a conflicting change.
+        parts = [draft.task]
+        for task in plan.assignments:
+            parts.extend((task.task, ", ".join(task.owns)))
+        draft = BriefDraft("\n".join(parts), draft.context, draft.criteria)
     return Order(
         writer=writer or asked_by,
-        draft=_draft(args),
+        draft=draft,
         recipient=recipient,
         person_words=words,
         wishes=_wishes(),
@@ -301,6 +311,15 @@ def effort_for(
     )
 
 
+def _user_intent(order: Order) -> str:
+    from dodaios.briefs.model import WRITER_SYNTHESIZER
+
+    too_long = len(order.person_words) > assemble_module.MAX_QUOTE_CHARS
+    if order.writer == WRITER_SYNTHESIZER or too_long:
+        return ""
+    return order.person_words.strip()
+
+
 def _with_decisions(decision: gate.Decision, text: str, profile: Profile, limit: int) -> str:
     decisions = decision.kit.decisions
     if not decisions:
@@ -347,7 +366,7 @@ def delivery_for(
     return Delivery(
         text=text,
         ticket=decision.ticket(),
-        intent=decision.order.person_words if assemble_module.quote_of(decision.order) else "",
+        intent=_user_intent(decision.order),
         cli=cli,
         model=model,
         family=profile.key,

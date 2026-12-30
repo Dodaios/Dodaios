@@ -946,6 +946,9 @@ async def test_a_typed_conversation_gets_a_card_and_the_result_in_its_chat(rig: 
     notices = [e for e in rig.service.store.list_events(lead.session_id) if e["kind"] == "notice"]
     assert notices[0]["payload"]["kind"] == "coding_thread"
     assert notices[0]["payload"]["thread_id"] == sid
+    [card] = [e["payload"] for e in notices if e["payload"]["kind"] == "senior_handoff"]
+    assert card["verdict"] == "unverified" and card["reason_code"] == "no_evidence"
+    assert card["run_id"] == result["deliveries"][0]["job_id"]
     [report] = rig.results()
     assert isinstance(report, DelegationResultReady)
     assert report.session_id == lead.session_id and report.status == "completed"

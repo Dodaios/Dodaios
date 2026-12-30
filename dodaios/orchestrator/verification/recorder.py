@@ -122,6 +122,10 @@ def _owner(job: Any, context: RunContext | None) -> str:
     return str(getattr(job, "owner_session", "") or (context.lead if context else ""))
 
 
+def _result_line(finished: dict[str, Any] | None) -> str:
+    return str((finished or {}).get("result") or "")
+
+
 def _int(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -264,6 +268,10 @@ class RunRecorder:
             "start", job_id, session_id, prompt, int(started_ms), policy or {}, context,
         ))
 
+    def discard_member(self, run_id: str, session_id: str) -> None:
+        """A cancelled plan never earns more work from a late check."""
+        self._queue.put(("discard_member", run_id, session_id))
+
     def is_noted(self, job_id: str) -> bool:
         """True for an order that was noted and whose run is not on record yet."""
         with self._watched_lock:
@@ -390,6 +398,10 @@ class RunRecorder:
                 self._start_run(*item[1:])
             elif item[0] == "event":
                 self._apply(item[1], item[2])
+            elif item[0] == "discard_member":
+                run = self._open.get(item[2])
+                if run and run.run_id == item[1]:
+                    self._finish(run, driver.SUPERSEDED, "the plan was stopped")
             elif item[0] == "result":
                 self._worker_result(*item[1:])
             elif item[0] == "resume":
@@ -422,6 +434,8 @@ class RunRecorder:
             self._bind(job_id, session_id, prompt, started_ms, policy or {}, context)
         except Exception:  # broad-except: unwind ownership on any failed binding, then propagate
             self._release(job_id)
+            if context and context.plan:
+                context.plan.complete(None)
             raise
         finally:
             with self._watched_lock:
@@ -457,7 +471,7 @@ class RunRecorder:
         session = self._session(session_id)
         cwd, ref, start_tree = self._baseline(session, context)
         found, main, source = domains.pre_classify(prompt)
-        job = self._job(job_id)
+        job = self._job(context.plan.job_id if context and context.plan else job_id)
         created = self.store.start_run(
             job_id,
             session_id,
@@ -846,7 +860,10 @@ class RunRecorder:
         self._decide_at.pop(run.run_id, None)
 
     def _tell(self, run: _Open) -> None:
-        run_context.publish(self._service, self._loop, self.store, run.run_id, sent=False)
+        run_context.publish(
+            self._service, self._loop, self.store, run.run_id, sent=False,
+            plan=run.context.plan if run.context else None,
+        )
         for listener in list(self._verdict_listeners):
             try:
                 listener(run.run_id, run.session_id)
@@ -857,9 +874,12 @@ class RunRecorder:
 
     def _output_ended(self, run: _Open, payload: dict[str, Any], ts_ms: float) -> None:
         """A turn of a run ended: record it, check what it left, decide."""
+        from .handoff_summary import reported_outcome
+
         row = self.store.get(run.run_id) or {}
         tokens_in, tokens_out, tokens_cached = _usage(payload)
-        changed = self._changed_files(run)
+        events = self._output_events(run.session_id)
+        changed = self._changed_files(run, events)
         status = str(payload.get("status") or "")
         self.store.update_run(
             run.run_id,
@@ -883,6 +903,7 @@ class RunRecorder:
             detail={
                 "status": status, "error": str(payload.get("error") or "")[:400],
                 "changed_files": len(changed),
+                **reported_outcome(events, run.turn_id),
                 # This turn's own share, so a replay can cut the run at any output.
                 "tokens_out": tokens_out,
                 "cost_usd": _float(payload.get("cost_usd")),
@@ -892,7 +913,7 @@ class RunRecorder:
         )
         run.checking = True
         if status == "done":
-            self._check_output(run)
+            self._check_output(run, events)
         self._decide(run.run_id)
 
     def _decide(self, run_id: str, now_ms: int | None = None) -> None:
@@ -926,6 +947,7 @@ class RunRecorder:
         def is_scan(step: dict[str, Any]) -> bool:
             return step.get("step") == "gates"
 
+        finished = detail_of(lambda step: step.get("step") == "turn_finished", output)
         before = detail_of(is_scan, output - 1)
         scan = detail_of(is_scan, output) or {}
         local = detail_of(lambda step: step.get("step") == "local_checks", output)
@@ -952,7 +974,7 @@ class RunRecorder:
                 found,
                 local_checks=(local or {}).get("checks"),
                 now_ms=now,
-                said=self._said(run.session_id),
+                said=_result_line(finished),
                 root_follow_ups=self.store.root_follow_ups(str(row.get("root_span_id") or "")),
                 same_boot=str(row.get("boot_id") or "") == self._boot_id,
                 previous_tree=str((before or {}).get("tree_id") or ""),
@@ -980,6 +1002,11 @@ class RunRecorder:
     ) -> None:
         run_id, output = run.run_id, run.iteration
         self.store.update_run(run_id, heartbeat_ms=now)
+        if reason := decision.detail.get("review_skipped"):
+            self.store.add_step(
+                run_id, output, "review_skipped", status=review.NONE,
+                detail={"reason": reason}, ts_ms=now,
+            )
         if decision.action == driver.FOLLOW_UP and not holding:
             self._withheld(
                 run, output, "follow_up_withheld",
@@ -1019,15 +1046,6 @@ class RunRecorder:
             run.run_id, output, step, turn_id=run.turn_id, status="withheld",
             detail={**detail, "why": why}, ts_ms=now,
         )
-
-    def _said(self, session_id: str) -> str:
-        from dodaios.society.coding_threads import last_turn
-
-        try:
-            return str(last_turn(self._events(session_id))[1] or "")
-        except Exception:  # noqa: BLE001 - without the closing line the checks still decide
-            log.debug("run recorder: last answer of %s unreadable", session_id, exc_info=True)
-            return ""
 
     def _follow_up(
         self, run: _Open, row: dict[str, Any], decision: driver.Decision, now: int
@@ -1083,7 +1101,10 @@ class RunRecorder:
         self._due.pop(run.run_id, None)
         self._decide_at.pop(run.run_id, None)
         run.iteration, run.turn_id, run.expect_turn, run.checking = output + 1, "", turn_id, False
-        run_context.publish(self._service, self._loop, self.store, run.run_id, sent=True)
+        run_context.publish(
+            self._service, self._loop, self.store, run.run_id, sent=True,
+            plan=run.context.plan if run.context else None,
+        )
 
     def _work(
         self, run: _Open, step: str, work: Callable[[], dict[str, Any]],
@@ -1412,13 +1433,19 @@ class RunRecorder:
             out[str(other["run_id"])] = touched
         return out
 
-    def _check_output(self, run: _Open) -> None:
+    def _output_events(self, session_id: str) -> list[dict[str, Any]]:
+        try:
+            return self._events(session_id)
+        except Exception:  # noqa: BLE001 - a missing event log does not erase the finished turn
+            log.warning("run recorder: events of %s unavailable", session_id, exc_info=True)
+            return []
+
+    def _check_output(self, run: _Open, events: list[dict[str, Any]]) -> None:
         """Scan what the ended output left behind, and read its first evidence."""
         from . import gates, self_checks
 
         try:
             row = self.store.get(run.run_id) or {}
-            events = self._events(run.session_id)
             result = gates.check_run(
                 row, events, snapshot=self._snapshot,
                 reported=gates.written_paths(events, run.started_ms),
@@ -1439,7 +1466,11 @@ class RunRecorder:
             return
         try:
             # What the agent's own checks said: read from its record, never run here.
-            own = self_checks.read(events, run.started_ms)
+            own = self_checks.read(
+                (event for event in events
+                 if (event.get("payload") or {}).get("turn_id") == run.turn_id),
+                run.started_ms,
+            )
             self.store.add_step(
                 run.run_id, run.iteration, "self_checks", turn_id=run.turn_id,
                 status="passed" if own["passed"] else "not_passed", detail=own,
@@ -1521,11 +1552,15 @@ class RunRecorder:
             ts_ms=now,
         )
 
-    def _changed_files(self, run: _Open) -> list[str]:
+    def _changed_files(
+        self, run: _Open, events: list[dict[str, Any]] | None = None,
+    ) -> list[str]:
         from dodaios.society.coding_threads import changed_files
 
         try:
-            return changed_files(self._events(run.session_id), run.turn_id)
+            return changed_files(
+                self._events(run.session_id) if events is None else events, run.turn_id,
+            )
         except Exception:  # noqa: BLE001 - the domain after the fact is a nicety
             log.debug("run recorder: changed files of %s unreadable", run.run_id, exc_info=True)
             return []
@@ -1615,18 +1650,20 @@ def note_submission(
     started_ms: int,
     policy: dict[str, Any] | None = None,
     context: RunContext | None = None,
-) -> None:
+) -> bool:
     """Tell the recorder a thread took an order. A no-op while recording is off."""
     current = _recorder
     if current is None:
-        return
+        return False
     try:
         current.note_submission(
             job_id=job_id, session_id=session_id, prompt=prompt, started_ms=started_ms,
             policy=policy, context=context,
         )
+        return True
     except Exception:  # noqa: BLE001 - recording must never fail the hand-off
         log.warning("run recorder: order %s not noted", job_id, exc_info=True)
+        return False
 
 
 def _install_workdirs(store: VerificationStore, service: Any, section: Any) -> None:

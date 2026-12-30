@@ -115,22 +115,10 @@ def _is_main_folder(project_folder: str, root: Path) -> bool:
 
 def _parallel_base(root: Path) -> str:
     """A local commit that can be checked out without repository-supplied programs."""
-    from dodaios.core.git_safe import safe_git_prefix
+    from dodaios.core.git_safe import can_add_worktree
     from dodaios.self_build.code import gitcmd
 
-    # A writable checkout must keep the person's filters. In particular Git for
-    # Windows commonly sets up LFS at system scope, even for projects without it.
-    programs = gitcmd.run(
-        [
-            *safe_git_prefix(), "config", "--show-scope", "--name-only", "--get-regexp",
-            r"^(filter\..*\.(process|smudge)|hook\..*\.command|extensions\.partialclone|"
-            r"remote\..*\.promisor|include(if\..*)?\.path)$",
-        ],
-        root,
-    )
-    if programs.code not in (0, 1) or any(
-        line.startswith(("local\t", "worktree\t")) for line in programs.out.splitlines()
-    ):
+    if not can_add_worktree(root):
         log.info("workdir: cannot ensure a passive checkout of %s", root)
         return ""
     return gitcmd.out(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root)

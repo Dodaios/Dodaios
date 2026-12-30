@@ -185,6 +185,9 @@ class _Tracked:
     voice_call_id: str = ""
     after_call_chat: str = ""
     job_id: str = ""
+    sending: bool = False
+    early_finish: bool = False
+    recorded: bool = False
     reported: list[str] = field(default_factory=list)
     last_kind: str = ""
     #: The order's record from the brief pipeline (``dodaios.briefs.gate.Ticket``),
@@ -619,15 +622,28 @@ class ChatThreads:
                 image_brief, pictures, receipts,
             )
             retained = bool(result.get("job_id")) and recorder.recorder() is not None
-            if not retained and service.is_running(session_id):
-                self._unrecorded[session_id] = (service.running_turn_id(session_id), job_id)
-                retained = True
+            if not retained and result.get("status") in ("accepted", "uncertain"):
+                retained = self._track_unrecorded(service, session_id, job_id)
             if scope and scope.warning:
                 result["scope_warning"] = scope.warning
             return result
         finally:
+            self._end_submission(session_id, job_id)
             if not retained:
                 scope_guard.release(job_id)
+
+    def _end_submission(self, session_id: str, job_id: str) -> None:
+        tracked = self._tracked.get(session_id)
+        if tracked and tracked.job_id == job_id:
+            tracked.sending = False
+            if tracked.early_finish:
+                self._schedule(session_id, tracked)
+
+    def _track_unrecorded(self, service: Any, session_id: str, job_id: str) -> bool:
+        if not service.is_running(session_id):
+            return False
+        self._unrecorded[session_id] = (service.running_turn_id(session_id), job_id)
+        return True
 
     async def _submit(
         self, session: Any, prompt: str, name: str, origin: dict[str, str] | None,
@@ -653,6 +669,7 @@ class ChatThreads:
         tracked = self._track(session_id, label, prompt, origin, started_ms)
         if tracked is not None:
             tracked.job_id = job_id
+            tracked.sending = True
             tracked.ticket = ticket
             tracked.evidence_from_ms = evidence_from
         self._listen(service)
@@ -855,12 +872,13 @@ class ChatThreads:
         # The run's record (a no-op when no recorder runs): it only reads.
         from dodaios.orchestrator.verification.recorder import note_submission
 
-        note_submission(
+        recorded = note_submission(
             job_id=job_id, session_id=session_id, prompt=prompt, started_ms=started_ms,
             policy=policy, context=context,
         )
         if tracked is not None:
             tracked.job_id = job_id
+            tracked.recorded = recorded
         register_delegated_work(
             DelegatedWork(key=key, name=name, probe=jobs.probe_for(job_id) or probe)
         )
@@ -1615,6 +1633,10 @@ class ChatThreads:
         if tracked is None:
             return
         kind = str(event.get("kind") or "")
+        if tracked.sending and kind == "turn_finished":
+            # A very fast worker can finish before the job and its policy are bound.
+            tracked.early_finish = True
+            return
         previous, tracked.last_kind = tracked.last_kind, kind
         if kind == "user_message":
             payload = event.get("payload") or {}
@@ -1641,6 +1663,16 @@ class ChatThreads:
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    @staticmethod
+    async def _without_record(service: Any, sid: str, tracked: _Tracked, kind: str) -> None:
+        if tracked.recorded or not tracked.job_id or kind == "needs_input":
+            return
+        from dodaios.orchestrator.verification.run_context import unavailable
+
+        await unavailable(
+            service, tracked.reply_session_id or tracked.after_call_chat, tracked.job_id, sid, kind,
+        )
 
     async def _report(self, session_id: str, tracked: _Tracked) -> None:
         """Tell the conversation what the thread came to, once per piece of news."""
@@ -1752,6 +1784,7 @@ class ChatThreads:
                 if store is not None:
                     await asyncio.to_thread(store.note_outcome, tracked.job_id, kind)
             tracked.reported.extend(fresh)
+            await self._without_record(service, session_id, tracked, kind)
             event: Any = result_announcement(
                 source="agentic_ide.readback", request_id=tracked.request_id,
                 name=tracked.name, request=tracked.request, status=kind,

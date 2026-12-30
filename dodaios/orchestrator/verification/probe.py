@@ -74,6 +74,16 @@ def _final(run: dict[str, Any], said: str) -> dict[str, Any]:
     }
 
 
+def _report(store: Any, run: dict[str, Any], found: dict[str, Any] | None) -> str:
+    """The job probe can still hold the first answer after a corrective turn."""
+    if not run.get("iteration"):
+        return str((found or {}).get("report") or "")
+    for step in reversed(store.steps(run["run_id"])):
+        if step["step"] == "turn_finished" and step["iteration"] == run["iteration"]:
+            return str(step.get("detail", {}).get("outcome") or "")
+    return ""
+
+
 def shape(job_id: str, found: dict[str, Any] | None) -> dict[str, Any] | None:
     """What the wait is told about ``job_id``, given what its thread says (``found``)."""
     from .recorder import holds_policy, recorder
@@ -102,7 +112,7 @@ def shape(job_id: str, found: dict[str, Any] | None) -> dict[str, Any] | None:
         return found
     state = str(run.get("state") or "")
     if state == ENDED and run.get("verdict"):
-        return _final(run, str((found or {}).get("report") or ""))
+        return _final(run, _report(current.store, run, found))
     if status == "running":
         return found  # a turn runs: the thread's own progress keeps the wait alive
     if state in (RUNNING, CHECKING):
