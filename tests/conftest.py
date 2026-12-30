@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import shlex
 import shutil
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -38,6 +40,10 @@ _TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="dodaios-test-data-"))
 os.environ["JARVIS_DATA_DIR"] = str(_TEST_DATA_DIR)
 atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
 
+# An agent's shell tells every program below it who calls (``cli_ctl.client``). The tests
+# start as the person's.
+os.environ.pop("JARVIS_CLI_CALLER", None)
+
 # Hermetic credential store. The ``keyring`` library otherwise hands every
 # test the OS store of whoever runs the suite (macOS Keychain, Windows
 # Credential Manager): a read returned the developer's real API keys, a save
@@ -67,6 +73,31 @@ _REPO_DRIFT_BASELINE = _REPO_ROOT / "scripts" / "config-soll.json"  # i18n-allow
 if _REPO_DRIFT_BASELINE.is_file():
     shutil.copyfile(_REPO_DRIFT_BASELINE, _TEST_DRIFT_BASELINE)
 os.environ["JARVIS_DRIFT_BASELINE_FILE"] = str(_TEST_DRIFT_BASELINE)
+
+# Nothing a test writes has to survive a power cut. SQLite and git flush every
+# commit to the disk, which costs Windows 20-30 ms each time: a test that opens
+# the society databases flushes 32 times and spent a second on it. git also
+# starts a maintenance process after each commit. A store that sets its own
+# level still gets it, and so does a repository.
+_sqlite_connect = sqlite3.connect
+
+
+def _connect_without_flushing(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+    conn = _sqlite_connect(*args, **kwargs)
+    # A locked or broken file: the test's own first statement reports that.
+    with contextlib.suppress(sqlite3.Error):
+        sqlite3.Connection.execute(conn, "PRAGMA synchronous=OFF")
+    return conn
+
+
+sqlite3.connect = _connect_without_flushing
+os.environ.update(
+    GIT_CONFIG_COUNT="2",
+    GIT_CONFIG_KEY_0="core.fsync",
+    GIT_CONFIG_VALUE_0="none",
+    GIT_CONFIG_KEY_1="maintenance.auto",
+    GIT_CONFIG_VALUE_1="false",
+)
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
@@ -281,6 +312,18 @@ def _not_the_main_instance(monkeypatch):  # noqa: ANN001
     the developer's real OS keyring. A test that needs the flag sets it itself.
     """
     monkeypatch.delenv("JARVIS_PRIMARY_INSTANCE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_held_secrets():
+    """A key one test saved or read is not masked in the output of the next."""
+    from dodaios.core import redact
+
+    yield
+    if redact._HELD or redact._RETIRED:
+        redact._HELD.clear()
+        redact._RETIRED.clear()
+        redact._collect_needles()
 
 
 @pytest.fixture(autouse=True)
@@ -532,6 +575,46 @@ def _agent_trust_configs_in_tmp(tmp_path_factory, monkeypatch):  # noqa: ANN001
 
 
 @pytest.fixture(autouse=True)
+def _no_own_mode_of_a_coding_agent(request, monkeypatch):  # noqa: ANN001
+    """A coding agent an agent opens takes the mode of the developer's own settings files.
+
+    Tests see none, so it starts as that CLI does with nothing set. A test about the setting
+    asks for ``own_settings``, which keeps the files of all CLIs in a folder of the test.
+    """
+    if "own_settings" not in request.fixturenames:
+        monkeypatch.setattr("dodaios.agent_own_mode._here", lambda _spec, _account_id: ([], []))
+
+
+@pytest.fixture
+def own_settings(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
+    """``write(name_below_home, text)`` for the settings a person keeps for their coding agents."""
+    home = tmp_path / "persons-home"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    for name in (
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "KIMI_CODE_HOME", "KIMI_SHARE_DIR",
+        "CURSOR_CONFIG_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    # What an organisation set for the developer's machine, and a container that runs as root.
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli.own_modes._claude_policy_folder", lambda: home / "policy"
+    )
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli._claude_refuses_bypass_here", lambda: False
+    )
+
+    def write(name: str, text: str) -> Path:
+        path = home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    return write
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cli_command_probe(monkeypatch):  # noqa: ANN001
     """Keep a "/" list from starting the developer's real Claude Code.
 
@@ -723,17 +806,28 @@ def _seat_health_in_memory():
     seat_health.set_seat_health(seat_health.SeatHealth(None))
 
 
+#: The real waits a fake pane always runs to their end, and what a test gets instead.
+_PANE_WAITS = {
+    "COLD_START_SETTLE_S": 0.0,
+    "COLD_START_HOLD_MAX_S": 0.0,
+    "_FIRST_PROMPT_COMPOSER_WAIT_S": 0.05,
+    "_ARRIVAL_POLL_S": 0.01,
+    "_ARRIVAL_WINDOW_S": 0.05,
+    "_LATE_ARRIVAL_WINDOW_S": 0.05,
+    "_SUBMIT_POLL_S": 0.01,
+}
+
+
 @pytest.fixture(autouse=True)
 def _short_pane_delivery_waits(monkeypatch):  # noqa: ANN001
-    """Fake panes never paint a composer, so the real first-prompt and
-    late-arrival windows (tens of seconds) would only slow every send test.
-    Tests that exercise those windows set their own values."""
-    import sys
-
+    """Fake panes never paint a composer, so every wait for one (a cold-start
+    slot, the first prompt, its arrival) would only slow the test down: seven
+    attached panes slept 45 s. Tests that exercise those waits set their own
+    values."""
     session = sys.modules.get("dodaios.agentic_ide.session")
     if session is not None:
-        monkeypatch.setattr(session, "_FIRST_PROMPT_COMPOSER_WAIT_S", 0.05, raising=False)
-        monkeypatch.setattr(session, "_LATE_ARRIVAL_WINDOW_S", 0.05, raising=False)
+        for name, seconds in _PANE_WAITS.items():
+            monkeypatch.setattr(session, name, seconds)
 
 
 @pytest.fixture(autouse=True)

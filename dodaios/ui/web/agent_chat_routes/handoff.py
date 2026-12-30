@@ -175,7 +175,11 @@ async def _transfer(
     return await handoff.start(svc, session, draft, work, prompt)
 
 
-@router.post("/sessions/{session_id}/handoff", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/sessions/{session_id}/handoff",
+    summary="Hand a coding chat over to another computer or the cloud",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def post_handoff(request: Request, session_id: str, body: Action) -> Any:
     from dodaios.agent_chat import handoff
     from dodaios.agent_chat.handoff_workspace import Refused

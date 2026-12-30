@@ -16,6 +16,7 @@ from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
 from dodaios.core import runtime_refs
 from dodaios.core.protocols import ToolResult
 from dodaios.mcp import dodaios_tools_server as server
+from dodaios.society.capabilities import is_never_granted
 
 
 class _Tool:
@@ -194,3 +195,14 @@ def test_the_folder_tool_exception_is_exactly_the_folder_tool_names():
 @pytest.mark.parametrize("name", ["ask_agent", "product_help"])
 def test_the_typed_lead_has_the_voice_helpers_too(name):
     assert name in _gateway().lead_tools()
+
+
+async def test_a_chat_that_is_not_the_leads_cannot_start_agents_under_any_name():
+    """New coding terminals and an order in the lead's name are spawn vehicles too."""
+    starters = {"agentic-ide-fanout", "agentic-ide-spawn-terminals", "delegate_to_agent"}
+    gateway = _gateway((*_LIVE, *starters))
+    for session_id in ("agent-thread-1", "society:scout", "no-such-chat"):
+        assert not starters & await _wire_names(gateway, session_id), session_id
+    lead = await _wire_names(gateway, "lead")
+    assert {"agentic-ide-spawn-terminals", "delegate_to_agent"} <= lead
+    assert is_never_granted("delegate_to_agent")

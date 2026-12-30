@@ -1,6 +1,6 @@
 """The society's one memory service — the Memory House's backend.
 
-``docs/agent-society/memory-house.md`` §3. The memory is plain Markdown in the
+See ``docs/agent-society/memory-house.md``. The memory is plain Markdown in the
 society folder (``resolve_society_vault``); this service is the only code path
 an agent's memory goes through:
 
@@ -397,9 +397,15 @@ class SocietyMemory:
         text = str(text or "").strip()[:_MAX_TEXT]
         if not text:
             raise MemoryRefused("text is required")
-        if _contains_secret(text):
+        if _contains_secret(f"{title or ''}\n{text}"):
             raise MemoryRefused("memory never holds a secret")
+        from .memory_books import folder_for
+
         vault = self.root(root)
+        try:
+            folder_for(vault, agent.agent_id)
+        except ValueError as exc:
+            raise MemoryRefused(str(exc)) from exc
         title = _FRONTMATTER_SAFE.sub(" ", str(title or text[:60])).strip() or "note"
         slug = slugify(title)[:60] or "note"
         today = _dt.datetime.now(tz=_dt.UTC).date().isoformat()

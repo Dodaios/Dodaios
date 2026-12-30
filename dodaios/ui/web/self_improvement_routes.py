@@ -4,7 +4,7 @@ Endpoints (all under ``/api/self-improvement``)::
 
     GET  ""                      What was measured, what is in effect, what the nights did,
                                  and Folio's own rules (``folio_policy``)
-    POST /pause                  ``{"paused": true}`` is the person's stop; ``false`` lifts it
+    POST /pause                  ``{"paused": true}`` is the person's stop; only they lift it
     POST /changes/{id}/undo      Take one learned change back (the exact earlier value)
     POST /locks                  ``{"surface", "target"}``: what is locked, the assistant leaves
     POST /locks/remove           the same body: the lock is lifted
@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from dodaios.self_change import OWNER, NotLockable, SelfChangeError, UnknownTarget
+from dodaios.ui.web.control_auth import person_at_window
 from dodaios.ui.web.self_change_routes import request_actor
 
 if TYPE_CHECKING:
@@ -89,9 +90,14 @@ async def get_overview(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(_overview, request, service)
 
 
-@router.post("/pause")
+@router.post("/pause", summary="Pause or resume self-improvement")
 async def pause(body: PauseBody, request: Request) -> dict[str, Any]:
     service = _service(request)
+    if not body.paused and not person_at_window(request):
+        # Anyone may stop it; only the person starts it again (as with Folio).
+        raise HTTPException(
+            status_code=403, detail="Only the person at the app's window can do this."
+        )
     await asyncio.to_thread(service.night.pause, body.paused)
     return {"ok": True, "paused": body.paused}
 
@@ -124,7 +130,7 @@ async def lock(body: LockBody, request: Request) -> dict[str, Any]:
     return {"ok": True, "locked": True, "changed": added}
 
 
-@router.post("/locks/remove", openapi_extra=_NOT_AN_APP_ACTION)
+@router.post("/locks/remove", openapi_extra={**_NOT_AN_APP_ACTION, "x-jarvis-dangerous": True})
 async def unlock(body: LockBody, request: Request) -> dict[str, Any]:
     """Lift a lock. Lifting one that is not there is not an error."""
     service = _service(request)

@@ -27,6 +27,7 @@ from uuid import NAMESPACE_URL, uuid5
 from dodaios.agent_chat import model_fallback as mf
 from dodaios.agent_chat.events import make_event, shown_text
 from dodaios.agent_chat.parked_work import BACKGROUND_ORIGIN
+from dodaios.safety.bypass import as_ordered
 from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerAtTime
 
 log = logging.getLogger(__name__)
@@ -217,13 +218,14 @@ async def dispatch(service: Any, tags: tuple[str, ...]) -> str:
     asked = str(stopped.message.get("text") or "")
     try:
         # A message refused outright never reached the agent, so it goes again.
-        await service.send(
-            session_id,
-            CONTINUE_PROMPT if stopped.worked or not asked else asked,
-            display_text=shown_text(stopped.message),
-            background_result=True,
-            author=stopped.message.get("author"),
-        )
+        with as_ordered(await asyncio.to_thread(service.turn_order, session_id, turn_id)):
+            await service.send(
+                session_id,
+                CONTINUE_PROMPT if stopped.worked or not asked else asked,
+                display_text=shown_text(stopped.message),
+                background_result=True,
+                author=stopped.message.get("author"),
+            )
     except Exception:  # broad-except: whatever failed, the thread must not read as going on
         await _record(service, session_id, turn_id, "cancelled")
         raise

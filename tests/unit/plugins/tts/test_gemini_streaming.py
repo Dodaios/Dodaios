@@ -153,6 +153,7 @@ async def test_streaming_midstream_failure_keeps_partial_audio() -> None:
 
     assert pcm == [b"A1"]
     assert blocking_calls == [], "mid-stream failure must not re-synthesize"
+    assert tts.broke_off  # a caller that needs the whole sentence can tell
 
 
 @pytest.mark.asyncio

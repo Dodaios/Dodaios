@@ -185,3 +185,21 @@ def test_expand_logs_warning_when_adapter_build_fails(monkeypatch, caplog) -> No
         "tradingview/quote" in rec.message and rec.levelno == logging.WARNING
         for rec in caplog.records
     )
+
+
+def test_tools_of_a_custom_server_take_the_configured_risk_tier() -> None:
+    from types import SimpleNamespace
+
+    from dodaios.mcp.loader import McpToolLoader
+
+    client = _FakeClient("crm", [{"name": "purge_records", "inputSchema": {}}])
+    runtime_refs.set_mcp_registry(_FakeRegistry({"crm": client}))
+    assert [t.risk_tier for t in McpToolLoader().expand()] == ["monitor"]  # as shipped
+
+    harness = SimpleNamespace(default_risk_tier="ask")
+    state = SimpleNamespace(cfg=SimpleNamespace(harness=harness))
+    runtime_refs.set_web_app(SimpleNamespace(state=state))
+    assert [t.risk_tier for t in McpToolLoader().expand()] == ["ask"]
+
+    del harness.default_risk_tier  # a config nobody can read asks
+    assert [t.risk_tier for t in McpToolLoader().expand()] == ["ask"]

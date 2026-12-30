@@ -550,6 +550,7 @@ def test_from_terminal_and_handover_decorate_cli_title_and_code(
         "session_title",
         lambda agent, s, account="": "Terminal Topic" if s == sid else "",
     )
+    monkeypatch.setattr("dodaios.agent_chat.service._claude_cli_installed", lambda: True)
     app, service = _chat_app(tmp_path)
 
     class _FakeTerm:
@@ -557,7 +558,7 @@ def test_from_terminal_and_handover_decorate_cli_title_and_code(
         resume = ResumeHandle(kind="claude_session", id=sid, captured_at=0.0)
         model = ""
         effort = ""
-        permission_mode = "default"
+        permission_mode = "acceptEdits"
         account = ""
 
         def cwd(self, folder: str) -> str:
@@ -577,6 +578,7 @@ def test_from_terminal_and_handover_decorate_cli_title_and_code(
         )
         assert created.status_code == 201
         row = created.json()
+        assert row["permission_mode"] == "acceptEdits", "the menu's nearest one does more"
         assert row["cli_title"] == "Terminal Topic"
         assert row["code"] == row["session_id"][:6]
 

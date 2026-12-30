@@ -274,6 +274,7 @@ class WorkspaceOrchestrator:
             # requirement below instead of a partial dispatch.
             self._ledger_compatible = False
         self.creations = CreationClaims(ledger)
+        self.asks_before = partial(pane_launch.asks_before, self)
         # request_id -> (target IDs, issued at, prompt sent under it or "")
         self._issued: dict[str, tuple[dict[str, str], float, str]] = {}
         # request_ids minted for a pane the caller NAMED (call-sign, custom
@@ -800,11 +801,9 @@ class WorkspaceOrchestrator:
                 return opened
             fallback = opened
         graph = await asyncio.to_thread(self.graph)
-        refs = {
-            "project": str(args.get("project_id") or args.get("project") or ""),
-            "workspace": str(args.get("workspace_id") or args.get("workspace") or ""),
-        }
-        picked = self._workspace(refs, graph, "")
+        picked = await pane_launch.grid_place(
+            self, args, graph, fallback, trace_id=trace_id, claim=claim
+        )
         if isinstance(picked, dict):
             return picked
         project, workspace = picked
@@ -837,12 +836,12 @@ class WorkspaceOrchestrator:
                 if picks or name:
                     for _ in range(group_count):
                         created.append(await self.registry.add_terminal(
-                            workspace_id=workspace["id"], agent=cli,
+                            workspace_id=workspace["id"], agent=cli, by_agent=True,
                             name=name or None, model=picks.get("model"), effort=picks.get("effort"),
                         ))
                 else:
                     made, cut = await self.registry.add_terminals(
-                        group_count, agent=cli, workspace_id=workspace["id"]
+                        group_count, agent=cli, workspace_id=workspace["id"], by_agent=True
                     )
                     created.extend(made)
                     capped = capped or cut
@@ -992,10 +991,10 @@ class WorkspaceOrchestrator:
                 # ``[rsi] worktree_per_run = true`` (off by default); else
                 # ``None`` and the thread runs in the project folder.
                 made = await asyncio.to_thread(workdir.for_new_thread, folder, label)
-                thread = self.threads.create(
-                    folder=made.folder if made is not None else folder, row=row, name=label,
-                    title=name if name and len(rows) == 1 else "",
-                    **picks,
+                thread = await asyncio.to_thread(
+                    self.threads.create, row=row, name=label,
+                    folder=made.folder if made is not None else folder,
+                    title=name if name and len(rows) == 1 else "", **picks,
                 )
                 if made is not None:
                     workdir.bind(made, session_of(thread["terminal_id"]))
@@ -1139,7 +1138,7 @@ class WorkspaceOrchestrator:
                 "status": "not_accepted", "success": False, "reason": str(exc),
                 "project_id": place["project_id"], "workspace_id": place["workspace_id"],
             }
-        return groups
+        return await asyncio.to_thread(self.threads.only_in_a_terminal, groups) or groups
 
     def _thread_provider(
         self, spoken: str, picks: dict[str, str], service: Any, installed: dict[str, bool] | None,
@@ -1495,6 +1494,7 @@ class WorkspaceOrchestrator:
         owner, term, target = picked
         pane = {"workspace_id": owner.id, "terminal_id": target["terminal_id"]}
         try:
+            pane_launch.check_keys(action)
             if action == "observe":
                 seen = await self.sessions.run({
                     "action": "observe", **pane, "limit": args.get("limit", 30),
@@ -1541,7 +1541,7 @@ class WorkspaceOrchestrator:
                 copy = await self.registry.fork_terminal(
                     term.name,
                     workspace_id=owner.id,
-                    worktree=in_worktree,
+                    worktree=in_worktree, by_agent=True,
                     name=str(args.get("name") or "").strip() or None,
                 )
                 await self._announce(
@@ -1558,12 +1558,7 @@ class WorkspaceOrchestrator:
                         "name": copy.name,
                         **({"folder": copy.folder, "branch": copy.branch} if in_worktree else {}),
                     },
-                    "reason": (
-                        "The copy continues the same conversation"
-                        + (" in its own worktree and branch" if in_worktree else "")
-                        + ". The original is untouched. Send the copy its next task by its "
-                        "terminal_id."
-                    ),
+                    "reason": pane_launch.copy_note(in_worktree),
                 }
             if action == "close":
                 from .fleet_actions import terminals_closed_event
@@ -1743,7 +1738,7 @@ class WorkspaceOrchestrator:
             session = await self.registry.start(
                 folder,
                 requested,
-                project_id=project_id,
+                project_id=project_id, by_agent=True,
                 name=str(args.get("name") or "").strip() or None,
             )
         except SessionError as exc:  # the refusal is returned to the caller with its reason

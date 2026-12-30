@@ -21,8 +21,17 @@ in the inbox for the next turn.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any, Final
+
+from dodaios.safety.bypass import as_ordered
+from dodaios.safety.reversibility import (
+    AUTONOMY_ORIGIN_KEY,
+    UNATTENDED_ORIGINS,
+    autonomy_origin,
+    unattended_origin,
+)
 
 from .communication import response_instruction
 from .delivery import DeliveryBusy, IncomingMessage, incoming_context
@@ -89,12 +98,6 @@ def _workspace(cfg: Any, agent: AgentRecord) -> str:
     return str(folder)
 
 
-def _session_runtime(agent: AgentRecord) -> str:
-    """The chat session's ``runtime`` column: empty for Jarvis' own runtime."""
-    runtime = str(getattr(agent, "runtime", "") or "jarvis")
-    return "" if runtime == "jarvis" else runtime
-
-
 def ensure_session(
     svc: Any,
     cfg: Any,
@@ -115,8 +118,7 @@ def ensure_session(
     from dodaios.agent_chat.service import resolve_runner, session_runner
 
     provider, model, effort = pair_for(cfg, agent)
-    runtime = _session_runtime(agent)
-    runner = resolve_runner(provider, surface=SURFACE, runtime=runtime, account_id=agent.account_id)
+    runner = resolve_runner(provider, surface=SURFACE, account_id=agent.account_id)
     legacy_mode = ""
     if agent.approval_mode is None:
         legacy_mode = normalize_permission(
@@ -153,7 +155,6 @@ def ensure_session(
             session_id=session_id,
             surface=SURFACE,
             account_id=agent.account_id,
-            runtime=runtime,
         )
     if getattr(svc, "is_running", lambda _sid: False)(session_id):
         # An active CLI turn still owns its provider-specific vendor session.
@@ -161,11 +162,6 @@ def ensure_session(
         return existing
     if existing.provider != provider or existing.model != model:
         svc.store.reseat_session(session_id, provider=provider, model=model)
-        existing = svc.store.get_session(session_id)
-    if getattr(existing, "runtime", "") != runtime:
-        # The vendor session belongs to the runtime the chat is leaving; the
-        # next turn opens a fresh one from the briefing and recent transcript.
-        svc.store.update_session(session_id, runtime=runtime, vendor_session="")
         existing = svc.store.get_session(session_id)
     ladder = ladder_key(SURFACE, runner)
     if agent.approval_mode is None:
@@ -337,6 +333,22 @@ def frame_assignment(env: SocietyEnvelope, sender_name: str = "") -> str:
     return "\n".join(lines)
 
 
+@contextmanager
+def carried_origin(payload: Mapping[str, Any], agent_id: str) -> Iterator[None]:
+    """Work nobody watches stays that when a teammate carries it on (ADR-0040), and work of a
+    chat that asks keeps asking, also in a teammate's Bypass chat.
+
+    ``payload`` says so where the work was handed over, because the teammate's turn can start
+    in a context of its own. What an event from outside started stays recognisable as that.
+    """
+    kind = payload.get(AUTONOMY_ORIGIN_KEY)
+    origin: AbstractContextManager[None] = nullcontext()
+    if kind in UNATTENDED_ORIGINS and not unattended_origin(None):
+        origin = autonomy_origin("trigger" if kind == "trigger" else "agent", agent_id=agent_id)
+    with origin, as_ordered(payload):
+        yield
+
+
 def make_deliver_hook(
     get_service: Callable[[], Any | None],
     get_cfg: Callable[[], Any],
@@ -406,7 +418,8 @@ def make_deliver_hook(
         try:
             from dodaios.agent_chat.service import SessionBusy
 
-            await svc.send(session.session_id, incoming.prompt, incoming=incoming)
+            with carried_origin(env.payload, target.agent_id):
+                await svc.send(session.session_id, incoming.prompt, incoming=incoming)
         except SessionBusy as exc:
             raise DeliveryBusy(str(exc)) from exc
         finally:

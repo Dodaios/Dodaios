@@ -29,7 +29,7 @@ function locate(screen, anchor, size) {
 
 const SURFACE_HEX = /^#[0-9a-f]{6}$/i;
 
-function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit, background, wireActivity, prewarm = false }) {
+function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, keepOnApp, inject, emit, background, wireActivity, prewarm = false }) {
   const existing = windows.get("quick-chat");
   if (existing && !existing.isDestroyed()) {
     if (!prewarm) existing.expandFromBar(anchor);
@@ -47,6 +47,7 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   windows.set("quick-chat", win);
+  keepOnApp(win.webContents);
   // Like all hidden-on-creation tools, this window initially reports
   // inactive. The renderer must hear its own show/restore, even when the
   // main window stays minimized, or the reveal freezes at opacity zero.

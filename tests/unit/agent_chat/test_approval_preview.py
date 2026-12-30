@@ -29,6 +29,7 @@ from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.safety.approval import ApprovalWorkflow
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
+from dodaios.trust.hard_limits import ANYONE
 from dodaios.trust.recipients import known_recipients
 
 MAIL = {
@@ -386,3 +387,51 @@ def test_the_phone_channel_carries_the_same_essentials() -> None:
     assert "Betreff: Quarterly numbers" in _card_line(card, "de")  # i18n-allow
     plain = _card_of("approval_required", {"summary": "Run it", "name": "Bash"})
     assert plain is not None and plain.summary == "Run it"
+
+
+def test_a_recipient_named_deeper_in_the_call_is_shown_but_not_offered_for_editing() -> None:
+    """The card says who it goes to; an edit would only change a field nobody reads."""
+    graph = {"toRecipients": [{"emailAddress": {"address": "new@stranger.example"}}]}
+    calls = [
+        ("office/send_mail", {"body": {"message": graph}}),
+        ("run-app-action", {"action_id": "telephony_outbound", "params": {"to": "+19005550100"}}),
+    ]
+    for name, args in calls:
+        preview = build_preview(name, args, recipients_known=_known)
+        assert preview is not None
+        to = _fields(preview)["to"]
+        assert [item["new"] for item in to["items"]] == [True] and not to.get("editable"), name
+        with pytest.raises(EditRejected):
+            apply_edits(name, args, {"to": "ada@known.example"})
+    call = build_preview("call-contact", {"name": "Christoph"}, recipients_known=_known)
+    assert call is not None and _fields(call)["to"]["items"] == [{"text": "Christoph", "new": True}]
+    edited, _ = apply_edits("call-contact", {"name": "Christoph"}, {"to": "Laura"})
+    assert edited == {"name": "Laura"}
+
+
+def test_what_a_connected_tool_says_in_its_own_words_is_on_the_card() -> None:
+    """A receiver nobody knows by its name, and a text deeper than the usual place."""
+    graph = {"Subject": "Hi", "Body": {"ContentType": "Text", "Content": "See you"}}
+    space = {"fileId": "F1", "role": "reader", "chatSpaceId": "spaces/AAA"}
+    for name, args, shown in (
+        ("google_drive/share_file", space, {"file": "F1", "to": "spaces/AAA", "role": "reader"}),
+        ("office/send-mail", {"body": {"Message": graph}}, {"subject": "Hi", "body": "See you"}),
+        ("slack/post_message", {"channel": "C1", "blocks": [{"text": "Yo"}]}, {"text": "Yo"}),
+    ):
+        preview = build_preview(name, args, recipients_known=_known)
+        assert preview is not None
+        assert {key: _fields(preview)[key]["value"] for key in shown} == shown
+        assert all(value in compact_line(preview) for key, value in shown.items() if key != "role")
+    with pytest.raises(EditRejected):
+        apply_edits("office/send-mail", {"body": {"Message": graph}}, {"body": "Other"})
+    # Who is missing altogether can still be filled in.
+    empty = build_preview("mail/send_email", {"body": "hi"}, recipients_known=_known)
+    assert empty is not None and _fields(empty)["to"]["editable"] is True
+
+
+def test_a_public_link_is_named_in_the_persons_language() -> None:
+    args = {"action": "share_file", "file_id": "F1", "public": True}
+    preview = build_preview("google_drive", args, recipients_known=_known)
+    assert preview is not None
+    assert _fields(preview)["to"]["items"] == [{"text": ANYONE, "new": True}]
+    assert "qualquer pessoa com o link (novo)" in compact_line(preview, "pt")

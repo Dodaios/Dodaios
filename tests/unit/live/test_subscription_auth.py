@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -133,6 +134,38 @@ async def test_concurrent_external_token_rotation_is_not_overwritten(tmp_path):
     assert (await auth.credentials()).access_token == external
     assert json.loads((tmp_path / "auth.json").read_text())["owner"] == "external-codex"
     await auth.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["sign-out", "switch"])
+async def test_a_login_changed_while_the_refresh_is_written_is_kept(tmp_path, monkeypatch, change):
+    _write(tmp_path, expired=True)
+    login = tmp_path / "auth.json"
+    other = json.dumps({"auth_mode": "chatgpt", "tokens": {
+        "access_token": _token(time.time() + 9999, "B"), "refresh_token": "b", "account_id": "B"}})
+    real_fsync = os.fsync
+
+    def person_acts_during_the_write(descriptor):
+        real_fsync(descriptor)
+        monkeypatch.setattr(os, "fsync", real_fsync)
+        if change == "sign-out":
+            login.unlink()
+        else:
+            login.write_text(other, encoding="utf-8")
+
+    monkeypatch.setattr(os, "fsync", person_acts_during_the_write)
+    answer = {"access_token": _token(time.time() + 9999), "refresh_token": "rotated"}
+    pool = SyncHttpClientPool(
+        timeout_s=1, transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=answer))
+    )
+    auth = SubscriptionAuth(account=_account(tmp_path), http_pool=pool)
+    with pytest.raises(SubscriptionAuthError):
+        await auth.credentials()
+    await auth.aclose()
+    assert (login.read_text(encoding="utf-8") if login.exists() else None) == (
+        None if change == "sign-out" else other
+    )
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 @pytest.mark.asyncio

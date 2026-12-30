@@ -166,7 +166,7 @@ _SYSTEM_BASE = (
     "Uninstall, Format) may ONLY be performed when the GOAL explicitly asked "
     "for it. If the goal did not ask to buy / pay / send / delete, stop with "
     '{"action": "fail", "reason": "a consequential action not in the '
-    "goal needs the user's confirmation\"}.\n"
+    "goal needs the user's own word\"}.\n"
     "Core discipline — perceive, act, verify:\n"
     "* FIRST CHECK, before choosing ANY action: is the GOAL's proof already "
     "visible in this screenshot? Then reply with the done action IMMEDIATELY "

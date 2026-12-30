@@ -145,10 +145,13 @@ from dodaios.agentic_ide.session import (
     prompt_sent_event,
     sanitize_prompt,
     terminals_added_event,
+    without_controls,
     workspace_changed_event,
 )
 from dodaios.agentic_ide.terminal_input import classify_terminal_input, is_terminal_report_only
 from dodaios.core import presence
+from dodaios.core.app_call import BY_AGENT
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
 from dodaios.ui.web import ide_placement
 
@@ -950,6 +953,20 @@ class AgentStatus(BaseModel):
             "surface that opens a CHAT has to know before it offers the entry."
         ),
     )
+    login: Literal["", "ready", "needs_login", "unverified"] = Field(
+        default="",
+        description=(
+            "Whether this coding agent is signed in. 'unverified' = it keeps its "
+            "own login where Dodaios cannot read it. Empty for a plain terminal."
+        ),
+    )
+    login_command: str = Field(
+        default="", description="What signs this agent in when typed into a terminal."
+    )
+    key_slot: str = Field(
+        default="",
+        description="The secret slot of the API key this agent signs in with, if it uses one.",
+    )
     # --- What a pane of this entry can be OPENED on -------------------------
     #
     # Deliberately the agent chat's own catalog shape (``AgentChatProvider`` in
@@ -1426,6 +1443,7 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     # come from the CLI itself (a subprocess and a file read), and an entry
     # asking for its own would run them once per row.
     live = await launch_picks.live_models()
+    logins = await asyncio.to_thread(_agent_logins)
     agents = [
         AgentStatus(
             name=info.name,
@@ -1438,6 +1456,7 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
             custom=info.custom,
             logo_url=info.logo_url,
             accepts_prompts=accepts_prompts(info.name),
+            **logins.get(info.name, {}),
             **launch_picks.offered(info.name, live),
         )
         for info in infos
@@ -1450,11 +1469,27 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     )
 
 
+def _agent_logins() -> dict[str, dict[str, str]]:
+    """Per coding agent: its login state and how the person signs it in."""
+    from dodaios.agentic_ide.default_selection import login_state
+    from dodaios.workspace.agents import coding_agents
+
+    return {
+        agent.name: {
+            "login": login_state(agent.name),
+            "login_command": agent.login_command or agent.launch_command or agent.binary,
+            "key_slot": agent.key_slot,
+        }
+        for agent in coding_agents()
+    }
+
+
 def _quick_agent_catalog() -> AgentsResponse:
     """Resolve launchable terminals, including plain shells, without CLI probes."""
     from dodaios.workspace import agents as workspace_agents
     from dodaios.workspace import launch_picks
 
+    logins = _agent_logins()
     agents = [
         AgentStatus(
             name=spec.name,
@@ -1467,6 +1502,7 @@ def _quick_agent_catalog() -> AgentsResponse:
             custom=spec.custom,
             logo_url=spec.logo_url,
             accepts_prompts=accepts_prompts(spec.name),
+            **logins.get(spec.name, {}),
             **launch_picks.offered(spec.name),
         )
         for spec in workspace_agents.list_agents()
@@ -2071,7 +2107,15 @@ def _resolve_workspace_file(workspace_id: str, path: str) -> Path:
         raise HTTPException(status_code=404, detail="That workspace file is unavailable.") from exc
     if not target.is_file():
         raise HTTPException(status_code=404, detail="That workspace file is unavailable.")
+    _refuse_own_secret(target)
     return target
+
+
+def _refuse_own_secret(target: Path) -> None:
+    from dodaios.core.secret_files import is_own_secret_file
+
+    if is_own_secret_file(target):
+        raise HTTPException(status_code=403, detail="This file holds a secret of the app.")
 
 
 def _read_workspace_file_preview(target: Path) -> dict[str, object]:
@@ -2179,11 +2223,13 @@ async def _editor_location(workspace_id: str, path: str) -> tuple[str, str, bool
     """
     folder = await _workspace_folder(workspace_id)
     if not file_editing.is_outside_key(path):
+        await asyncio.to_thread(_refuse_own_secret, Path(folder) / path)
         return folder, path, False
     try:
         target = outside_files.granted_target(folder, path)
     except file_editing.EditError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await asyncio.to_thread(_refuse_own_secret, target)
     return str(target.parent), target.name, True
 
 
@@ -2523,6 +2569,7 @@ async def copy_workspace_entry(
 @router.post(
     "/workspaces/{workspace_id}/entries/delete",
     summary="Delete a file or folder in a workspace",
+    openapi_extra={"x-jarvis-dangerous": True},
 )
 async def delete_workspace_entry(
     workspace_id: str, req: DeleteWorkspaceEntryRequest
@@ -2568,7 +2615,7 @@ async def restore_workspace_entry(
 ) -> dict[str, object]:
     folder = await _workspace_folder(workspace_id)
     try:
-        restored = await asyncio.to_thread(delete_undo.restore, folder, req.token)
+        restored = await asyncio.to_thread(delete_undo.restore, folder, req.undo_id)
     except file_editing.EditError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except OSError as exc:
@@ -2969,7 +3016,9 @@ _NEW_CODING_AGENT_INSTEAD = (
     "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate "
     "tool with action create: cli, model, effort, count, folder or project or workspace, "
     "and the task as prompt. Or delegate with target coding_agent. It opens as a chat "
-    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+    "thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid. "
+    "A coding chat has neither tool: it calls its own create_agent_threads, or, where it does "
+    "not have that one, runs the app action Create a chat session."
 )
 _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_AGENT_INSTEAD}
 
@@ -3017,6 +3066,7 @@ async def start_session(
             # The folder's trust pre-seed and the resume point run once this
             # has answered; every pane's start still waits for the trust.
             later=after_answer.add_task if after_answer is not None else None,
+            by_agent=BY_AGENT.get(),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3465,7 +3515,7 @@ async def get_ui_preferences() -> dict:
     }
 
 
-@router.put("/ui-preferences", summary="Remember a workspace display preference")
+@router.put("/ui-preferences", summary="Change the text size in the terminals")
 async def set_ui_preferences(req: TerminalTextSizeRequest) -> dict:
     """Remember the terminal text size until it is changed again.
 
@@ -3738,6 +3788,7 @@ async def add_terminal(request: Request, req: AddTerminalRequest) -> dict:
             # A pane for a computer is set up there after this returns, as for
             # a new workspace: the pane shows the copy instead of the dialog.
             on_placed=ide_placement.placement_listener(request),
+            by_agent=BY_AGENT.get(),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3809,7 +3860,7 @@ async def place_workspace(request: Request, workspace_id: str, req: PlaceRequest
 
 
 @router.post("/terminals/{name}/fork", summary="Fork a terminal's chat into a new terminal")
-async def fork_terminal(name: str, req: ForkTerminalRequest) -> dict:
+async def fork_terminal(name: str, req: ForkTerminalRequest, request: Request) -> dict:
     """Open a new pane that continues a copy of this pane's conversation.
 
     Same CLI, account, model, effort and permission stance, opened beside the
@@ -3823,6 +3874,8 @@ async def fork_terminal(name: str, req: ForkTerminalRequest) -> dict:
             worktree=req.worktree,
             name=req.name,
             direction=req.direction,
+            run_setup=ASSISTANT_CALL_HEADER not in request.headers,
+            by_agent=BY_AGENT.get(),
         )
     except SessionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3853,6 +3906,7 @@ async def add_terminals(request: Request, req: AddTerminalsRequest) -> dict:
             agent=req.agent,
             account=req.account,
             workspace_id=selected_id,
+            by_agent=BY_AGENT.get(),
         )
     except SessionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -4901,9 +4955,8 @@ async def terminal_attach(
                 # here to be described. A failure is not fatal: the reference
                 # still ships, the file simply goes undescribed.
                 try:
-                    body = await asyncio.to_thread(
-                        drops.read_for_analysis, Path(session.folder) / inside
-                    )
+                    here = await asyncio.to_thread(Path(session.folder).expanduser().resolve)  # noqa: ASYNC240
+                    body = await asyncio.to_thread(drops.read_for_analysis, here / inside)
                 except OSError as exc:
                     log.info("Agentic IDE attach: %r not readable for analysis (%s)", inside, exc)
                 else:
@@ -4917,7 +4970,7 @@ async def terminal_attach(
         if not await asyncio.to_thread(resolved.is_file):
             log.info("Agentic IDE attach: unreadable dropped path %r", candidate)
             continue
-        to_copy.append((resolved.name, resolved))
+        to_copy.append((resolved.name, await asyncio.to_thread(resolved.resolve)))
 
     # 2. Bytes the browser handed over directly. The web server has already
     #    spooled each upload to a temporary file; it is copied from there.
@@ -4983,7 +5036,8 @@ async def terminal_attach(
         else:
             # Typed, not submitted: the user still wants to say what to DO with
             # the file. A leading space keeps it off whatever they already typed.
-            if not registry.write(term.key, f"{payload} "):
+            # A file name can hold Ctrl-C or ESC; the pane would read it as a key.
+            if not registry.write(term.key, f"{without_controls(payload)} "):
                 raise HTTPException(
                     status_code=409,
                     detail=f"{term.name} is not accepting input right now.",
@@ -5040,10 +5094,21 @@ async def _analyze_drops(
 # Not an app action (``x-jarvis-exclude``): a model reaches coding panes through
 # workspace-orchestrate, which addresses them by ID and keeps a delivery receipt.
 # These routes pick a pane by call-sign in whichever workspace is in front.
+_BRIEF_AGENTS_INSTEAD = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": (
+        "To brief running coding agents call the workspace-orchestrate tool: it addresses them "
+        "by id and keeps a receipt. A coding chat does not have that tool and cannot write "
+        "into a terminal. It can use the app actions for chats: send a message to a chat, or "
+        "give a team of coding agents one task (a team thread)."
+    ),
+}
+
+
 @router.post(
     "/fanout",
     summary="Run one task across several coding agents",
-    openapi_extra={"x-jarvis-exclude": True},
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def fanout(request: Request, req: FanOutRequest) -> dict:
     """Brief a fleet: open the panes if asked, divide the work, deliver it.
@@ -5108,7 +5173,8 @@ async def fanout(request: Request, req: FanOutRequest) -> dict:
         for group in req.spawn:
             try:
                 opened, capped = await registry.add_terminals(
-                    group.count, agent=group.agent, account=group.account
+                    group.count, agent=group.agent, account=group.account,
+                    by_agent=BY_AGENT.get(),
                 )
             except SessionError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -5286,7 +5352,7 @@ def _unknown_terminal_detail(registry: object, wanted: str) -> str:
 @router.post(
     "/terminals/{name}/prompt",
     summary="Send a prompt to one terminal",
-    openapi_extra={"x-jarvis-exclude": True},  # see /fanout
+    openapi_extra=_BRIEF_AGENTS_INSTEAD,
 )
 async def terminal_prompt(
     request: Request, name: str, req: PromptRequest, workspace: str | None = None
@@ -5946,7 +6012,7 @@ def _writer_candidates() -> list[tuple[str, bool]]:
 
         config = load_config()
         return [
-            (provider, resolver._subscription_connected(provider))
+            (provider, resolver.signed_in(provider))
             for provider in resolver._subscription_candidates(config)
         ]
     except Exception:  # noqa: BLE001 - a settings page must still render

@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from dodaios.core.uploads import read_zip_member
 from dodaios.documents.document_text import safe_xml_parser
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,8 @@ MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
 
 # Archive extraction limits. A DOCX can be only a few kilobytes on disk while
 # claiming gigabytes of repeated XML after decompression, so the compressed
-# file limit above is necessary but not sufficient.
+# file limit above is necessary but not sufficient. The ratio counts for members
+# from 1 MB on; smaller ones are held by the limit on the sum.
 _MAX_ZIP_MEMBERS = 4096
 _MAX_ZIP_COMPRESSION_RATIO = 200
 _ZIP_RATIO_CHECK_MIN_BYTES = 1024 * 1024
@@ -588,7 +590,7 @@ def _zip_members(data: bytes | Path, predicate: Any) -> list[tuple[str, bytes]]:
                 if member.file_size / member.compress_size > _MAX_ZIP_COMPRESSION_RATIO:
                     log.warning("extract: refusing archive member with unsafe compression ratio")
                     return []
-            return [(member.filename, archive.read(member)) for member in selected]
+            return [(member.filename, read_zip_member(archive, member)) for member in selected]
     except Exception:  # noqa: BLE001 — a broken archive yields nothing, never raises
         log.debug("zip member read failed", exc_info=True)
         return []
@@ -600,12 +602,8 @@ def _parse_xml(raw: bytes) -> ElementTree.Element | None:
     Office archives arrive from strangers — a mail attachment, a shared Drive
     file — so the "billion laughs" entity bomb is a real input, not a
     theoretical one. The shared parser refuses the DECLARATION rather than
-    trying to bound the expansion, and a DTD in the bytes is refused before
-    parsing starts.
+    trying to bound the expansion.
     """
-    if b"<!DOCTYPE" in raw[:4096] or b"<!ENTITY" in raw[:4096]:
-        log.debug("extract: refusing office XML that declares a DTD or entity")
-        return None
     try:
         return ElementTree.fromstring(raw, parser=safe_xml_parser())  # noqa: S314 — hardened
     except Exception:  # noqa: BLE001 — a refused or broken part yields nothing
@@ -643,26 +641,45 @@ def _from_docx(data: bytes | Path) -> ExtractResult:
     )
 
 
+def _cell_value(cell: ElementTree.Element, shared: list[str]) -> str:
+    value = "".join(
+        node.text or ""
+        for node in cell.iter()
+        if node.tag.endswith(("}v", "}t")) or node.tag in ("v", "t")
+    )
+    if cell.get("t") == "s" and value.isdigit():
+        index = int(value)
+        value = shared[index] if index < len(shared) else ""
+    return value
+
+
 def _from_xlsx(data: bytes | Path) -> ExtractResult:
     """Every sheet of a workbook, cell values joined per row.
 
     Shared strings live in one table that the sheets reference by index — a
     workbook read without resolving it yields numbers and nothing else.
     """
+    strings = "xl/sharedStrings.xml"
+    members = _zip_members(
+        data, lambda n: n == strings or (n.startswith("xl/worksheets/") and n.endswith(".xml"))
+    )
     shared: list[str] = []
-    for _name, raw in _zip_members(data, lambda n: n == "xl/sharedStrings.xml"):
-        root = _parse_xml(raw)
+    for name, raw in members:
+        root = _parse_xml(raw) if name == strings else None
         if root is None:
             continue
         for item in root:
             shared.append("".join(node.text or "" for node in item.iter() if node.text))
 
-    sheets = _zip_members(
-        data, lambda n: n.startswith("xl/worksheets/") and n.endswith(".xml")
-    )
+    sheets = [(name, raw) for name, raw in members if name != strings]
     if not sheets:
-        return ExtractResult(kind="xlsx", reason="the workbook has no readable sheet")
+        limit = f"{MAX_DOCUMENT_BYTES // 1024**2} MB unpacked, {_MAX_ZIP_COMPRESSION_RATIO}:1"
+        return ExtractResult(
+            kind="xlsx", reason=f"the workbook has no readable sheet within the limits ({limit})"
+        )
     lines: list[str] = []
+    # A cell names its string by number: a tiny file can repeat a long one without end.
+    room = _MAX_TEXT_CHARS
     for name, raw in sheets:
         root = _parse_xml(raw)
         if root is None:
@@ -673,17 +690,10 @@ def _from_xlsx(data: bytes | Path) -> ExtractResult:
                 continue
             cells: list[str] = []
             for cell in row:
-                kind = cell.get("t")
-                value = "".join(
-                    node.text or ""
-                    for node in cell.iter()
-                    if node.tag.endswith(("}v", "}t")) or node.tag in ("v", "t")
-                )
-                if kind == "s" and value.isdigit():
-                    index = int(value)
-                    value = shared[index] if index < len(shared) else ""
-                if value:
+                value = _cell_value(cell, shared)
+                if value and room > 0:
                     cells.append(value)
+                    room -= len(value)
             if cells:
                 lines.append(" | ".join(cells))
     text = _clean("\n".join(lines))

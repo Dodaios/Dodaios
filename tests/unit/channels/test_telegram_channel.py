@@ -215,8 +215,11 @@ def test_is_allowed_private_user_not_in_allowlist() -> None:
     assert ch._is_allowed(upd) is False  # noqa: SLF001
 
 
-def test_is_allowed_group_policy_disabled() -> None:
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[100], group_policy="disabled")
+@pytest.mark.parametrize("policy", ["disabled", "Disabled", "allow_list", "off", ""])
+def test_is_allowed_group_policy_disabled_or_unknown(policy: str) -> None:
+    cfg = TelegramConfig(
+        enabled=True, allowed_user_ids=[100], group_policy=policy, require_mention=False
+    )
     ch = _make_channel(cfg)
     upd = _make_update(user_id=100, chat_id=-999, chat_type="group", text="hi")
     assert ch._is_allowed(upd) is False  # noqa: SLF001

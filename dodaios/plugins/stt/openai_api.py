@@ -375,9 +375,11 @@ class OpenAIWhisperAPI:
                     url, headers=headers, data=data, files=files
                 )
             except httpx.HTTPError as exc:
+                from dodaios.plugins.stt.capabilities import request_failure_text
+
                 raise RuntimeError(
-                    f"OpenAI STT request failed (network/unreachable): {exc}"
-                ) from exc
+                    f"OpenAI STT request failed (network/unreachable): {request_failure_text(exc)}"
+                ) from None
 
             if response.status_code < 400:
                 transcript = _payload_to_transcript(response.json())

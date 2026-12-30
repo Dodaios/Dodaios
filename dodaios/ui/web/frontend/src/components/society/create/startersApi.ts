@@ -7,7 +7,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { fill, translate } from "@/i18n";
 import type { CompanionAppearance } from "../companion/appearance";
-import type { AgentRuntime } from "@/lib/societyApi";
 import { requestError } from "../data";
 
 export type StarterArea = "coding" | "research" | "inbox" | "writing" | "ops" | "personal";
@@ -72,7 +71,6 @@ export interface StarterSeat {
   provider?: string;
   model?: string;
   account_id?: string;
-  runtime?: AgentRuntime;
   execution_environment?: "local" | "sandbox";
   companion?: CompanionAppearance;
 }
@@ -97,9 +95,6 @@ export interface InstallStarterResult {
 
 export const STARTERS_QUERY_KEY = ["society", "starters"] as const;
 
-/** A failed request as the dialog shows it: Hermes / OpenClaw refusing the
- *  provider stays typed (`RuntimeProviderUnsupported`), so the dialog says it
- *  in the person's language, exactly like a blank agent's create. */
 async function readError(res: Response): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
   return requestError(body, fill(translate("common.request_failed"), { status: res.status }));

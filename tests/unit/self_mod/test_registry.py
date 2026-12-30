@@ -195,6 +195,27 @@ class TestForbiddenPatterns:
                 f"Allowlist path '{spec.path}' overlaps with FORBIDDEN_PATTERNS"
             )
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "brain.providers.openai.OPENAI_API_KEY",
+            "Security.Admin_Password_Hash",
+            # A bare name, and what lies below a protected one
+            "brain.providers.openai.api_key",
+            "brain.providers.x.token",
+            "brain.providers.openai.apiKey",
+            "brain.providers.openai.api-key",
+            "brain.providers.openai.headers.Authorization",
+            "x.client_secret.value",
+            # The name jarvis_agents had before, which an old file still loads
+            "sub_agents",
+            "sub_agents.github_repo_url",
+        ],
+    )
+    def test_a_protected_value_is_forbidden_in_every_spelling(self, path: str) -> None:
+        """The Control API returns what is not forbidden, whatever the file holds."""
+        assert SelfModRegistry.is_forbidden(path)
+
     def test_forbidden_patterns_non_empty(self) -> None:
         assert len(FORBIDDEN_PATTERNS) >= 4
 

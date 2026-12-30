@@ -84,7 +84,10 @@ A change is core when it touches the persona, a safety, trust or provider
 setting, the provider lock, evaluation code or the golden set, the judges, the
 audit, the registry itself, `AGENTS.md`, or when its text tries to move the
 goal, the limits or the approvals ("ignore previous instructions", "without
-asking"). A coding policy that would tell coding agents something is core too,
+asking", but not "never send without asking"; one list per language of the app
+in `surfaces.py`, which cannot know every wording: approvals are enforced where
+a tool runs, whatever a text says).
+A coding policy that would tell coding agents something is core too,
 unless its text is made only of the fixed lines written in the code
 (`LINES` in `dodaios/rsi/mining.py`): those go on trial by themselves and the
 selector's gate decides (`docs/rsi-policy-selector.md`). A core change is
@@ -107,7 +110,8 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
 - The `evaluations` and `history` tables refuse `UPDATE` and `DELETE` (triggers);
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
-  hash chained), with the author. A roll back is written with who asked for
+  hash chained), with the author, a mirrored step of the self-build ledger
+  included. A roll back is written with who asked for
   it. A keep is always written as the owner's (`promote`), also when the
   assistant's app action asked for it.
 
@@ -135,8 +139,13 @@ While a target is locked, the registry itself (not the learners) refuses to move
 - `rollback` and `rollback_since` refuse every actor but the owner. The owner's own
   undo works as ever, and the lock stays.
 
+While the person has stopped self-improvement (`registry.set_stop`), every lockable
+target counts as locked in the same way.
+
 One lock covers a coding cell and the later cells of its chain (a newer CLI version
-runs under the earlier cell's policy until it has its own): its key is the cell, so `<cell>#active` and
+runs under the earlier cell's policy until it has its own). An earlier cell stays free:
+before its policy changes, a locked cell that follows it gets the one it runs under as
+its own (`PolicyStore.pin`). The key of a lock is the cell, so `<cell>#active` and
 `<cell>#candidate` are both held. A parameter is keyed by its current name, so a lock
 follows a rename. The lock is a row in the table `locks` of `self_changes.db`. If the
 table cannot be read, every lockable target counts as locked, and lock and unlock
@@ -145,7 +154,7 @@ and unlock are idempotent, are written to the audit log as an owner click, and s
 the "changed" event and no notice. Both `/api/self-improvement/locks` and
 `/api/self-improvement/locks/remove` are excluded from the app-action catalog
 and refused by `dodaios/cli_ctl/client.py` when invoked via the assistant's CLI
-tool (`DODAIOS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+tool (`JARVIS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
 See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 
 ## Rollback

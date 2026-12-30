@@ -1,8 +1,8 @@
 # Nightly alert: a red run that blocks no pull request opens (or updates) ONE issue.
 #
-# Several legs run only in the nightly and release runs: the real Hermes
-# install on Windows, the real runtimes and the real browser on macOS, Intel
-# macOS, the ARM runners, the macOS test shards (scripts/ci/plan_run.py). A
+# Several legs run only in the nightly and release runs: the real browser on
+# macOS, Intel macOS, the ARM runners, the macOS test shards
+# (scripts/ci/plan_run.py). A
 # failure there blocks no pull request, so it has to reach someone. This
 # keeps one issue, "Nightly CI is red", with the failed jobs of the latest red
 # nightly, and closes it after the next green one.

@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { fill, translate, useLocaleChunk, useT } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 import { cn } from "@/lib/utils";
 import { PUBLISH_IDENTITY_KEY, usePublishIdentity, type PublishIdentityWire } from "./publishIdentityQuery";
 
@@ -88,7 +89,7 @@ export function useGithubSignIn() {
     mutationFn: async () => {
       const res = await fetch("/api/marketplace/publish/identity", { method: "DELETE" });
       if (!res.ok) throw new Error(`Sign-out failed (${res.status})`);
-      return res.json();
+      return warnUnreadableCopy(await res.json());
     },
     onSuccess: () => {
       setJustConnected(false);

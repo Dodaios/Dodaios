@@ -35,6 +35,21 @@ def test_credentials_never_reach_the_id():
     assert "made-up-value" not in found
 
 
+@pytest.mark.parametrize(
+    ("url", "found"),
+    [
+        (f"https::https://{_LOGIN}@example.invalid/team/app.git", "example.invalid/team/app"),
+        (f"gcrypt::https://{_LOGIN}@example.invalid/team/app.git", "example.invalid/team/app"),
+        ("https://example.invalid/team/app.git?private_token=x", "example.invalid/team/app"),
+        ("https://user:p@made-up@example.invalid/team/app.git", "example.invalid/team/app"),
+        ("https://user:made/up@example.invalid/team/app.git", ""),
+        (f"{_LOGIN}@example.invalid/team/app.git", ""),
+    ],
+)
+def test_no_spelling_of_a_remote_puts_a_login_into_the_id(url: str, found: str):
+    assert repo_identity.normalize_remote(url) == found
+
+
 @pytest.mark.parametrize("url", ["", "   ", "/Users/me/repos/app.git", "C:/repos/app.git", "x"])
 def test_a_local_path_or_nothing_is_not_a_remote(url):
     assert repo_identity.normalize_remote(url) == ""

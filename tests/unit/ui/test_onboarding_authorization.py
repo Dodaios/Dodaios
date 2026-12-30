@@ -82,7 +82,7 @@ async def test_actual_listener_callable_guards_warming_setup(
     monkeypatch.setattr(surface_security, "browser_login_required", lambda: False)
     # The listener looks up who owns the peer socket; this test's peer is made
     # up, so say it is the user's own process (the case the guard is about).
-    from dodaios.ui.web import peer_owner
+    from dodaios.core import peer_owner
 
     peer_owner.set_resolver(lambda *_: "same")
     request.addfinalizer(lambda: peer_owner.set_resolver(None))

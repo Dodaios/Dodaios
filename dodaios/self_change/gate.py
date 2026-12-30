@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from .store import ChangeStore
-from .surfaces import Surface
+from .surfaces import Surface, as_read
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ Check = Callable[[Draft, "Gate"], CheckResult]
 
 def hygiene(draft: Draft, gate: Gate) -> CheckResult:
     """No invisible characters and no credential-shaped text in anything the agent writes."""
-    text = draft.after or ""
+    text = as_read(draft.surface, draft.after)
     if not text:
         return CheckResult("hygiene", PASS, "nothing is written")
     try:

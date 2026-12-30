@@ -1,8 +1,18 @@
 """Tests for path_guard — blocklist for protected paths."""
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
 import pytest
 
+from dodaios.missions.controller.decomposer import MissionPlan, Step
+from dodaios.missions.events import WorkerKilled
+from dodaios.missions.isolation.worktree import WorktreeManager
+from dodaios.missions.manager import MissionManager
+from dodaios.missions.result_reader import read_mission_artifacts
 from dodaios.missions.safety.path_guard import (
     DEFAULT_BLOCKED_GLOBS,
     check_prompt_for_blocked_paths,
@@ -274,3 +284,91 @@ def test_default_globs_include_critical_paths() -> None:
     assert ".env" in blob
     assert "id_rsa" in blob
     assert ".pem" in blob
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".ssh/config", ".aws/config", ".config/gh/hosts.yml", ".ENV", "server.KEY", "ID_RSA",
+        "sub/.SSH/config",
+    ],
+)  # fmt: skip
+def test_a_protected_name_is_blocked_at_the_top_and_in_any_letter_case(path: str) -> None:
+    assert is_blocked(path)
+
+
+def test_a_source_file_named_credentials_is_delivered_and_a_key_file_is_not() -> None:
+    source = (
+        "src/Credentials.tsx", "src/Credentials.test.tsx", "src/Credentials.module.css",
+        "Credentials.py", "docs/CREDENTIALS.md", r"src\Credentials.cs",
+        "src/Credentials.Api/appsettings.json",
+    )  # fmt: skip
+    assert [path for path in source if is_blocked(path)] == []
+    keys = (
+        "Credentials.json", "x/CREDENTIALS.JSON", "Credentials.prod.yml", "Credentials.json.bak",
+        "Credentials", "src/credentials.ts", "x/credentials.d/a.cs", ".ssh/Credentials.java",
+    )  # fmt: skip
+    assert [path for path in keys if not is_blocked(path)] == []
+    assert is_blocked("src/Credentials.java", extra_globs=("**/credentials.*",))
+
+
+async def _run_mission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writes: dict[str, str], git_config: str
+) -> tuple[str, int, list[str], list[str]]:
+    """One controller run with a fake worker: state, critic calls, files, why it was killed."""
+    from tests.fakes.fake_mission_runtime import ApprovingCritic, FakeMissionWorker, make_controller
+
+    global_config = tmp_path / "gitconfig"
+    global_config.write_text(git_config, encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    manager = MissionManager(tmp_path / "missions.db")
+    await manager.start()
+    critic = ApprovingCritic()
+    plan = MissionPlan(steps=[Step(slug="t", prompt="write", needs_repo=False)], n_workers=1)
+    controller = make_controller(
+        manager, tmp_path, plan, lambda _step: FakeMissionWorker(writes=writes), critic=critic
+    )
+    # Not below ``tmp_path``: a workspace path has a length limit, and macOS starts long.
+    short = Path(tempfile.mkdtemp(dir="/tmp" if os.name == "posix" else None))  # noqa: S108
+    controller._worktrees = WorktreeManager(repo_root=tmp_path, outputs_root=short)
+    try:
+        mission_id = await manager.dispatch(prompt="write files")
+        state = await controller.run_mission(mission_id)
+        events = await manager.store.events_for_mission(mission_id)
+    finally:
+        await manager.stop()
+        shutil.rmtree(short, ignore_errors=True)
+    artifacts, _truncated = read_mission_artifacts(controller._isolation_root, mission_id)
+    files = [item["deliverable_path"] for item in artifacts]
+    kills = [e.payload.reason for e in events if isinstance(e.payload, WorkerKilled)]
+    return state.value, critic.calls, files, kills
+
+
+@pytest.mark.parametrize(
+    "git_config",
+    [
+        "",
+        "[diff]\n\tnoprefix = true\n",
+        "[diff]\n\tmnemonicPrefix = true\n",
+        "[diff]\n\texternal = echo\n",
+        "[color]\n\tui = always\n",
+    ],
+)
+async def test_the_persons_git_settings_neither_open_the_guard_nor_cost_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git_config: str
+) -> None:
+    (tmp_path / "a").mkdir()
+    blocked = await _run_mission(tmp_path / "a", monkeypatch, {".env": "canary\n"}, git_config)
+    assert blocked == ("FAILED", 0, [], ["path_guard"])
+    (tmp_path / "b").mkdir()
+    fine = await _run_mission(tmp_path / "b", monkeypatch, {"report.txt": "hello"}, git_config)
+    assert fine == ("APPROVED", 1, ["report.txt"], [])
+
+
+async def test_an_ignored_key_file_is_not_delivered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writes = {".gitignore": "*.key\n*.log\n", "server.key": "canary", "run.log": "ok"}
+    state, _calls, kept, _kills = await _run_mission(tmp_path, monkeypatch, writes, "")
+    assert state == "APPROVED"
+    assert "run.log" in kept and "server.key" not in kept

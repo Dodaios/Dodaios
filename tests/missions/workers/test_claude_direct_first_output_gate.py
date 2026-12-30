@@ -13,7 +13,9 @@ spawn. A task that HAS started streaming is never cut off by this gate.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -81,6 +83,61 @@ class _FakeProc:
 class _Job:
     def assign(self, _pid: int) -> None:
         pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("settings", "mode"),
+    [
+        (None, "bypassPermissions"),  # nothing set: as ever, though the CLI's own default is Auto
+        ("{ broken", "bypassPermissions"),
+        *(
+            (f'{{"permissions": {{"defaultMode": "{mode}"}}}}', runs_in)
+            for mode, runs_in in (
+                ("auto", "auto"), ("acceptEdits", "acceptEdits"),
+                ("bypassPermissions", "bypassPermissions"),
+                # Nobody is there to answer: a mode that asks would only refuse.
+                ("default", "bypassPermissions"), ("plan", "bypassPermissions"),
+            )
+        ),
+    ],
+)
+async def test_a_worker_runs_in_the_mode_the_person_set_when_it_needs_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_settings: Any,
+    settings: str | None, mode: str,
+) -> None:
+    if settings is not None:
+        own_settings(".claude/settings.json", settings)
+    monkeypatch.setattr(
+        cdw, "_resolve_provider_chain",
+        lambda *a, **k: (_FallbackStep("claude-api", "claude-opus-4-8"),),
+    )
+    started: list[Any] = []
+    servers: list[str] = []
+
+    async def _fake_exec(*argv: Any, **_k: Any) -> _FakeProc:
+        started.extend(argv)
+        config = Path(argv[argv.index("--mcp-config") + 1])
+        text = await asyncio.to_thread(config.read_text, "utf-8")
+        servers.extend(json.loads(text)["mcpServers"])
+        return _FakeProc(hang=False)
+
+    monkeypatch.setattr(cdw.asyncio, "create_subprocess_exec", _fake_exec)
+    broker = SimpleNamespace(
+        available=True, tool_names=["wiki"], close=lambda: None, apply_environment=dict,
+        mcp_server_config=lambda: {"jarvis_worker_tools": {"command": "broker"}},
+    )
+    async for _ in ClaudeDirectWorker().spawn(
+        "do the task", worktree=tmp_path, env={}, job=_Job(), worker_id="t1",
+        log_dir=tmp_path / "logs", allowed_tools="Read,Bash", _broker_binding=broker,
+    ):
+        pass
+    assert started[started.index("--permission-mode") + 1] == mode
+    # The app judges its own tools itself, so the CLI does not decline them for want of a rule.
+    allowed = started[started.index("--allowedTools") + 1].split(",")
+    assert allowed[:2] == ["Read", "Bash"]
+    own = [f"mcp__{name}" for name in servers]
+    assert own and allowed[2:] == ([] if mode == "bypassPermissions" else own)
 
 
 @pytest.mark.asyncio
@@ -226,3 +283,43 @@ async def test_mcp_config_with_secret_is_deleted_after_run(
         if p.is_file() and secret.encode() in p.read_bytes()
     ]
     assert leaked == [], f"secret leaked into: {leaked}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["cancelled", "not executable"])
+async def test_mcp_config_is_deleted_when_the_run_does_not_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    monkeypatch.setattr(
+        cdw, "_resolve_provider_chain",
+        lambda *a, **k: (_FallbackStep("claude-api", "claude-opus-4-8"),),
+    )
+    config = tmp_path / "logs" / cdw._MCP_CONFIG_FILENAME
+    started = asyncio.Event()
+
+    async def _spawn(*_a: Any, **_k: Any) -> _FakeProc:
+        assert config.exists()
+        started.set()
+        if ending == "not executable":
+            raise PermissionError(13, "Permission denied")
+        return _FakeProc(hang=True)
+
+    monkeypatch.setattr(cdw, "create_worker_subprocess", _spawn)
+    events: list[Any] = []
+
+    async def _run() -> None:
+        async for event in ClaudeDirectWorker(backend_fallback=False).spawn(
+            "do the task", worktree=tmp_path, env={}, job=_Job(), worker_id="t4",
+            log_dir=tmp_path / "logs",
+        ):
+            events.append(event)
+
+    task = asyncio.create_task(_run())
+    await started.wait()
+    if ending == "cancelled":
+        await asyncio.sleep(0.05)
+        task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert not config.exists()
+    if ending == "not executable":
+        assert events[-1].is_error, "a result the mission can act on, not a crash"

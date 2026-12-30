@@ -43,6 +43,8 @@ from pydantic import (
     ValidationError,
 )
 
+from dodaios.core.redact import redact_bytes
+
 logger = logging.getLogger(__name__)
 
 
@@ -338,7 +340,7 @@ async def read_ndjson_stream(
 
     - Line-buffered: `readline()` returns one line (including the newline) or
       an empty bytes object at EOF.
-    - Tee: writes every raw line (with newline) to `tee_path` (binary-append),
+    - Tee: writes every line (with newline, keys masked) to `tee_path` (binary-append),
       so `stream.jsonl` serves as a forensics/replay source.
     - Robustness: invalid lines are resolved to None by the parser and
       simply skipped — the stream only stops at EOF.
@@ -370,7 +372,7 @@ async def read_ndjson_stream(
                 # EOF — the subprocess closed stdout.
                 break
             if tee_handle is not None:
-                tee_handle.write(raw)
+                tee_handle.write(redact_bytes(raw, labels=False))
                 tee_handle.flush()
             try:
                 line = raw.decode("utf-8", errors="replace")

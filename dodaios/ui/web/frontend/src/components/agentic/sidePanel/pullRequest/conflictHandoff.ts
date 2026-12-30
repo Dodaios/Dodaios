@@ -4,7 +4,7 @@ import { createAgentChatSession, sendAgentChatMessage } from "@/lib/agentChatApi
 import { fetchLinkedFolders, fetchRemotes, prepareGit } from "@/lib/gitApi";
 import { useEventStore } from "@/store/events";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
-import { rememberedSeat, useThreadChatStore } from "@/components/agentic/threads/threadModel";
+import { startingSeat, useThreadChatStore } from "@/components/agentic/threads/threadModel";
 import { threadShowing } from "@/components/agentic/useSessionGitHub";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { urlOf, type Detail } from "@/views/codeReview/api";
@@ -16,17 +16,6 @@ export async function repoFolder(client: QueryClient, repo: string): Promise<str
     queryKey: ["git", "linked-folders"], queryFn: ({ signal }) => fetchLinkedFolders(signal), staleTime: 300_000,
   });
   return folders?.[repo.toLowerCase()];
-}
-
-/** The agent and model a new thread starts on: the last pick, else the newest thread's. */
-function seat() {
-  const picked = rememberedSeat();
-  if (picked) return picked;
-  const store = useThreadChatStore.getState();
-  const newest = [...store.sessions].sort((a, b) => b.created_ms - a.created_ms)[0];
-  return newest
-    ? { provider: newest.provider, model: newest.model, effort: newest.effort, speed: newest.speed ?? "", permissionMode: newest.permission_mode }
-    : { ...store.draft, speed: store.draft.speed ?? "" };
 }
 
 /**
@@ -64,7 +53,7 @@ export function useConflictHandoff(pr: Detail) {
       }
       await fetchRemotes(folder);
       const place = await prepareGit(folder, { mode: "new_worktree", branch: pr.headRefName, base: `origin/${pr.headRefName}` });
-      const agent = seat();
+      const agent = startingSeat(useThreadChatStore.getState());
       if (!agent.provider) throw new Error(t("conflicts_no_agent"));
       const session = await createAgentChatSession({
         provider: agent.provider, model: agent.model, effort: agent.effort, ...(agent.speed ? { speed: agent.speed } : {}),

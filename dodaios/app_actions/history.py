@@ -3,7 +3,8 @@
 A bounded list (newest first) kept in memory and mirrored to
 ``DATA_DIR/state/app_action_history.json`` so the Jarvis-actions page still
 shows it after a restart. Only action ids, outcomes and short app messages are
-kept — never arguments, which may carry personal text.
+kept — never arguments, which may carry personal text. The app's error text can
+quote one, so a refused call keeps its status alone (:func:`refusal`).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from typing import Any, Final
 
 log = logging.getLogger(__name__)
 
-__all__ = ["history_path", "recent", "record"]
+__all__ = ["history_path", "recent", "record", "refusal"]
 
 _MAX: Final[int] = 200
 _DEDUPE_S: Final[float] = 3.0
@@ -82,6 +83,16 @@ def record(action_id: str, outcome: str, detail: str = "", *, via: str = "") -> 
         log.warning("app-actions: history not persisted", exc_info=True)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def refusal(status: int, detail: Any) -> str:
+    """What to keep of an HTTP refusal: the status and, for a 422, which field and why."""
+    problems = [
+        f"{'.'.join(str(part) for part in (item.get('loc') or ())[:2])} {item.get('type')}"
+        for item in (detail if isinstance(detail, list) else ())
+        if isinstance(item, dict)
+    ]
+    return f"HTTP {status}" + (f": {'; '.join(problems)}" if problems else "")
 
 
 def recent(limit: int = 50) -> list[dict[str, Any]]:

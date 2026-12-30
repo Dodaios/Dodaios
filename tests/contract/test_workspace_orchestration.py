@@ -1225,7 +1225,10 @@ async def test_fork_opens_a_copy_of_the_named_agent_and_addresses_it(rig, monkey
     owner = registry.session
     asked = []
 
-    async def fork(wanted, *, workspace_id=None, worktree=False, name=None, direction="right"):
+    async def fork(
+        wanted, *, workspace_id=None, worktree=False, name=None, direction="right", by_agent=False
+    ):
+        assert by_agent, "the copy runs in that coding agent's own default mode"
         asked.append((wanted, workspace_id, worktree, name))
         copy = Terminal("t9", "Alex 2", "codex", "Codex", 1, status="live")
         if worktree:
@@ -1239,12 +1242,13 @@ async def test_fork_opens_a_copy_of_the_named_agent_and_addresses_it(rig, monkey
     )
     assert plain["status"] == "forked" and plain["agent"] == "Alex"
     assert plain["copy"]["name"] == "Alex 2" and plain["copy"]["terminal_id"].startswith("pane:")
-    assert "folder" not in plain["copy"]
+    assert "folder" not in plain["copy"] and "setup" not in plain["reason"]
     apart = await orchestrator.run(
         {"action": "fork", "workspace": owner.name, "agent": "Alex", "worktree": True,
          "name": " try-b "}
     )
     assert apart["copy"]["branch"] == "try-b" and "own worktree" in apart["reason"]
+    assert "setup scripts, if any, did not run" in apart["reason"]
     assert asked == [("Alex", owner.id, False, None), ("Alex", owner.id, True, "try-b")]
     assert not sessions.calls  # nothing is typed into either pane
 

@@ -42,8 +42,10 @@ from dodaios.channels.base import (
     FIRST_CONTACT_PAIRING_WINDOW_S,
     ChannelMessage,
     ChannelSession,
+    pairing_seconds_left,
     sent_in_pairing_window,
 )
+from dodaios.channels.chat_text import readable_text
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
@@ -75,16 +77,25 @@ def _config_path() -> Path:
     return user_data_dir() / "mobile" / "whatsapp.json"
 
 
-def load_whatsapp_config(path: Path | None = None) -> WhatsAppConfig:
-    """The saved config; ``DODAIOS_WHATSAPP_ENABLED`` overrides the switch."""
-    target = path or _config_path()
-    config = WhatsAppConfig()
+def read_whatsapp_config(path: Path | None = None) -> WhatsAppConfig:
+    """The saved config as it stands; ``ValueError`` or ``OSError`` when it cannot be read."""
     try:
-        config = WhatsAppConfig.model_validate_json(target.read_text(encoding="utf-8"))
+        saved = (path or _config_path()).read_text(encoding="utf-8")
     except FileNotFoundError:  # never configured: the defaults (off) apply
-        pass
+        return WhatsAppConfig()
+    return WhatsAppConfig.model_validate_json(saved)
+
+
+def load_whatsapp_config(path: Path | None = None) -> WhatsAppConfig:
+    """The saved config; ``DODAIOS_WHATSAPP_ENABLED`` overrides the switch.
+
+    A file that cannot be read may name an owner, so nobody can claim the seat then.
+    """
+    try:
+        config = read_whatsapp_config(path)
     except (ValueError, OSError):
-        log.warning("whatsapp: the saved channel config is unreadable; using defaults")
+        log.warning("whatsapp: the saved channel config is unreadable; off, and pairing closed")
+        config = WhatsAppConfig(pair_on_first_private_message=False)
     flag = os.environ.get("DODAIOS_WHATSAPP_ENABLED", "").strip().lower()
     if flag in {"1", "true", "yes", "on"}:
         config.enabled = True
@@ -323,7 +334,7 @@ class WhatsAppChannel:
         """
         if not self._cfg.pair_on_first_private_message or self._cfg.owner_jid or not jid:
             return False
-        if time.monotonic() > self._pairing_closes_at:
+        if pairing_seconds_left(self._pairing_closes_at, self._pairing_opened_at) < 0:
             return False
         if not sent_in_pairing_window(self._pairing_opened_at, sent_at):
             return False
@@ -376,7 +387,7 @@ class WhatsAppChannel:
         jid = str(msg.metadata.get("whatsapp_jid") or "").strip()
         if not jid or not self._is_owner(jid) or self._transport is None or not self._active:
             return
-        text = (msg.content or "").strip()
+        text = readable_text(msg.content)
         if not text:
             return
         await self._transport.send_text(jid, text[:4000])
@@ -426,6 +437,7 @@ __all__ = [
     "WhatsAppConfig",
     "WhatsAppTransport",
     "load_whatsapp_config",
+    "read_whatsapp_config",
     "save_whatsapp_config",
     "whatsapp_status",
 ]

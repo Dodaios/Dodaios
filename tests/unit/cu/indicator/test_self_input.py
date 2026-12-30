@@ -39,3 +39,9 @@ def test_reset_clears_stamp() -> None:
     self_input.stamp_if_escape(["esc"])
     self_input.reset()
     assert self_input.esc_recently_synthesized() is False
+
+
+def test_each_typed_escape_explains_one_event():
+    self_input.stamp_if_escape(["esc"])
+    assert self_input.esc_recently_synthesized() is True, "the agent's own Esc"
+    assert self_input.esc_recently_synthesized() is False, "the person's Esc right after it"

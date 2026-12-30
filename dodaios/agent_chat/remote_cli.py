@@ -351,6 +351,10 @@ async def _launch(
     if tool_config is not None:
         command_argv = tool_config.apply(command_argv)
         command_env.update(tool_config.env)
+    from .dodaios_harness import OPENCODE_READ_ONLY_AGENT, apply_opencode_read_only_env
+
+    if binary == "opencode" and OPENCODE_READ_ONLY_AGENT in argv:
+        apply_opencode_read_only_env(command_env)
     launcher = f"{remote_os.LAUNCH_DIR}/{remote_os.launcher_name(agent_id)}"
     script = remote_os.launcher_script(
         host, remote_cwd, command_argv, command_env, pid_file=_pid_file(agent_id)

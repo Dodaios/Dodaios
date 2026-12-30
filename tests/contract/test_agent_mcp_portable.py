@@ -147,6 +147,24 @@ async def test_a_bundle_holds_nothing_that_reads_like_a_secret(source) -> None:
         assert marker not in text, f"a bundle must never contain {marker!r}"
 
 
+async def test_a_bundle_carries_no_key_or_home_folder_from_free_text(source) -> None:
+    key = "sk-ant-api03-" + "CANARY" * 8
+    await source.roster.create(
+        name="Buyer",
+        title=f"Shop checker {key}",
+        description=f"Checks the shop. API key: {key}. Works in /home/alice/projects/shop.",
+    )
+    await source.roster.create(
+        name="Mailer", title="t", description="Writes to team@acme.test on Mondays."
+    )
+
+    text = json.dumps((await export_bundle(source))["agents"])
+
+    assert "Checks the shop" in text
+    assert "CANARY" not in text and "/home/alice" not in text
+    assert "team@acme.test" in text, "what the agent needs to work travels"
+
+
 # --------------------------------------------------------------- importing
 
 
@@ -163,6 +181,21 @@ async def test_an_import_rebuilds_the_team_on_another_machine(source, target) ->
     assert landed["Scout"].provider == "openai"
     assert landed["Scout"].daily_budget_usd == 3.5
     assert landed["Scout"].permission_ceiling == "ask"
+
+
+async def test_an_import_leaves_a_standing_yes_to_the_person(source, target) -> None:
+    rules = {"require_approval": ["cli:gh"], "always_allow": ["plugin:gmail"]}
+    await source.roster.create(name="Mail", approval_rules=rules)
+    await target.roster.create(
+        name="Mail", approval_rules={"require_approval": ["core:shell"], "always_allow": []}
+    )
+    report = await import_bundle(target, await export_bundle(source))
+    assert report["always_allow_left_to_the_person"] == {"Mail": ["plugin:gmail"]}
+    assert report["ask_first_rules_kept"] == {"Mail": ["core:shell"]}
+    mail = next(a for a in await target.roster.list() if a.name == "Mail")
+    assert mail.approval_rules == {
+        "require_approval": ["core:shell", "cli:gh"], "always_allow": [],
+    }
 
 
 async def test_importing_twice_changes_nothing_the_second_time(source, target) -> None:

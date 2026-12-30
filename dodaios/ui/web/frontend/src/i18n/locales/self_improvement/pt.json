@@ -207,7 +207,7 @@
       "decide_body": "Uma alteração só entra quando se prova em tarefas com que nunca treinou.",
       "check_title": "Continuar a verificar",
       "check_body": "As rondas seguintes verificam cada alteração de novo noutras tarefas e desfazem o que já não ajuda.",
-      "limits": "Uma ronda de aprendizagem começa quando está há {minutes} minutos sem usar o computador, no máximo uma vez em cada {hours} horas e a qualquer hora do dia. Também corre com a janela da aplicação fechada, desde que \"Manter agentes ativos após fechar\" esteja ligado nas Definições.",
+      "limits": "Uma ronda de aprendizagem começa quando está há {minutes} minutos sem usar o computador, no máximo uma vez em cada {hours} horas e a qualquer hora do dia. Também corre depois de fechar a janela da aplicação, até escolher \"Parar\" nesta página.",
       "models": "Para criar tarefas de teste consulta um modelo apenas enquanto faltarem tarefas às medições: até haver suficientes para decidir ou não restar nada de novo a partir do qual as criar.",
       "measure_no_model": "A medição em si não consulta nenhum modelo.",
       "measure_first_move": "Para medir o primeiro passo e os pedidos a agentes repete pedidos anteriores com a subscrição do próprio assistente, até as comparações da ronda estarem concluídas.",

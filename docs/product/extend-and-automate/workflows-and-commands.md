@@ -88,11 +88,10 @@ Each registry entry maps the action across four surfaces:
    directly.
 
 A conversational action is complete only after Dodaios receives success from
-the app. A spoken intention or ordinary prose answer is not proof that a
-setting changed. Commands marked **Requires confirmation** ask first unless the
-permission mode in use lets them run, and policy can still block an action. Dangerous CLI operations
-require `--yes`; use `--dry-run` to preview a supported request without
-sending it. A direct REST client does not receive an interactive confirmation
+the app; a spoken intention is not proof that a setting changed. Commands marked
+**Requires confirmation** ask first unless the permission mode in use lets them
+run, and policy can still block an action. Dangerous CLI operations require
+`--yes`; `--dry-run` previews a supported request without sending it. A direct REST client does not receive an interactive confirmation
 dialog from registry metadata.
 
 ## Use a Workflow
@@ -105,9 +104,8 @@ dialog from registry metadata.
    and recent run records.
 
 3. **Check its requirements.** A Brain prompt needs a reachable Brain
-   provider. A local command needs the named program and suitable files. An
-   external message needs its connection. Keep the workflow off when any
-   requirement is missing.
+   provider, a local command its program and files, an external message its
+   connection. Keep the workflow off when any of them is missing.
 
 4. **Run it.** `dodaios workflows run <workflow-id>` starts a manual run
    immediately. It moves through `pending`, `running`, and then `completed` or
@@ -128,9 +126,14 @@ dialog from registry metadata.
    disabled workflow.
 
 Disabling a workflow does not stop a run that already started, and there is no
-active-run cancel control. Deleting a custom workflow also deletes its saved run
-history. Deleting a seed workflow only removes it until the next startup seeds
-it again.
+cancel control for one run. **Stop everything** and the emergency stop end every
+running workflow with the programs its steps started. A step that runs into its
+time limit ends its program and everything below it; only what a script left
+open after it ended, such as a browser, stays. After **Stop everything**
+no scheduled workflow starts until you resume; the emergency stop alone does not
+hold back the next scheduled run. Deleting a custom workflow also deletes its
+saved run history. Deleting a seed workflow only removes it until the next
+startup seeds it again.
 
 ### Manage Definitions from the CLI or API
 
@@ -154,19 +157,48 @@ run route.
 |---|---|---|
 | Brain prompt | Sends text to the active Brain and saves its reply | A reachable Brain path is required |
 | Speak | Publishes text to the voice output path | The step records success even when no text-to-speech output is available |
-| Local command | Starts one local executable and saves standard output | The program, working directory, and files must exist on the Dodaios host; shell pipes are not interpreted automatically |
+| Local command | Starts one local executable and saves standard output | The program, working directory, and files must exist on the Dodaios host; shell pipes are not interpreted automatically. See [Values in a Local Command](#values-in-a-local-command) |
 | Telegram message | Sends text through the Telegram Bot API | A configured bot credential and chat ID are required |
-| Tool call | Requests a named registered tool through the safety executor | The tool must be connected and allowed by the safety policy |
-| Harness dispatch | Sends a prompt to a named harness, including Dodaios-Agent definitions | The named harness must be available on this computer |
+| Tool call | Requests a named registered tool through the safety executor | The tool must be connected and allowed by the safety policy. A scheduled run outside Bypass, and any run an event started, stops for your approval at what cannot simply be undone, unless a rule covers it |
+| Harness dispatch | Sends a prompt to a named harness, including Dodaios-Agent definitions | The named harness must be available on this computer; operating the desktop also needs `allow_computer_use` in the step |
 
 Text fields can use `{{prev.output}}`, `{{step_N.output}}`, and
 `{{input.key}}`. String values in tool arguments support the same substitution.
-Workflows do not currently branch, retry a failed step, or run steps in
+Workflows do not branch, retry a step, or run steps in
 parallel.
+
+### Values in a Local Command
+
+A substituted value stays one argument; an empty one is left out unless quoted.
+The step fails, and nothing starts, when a value would
+
+- name the program, also behind `env`, `timeout`, `sudo`, `uv run`, `npx` or
+  `find -exec`;
+- stand inside a script on the command line: `sh -c`, `python -c`, `ssh host "…"`,
+  `powershell -c`. Pass it to a script file instead, in PowerShell with `-File`;
+- bring `;`, `&`, `|`, `<`, `>`, `$`, a backquote or a line break into a line for a
+  shell: a quoted text after `--command`, `--exec`, `--run` or `--eval`, one for
+  `tmux new-session`, `hyperfine` and the like, what follows `adb shell` or
+  `plink host`, or any quoted text that starts like a command
+  (`"echo {{prev.output}}"`, `"/srv/deploy {{prev.output}}"`);
+- bring a character `cmd.exe` interprets, such as `&` or `%`, to a batch file.
+
+A sentence takes any value: `assistant -p "find errors in: {{prev.output}}"`.
+
+This is no sandbox. Not checked are a quoted text that reads like a sentence
+(`runner "make {{prev.output}}"`), a value alone for a program that starts it
+(`docker exec box {{prev.output}}`), a value that is an option (`--rsh=…` for
+`rsync`), the languages of `awk`, `sed`, `make`, SQL and unknown interpreters, and
+rare options that name a program (`tar --to-command`). Pass a value from a web page,
+message or event only to your own script.
 
 > [!warning]
 > Treat a workflow definition as trusted automation. Starting a workflow does
-> not add a fresh approval before each local command or Telegram step. Never
+> not add a fresh approval before each local command or Telegram step. When
+> Dodaios saves a workflow for you, a local command in it is checked as if
+> Dodaios ran it: a deny rule refuses the definition. A deny rule also stops a
+> local command when the workflow runs, whoever wrote it, and outside Bypass no
+> `{{...}}` value makes it one that needs your approval. Never
 > place a password, API key, token, or recovery code in a definition or input.
 > Review what may leave the computer before enabling a schedule.
 
@@ -184,8 +216,7 @@ from the URL text and does not download or read the page.
 3. **Adjacent features supply context or capability.** A Skill supplies
    repeatable instructions; a plugin, MCP connection, or CLI connection
    supplies a tool; a routine supplies a time or event trigger; a Dodaios-Agent
-   supplies isolated work and review. None of them silently grants another
-   feature access.
+   supplies isolated work and review. None grants another feature access.
 4. **Safety applies at the action boundary.** Conversational commands run
    through Dodaios's safety policy before their app route is called, and the CLI
    adds its own confirmation gate for destructive requests. Direct workflow
@@ -194,12 +225,12 @@ from the URL text and does not download or read the page.
    [Safety and Approvals](safety-and-approvals) before automating an external
    change.
 5. **Unavailable capabilities fail clearly.** A command returns an error when
-   the app action or required capability is unavailable. A Brain step uses the
-   active provider path and its configured fallbacks. If no provider can
-   answer, the step fails. A workflow records the failing step and stops.
+   its action or capability is unavailable. A Brain step uses the active provider
+   and its configured fallbacks. If none can answer, the step fails. A workflow
+   records the failing step and stops.
 6. **The result returns to the starting surface.** A command reports the
-   server-confirmed outcome in the conversation, desktop, or CLI. A workflow
-   stores the overall state and step results in its run history.
+   confirmed outcome where you asked. A workflow stores its state and step
+   results in its run history.
 
 ## Check That It Works
 
@@ -225,8 +256,8 @@ Then check the workflow path:
    `completed` state on the newest run. The result describes what can be
    inferred from the URL; it is not evidence that Dodaios read the web page.
 
-This verifies the registry read path, manual workflow trigger, Brain step, and
-saved run timeline without changing an external account.
+This verifies the registry, a manual workflow run, its Brain step, and the run
+history without changing an external account.
 
 ## Troubleshooting
 
@@ -245,9 +276,8 @@ For repeated provider, connection, or startup failures, follow the main
 
 - Read [Tasks and Reminders](tasks-and-reminders) when your assistant should run
   a saved job at a time, an interval, or an event.
-- Read [Skills](skills) when you want repeatable instructions that can choose
-  from currently connected capabilities.
-- Use the [CLI Reference](cli-reference) to browse safe workflow and feature
-  commands without copying long command lists into this page.
+- Read [Skills](skills) when you want repeatable instructions that can use
+  connected capabilities.
+- Use the [CLI Reference](cli-reference) to browse workflow and feature commands.
 - Open the [App Command Reference](app-command-reference) for the generated,
   current catalog and each command's accepted inputs.

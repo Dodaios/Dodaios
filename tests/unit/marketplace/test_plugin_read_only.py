@@ -207,3 +207,13 @@ def test_marketplace_read_only_route_persists_and_surfaces_in_list(
 
     saved = tomllib.loads(toml.read_text(encoding="utf-8"))
     assert saved["marketplace"]["read_only_plugins"] == ["gmail"]
+
+
+def test_the_assistant_cannot_switch_the_mode_itself() -> None:
+    from dodaios.app_actions.catalog import build_catalog
+    from dodaios.ui.web.marketplace_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    actions = build_catalog(app.openapi())
+    assert actions and not [a.path for a in actions.values() if a.path.endswith("/read-only")]

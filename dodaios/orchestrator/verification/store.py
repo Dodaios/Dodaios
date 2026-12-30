@@ -211,6 +211,14 @@ class VerificationStore:
             for column, kind in _ADDED_COLUMNS:
                 if column not in have:
                     self._conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {kind}")  # noqa: S608
+            if self._conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                # Once: an earlier version kept the login of some remote addresses in the id.
+                for table in ("runs", "workdirs"):
+                    self._conn.execute(
+                        f"UPDATE {table} SET repo_id = '' WHERE repo_id NOT LIKE 'path:%' AND"  # noqa: S608
+                        " (repo_id LIKE '%@%' OR repo_id LIKE '%?%' OR repo_id LIKE '%://%')"
+                    )
+                self._conn.execute("PRAGMA user_version = 1")
             self._conn.commit()
 
     @property

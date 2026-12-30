@@ -39,13 +39,28 @@ def remember_picked_folder(path: str) -> None:
             _picked.add(folder)
 
 
+def _still_chosen(path: str, chosen_id: str) -> Path | None:
+    """The folder behind a stored path, unless the path leads elsewhere by now.
+
+    A path without a link leads nowhere else. For one with a link the id says it: it was
+    made from the folder the path led to when the person connected it.
+    """
+    from dodaios.agentic_ide.library import project_id_for
+
+    folder = _resolved(path)
+    if folder is None or folder == Path(path).expanduser() or project_id_for(path) == chosen_id:
+        return folder
+    logger.info("Agentic IDE: {} leads to another folder than the one connected", path)
+    return None
+
+
 def _known_roots() -> list[Path]:
-    roots: list[str] = []
+    roots: list[tuple[str, str]] = []
     try:
         from dodaios.agentic_ide.library import list_projects
 
         roots += [
-            p.path
+            (p.path, str(getattr(p, "id", "")))
             for p in list_projects(include_archived=False)
             if p.path and not getattr(p, "scratch", False)
         ]
@@ -54,12 +69,16 @@ def _known_roots() -> list[Path]:
     try:
         from dodaios.agentic_ide.session import get_registry
 
-        roots += [str(session.folder) for session in get_registry().sessions if session.folder]
+        roots += [
+            (str(session.folder), str(getattr(session, "folder_id", "")))
+            for session in get_registry().sessions
+            if session.folder
+        ]
     except Exception as exc:  # noqa: BLE001 - an unavailable registry grants nothing
         logger.debug("Agentic IDE: workspace list unreadable for a folder check: {}", exc)
     with _lock:
         picked = list(_picked)
-    return picked + [path for root in roots if (path := _resolved(root)) is not None]
+    return picked + [path for root in roots if (path := _still_chosen(*root)) is not None]
 
 
 def approved_chat_roots() -> tuple[Path, ...]:

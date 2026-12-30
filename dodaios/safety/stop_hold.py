@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -45,6 +46,11 @@ KINDS: Final[tuple[str, ...]] = (
     "session",
 )
 _SEP: Final[str] = ":"
+#: What stands for a change time when there is no record, or none that can be reached.
+_NO_RECORD: Final[int] = -1
+_UNREACHABLE: Final[int] = -2
+#: The source of a hold that stands for a record nobody can read.
+_RECORD_ITSELF: Final[str] = "stop-record"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +91,40 @@ def _clean(kind: str, ref: str) -> tuple[str, str]:
     return kind, ("" if kind == "everything" else ref)
 
 
+def _parse(raw: Any) -> dict[str, StopHold]:
+    """The holds of a record; raises when any of it cannot be understood."""
+    items = raw.get("holds")
+    if not isinstance(items, list):
+        raise ValueError("the record has no list of holds")
+    loaded: dict[str, StopHold] = {}
+    for item in items:
+        kind, ref = _clean(item.get("kind", ""), item.get("ref", ""))
+        hold = StopHold(
+            kind=kind,
+            ref=ref,
+            reason=str(item.get("reason") or ""),
+            source=str(item.get("source") or ""),
+            created_ms=int(item.get("created_ms") or 0),
+            meta=dict(item.get("meta") or {}),
+        )
+        loaded[hold.key] = hold
+    return loaded
+
+
+def _is_absent(path: Path) -> bool:
+    """Whether a missing file is really not there, or only out of reach.
+
+    Windows calls a file missing too when its drive is away or a file stands where a
+    folder belongs: the nearest thing above it that exists has to be a folder.
+    """
+    for above in path.parents:
+        try:
+            return stat.S_ISDIR(above.stat().st_mode)
+        except FileNotFoundError:  # look one higher
+            continue
+    return False
+
+
 class StopHolds:
     """Persistent set of stop holds. Cheap to ask: one stat call per check."""
 
@@ -92,57 +132,90 @@ class StopHolds:
         self._path = Path(path)
         self._lock = threading.Lock()
         self._holds: dict[str, StopHold] = {}
-        self._mtime_ns: int = -1
+        self._mtime_ns: int = _NO_RECORD
+        #: Why the last change is not on disk (a restart would forget it), or "".
+        self.save_error = ""
+        #: The changes that are not: a stop, or ``None`` where one was lifted.
+        self._unsaved: dict[str, StopHold | None] = {}
+        #: Why the record on disk is out of reach. What it says is unknown then, so it is
+        #: not written over.
+        self._out_of_reach = ""
 
     # ------------------------------------------------------------ storage
 
     def _stamp(self) -> int:
+        """The record's change time, or that there is none, or that nobody can say."""
         try:
-            return self._path.stat().st_mtime_ns
+            try:
+                return self._path.stat().st_mtime_ns
+            except FileNotFoundError as exc:
+                if not _is_absent(self._path):
+                    raise
+                log.debug("stop holds: no record at %s: %s", self._path, exc)
+                return _NO_RECORD
         except OSError as exc:
-            log.debug("stop holds: no record at %s: %s", self._path, exc)
-            return -1
+            log.warning("stop holds: could not reach %s: %s", self._path, exc)
+            return _UNREACHABLE
 
     def _refresh(self) -> None:
         """Re-read the file when another process (or a restart) changed it."""
         stamp = self._stamp()
-        if stamp == self._mtime_ns:
+        if stamp == self._mtime_ns and stamp != _UNREACHABLE:
+            if self._unsaved:  # the disk was full, or the file in use
+                self._save()
             return
-        if stamp < 0:
-            self._mtime_ns = stamp
-            self._holds = {}
+        if stamp == _NO_RECORD:
+            self._take({}, stamp)
             return
-        try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            # An unreadable record must not silently lift a stop: keep what
-            # this process already knew.
-            log.warning("stop holds: could not read %s: %s", self._path, exc)
-            return
-        self._mtime_ns = stamp
-        items = raw.get("holds") if isinstance(raw, dict) else None
-        loaded: dict[str, StopHold] = {}
-        for item in items if isinstance(items, list) else []:
-            if not isinstance(item, dict):
-                continue
+        problem = ""
+        # Another process may be replacing the file right now: look again before
+        # that reads as a stop.
+        for wait_s in (0.0,) if "everything" in self._holds else (0.0, 0.05, 0.05):
+            time.sleep(wait_s)
             try:
-                kind, ref = _clean(item.get("kind", ""), item.get("ref", ""))
-            except ValueError as exc:
-                log.warning("stop holds: skipped a malformed entry in %s: %s", self._path, exc)
+                loaded = _parse(json.loads(self._path.read_text(encoding="utf-8")))
+            except OSError as exc:
+                if isinstance(exc, FileNotFoundError) and stamp != _UNREACHABLE:
+                    return  # deleted since the stamp: the next look says so
+                log.warning("stop holds: could not read %s: %s", self._path, exc)
+                problem = str(exc) or "out of reach"
                 continue
-            meta = item.get("meta")
-            hold = StopHold(
-                kind=kind,
-                ref=ref,
-                reason=str(item.get("reason") or ""),
-                source=str(item.get("source") or ""),
-                created_ms=int(item.get("created_ms") or 0),
-                meta=dict(meta) if isinstance(meta, dict) else {},
-            )
-            loaded[hold.key] = hold
-        self._holds = loaded
+            except (ValueError, TypeError, AttributeError) as exc:
+                log.warning("stop holds: could not understand %s: %s", self._path, exc)
+                problem = ""
+                continue
+            self._take(loaded, stamp)
+            return
+        # A record nobody can read must not lift a stop: it holds everything until
+        # it is readable again or the owner resumes, which writes a new one.
+        unread = StopHold(
+            "everything", "", "The stop record could not be read", _RECORD_ITSELF,
+            int(time.time() * 1000),
+        )
+        self._mtime_ns = _UNREACHABLE
+        self._out_of_reach = problem
+        self._holds = {unread.key: unread, **self._holds}
+
+    def _take(self, loaded: dict[str, StopHold], stamp: int) -> None:
+        """What the record says, with what could not be written into it yet."""
+        merged = {**loaded, **self._unsaved}
+        self._holds = {key: hold for key, hold in merged.items() if hold is not None}
+        self._mtime_ns, self._out_of_reach = stamp, ""
+        if self._unsaved:
+            self._save()
+
+    def _change(self, key: str, hold: StopHold | None) -> None:
+        self._unsaved[key] = hold
+        if hold is None:
+            self._holds.pop(key, None)
+        else:
+            self._holds[key] = hold
+        self._save()
 
     def _save(self) -> None:
+        if self._out_of_reach:
+            self.save_error = self._out_of_reach
+            return
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = json.dumps(
@@ -151,11 +224,17 @@ class StopHolds:
                 indent=1,
             )
             tmp = self._path.with_suffix(self._path.suffix + ".tmp")
-            tmp.write_text(payload, encoding="utf-8")
+            with tmp.open("w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
             os.replace(tmp, self._path)
             self._mtime_ns = self._stamp()
+            self.save_error = ""
+            self._unsaved.clear()
         except OSError as exc:
             log.warning("stop holds: could not write %s: %s", self._path, exc)
+            self.save_error = str(exc)
 
     # ---------------------------------------------------------------- API
 
@@ -173,6 +252,8 @@ class StopHolds:
         with self._lock:
             self._refresh()
             previous = self._holds.get(_key(kind, ref))
+            if previous is not None and previous.source == _RECORD_ITSELF:
+                previous = None  # the owner's own stop takes its place
             merged: dict[str, Any] = dict(previous.meta) if previous else {}
             merged.update(meta or {})
             hold = StopHold(
@@ -183,8 +264,7 @@ class StopHolds:
                 created_ms=previous.created_ms if previous else int(time.time() * 1000),
                 meta=merged,
             )
-            self._holds[hold.key] = hold
-            self._save()
+            self._change(hold.key, hold)
             return hold
 
     def release(self, kind: str, ref: str = "") -> StopHold | None:
@@ -192,9 +272,9 @@ class StopHolds:
         kind, ref = _clean(kind, ref)
         with self._lock:
             self._refresh()
-            lifted = self._holds.pop(_key(kind, ref), None)
-            if lifted is not None:
-                self._save()
+            lifted = self._holds.get(_key(kind, ref))
+            if lifted is not None or self._out_of_reach:
+                self._change(_key(kind, ref), None)
             return lifted
 
     def get(self, kind: str, ref: str = "") -> StopHold | None:
@@ -240,6 +320,11 @@ class StopHolds:
                     return hold
             return None
 
+
+#: What a caller answers with when asking the store failed.
+UNCHECKED: Final[StopHold] = StopHold(
+    "everything", "", "The stop record could not be checked", _RECORD_ITSELF, 0
+)
 
 _DEFAULT: list[StopHolds] = []
 _DEFAULT_LOCK = threading.Lock()
@@ -297,13 +382,14 @@ def blocking_for_job(job: Any) -> StopHold | None:
             session=str(getattr(job, "owner_session", "") or ""),
             agent=str(getattr(job, "target", "") or ""),
         )
-    except Exception:  # noqa: BLE001 — a record that cannot be read never decides a repair
+    except Exception:  # broad-except: a stop that cannot be checked counts as in force
         log.warning("stop holds: could not check a job", exc_info=True)
-        return None
+        return UNCHECKED
 
 
 __all__ = [
     "KINDS",
+    "UNCHECKED",
     "StopHold",
     "StopHolds",
     "blocking_for_job",

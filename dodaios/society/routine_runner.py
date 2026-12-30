@@ -4,17 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, Final
 from uuid import uuid4
 
 from dodaios.core.protocols import CapacityDeferred, RoutineDeferred
-from dodaios.safety.reversibility import autonomy_origin
+from dodaios.safety.bypass import ORDER, OUTSIDE
+from dodaios.safety.reversibility import LOOK_ONLY, OWN_TOOLS, OWNER_MANDATE, autonomy_origin
 
 from .chat_binding import SURFACE, _workspace, pair_for
 from .display_name import display_name
-from .routines import agent_id_from_tags, routine_seat
+from .roster import LEAD_AGENT_ID
+from .routines import TRIGGER_TAG, agent_id_from_tags, routine_seat
 
 log = logging.getLogger(__name__)
+
+#: Beside :data:`TRIGGER_TAG`: a preparation (its JSON answer is read back by the code that
+#: started it, never shown), and the one that tries a failing check in a throwaway worktree.
+_PREPARE_TAG: Final[str] = "lead-prepare"
+_REPRO_TAG: Final[str] = "lead-repro"
+_SHELL_TOOLS: Final[frozenset[str]] = frozenset({"Bash", "RunCommand", "society_shell"})
 
 #: Marks a per-execution routine chat: ``society:<agent>:routine:<task>:<run>``.
 ROUTINE_SESSION_MARKER = ":routine:"
@@ -23,6 +32,14 @@ ROUTINE_SESSION_MARKER = ":routine:"
 def is_routine_session(session_id: str) -> bool:
     """Whether ``session_id`` is an unattended routine execution's own chat."""
     return ROUTINE_SESSION_MARKER in (session_id or "")
+
+
+def run_refs(session_id: str) -> dict[str, str]:
+    """``agent_id`` and ``task_id`` of a routine run's own chat; empty for any other chat."""
+    owner, marker, run = (session_id or "").partition(ROUTINE_SESSION_MARKER)
+    if not marker:
+        return {}
+    return {"agent_id": owner.removeprefix("society:"), "task_id": run.rpartition(":")[0]}
 
 
 async def guard_owned_routine(runtime: Any, tags: tuple[str, ...]) -> Any:
@@ -36,6 +53,13 @@ async def guard_owned_routine(runtime: Any, tags: tuple[str, ...]) -> Any:
     if agent is None or str(agent.state) != "active":
         raise RuntimeError("The routine owner is unavailable or paused")
     return agent
+
+
+async def owned_action_mode(runtime: Any, tags: tuple[str, ...]) -> str:
+    """:func:`guard_owned_routine` for an action without a chat of its own, and the most it may
+    do unasked (:func:`_origin_mode`)."""
+    await guard_owned_routine(runtime, tags)
+    return _origin_mode(runtime.chat_service(), tags)
 
 
 def _billed_via_api(provider: str, account_id: str = "") -> bool:
@@ -213,8 +237,12 @@ async def _hold_unattended_run_off_keys(
     ):
         return
     from dodaios.brain.background_policy import BackgroundDeferred, subscription_mode
+    from dodaios.providers.catalog import PROVIDERS
 
-    if not await asyncio.to_thread(subscription_mode, (provider,)):
+    # Every subscription is asked, not only this seat's provider: the record of an
+    # earlier login can be missing or damaged.
+    brains = tuple(spec.id for spec in PROVIDERS if spec.tier == "brain")
+    if not await asyncio.to_thread(lambda: subscription_mode() or subscription_mode(brains)):
         return
     log.info("routine: skipping an unattended run on the per-token seat %s", provider)
     raise BackgroundDeferred(
@@ -260,34 +288,6 @@ async def _gate_on_seat_health(
             provider=provider,
         )
     raise RuntimeError(problem.text)
-
-
-def _run_runtime(agent: Any, provider: str) -> str:
-    """Which runtime a routine run uses.
-
-    The run keeps its owner's Hermes / OpenClaw runtime on the owner's own
-    model — the seat the person chose for that agent. A run pinned to another
-    seat keeps the runtime only when that seat is an API key or local server:
-    a subscription seat (Claude Code's dual row included) runs on Jarvis' own
-    runtime, so a scheduled run never quietly moves onto an API key.
-    """
-    runtime = str(getattr(agent, "runtime", "") or "jarvis")
-    if runtime == "jarvis":
-        return ""
-    from dodaios.agent_chat.service import resolve_runner
-    from dodaios.agent_runtimes.model_map import supports
-
-    if not supports(provider):
-        return ""
-    if provider == str(getattr(agent, "provider", "") or ""):
-        return runtime
-    return "" if resolve_runner(provider, surface=SURFACE).endswith("-cli") else runtime
-
-
-def _left_runtime(agent: Any, run_runtime: str) -> str:
-    """The owner's Hermes / OpenClaw runtime this run does NOT use, or ""."""
-    owner = str(getattr(agent, "runtime", "") or "jarvis")
-    return owner if owner != "jarvis" and not run_runtime else ""
 
 
 _SKILL_PROMPT_PREFIX = "It is time for the '"
@@ -342,6 +342,229 @@ def _routine_send_kwargs(output_language: str) -> dict[str, Any]:
     return kwargs
 
 
+def _built_itself(tags: tuple[str, ...]) -> bool:
+    from dodaios.self_build.builders import PROVENANCE
+
+    return PROVENANCE in tags
+
+
+async def _looking_mode(tags: tuple[str, ...], provider: str, account_id: str) -> str:
+    """``ask`` for a run that may only look, ``""`` for any other routine.
+
+    A ritual gathers ahead like this, and so does a routine the self-building loop made:
+    nobody ordered it, so nothing leaves the machine (docs/self-build.md, rule 7), whatever
+    its prompt says. A model that cannot ask would act unasked, so there no run starts.
+    """
+    from dodaios.rituals import prepare as rituals
+    from dodaios.standing_tasks.service import can_ask
+
+    if not _built_itself(tags):
+        return await rituals.permission_mode(tags, provider=provider, account_id=account_id)
+    if not can_ask(provider, account_id):
+        raise RuntimeError(
+            "Dodaios built this routine by itself, so it may only look, and its model cannot "
+            "ask for an approval in a background run, so the run did not start. Pick a model "
+            "for it that can ask (Dodaios' own, Claude Code or Codex)."
+        )
+    return "ask"
+
+
+def _from_outside(tags: tuple[str, ...]) -> bool:
+    """Whether an outside event started this run, or somebody else's words set the routine up."""
+    return TRIGGER_TAG in tags or set_up_by_asking(tags) == OUTSIDE
+
+
+def _event_mode(tags: tuple[str, ...], provider: str, account_id: str) -> str:
+    """``ask`` for a run from outside (:func:`_from_outside`), ``""`` for any other routine.
+
+    What the event says can steer the run, so nothing that changes something runs unasked,
+    a coding CLI's own shell and file tools included. Its cards are answered by
+    :func:`_park_open_cards`, a preparation's by ``rituals.answer_open_cards``.
+    """
+    if not _from_outside(tags):
+        return ""
+    from dodaios.standing_tasks.service import can_ask
+
+    if not can_ask(provider, account_id):
+        raise RuntimeError(
+            "An event from outside started this work, and its model cannot ask for an "
+            "approval in a background run, so the run did not start. Pick a model for the "
+            "assistant that can ask (Dodaios' own, Claude Code or Codex)."
+        )
+    return "ask"
+
+
+def _origin_mode(service: Any, tags: tuple[str, ...]) -> str:
+    """The most a routine an agent set up in a chat may do: ``""`` when no chat is recorded.
+
+    The mode that chat had when the routine was created, and less when it has been narrowed
+    since; the same for every chat an agent changed it from. A mode nobody knows counts as
+    ``ask``. Work an agent derived itself (``autonomous``) also waits while the chat it comes
+    from is gone or only plans.
+    """
+    from dodaios.agent_chat.service import in_bypass
+
+    from .autonomous_routines import ORIGIN_PERMISSION_TAG, ORIGIN_SESSION_TAG
+
+    def tagged(prefix: str) -> list[str]:
+        return [tag[len(prefix):] for tag in tags if tag.startswith(prefix)]
+
+    saved, chats = tagged(ORIGIN_PERMISSION_TAG), tagged(ORIGIN_SESSION_TAG)
+    autonomous = "autonomous" in tags
+    if not (saved or chats or autonomous):
+        return ""
+    origins = [service.store.get_session(chat) for chat in chats]
+    first = origins[0] if origins else None
+    if autonomous and (first is None or first.permission_mode in {"plan", "read-only"}):
+        raise RoutineDeferred("Background work is waiting for its originating chat permissions")
+    now = ("bypass" if in_bypass(o) else o.permission_mode for o in origins if o)
+    modes = [*(saved or [""]), *now]
+    order = ("always_ask", "ask", "accept-edits", "bypass")
+    return min((_society_word(mode) for mode in modes), key=order.index)
+
+
+def set_up_by_asking(tags: Iterable[str]) -> str:
+    """Whether a chat that asks, or somebody else's words, set up or changed this task or
+    workflow: its runs never do more than that. ``""`` or the mark of ``safety.bypass``."""
+    from .autonomous_routines import ORIGIN_PERMISSION_TAG
+
+    saved = [t[len(ORIGIN_PERMISSION_TAG):] for t in tags if t.startswith(ORIGIN_PERMISSION_TAG)]
+    if OUTSIDE in saved:
+        return OUTSIDE
+    return ORDER if any(_society_word(mode) != "bypass" for mode in saved) else ""
+
+
+def _society_word(mode: str) -> str:
+    """A chat's mode in the words a society chat has; a coding chat has its own ladder."""
+    from dodaios.agent_chat.permissions import stance_of
+
+    if mode == "always_ask":
+        return mode
+    # "auto" is less than everything on some ladders: it counts as the lower meaning.
+    return {2: "accept-edits", 3: "bypass"}.get(2 if mode == "auto" else stance_of(mode), "ask")
+
+
+def _run_mode(
+    service: Any, agent: Any, tags: tuple[str, ...], seat: tuple[str, str], *given: str,
+    own: str = "bypass", event: str = "",
+) -> str:
+    """The permission mode of this run's chat: the first of ``given`` that says something,
+    else what the chat it was asked for in had, else the agent's ``own`` (:func:`own_mode`).
+
+    A model that cannot ask would do everything unasked whatever the mode says, so on such a
+    ``seat`` (provider, account) only a routine that may do everything starts. In the agent's
+    own mode it runs as the agent's chat does on that seat. ``event`` (:func:`_event_mode`) is
+    the most a run that an event from outside started gets.
+    """
+    from dodaios.standing_tasks.service import can_ask
+
+    mode = next(filter(None, given), "") or _origin_mode(service, tags)
+    if event and not any(given):
+        return "always_ask" if "always_ask" in (mode, own) else event
+    if not mode:
+        return own
+    if mode == "accept-edits" and agent.approval_mode is not None:
+        # The agent's own gate knows ask and bypass only, and would read this as bypass.
+        mode = "ask"
+    if mode != "bypass" and not can_ask(*seat):
+        raise RuntimeError(
+            "This routine may not act unasked, because the chat it was set up in asks first, and "
+            "its model cannot ask for an approval in a background run, so the run did not start. "
+            "Pick a model for the agent or for this routine that can ask (Dodaios' own, Claude "
+            "Code or Codex)."
+        )
+    return mode
+
+
+def own_mode(cfg: Any, agent: Any) -> str:
+    """The mode of a routine the person set up themselves: the agent's own, for the assistant
+    the app's. An agent from before the modes keeps its ceiling, which its tools read."""
+    if own := getattr(agent, "approval_mode", None):
+        return str(own)
+    if agent.agent_id != LEAD_AGENT_ID:
+        return "bypass"
+    return str(getattr(getattr(cfg, "safety", None), "approval_mode", "") or "bypass")
+
+
+def _approved_order(approved: dict[str, Any] | None) -> tuple[str, str, list[str]]:
+    """The title, the work order and the key of the one call an approved run makes."""
+    if not approved:
+        return "", "", []
+    from dodaios.agent_chat.approval_defer import call_key
+
+    from .parked_calls import work_order
+    from .surface import call_in_words
+
+    name, args = approved["name"], approved["args"]
+    return call_in_words(name, args), work_order(approved), [call_key(name, args)]
+
+
+def _may_too(tags: tuple[str, ...]) -> frozenset[str]:
+    """What a run that only looks gets besides: trying a failing check needs a shell."""
+    return _SHELL_TOOLS if _REPRO_TAG in tags else frozenset()
+
+
+def _run_origin(
+    tags: tuple[str, ...], standing_mode: str, looks: bool, approved: dict[str, Any] | None
+) -> tuple[str, dict[str, str]]:
+    """What the calls of this run declare: nobody watches it, and what covers or limits it."""
+    from .parked_calls import yes_refs
+
+    refs: dict[str, str] = {}
+    if standing_mode == "bypass":
+        # Only the level ``act`` gets there, with limits the owner wrote or confirmed.
+        refs[OWNER_MANDATE] = "standing"
+    if looks:
+        refs[LOOK_ONLY] = OWN_TOOLS if _built_itself(tags) else "yes"
+    if approved:
+        refs.update(yes_refs(approved))
+    return ("trigger" if _from_outside(tags) else "routine"), refs
+
+
+async def _park_open_cards(
+    runtime: Any, service: Any, agent: Any, session_id: str, approved: list[str]
+) -> None:
+    """Answer every approval card open in a run nobody watches, so none holds the run.
+
+    A look, or a file in the run's own folder, is let through. Anything else goes to the
+    person's approval queue (``parked_calls``). ``approved`` holds the key of the one call
+    this run is there to make: it passes, once. A coding CLI first asks about each of Dodaios'
+    tools under its long name: that passes too, because the gate of the tool itself judges the
+    call when it runs, by the same rules as on every other seat, and uses the yes up.
+    """
+    from dodaios.agent_chat.approval_defer import call_key
+    from dodaios.core.mcp_names import own_cli_tool
+    from dodaios.standing_tasks.service import run_may
+
+    from .parked_calls import PARKED, park
+
+    try:
+        pending = service.pending_approvals(session_id)
+        if not pending:
+            return
+        session = service.store.get_session(session_id)
+        folder = str(getattr(session, "cwd", "") or "")
+        gated = getattr(session, "permission_mode", "") != "always_ask"
+        for approval_id in pending:
+            name, args = service._approval_call.get(approval_id) or ("", {})
+            if name and call_key(name, args) in approved:
+                if own_cli_tool(name) is None:
+                    approved.clear()
+                service.resolve_approval(session_id, approval_id, "allow")
+                continue
+            if name and (
+                run_may(name, args, autonomy="prepare", folder=folder)
+                or (gated and own_cli_tool(name) is not None)
+            ):
+                service.resolve_approval(session_id, approval_id, "allow")
+                continue
+            if name:
+                await park(runtime, agent, name, args, session_id=session_id)
+            service.resolve_approval(session_id, approval_id, "deny", feedback=PARKED)
+    except Exception:  # broad-except: a card that stays open is answered on the next pass
+        log.warning("routine: open card in %s not answered", session_id, exc_info=True)
+
+
 async def _routine_title(task_store: Any, task_id: str) -> str:
     """The routine's name without its ``[agent:<name>]`` prefix, or ""."""
     if task_store is None:
@@ -363,7 +586,14 @@ async def run_owned_routine(
     tags: tuple[str, ...],
     prompt: str,
     cancel_token: Any = None,
+    *,
+    approved: dict[str, Any] | None = None,
 ) -> str | None:
+    """Run one routine of an agent in a chat of its own; the answer, or ``None`` without one.
+
+    ``approved``: the run makes one call the person said yes to (``parked_calls``), with the
+    seat of the routine that asked for it.
+    """
     agent = await guard_owned_routine(runtime, tags)
     if agent is None:
         return None
@@ -374,7 +604,7 @@ async def run_owned_routine(
     from dodaios.agent_chat.proactive_checks import precheck_skip
     from dodaios.core.proactive_markers import NOTHING
 
-    skipped = await precheck_skip(runtime, service, tags)
+    skipped = "" if approved else await precheck_skip(runtime, service, tags)
     if skipped:
         # Nothing a model could find: no seat, no chat, no tokens.
         log.info("society: routine %s needs no model call (%s)", task_id, skipped)
@@ -396,9 +626,12 @@ async def run_owned_routine(
         standing_mode = await standing.permission_mode(
             tags, provider=provider, account_id=account_id
         )
-        # A ritual gathers ahead with a run that may only look ("" for any other routine).
-        ritual_mode = await rituals.permission_mode(
-            tags, provider=provider, account_id=account_id
+        # A run that may only look ("" for any other routine).
+        looking_mode = await _looking_mode(tags, provider, account_id)
+        permission_mode = _run_mode(
+            service, agent, tags, (provider, account_id),
+            standing_mode, looking_mode,
+            own=own_mode(cfg, agent), event=_event_mode(tags, provider, account_id),
         )
     except Exception as exc:
         # A standing task's run log says why a run never started (held back or broken).
@@ -409,22 +642,6 @@ async def run_owned_routine(
     from .routine_parking import maybe_park
 
     await maybe_park(runtime, agent, task_id)
-    permission_mode = standing_mode or ritual_mode or "bypass"
-    if autonomous:
-        from .autonomous_routines import ORIGIN_PERMISSION_TAG, ORIGIN_SESSION_TAG
-
-        origin_id = next((t[len(ORIGIN_SESSION_TAG):] for t in tags
-                          if t.startswith(ORIGIN_SESSION_TAG)), "")
-        origin = service.store.get_session(origin_id)
-        saved_mode = next((t[len(ORIGIN_PERMISSION_TAG):] for t in tags
-                           if t.startswith(ORIGIN_PERMISSION_TAG)), "ask")
-        if origin is None or origin.permission_mode in {"plan", "read-only"}:
-            raise RoutineDeferred("Background work is waiting for its originating chat permissions")
-        # Society chats share ask / accept-edits / bypass. Unknown modes are
-        # conservative; later permission expansion never widens the saved grant.
-        order = {"ask": 0, "accept-edits": 1, "bypass": 2}
-        permission_mode = min((saved_mode, origin.permission_mode), key=lambda m: order.get(m, -1))
-    run_runtime = _run_runtime(agent, provider)
     session = service.store.create_session(
         session_id=f"{agent.session_id}{ROUTINE_SESSION_MARKER}{task_id}:{uuid4().hex}",
         surface=SURFACE,
@@ -435,43 +652,24 @@ async def run_owned_routine(
         cwd=_workspace(cfg, agent),
         permission_mode=permission_mode,
         title=f"{agent.name} · Routine {task_id}",
-        runtime=run_runtime,
     )
     # Persist the link before starting work, including runs that fail or are cancelled.
     task_store, _ = runtime.task_services()
+    if approved and task_store is not None and await task_store.get(task_id) is None:
+        task_store = None  # a call from a chat turn: there is no routine to log it under
     if task_store is not None:
         await task_store.append_step(
             task_id, "log", {"event": "routine_chat", "session_id": session.session_id}
         )
-    left = _left_runtime(agent, run_runtime)
-    if left:
-        # A run pinned to a seat its owner's runtime cannot drive runs on
-        # Jarvis' own loop; the run log and its chat say so instead of silently.
-        note = (
-            f"This run uses Dodaios' own runtime, not {left}: its model "
-            f"({provider}) is a seat {left} cannot drive."
-        )
-        if task_store is not None:
-            await task_store.append_step(
-                task_id,
-                "log",
-                {"event": "routine_runtime_fallback", "runtime": left, "provider": provider,
-                 "text": note},
-            )
-        try:
-            await service.post_notice(
-                session.session_id,
-                {"kind": "routine_runtime_fallback", "runtime": left, "text": note},
-            )
-        except Exception:  # noqa: BLE001 — the run log above already holds the note
-            log.warning("society: runtime note not posted for %s", task_id, exc_info=True)
     # Legacy tasks contain an identity snapshot. The live briefing owns identity now.
     _, separator, original = prompt.partition("\nRoutine:\n")
     task = original if separator else prompt
     # The run keeps its own seat and chat; the agent's one chat shows a card
     # that opens it (MASTERPLAN §2.10), and the run's answer comes back there
     # as a message of its own when it finishes (``_report_result``).
-    title = next((line.strip() for line in task.splitlines() if line.strip()), task_id)
+    title, order, yes = _approved_order(approved)
+    if not approved:
+        title = next((line.strip() for line in task.splitlines() if line.strip()), task_id)
     routine_title = await _routine_title(task_store, task_id)
     output_language = _resolve_routine_output_language(cfg, task, routine_title)
     from dodaios.agent_chat.proactive_checks import quiet_routine, run_context
@@ -496,7 +694,7 @@ async def run_owned_routine(
             )
         except Exception:  # noqa: BLE001 — the card is a projection; the run itself goes on
             log.warning("society: routine card not posted for %s", agent.agent_id, exc_info=True)
-    task = (
+    task = order or (
         f"Scheduled routine {task_id}. Follow your CURRENT standing instructions.\n"
         "This execution has its own background chat and must honor its permission limits.\n"
         "Use your memory and conversation archive for prior results. For information watches, "
@@ -504,7 +702,7 @@ async def run_owned_routine(
         "and report only meaningful new findings.\n\n" + task
     )
     # Adaptive lead routines see their previous result; the check sees the open loops.
-    extra = await run_context(task_store, task_id, tags)
+    extra = "" if order else await run_context(task_store, task_id, tags)
     if extra:
         task = f"{task}\n\n{extra}"
     queue = service.subscribe(session.session_id)
@@ -514,8 +712,9 @@ async def run_owned_routine(
     try:
         # Everything this turn does runs without the owner: its tool calls are
         # judged by reversibility and honour the owner's stop holds.
-        origin = "trigger" if "lead-trigger" in tags else "routine"
-        with autonomy_origin(origin, task_id=task_id, agent_id=agent.agent_id):
+        looks = bool(looking_mode) or _PREPARE_TAG in tags
+        origin, refs = _run_origin(tags, standing_mode, looks, approved)
+        with autonomy_origin(origin, task_id=task_id, agent_id=agent.agent_id, **refs):
             turn_id = await service.send(
                 session.session_id, task, **_routine_send_kwargs(output_language)
             )
@@ -525,9 +724,12 @@ async def run_owned_routine(
             if standing_mode:
                 # Nobody watches this chat: a card is refused with the reason, never left open.
                 standing.refuse_open_cards(service, session.session_id, tags)
-            elif ritual_mode:
-                # A ritual's gathering only looks: reads pass, anything else is refused.
-                rituals.answer_open_cards(service, session.session_id)
+            elif looks:
+                # Gathering ahead only looks: reads pass, anything else is refused.
+                rituals.answer_open_cards(service, session.session_id, may=_may_too(tags))
+            else:
+                with autonomy_origin(origin, task_id=task_id, agent_id=agent.agent_id):
+                    await _park_open_cards(runtime, service, agent, session.session_id, yes)
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=0.25)
             except TimeoutError:
@@ -640,11 +842,6 @@ async def _record_run_summary(
         log.warning("routine: run summary not recorded for %s", task_id, exc_info=True)
 
 
-#: A trigger's preparation job (``lead_triggers/wiring.py::_agent_json``): its
-#: JSON answer is read back by the code that started it, never shown.
-_PREPARE_TAG = "lead-prepare"
-
-
 def _posts_result(tags: tuple[str, ...]) -> bool:
     """Whether the runner posts a finished run's answer into its owner's chat.
 
@@ -652,9 +849,7 @@ def _posts_result(tags: tuple[str, ...]) -> bool:
     with the task. Not for a ritual's preparation: what it gathered is kept
     back until the person starts the ritual (``rituals.prepare.after_run``).
     Not for a routine whose update lands elsewhere: a living
-    page's refresh and a kept-current node's show it on the page, a team
-    check-in's work shows in the team's reports (its "nothing is needed"
-    every interval would only be noise), and a trigger's preparation hands
+    page's refresh and a kept-current node's show it on the page, and a trigger's preparation hands
     its answer back to the code that asked for it. Every other routine posts,
     a scheduled skill (``skill-cron:``) and a quiet lead routine included:
     quiet only means no start card. Comments worked into a node post too:
@@ -666,11 +861,9 @@ def _posts_result(tags: tuple[str, ...]) -> bool:
     from dodaios.rituals.prepare import ritual_id_of
     from dodaios.standing_tasks.service import standing_id_of
 
-    from .team_lead import CHECKIN_TAG
-
     if standing_id_of(tags) or ritual_id_of(tags):
         return False
-    elsewhere = (PAGE_PREFIX, NODE_PREFIX, CHECKIN_TAG)
+    elsewhere = (PAGE_PREFIX, NODE_PREFIX)
     return not any(
         str(tag) == _PREPARE_TAG or str(tag).startswith(elsewhere) for tag in tags
     )

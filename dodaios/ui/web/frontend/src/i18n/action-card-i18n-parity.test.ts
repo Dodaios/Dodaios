@@ -41,6 +41,7 @@ const TEMPLATES: Record<string, string[]> = {
   "action_card.source.": ["terminal", "files", "browser", "computer", "plan", "agent", "connector", "tool"],
   "action_card.title.": ["terminal", "files", "browser", "computer", "plan", "agent"],
   "action_card.caution.": ["irreversible", "security", "data_leaves"],
+  "action_card.because.": ["safety_records", "app_control", "disk_access", "terminal_in_bypass"],
   "action_card.outcome.": ["allow", "allow_always", "deny", "expired", "cancel"],
   "action_card.outcome_note.": ["expired", "cancel", "deny"],
   "action_card.rule.scope_": ["agent", "chat"],

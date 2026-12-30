@@ -38,6 +38,15 @@ def test_coding_with_no_changes_fails(repo: Path) -> None:
     assert next(c for c in out.checks if c.name == "changes").ok is False
 
 
+def test_coding_that_staged_a_change_and_took_it_back_fails(repo: Path) -> None:
+    (repo / "a.txt").write_text("two\n")
+    (repo / "new.txt").write_text("new\n")
+    _git(repo, "add", ".")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "new.txt").unlink()
+    assert verify_record(DelegateRecord("coding:x", "coding", cwd=str(repo))).verdict == "failed"
+
+
 def test_coding_with_a_diff_but_no_recorded_tests_is_unverified(repo: Path) -> None:
     (repo / "a.txt").write_text("two\n")
     out = verify_record(DelegateRecord("coding:x", "coding", cwd=str(repo)))

@@ -231,9 +231,9 @@ export function loadUiLocale(lang: UiLanguage): Promise<void> {
  * when non-English) is fetched, never all five languages at once.
  */
 export type LocaleChunk =
+  | "access_modes"
   | "chat_tools"
   | "marketplace"
-  | "local_models"
   | "society"
   | "computers"
   | "onboarding"
@@ -309,13 +309,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/marketplace/zh.json"),
     pt: () => import("./locales/marketplace/pt.json"),
   },
-  local_models: {
-    en: () => import("./locales/local_models/en.json"),
-    de: () => import("./locales/local_models/de.json"),
-    es: () => import("./locales/local_models/es.json"),
-    zh: () => import("./locales/local_models/zh.json"),
-    pt: () => import("./locales/local_models/pt.json"),
-  },
   society: {
     en: () => import("./locales/society/en.json"),
     de: () => import("./locales/society/de.json"),
@@ -357,6 +350,13 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/providers/es.json"),
     zh: () => import("./locales/providers/zh.json"),
     pt: () => import("./locales/providers/pt.json"),
+  },
+  access_modes: {
+    en: () => import("./locales/access_modes/en.json"),
+    de: () => import("./locales/access_modes/de.json"),
+    es: () => import("./locales/access_modes/es.json"),
+    zh: () => import("./locales/access_modes/zh.json"),
+    pt: () => import("./locales/access_modes/pt.json"),
   },
   custom_cli: {
     en: () => import("./locales/custom_cli/en.json"),

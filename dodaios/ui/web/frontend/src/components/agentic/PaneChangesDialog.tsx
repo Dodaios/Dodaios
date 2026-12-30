@@ -32,25 +32,10 @@ import {
 } from "./paneChangesApi";
 import { DiffView } from "./sidePanel/explorer/DiffView";
 import { FileTypeIcon } from "./sidePanel/explorer/FileTypeIcon";
-import type { ChangeStatus, FileDiff as FileDiffBody } from "./sidePanel/explorer/explorerApi";
+import { STATUS_LETTER, STATUS_TONE, type FileDiff as FileDiffBody } from "./sidePanel/explorer/explorerApi";
 
 /** How many diffs are read at once — enough to fill the screen fast, few enough to leave git alone. */
 const DIFF_CONCURRENCY = 4;
-
-const STATUS_TONE: Record<ChangeStatus, string> = {
-  modified: "text-success",
-  added: "text-success",
-  untracked: "text-success",
-  deleted: "text-destructive",
-  conflicted: "text-warning",
-};
-const STATUS_LETTER: Record<ChangeStatus, string> = {
-  modified: "M",
-  added: "A",
-  untracked: "U",
-  deleted: "D",
-  conflicted: "!",
-};
 
 type DiffState =
   | { kind: "loading" }

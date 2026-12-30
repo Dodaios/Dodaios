@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import type { useOnboarding } from "@/hooks/useOnboarding";
 import { useLocaleChunk, useUiLanguage, type UiLanguage } from "@/i18n";
+import { moveFirstChat, useFirstSeatStore } from "@/store/firstSeat";
+import type { FirstSeatPick } from "@/lib/firstSeat";
 import { SectionWalk } from "./SectionWalk";
 import { SetupWizard } from "./SetupWizard";
 import { isWizardStep, resumeStep, type SetupStepId } from "./setupSteps";
@@ -47,6 +49,29 @@ export function SetupTour({
 
   const restartRequired = currentLang !== initialLangRef.current || wakeRestartRequired;
 
+  const pickRef = useRef<FirstSeatPick | null>(null);
+  const onPick = useCallback((pick: FirstSeatPick) => {
+    pickRef.current = pick;
+  }, []);
+
+  // The front page opened its chat before anything was connected. It moves to
+  // a provider that answers here before the window closes and the person types.
+  const finishing = useRef(false);
+  const finish = useCallback(async () => {
+    if (finishing.current) return;
+    finishing.current = true;
+    if (!preview) {
+      try {
+        await moveFirstChat(pickRef.current);
+        void useFirstSeatStore.getState().refresh();
+      } catch (e) {
+        // Setup still ends: the chat says itself when its provider cannot answer.
+        console.warn("onboarding: the first chat keeps its provider", e);
+      }
+    }
+    onFinished({ restartRequired });
+  }, [preview, onFinished, restartRequired]);
+
   const goTo = useCallback(
     (target: SetupStepId, nextSkipped: string[]) => {
       setStepId(target);
@@ -62,15 +87,15 @@ export function SetupTour({
         setSkipped(nextSkipped);
         void onb.saveStep("connect", nextSkipped);
       }
-      onFinished({ restartRequired });
+      return finish();
     },
-    [preview, stepId, skipped, onb, onFinished, restartRequired],
+    [preview, stepId, skipped, onb, finish],
   );
 
   if (!loadedOnceRef.current) return null;
 
   if (!isWizardStep(stepId)) {
-    return <SectionWalk onDone={() => onFinished({ restartRequired })} />;
+    return <SectionWalk onDone={() => void finish()} />;
   }
 
   return (
@@ -81,6 +106,7 @@ export function SetupTour({
       onStep={(target) => goTo(target, skipped.filter((id) => id !== stepId))}
       onTakeTour={() => goTo("tour", skipped)}
       onComplete={finishSetup}
+      onPick={onPick}
       onWakeRestartChange={setWakeRestartRequired}
     />
   );

@@ -2,7 +2,7 @@ import { ImageEditContext } from "@/components/agentchat/MediaPreview";
 import { useQuestionPreview } from "./useQuestionPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2, X } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
@@ -17,6 +17,8 @@ import { useThreadOverviewStore } from "@/store/threadOverview";
 import { threadPanelWorkspace } from "@/store/panelWorkspace";
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
+import { useThreadGroupsStore } from "@/store/threadGroups";
+import { ThreadGroupIcon } from "./threadGroupIcons";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
@@ -35,7 +37,7 @@ import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
 import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
-import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
+import { projectIdFor, startingSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
 import { IdeEmptyState } from "../IdeEmptyState";
@@ -146,9 +148,11 @@ export function ThreadView({ onScreen, column }: {
   const originatingProject = project?.id;
   const also = useAlsoModels({ enabled: isDraft && inRepo && !draft.computerId, project, base });
   const ownWorktree = also.count > 0 || checkout === "worktree";
+  const draftGroup = isDraft ? selection.groupId : undefined;
   const rememberCreated = useCallback((created: AgentChatSession) => {
     if (originatingProject) useIdeThreadsStore.getState().rememberProject(created.session_id, originatingProject);
-  }, [originatingProject]);
+    if (draftGroup) void useThreadGroupsStore.getState().assign(created.session_id, draftGroup);
+  }, [originatingProject, draftGroup]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
   useEffect(() => { if (!column && !covered && onScreen) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, onScreen, folder]);
@@ -207,16 +211,10 @@ export function ThreadView({ onScreen, column }: {
     if (!isDraft) return;
     setCheckout("current");
     setBase("");
-    // Never picked here yet: the seat of the newest thread is the last choice made.
-    const store = chatStore.getState();
-    const cli = new Set((store.catalog?.providers ?? []).filter((row) => row.agent || row.harness).map((row) => row.id));
-    const newest = [...store.sessions].filter((row) => cli.has(row.provider)).sort((x, y) => y.created_ms - x.created_ms)[0];
-    const seat = rememberedSeat() ?? (newest
-      ? { provider: newest.provider, model: newest.model, effort: newest.effort, permissionMode: newest.permission_mode }
-      : null);
     const draftNow = chatStore.getState().draft;
-    if (seat && (seat.provider !== draftNow.provider || seat.model !== draftNow.model
-      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode)) {
+    const seat = startingSeat(chatStore.getState());
+    if (seat.provider !== draftNow.provider || seat.model !== draftNow.model
+      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode) {
       void chatStore.getState().setDraft(seat);
     }
   }, [isDraft, selection.projectId, sessions.length > 0, Boolean(catalog)]);
@@ -548,6 +546,7 @@ export function ThreadView({ onScreen, column }: {
             <ThreadMenuItem icon={<FolderPlus className="h-3.5 w-3.5" />} label={t("ide_threads.connect_another")} onSelect={() => { setProjectMenu(false); connectProject(); }} />
           </div>
         </ThreadPopover>
+        {!sendingFirst && draftGroup && <DraftGroup groupId={draftGroup} projectId={project.id} />}
         <div className={sendingFirst ? "selection-text-only w-full px-5 pb-4 pt-6" : "selection-text-only mt-7 w-full"}>
           <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} />
         </div>
@@ -587,6 +586,22 @@ export function ThreadView({ onScreen, column }: {
       </CurrentSubagents.Provider>
       </PrepareSubagent.Provider></OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
   </div>;
+}
+
+/** The sidebar group a new chat starts in, and the way out of it. */
+function DraftGroup({ groupId, projectId }: { groupId: string; projectId: string }) {
+  const t = useT();
+  const group = useThreadGroupsStore((state) => state.groups.find((entry) => entry.group_id === groupId));
+  if (!group) return null;
+  return <p data-testid="thread-draft-group" className="mt-3 flex max-w-full items-center gap-1.5 text-sm text-muted-foreground">
+    <ThreadGroupIcon group={group} />
+    <span className="truncate">{fill(t("ide_threads.groups.in_group"), { group: group.name })}</span>
+    <button type="button" aria-label={t("ide_threads.groups.leave_draft")} title={t("ide_threads.groups.leave_draft")}
+      onClick={() => useIdeThreadsStore.getState().newThread(projectId)}
+      className="rounded p-0.5 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <X aria-hidden className="h-3.5 w-3.5" />
+    </button>
+  </p>;
 }
 
 /**

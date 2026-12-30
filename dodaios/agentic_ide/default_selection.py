@@ -50,6 +50,11 @@ AUTH_SELF_MANAGED: Final[str] = "self_managed"
 AUTH_API_KEY: Final[str] = "api_key"
 AUTH_SIGNED_OUT: Final[str] = "signed_out"
 
+#: What a screen says about a CLI's login (:func:`login_state`).
+LOGIN_READY: Final[str] = "ready"
+LOGIN_NEEDED: Final[str] = "needs_login"
+LOGIN_UNVERIFIED: Final[str] = "unverified"
+
 #: Live health states, healthiest to most impaired.
 HEALTH_HEALTHY: Final[str] = "healthy"
 HEALTH_DEGRADED: Final[str] = "degraded"
@@ -274,11 +279,24 @@ def probe_auth(cli: str) -> ProviderAuth:
             return ProviderAuth(AUTH_SELF_MANAGED)
 
     if cli == "antigravity":
-        return ProviderAuth(
-            AUTH_SUBSCRIPTION if _antigravity_has_local_login() else AUTH_SELF_MANAGED
-        )
+        from dodaios.google_cli.auth_service import agy_login_present
+
+        signed_in = _antigravity_has_local_login() or agy_login_present()
+        return ProviderAuth(AUTH_SUBSCRIPTION if signed_in else AUTH_SELF_MANAGED)
 
     return ProviderAuth(AUTH_SELF_MANAGED)
+
+
+def login_state(cli: str) -> str:
+    """Whether ``cli`` is signed in, for a screen that must not guess.
+
+    :data:`LOGIN_UNVERIFIED` is a CLI that keeps its own login where nothing
+    here can read it: it may answer, but nobody may call it ready.
+    """
+    state = probe_auth(cli).state
+    if state == AUTH_SELF_MANAGED:
+        return LOGIN_UNVERIFIED
+    return LOGIN_NEEDED if state == AUTH_SIGNED_OUT else LOGIN_READY
 
 
 # ----------------------------------------------------------------- health probes

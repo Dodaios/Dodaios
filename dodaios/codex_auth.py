@@ -825,7 +825,8 @@ class CodexAuthService:
             _VERSION_CACHE[binary] = None
             return None
         _VERSION_SPAWN_ERRORS.pop(binary, None)
-        out = (proc.stdout or proc.stderr or "").strip()
+        # What a failed run prints is an error text, not a version.
+        out = (proc.stdout or proc.stderr or "").strip() if proc.returncode == 0 else ""
         version = out or None
         _VERSION_CACHE[binary] = version
         return version
@@ -1356,17 +1357,21 @@ class CodexAuthService:
             )
             if proc.returncode == 0:
                 return True, None
-            cli_error = (proc.stderr or proc.stdout or "").strip() or None
+            # Never its words: the CLI quotes a bad config line, secrets included.
+            cli_error = f"exit code {proc.returncode}"
         except (subprocess.TimeoutExpired, OSError) as exc:
             # Preserve failure for the deletion fallback.
-            cli_error = str(exc)
+            cli_error = type(exc).__name__
 
         # Fallback: remove the auth file directly. Log the CLI failure first so a
         # recoverable error is never swallowed silently.
-        log.warning("codex logout via CLI failed (%s); removing auth.json", cli_error)
+        log.warning("codex logout via the CLI failed (%s); removing auth.json", cli_error)
         auth_file = self._auth_home() / "auth.json"
         try:
             auth_file.unlink(missing_ok=True)
             return True, None
         except OSError as exc:  # Return the recoverable logout failure to the caller.
-            return False, cli_error or f"could not remove auth.json: {exc}"
+            return False, (
+                f"codex logout failed ({cli_error}) and auth.json could not be removed "
+                f"({type(exc).__name__})"
+            )

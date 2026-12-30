@@ -18,7 +18,7 @@ export type GitPrepareMode =
 
 export interface GitChange {
   path: string;
-  /** Git's own letters: M modified, A added, D deleted, R renamed, ? untracked, U conflicted, . unchanged. */
+  /** Git's own letters: M modified, A added, D deleted, R renamed, ? untracked, U conflicted, . unchanged; ! is one Git cannot check. */
   index: string;
   worktree: string;
 }

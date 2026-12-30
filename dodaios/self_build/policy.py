@@ -132,7 +132,8 @@ def admit(
         return Admission(None, "no undo for this kind")
     if ledger.count_since(stamp - _DAY_MS, built_only=True) >= cfg.max_builds_per_day:
         return Admission(None, "daily build cap")
-    if ledger.count_in([State.TRIAL]) >= cfg.max_open_trials:
+    # A build in progress goes on trial without asking again.
+    if ledger.count_in([State.BUILDING, State.PROVING, State.TRIAL]) >= cfg.max_open_trials:
         return Admission(None, "trial cap")
     if (
         kind == Kind.AGENT

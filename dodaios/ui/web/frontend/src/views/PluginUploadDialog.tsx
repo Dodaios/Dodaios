@@ -243,6 +243,11 @@ export function PluginUploadDialog({
                   </p>
                 ))}
 
+                {report.ready && report.replaces && (
+                  <p className="rounded-md border border-foreground/40 bg-foreground/10 px-3 py-2 text-xs text-foreground">
+                    {t("plugin_upload.replaces").replace("{0}", () => report.replaces ?? "")}
+                  </p>
+                )}
                 {report.ready && (
                   // Said before the yes, not discovered after it: nobody
                   // vouched for this entry, and the card will show no

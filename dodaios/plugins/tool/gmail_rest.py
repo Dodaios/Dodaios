@@ -573,6 +573,9 @@ class GmailRestTool:
             return await self.delete_message(message_id=mid)
         return ToolResult(success=False, output=None, error=f"unknown action {action!r}")
 
+    def read_only_for_args(self, args: dict[str, Any]) -> bool:
+        return self.risk_tier_for_args(args) == "safe"  # only its reads are
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = (args.get("action") or "list_messages").strip()
         if action not in ("list_messages", "get_message"):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class FolderItem(BaseModel):
@@ -68,7 +68,10 @@ class ChangedFileItem(BaseModel):
     """One path an agent changed, relative to the workspace root."""
 
     path: str
-    status: str = Field(description="'modified', 'added', 'deleted', 'untracked' or 'conflicted'.")
+    status: str = Field(
+        description="'modified', 'added', 'deleted', 'untracked', 'conflicted' or 'unchecked' "
+        "(behind a filter of the repository, so git cannot tell)."
+    )
     added: int | None = Field(default=None, description="Lines added; null when unknown.")
     removed: int | None = Field(default=None, description="Lines removed; null when unknown.")
     is_directory: bool = False
@@ -277,9 +280,15 @@ class DeleteWorkspaceEntryRequest(BaseModel):
 
 
 class RestoreWorkspaceEntryRequest(BaseModel):
-    """Undo a delete: put the copy kept under ``token`` back where it was."""
+    """Undo a delete: put the copy kept under ``undo_id`` back where it was."""
 
-    token: str = Field(min_length=1, max_length=64)
+    # Not called a token: the app-action catalog leaves out whatever carries one.
+    undo_id: str = Field(
+        min_length=1,
+        max_length=64,
+        validation_alias=AliasChoices("undo_id", "token"),
+        description="The undo_token the delete returned.",
+    )
 
 
 class SearchResponse(BaseModel):

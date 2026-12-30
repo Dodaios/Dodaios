@@ -8,8 +8,8 @@
 import { GitApiError } from "@/lib/gitApi";
 import { fill, translate } from "@/i18n";
 
-/** The letter beside a file: M A D R C T U, or `!` for a conflict. */
-export type ScmLetter = "M" | "A" | "D" | "R" | "C" | "T" | "U" | "I" | "!";
+/** The letter beside a file: M A D R C T U, `!` for a conflict, or `?` for one Git cannot check. */
+export type ScmLetter = "M" | "A" | "D" | "R" | "C" | "T" | "U" | "I" | "!" | "?";
 
 export interface ScmFile {
   path: string;

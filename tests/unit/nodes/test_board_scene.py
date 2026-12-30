@@ -173,6 +173,9 @@ def test_an_unknown_type_or_a_bad_id_names_the_element() -> None:
         normalize_scene({"elements": [_el("a"), _el("b", "box")]})
     with pytest.raises(NodeError, match=r"elements\[0\] needs an 'id'"):
         normalize_scene({"elements": [_el("a b")]})
+    for kind in (["rectangle"], {"a": 1}, None):
+        with pytest.raises(NodeError, match=r"elements\[0\]"):
+            normalize_scene({"elements": [_el("a", kind)]})
     with pytest.raises(NodeError, match=r"elements\[0\] must be an object"):
         normalize_scene({"elements": ["rect"]})
 

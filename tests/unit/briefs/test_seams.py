@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from dodaios.agent_chat import delegation_wait
-from dodaios.agent_chat.service import _opened_by
+from dodaios.agent_chat.service import _opened_by, _started_by
 from dodaios.briefs import settings
 from dodaios.core.config import BriefsConfig, JarvisConfig
 
@@ -44,6 +44,12 @@ def test_who_opened_a_thread_is_the_same_on_its_first_and_later_turns(briefs_on)
 def test_who_opened_a_thread_is_nobody_with_the_rules_switched_off():
     # The test suite's default: standing rules off.
     assert _opened_by(SimpleNamespace(surface="agent", started_by="jarvis"), None, []) == ""
+
+
+def test_whose_commands_a_thread_runs_does_not_hang_on_the_rules():
+    fresh = SimpleNamespace(surface="agent", started_by="")
+    assert _started_by(fresh, {"agent_id": "self_build"}, []) == "self_build"
+    assert _started_by(fresh, None, []) == ""
 
 
 def test_the_continuation_tells_the_lead_what_to_do_with_a_question_and_a_check():

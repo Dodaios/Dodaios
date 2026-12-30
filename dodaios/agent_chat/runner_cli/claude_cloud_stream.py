@@ -33,10 +33,11 @@ from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
 from dodaios.agent_chat.questions import CANCELLED, MAX_QUESTIONS, parse_questions
 from dodaios.agent_chat.runner_cli.claude import (
+    claude_always_allow,
     claude_bypass_chosen,
     claude_question_rows,
     claude_rules_cover,
-    claude_session_rules,
+    claude_told,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import (
     _claude_request_summary,
@@ -53,6 +54,7 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
 )
 from dodaios.agent_chat.runner_cli.title_writes import persist_title
 from dodaios.core.native_title import clean_native_title
+from dodaios.trust.hooks import refusal_without_card
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.claude_cloud_stream")
 
@@ -239,8 +241,8 @@ async def send_claude_cloud_interrupt(sid: str, auth: ClaudeCloudAuth) -> None:
 
 def _normalize_claude_cloud_mode(raw_mode: str) -> str:
     clean = (raw_mode or "").strip()
-    if not clean:
-        return ""
+    if not clean or clean in _SUPPORTED_CLOUD_MODES:
+        return clean
     try:
         normalized = normalize_permission("claude-cli", clean)
     except ValueError as exc:
@@ -366,8 +368,9 @@ def _event_dedup_key(event: dict[str, Any]) -> tuple[Any, ...] | None:
 
 def _aux_dedup_key(kind: str, p: dict[str, Any]) -> tuple[Any, ...] | None:
     if kind == "tool_summary":
+        # By its calls: the stored summary can have a key masked that this one still has.
         ids = tuple(str(i) for i in (p.get("call_ids") or []) if i)
-        return (kind, str(p.get("summary") or ""), ids)
+        return (kind, ids or str(p.get("summary") or ""))
     if kind == "setup_step" and p.get("step"):
         return (kind, str(p["step"]))
     if kind == "compaction" and p.get("call_id"):
@@ -657,7 +660,14 @@ class _CloudStreamSession:
         request_id = str(payload.get("request_id") or "").strip()
         raw_req = payload.get("request")
         req: dict[str, Any] = raw_req if isinstance(raw_req, dict) else {}
-        if not request_id or not self._has_interactive_surface():
+        # A thread in Bypass answers a permission prompt itself and needs no card for it.
+        tool = str(req.get("tool_name") or "")
+        answers_itself = (
+            str(req.get("subtype") or "") == "can_use_tool"
+            and tool != "AskUserQuestion"
+            and self._auto_allows_tool(tool, {}, [])
+        )
+        if not request_id or not (self._has_interactive_surface() or answers_itself):
             await self._emit_web_fallback_notice()
             return
         if request_id in self.settled_request_ids or request_id in self.pending_prompts:
@@ -754,6 +764,8 @@ class _CloudStreamSession:
             )
             return body, tool_use_id, externally
 
+        if refusal := refusal_without_card(tool_name, tool_input):
+            return {"behavior": "deny", "message": refusal}, tool_use_id, False
         always_rules = self._always_rules()
         if self._auto_allows_tool(tool_name, tool_input, always_rules):
             return self._allow_tool_body(tool_name, tool_input, tool_use_id), tool_use_id, False
@@ -816,9 +828,11 @@ class _CloudStreamSession:
             return {"behavior": "deny", "message": deny_msg}
         body = self._allow_tool_body(tool_name, tool_input, tool_use_id)
         if decision == "allow_always" and tool_name != "ExitPlanMode":
-            perms = claude_session_rules(tool_name, req.get("permission_suggestions"))
-            body["updatedPermissions"] = perms
-            always_rules.extend(perms)
+            rules = claude_always_allow(
+                tool_name, req.get("permission_suggestions"), always_rules, tool_input
+            )
+            # The session in the cloud goes on without this app: it cannot wait for a look.
+            body |= claude_told(rules, looks_first=False)
         if tool_name == "ExitPlanMode":
             build = await leave_cloud_plan_mode(self.handle, "claude-cli")
             if build:
@@ -842,7 +856,9 @@ class _CloudStreamSession:
         return body
 
     async def _announce_plan_exit_if_needed(self, call_id: str, tool_input: dict[str, Any]) -> str:
-        summary = "Plan ready — approve to start building"
+        summary = "Plan ready"
+        if not claude_bypass_chosen("claude-cli", getattr(self.handle, "session", None)):
+            summary += " — approve to start building"
         if call_id not in self.st.emitted_tool_ids:
             self.st.emitted_tool_ids.add(call_id)
             await self.handle.emit(

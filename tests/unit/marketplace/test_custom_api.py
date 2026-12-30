@@ -12,7 +12,7 @@ import pytest
 from dodaios.core.protocols import ExecutionContext
 from dodaios.marketplace.catalog import PluginCatalog
 from dodaios.marketplace.custom_api import ApiDefinition, CustomApiStore
-from dodaios.marketplace.custom_api_runtime import CustomApiRuntime
+from dodaios.marketplace.custom_api_runtime import CustomApiRuntime, _redact
 from dodaios.marketplace.plugin_registry import PluginToolRegistry
 from dodaios.marketplace.token_store import InMemoryBackend, TokenStore
 
@@ -375,3 +375,47 @@ async def test_composer_groups_api_actions_and_missions_receive_relevant_tools(s
     finally:
         runtime_refs.set_supervisor_tool_gateway(previous)
         await runtime.stop()
+
+
+@pytest.mark.parametrize(
+    ("key", "description", "path"),
+    [
+        ('ab"cd-CANARY-99', 'use ab"cd-CANARY-99', "/me"),
+        ("ab\\cd-CANARY-99", "use ab\\cd-CANARY-99", "/me"),
+        ("sk-CANARY-01 ", "use sk-CANARY-01", "/me"),
+        ("ab+cd/CANARY==", "x", "/me/ab%2Bcd%2FCANARY%3D%3D"),
+    ],
+    ids=["quote", "backslash", "trailing-space", "percent-encoded"],
+)
+def test_a_definition_that_spells_the_key_is_refused(store, key, description, path):
+    spec = definition()
+    spec.description = description
+    spec.actions[0].path = path
+    with pytest.raises(ValueError, match="protected credential field"):
+        store.save(spec, key)
+    assert store.get(spec.id) is None
+
+
+def test_a_key_is_stored_without_the_space_it_was_pasted_with(store):
+    spec = definition()
+    store.save(spec, " sk-padded-01 ")
+    assert store.credential(spec.id) == "sk-padded-01"  # a header may not end in a space
+
+
+@pytest.mark.parametrize(
+    ("key", "echo"),
+    [
+        ("8812345678901", {"key": 8812345678901}),
+        ("CANARY+ab/cd==", '{"key":"CANARY+ab\\/cd=="}'),
+        ("sk-CANARY-01", '{"key":"sk\\u002dCANARY-01"}'),
+        ("CANARY pass/word", "https://a.example/?k=CANARY+pass%2fword"),
+        ('CANARY"&<', "<b>CANARY&quot;&amp;&lt;</b>"),
+        ("sk-CANARY-01", "Basic c2stQ0FOQVJZLTAx"),
+    ],
+    ids=["number", "escaped-slash", "unicode-escape", "url", "html", "base64"],
+)
+def test_an_echoed_key_is_redacted_in_every_spelling(key, echo):
+    shown = json.dumps(_redact(echo, key))
+    assert "[redacted]" in shown
+    assert "CANARY" not in shown and "8812345678901" not in shown and "Q0FOQVJZ" not in shown
+    assert _redact({"note": "canary song", "n": 7}, key) == {"note": "canary song", "n": 7}

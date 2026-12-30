@@ -48,9 +48,8 @@ _INTENT_T = Literal["status", "cancel"]
 # + "wie weit". Both typically end with "?" but that is optional (STT does
 # not reliably produce punctuation).
 # "openclaw" / "claw" are the retired mission-worker codename and stay a
-# mission trigger ("stop openclaw"). Followed by "agent" they name an
-# OpenClaw society agent (docs/agent-runtimes.md) and must not stop missions:
-# every such token carries ``(?![-\s]*agent)``.
+# mission trigger ("stop openclaw"). Followed by "agent" they name another
+# product's agent and must not stop missions: every such token carries ``(?![-\s]*agent)``.
 _STATUS_PATTERN_DE = re.compile(
     r"""
     (

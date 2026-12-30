@@ -10,8 +10,8 @@
  *  - Import: a template somebody shared, pasted or opened, previewed the same
  *    way and checked against the marketplace's stranger-safety rules.
  *
- * Every path runs on the seat picked here (`SeatFields`): any runtime
- * (fixed for the agent's life) and any connected provider. Mounted once
+ * Every path runs on the seat picked here (`SeatFields`): any connected
+ * provider. Mounted once
  * (App.tsx); every plus opens it through `useCreateAgentDialog`.
  */
 import { useEffect, useMemo, useRef, useState, Suspense, lazy, type KeyboardEvent } from "react";
@@ -21,10 +21,9 @@ import { ArrowLeft, Loader2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { AgentNameTaken, RuntimeProviderUnsupported, rowToAgent, useCreateSocietyAgent, type SocietyAgent } from "../data";
+import { AgentNameTaken, rowToAgent, useCreateSocietyAgent, type SocietyAgent } from "../data";
 import type { SocietyAgentRow } from "@/lib/societyApi";
 import { defaultCompanion, type CompanionAppearance } from "../companion/appearance";
-import { announceSpawn } from "../world/spawnStore";
 import { useCreateAgentDialog, type CreateAgentMode } from "./createAgentStore";
 import { seedFirstMessage } from "./firstMessage";
 import { EMPTY_IMPORT, ImportTemplatePane, type ImportState } from "./ImportTemplatePane";
@@ -48,7 +47,6 @@ function randomCompanion(): CompanionAppearance {
 
 function starterSeat(pick: SeatPick, companion: CompanionAppearance): StarterSeat {
   const seat: StarterSeat = { companion, execution_environment: pick.executionEnvironment };
-  if (pick.runtime !== "jarvis") seat.runtime = pick.runtime;
   if (pick.provider) {
     seat.provider = pick.provider;
     if (pick.model) seat.model = pick.model;
@@ -143,8 +141,6 @@ function CreateAgentDialog() {
 
   async function afterInstall(result: InstallStarterResult, firstMessage: string) {
     const agent = rowToAgent(result.agent as unknown as SocietyAgentRow);
-    // The island owes this row an entrance: it walks out of the foundry.
-    announceSpawn(agent.agentId);
     await client.invalidateQueries({ queryKey: ["society", "roster"] });
     await seedFirstMessage(agent, firstMessage).catch(() => false);
     if (result.routine_error) {
@@ -165,7 +161,6 @@ function CreateAgentDialog() {
         const agent = await createAgent({
           name,
           mission: job,
-          runtime: seat.pick.runtime,
           executionEnvironment: seat.pick.executionEnvironment,
           provider: seat.pick.provider,
           model: seat.pick.model,
@@ -200,9 +195,7 @@ function CreateAgentDialog() {
       setError(
         exc instanceof AgentNameTaken
           ? t("society.create_agent.name_taken")
-          : exc instanceof RuntimeProviderUnsupported
-            ? t("society.runtime.provider_unsupported")
-            : exc instanceof Error ? exc.message : String(exc),
+          : exc instanceof Error ? exc.message : String(exc),
       );
       setSaving(false);
     }

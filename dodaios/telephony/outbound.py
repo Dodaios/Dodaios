@@ -137,7 +137,7 @@ def place_call(
     except TelephonyProvisionError:
         raise
     except Exception as exc:  # noqa: BLE001 - twilio raises a wide error tree
-        raise sdk_failure("Outbound call failed", exc) from exc
+        raise sdk_failure("Outbound call failed", exc) from None
 
     return getattr(call, "sid", "") or ""
 

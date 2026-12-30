@@ -253,7 +253,8 @@ describe("SelfImprovementView", () => {
     expect(screen.getByTestId("si-stop")).toBeTruthy();
     const limits = screen.getByTestId("si-limits").textContent ?? "";
     expect(limits).toContain("away from the computer for 15 minutes, at most once in 20 hours, at any time of day");
-    expect(limits).toContain("while the app's window is closed");
+    // The sentence names the button on this page by its own label.
+    expect(limits).toContain(`after you close the app's window, until you select "${screen.getByTestId("si-stop").textContent}"`);
     expect(limits).toContain("only while the measurements still lack tasks");
     expect(limits).toContain("Measuring itself asks no model.");
     expect(limits).not.toContain("Today it asks no model");

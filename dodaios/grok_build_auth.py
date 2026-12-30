@@ -421,7 +421,8 @@ class GrokBuildAuthService:
             # broken binary is reported by the connection check itself.
             version = None
         else:
-            out = (proc.stdout or proc.stderr or "").strip()
+            # What a failed run prints is an error text, not a version.
+            out = (proc.stdout or proc.stderr or "").strip() if proc.returncode == 0 else ""
             version = out.splitlines()[0].strip() if out else None
         _VERSION_CACHE[key] = version
         return version

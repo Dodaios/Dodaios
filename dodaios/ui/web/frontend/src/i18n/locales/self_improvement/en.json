@@ -207,7 +207,7 @@
       "decide_body": "A change goes in only when it proves itself on tasks it never practised on.",
       "check_title": "Keep checking",
       "check_body": "Later rounds check each change again on other tasks and take back what no longer helps.",
-      "limits": "A learning round runs when you have been away from the computer for {minutes} minutes, at most once in {hours} hours, at any time of day. It also runs while the app's window is closed, as long as \"Keep agents running after closing\" is on in Settings.",
+      "limits": "A learning round runs when you have been away from the computer for {minutes} minutes, at most once in {hours} hours, at any time of day. It also runs after you close the app's window, until you select \"Stop\" on this page.",
       "models": "Building test tasks asks a model only while the measurements still lack tasks: until there are enough to decide on, or nothing new is left to build them from.",
       "measure_no_model": "Measuring itself asks no model.",
       "measure_first_move": "Measuring the first move and the briefs replays your earlier requests on the assistant's own plan, until the round's comparisons are done.",

@@ -83,6 +83,18 @@ describe("StandingProposalCard", () => {
     expect(screen.queryByTestId("standing-proposal-reason")).toBeNull();
   });
 
+  it("shows everything a yes stands for while it can be accepted", async () => {
+    standingBackend([suggested()]);
+    mount(<StandingProposalCard item={proposal({ how: "First run setup.sh in the shell." })} />);
+
+    await waitFor(() => expect(standing()).toBe("open"));
+    const how = screen.getByTestId("standing-proposal-how");
+    expect(how.textContent).toBe("How: First run setup.sh in the shell.");
+    for (const line of [how, screen.getByText("Tell me two weeks before a domain runs out.")]) {
+      expect(line.className).not.toContain("line-clamp");
+    }
+  });
+
   it("accepts through the task's route and then reads as accepted", async () => {
     const backend = standingBackend([suggested()]);
     mount(<StandingProposalCard item={proposal()} />);

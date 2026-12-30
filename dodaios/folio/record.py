@@ -13,8 +13,20 @@ is estimated.
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
   "too few runs to say". It is always counts, "x of n", never a percentage.
-* A cell is **mastered** once it has :data:`MASTERED_SPAN` settled runs and
-  :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built.
+  The choice of the next run (:mod:`.choice`) reads it in either direction
+  (:meth:`Cell.change`): a fall is progress too, of a skill being lost.
+* A cell is **mastered** while :data:`MASTERED_CLEAN` of its last
+  :data:`MASTERED_SPAN` settled runs merged as built and the newest of them did.
+  A cell that was mastered just before one of its last :data:`MASTERED_SPAN`
+  settled runs and is not mastered now is **losing ground** (``standing``
+  ``losing``): its clean merges fell short of that rule (fewer than
+  :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN`, or not the newest),
+  so the choice prefers it again.
+* A cell whose newest :data:`CELL_REST_AFTER` settled runs hold no clean merge
+  is no learning field: it **rests** (``standing`` ``resting``) for
+  :data:`REST_MS` from its newest settled run, like a source. While it rests
+  Folio starts none of its proposals by itself; the person can seal them, and a
+  clean merge ends the rest at once.
 * Per **source** of proposals the record counts what was proposed, started,
   declined by the coding agent, discarded by the person and merged, and when
   one of its proposals last changed. A source whose last
@@ -23,10 +35,6 @@ is estimated.
   (they still show, and the person can seal them). A later merge of one of its
   proposals ends the rest. The rest is stored (``rests``), with the counts that
   began it, so the page can say since when and why.
-
-The spans and the rest are values of Folio's policy (:mod:`.policy`): the
-constants below are what the app ships with, and what is in effect is read from
-:func:`.policy.current`, the same as long as nothing was learned and kept.
 
 A run that was stopped or held is not an end: its proposal is offered again,
 so it is not counted. The person's own ideas (source ``person``) are counted
@@ -39,7 +47,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Any, Final
 
-from . import capability, policy
+from . import capability
 from .store import FolioStore, Proposal, Rest, Run
 
 #: How a run can end for good.
@@ -54,15 +62,18 @@ DECIDED: Final[frozenset[str]] = frozenset(
 UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
 #: The sources Folio answers for itself (``person`` is the person's own idea).
 OWN_SOURCES: Final[tuple[str, ...]] = ("issue", "scout", "signal", "idea")
-#: The values the rules ship with; each is declared once, with its limits, in :mod:`.policy`.
-REST_AFTER: Final[int] = int(policy.default("rest.after"))
-REST_MS: Final[int] = int(policy.default("rest.days")) * 86_400_000
-PROGRESS_SPAN: Final[int] = int(policy.default("cell.progress_span"))
-MASTERED_SPAN: Final[int] = int(policy.default("cell.mastered_span"))
-MASTERED_CLEAN: Final[int] = int(policy.default("cell.mastered_clean"))
+REST_AFTER: Final[int] = 3
+REST_MS: Final[int] = 14 * 86_400_000
+PROGRESS_SPAN: Final[int] = 4
+MASTERED_SPAN: Final[int] = 5
+MASTERED_CLEAN: Final[int] = 4
+#: A cell whose newest this many settled runs hold no clean merge rests (#2346). Six: a kind
+#: of work that merges one time in five at first and better with every run (the learnable
+#: work of the harness, docs/folio-verification.md) fails six in a row about one time in
+#: twenty, while one that never merges is let go after six tries.
+CELL_REST_AFTER: Final[int] = 6
 #: How many of a cell's last settled runs the page gets one by one, to name each
-#: and open its entry of the history: five, the span "mastered" is read from (more
-#: while a longer span is in effect).
+#: and open its entry of the history: five, the span "mastered" is read from.
 LAST_RUNS: Final[int] = MASTERED_SPAN
 #: How much of a project's history one reading takes in.
 RUNS_READ: Final[int] = 400
@@ -117,34 +128,72 @@ class Cell:
     def clean(self) -> int:
         return self.outcomes.count("clean")
 
-    @property
-    def uncertainty(self) -> float:
-        """How far the share of clean merges is from one half; 0 is the least certain."""
-        return abs(self.clean / self.settled - 0.5) if self.outcomes else 0.0
+    def _mastered_after(self, skip: int) -> bool:
+        """Was the cell mastered once its newest ``skip`` settled runs are left out?"""
+        last = self.outcomes[skip : skip + MASTERED_SPAN]
+        return (
+            len(last) >= MASTERED_SPAN
+            and last[0] == "clean"
+            and last.count("clean") >= MASTERED_CLEAN
+        )
 
     @property
     def mastered(self) -> bool:
-        """By the policy in effect (:data:`MASTERED_CLEAN` of :data:`MASTERED_SPAN` as shipped)."""
-        return policy.current().mastered(self.outcomes)
+        """:data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built, the
+        newest of them too."""
+        return self._mastered_after(0)
+
+    @property
+    def losing(self) -> bool:
+        """Losing ground: mastered just before one of its last :data:`MASTERED_SPAN` settled
+        runs, and not mastered now."""
+        return not self.mastered and any(
+            self._mastered_after(skip) for skip in range(1, MASTERED_SPAN + 1)
+        )
+
+    def resting(self, now: int) -> bool:
+        """No clean merge in its newest :data:`CELL_REST_AFTER` settled runs, the newest of
+        them less than :data:`REST_MS` before ``now``."""
+        newest = self.outcomes[:CELL_REST_AFTER]
+        return (
+            len(newest) >= CELL_REST_AFTER
+            and "clean" not in newest
+            and bool(self.ended_ms)
+            and now < self.ended_ms[0] + REST_MS
+        )
+
+    def standing(self, now: int) -> str:
+        """``resting``, ``losing`` or ``""``: what the page shows beyond the counts."""
+        if self.resting(now):
+            return "resting"
+        return "losing" if self.losing else ""
+
+    def change(self) -> tuple[int, int]:
+        """Learning progress for the choice, in either direction: the clean merges among the
+        newest ``span`` settled runs minus those among the ``span`` before, and ``span``:
+        :data:`PROGRESS_SPAN`, or half the runs while there are fewer than twice that."""
+        span = min(PROGRESS_SPAN, self.settled // 2)
+        recent = self.outcomes[:span].count("clean")
+        before = self.outcomes[span : 2 * span].count("clean")
+        return recent - before, span
 
     def progress(self) -> dict[str, Any]:
         """The last :data:`PROGRESS_SPAN` settled runs against the ones before, in counts."""
-        span = int(policy.current().get("cell.progress_span"))
-        needed = 2 * span
+        needed = 2 * PROGRESS_SPAN
         if self.settled < needed:
             return {"verdict": "too_few", "settled": self.settled, "needed": needed}
-        recent = self.outcomes[:span].count("clean")
-        before = self.outcomes[span:needed].count("clean")
+        recent = self.outcomes[:PROGRESS_SPAN].count("clean")
+        before = self.outcomes[PROGRESS_SPAN:needed].count("clean")
         verdict = "better" if recent > before else "worse" if recent < before else "same"
         return {
             "verdict": verdict,
             "settled": self.settled,
             "needed": needed,
-            "recent": {"clean": recent, "of": span},
-            "before": {"clean": before, "of": span},
+            "recent": {"clean": recent, "of": PROGRESS_SPAN},
+            "before": {"clean": before, "of": PROGRESS_SPAN},
         }
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self, now: int) -> dict[str, Any]:
         counts = {name: self.outcomes.count(name) for name in OUTCOMES}
         return {
             "source": self.source,
@@ -154,27 +203,19 @@ class Cell:
             **counts,
             "nudges": median(list(self.nudges)),
             "mastered": self.mastered,
-            #: What "mastered" means under the policy in effect: ``clean`` of the last ``of``.
-            "mastered_at": _mastered_at(),
             "progress": self.progress(),
             "last": self.last(),
+            "standing": self.standing(now),
         }
 
     def last(self) -> list[dict[str, Any]]:
         """Its last :data:`LAST_RUNS` settled runs, the newest first: id, outcome, when it ended."""
-        named = max(LAST_RUNS, int(policy.current().get("cell.mastered_span")))
         return [
             {"id": run, "outcome": ended, "at_ms": at}
-            for run, ended, at in zip(self.runs[:named], self.outcomes, self.ended_ms, strict=False)
+            for run, ended, at in zip(
+                self.runs[:LAST_RUNS], self.outcomes, self.ended_ms, strict=False
+            )
         ]
-
-
-def _mastered_at() -> dict[str, int]:
-    rules = policy.current()
-    return {
-        "clean": int(rules.get("cell.mastered_clean")),
-        "of": int(rules.get("cell.mastered_span")),
-    }
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
@@ -218,8 +259,6 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
     proposals never begin a second rest.
     """
     stored = {rest.source: rest for rest in store.rests(project)}
-    rules = policy.current()
-    after, rest_ms = int(rules.get("rest.after")), rules.rest_ms
     changed = False
     for source in OWN_SOURCES:
         row = decided(proposals, source)
@@ -229,8 +268,8 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
         ):
             store.clear_rest(project, source)
             rest, changed = None, True
-        streak = row[:after]
-        if len(streak) < after or any(p.state not in UNWANTED for p in streak):
+        streak = row[:REST_AFTER]
+        if len(streak) < REST_AFTER or any(p.state not in UNWANTED for p in streak):
             continue
         if rest is not None and rest.last == streak[0].id:
             continue
@@ -240,7 +279,7 @@ def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: 
                 project=project,
                 source=source,
                 since_ms=since,
-                until_ms=since + rest_ms,
+                until_ms=since + REST_MS,
                 declined=sum(1 for p in streak if p.state == "declined"),
                 discarded=sum(1 for p in streak if p.state == "discarded"),
                 last=streak[0].id,
@@ -285,8 +324,18 @@ def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str,
     return out
 
 
-def to_json(runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest]) -> dict[str, Any]:
-    """One project's record as the page draws it."""
+def resting_cells(found: dict[CellKey, Cell], now: int) -> frozenset[CellKey]:
+    """The cells that rest right now: Folio starts none of their proposals by itself."""
+    return frozenset(key for key, cell in found.items() if cell.resting(now))
+
+
+def to_json(
+    runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest], now: int
+) -> dict[str, Any]:
+    """One project's record as the page draws it, as it stands at ``now``."""
     found = cells(runs, {p.id: p for p in proposals})
     ordered = sorted(found.values(), key=lambda c: (c.level, c.kind, c.source))
-    return {"cells": [cell.to_json() for cell in ordered], "sources": sources(proposals, rests)}
+    return {
+        "cells": [cell.to_json(now) for cell in ordered],
+        "sources": sources(proposals, rests),
+    }

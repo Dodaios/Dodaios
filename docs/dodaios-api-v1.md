@@ -88,8 +88,8 @@ Set `"parallel": false` for ordered workflows where each step depends on the pre
 - `system.health` (read) — Server health plus API v1 action/route counts.
 - `system.routes` (read) — List all cached FastAPI routes (`domain`, `q`, `method`).
 - `system.diagnostics` (read) — Module health and event-loop lag metrics.
-- `system.config_get` (read) — Read full config or one `[section]`.
-- `system.config_patch` (write) — Atomically patch `[table] key = value` via `dodaios.core.config_writer` (locked, BOM-safe, atomic replace).
+- `system.config_get` (read) — Read the config or one `[section]`, without the protected sections (`dodaios/core/self_mod/forbidden.py`).
+- `system.config_patch` (write) — Set `[table] key = value` like `PUT /api/control/config`: only allowlisted keys, checked against the schema, backed up and audited. A setting that asks first answers `needs_confirmation` with a `pending_id` for `POST /api/control/config/confirm`.
 
 ### `agentic_ide`
 - `agentic_ide.sessions_list` (read) — List coding-agent chat sessions (`limit`, `surface`).
@@ -114,6 +114,12 @@ Set `"parallel": false` for ordered workflows where each step depends on the pre
 - `memory.dodaios_doc_update` (write) — Save updated persona document content (`content*`).
 - `memory.search` (read) — Search personal memory vault items (`q`, `limit`, `category`).
 - `memory.remember` (write) — Store a new memory item or fact (`text*`, `category`).
+
+  Everything else in the memory vault is the person's own: `http.call` to another
+  `/api/memory/vault` route answers 403, and `/api/soul` leaves the memory pages out.
+  The app's own assistant is no such client: it reaches the memory with its app actions.
+
+The chat of an agent other than the lead gets no answer from the API v1.
 
 ### `skills`
 - `skills.list` (read) — List installed skills (`brief`).

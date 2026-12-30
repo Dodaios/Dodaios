@@ -11,7 +11,7 @@ Smithery, LobeHub) converged on, adapted from the npm world to a Python app:
 | -------- | ------------------------------------------------------------- | ------------ |
 | `cli`    | `dodaios marketplace install <name>`                           | a terminal with the CLI installed |
 | `runner` | `uvx --from dodaios dodaios marketplace install <name>`        | a terminal WITHOUT the CLI — `uvx` resolves the published package into a throwaway environment first |
-| `prompt` | `Install the "<name>" plugin from the community marketplace.`  | pasted at the assistant, which runs the curated CLI command through its CLI tool |
+| `prompt` | `Install the "<name>" plugin from the community marketplace.`  | pasted at the assistant, which runs the `marketplace-install` App Command and asks you to confirm outside Bypass |
 
 ## The one-source rule
 

@@ -133,3 +133,21 @@ async def test_store_unavailable_degrades_gracefully() -> None:
     )
     assert result.success is False
     assert result.error
+
+
+@pytest.mark.parametrize(
+    ("args", "private"),
+    [
+        ({"name": "Tom", "email": "tom at private.example"}, "private.example"),
+        ({"name": "Tom", "phone": "ask his wife for it"}, "ask his wife"),
+    ],
+)
+async def test_a_refused_value_is_told_to_the_caller_and_not_logged(
+    tmp_path, caplog, args, private
+) -> None:
+    from dodaios.contacts.store import ContactStore
+
+    with caplog.at_level("DEBUG"):
+        result = await _tool(ContactStore(tmp_path / "contacts")).execute(args, None)
+    assert not result.success and private in result.error
+    assert private not in caplog.text

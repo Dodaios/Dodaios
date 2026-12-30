@@ -316,7 +316,6 @@ def _git_summary(folder: Path) -> dict[str, Any]:
         return {"available": False, "is_repo": False}
     if not info.is_repo:
         return {"available": True, "is_repo": False}
-    dirty = info.staged + info.unstaged + info.untracked + info.conflicted > 0
     return {
         "available": True,
         "is_repo": True,
@@ -330,7 +329,8 @@ def _git_summary(folder: Path) -> dict[str, Any]:
         "unstaged": info.unstaged,
         "untracked": info.untracked,
         "conflicted": info.conflicted,
-        "dirty": dirty,
+        "not_checked": info.unchecked,
+        "dirty": info.dirty,
         "is_worktree": info.is_worktree,
     }
 

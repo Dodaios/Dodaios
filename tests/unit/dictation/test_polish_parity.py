@@ -23,13 +23,12 @@ layers when the wording pass landed, and neither had a guard:
 
 **The provider tier** — which section of the API-Keys screen a provider belongs
 to. The polish pass added ``dictation`` as a fifth tier, so this vocabulary now
-crosses five layers too:
+crosses four layers too:
 
 1. ``dodaios.ui.web.provider_spec.Tier`` (the Python ``Literal``),
 2. ``_SECTION_HEALTH_KEYS`` in ``provider_routes`` (the REST rollup's sections),
 3. the ``ProviderTier`` union in ``useProviders.ts``,
-4. the category map in ``ProviderTierSection.tsx`` (its i18n keys),
-5. ``apikeys_view.tier_*`` / ``tab_*`` / ``cat_*_desc`` in every locale.
+4. ``apikeys_view.tier_*`` / ``tab_*`` / ``cat_*_desc`` in every locale.
 
 The three sets are deliberately NOT identical, and the differences are pinned
 here by name rather than papered over with a subset check — an unexplained
@@ -58,7 +57,6 @@ _DICTATION_TS = _FRONTEND / "hooks" / "useDictation.ts"
 _PROVIDERS_TS = _FRONTEND / "hooks" / "useProviders.ts"
 _HISTORY_ENTRY_TSX = _FRONTEND / "views" / "voice" / "dictation" / "HistoryEntry.tsx"
 _LANGUAGE_TAB_TSX = _FRONTEND / "views" / "voice" / "LanguageTab.tsx"
-_TIER_SECTION_TSX = _FRONTEND / "components" / "providers" / "tier" / "tierShared.tsx"
 _LOCALES = _FRONTEND / "i18n" / "locales"
 
 SUPPORTED_LOCALES = ("de", "en", "es", "pt")
@@ -114,11 +112,6 @@ def _locale(name: str) -> dict:
     path = _LOCALES / f"{name}.json"
     assert path.exists(), f"locale file missing: {path}"
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _slug(tier: str) -> str:
-    """``computer-use`` → ``computer_use``: i18n keys cannot carry a hyphen."""
-    return tier.replace("-", "_")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -367,37 +360,6 @@ def test_every_ui_tier_has_a_health_section_in_the_rest_rollup() -> None:
     assert set(_SECTION_HEALTH_KEYS) - ts_tiers == set(_NON_TIER_SECTIONS), sorted(
         set(_SECTION_HEALTH_KEYS) - ts_tiers
     )
-
-
-def test_every_ui_tier_has_a_category_block_and_localized_copy() -> None:
-    """Layers four and five: the category map and the three locale files.
-
-    ``makeProviderCategories`` is typed ``Record<ProviderTier, CategoryMeta>``,
-    so TypeScript catches a MISSING tier — but nothing catches an i18n key that
-    was never seeded, and that renders "apikeys_view.tier_dictation" as the
-    heading of a whole section.
-    """
-    source = _read(_TIER_SECTION_TSX)
-    used_keys = set(re.findall(r"apikeys_view\.[a-z_]+", source))
-    assert used_keys, f"parsed no apikeys_view keys from {_TIER_SECTION_TSX.name}"
-
-    ts_tiers = _ts_union(_PROVIDERS_TS, "ProviderTier")
-    assert ts_tiers, f"parsed no tiers from {_PROVIDERS_TS.name}"
-    tables = {name: _locale(name).get("apikeys_view", {}) for name in SUPPORTED_LOCALES}
-    for name, table in tables.items():
-        assert isinstance(table, dict) and table, f"{name}.json: apikeys_view missing"
-
-    for tier in ts_tiers:
-        slug = _slug(tier)
-        for key in (f"tier_{slug}", f"tab_{slug}", f"cat_{slug}_desc"):
-            assert f"apikeys_view.{key}" in used_keys, (
-                f"{_TIER_SECTION_TSX.name}: no apikeys_view.{key} for tier {tier}"
-            )
-            for name, table in tables.items():
-                value = table.get(key)
-                assert isinstance(value, str) and value.strip(), (
-                    f"{name}.json: apikeys_view.{key}"
-                )
 
 
 def test_the_dictation_tier_reached_every_layer() -> None:

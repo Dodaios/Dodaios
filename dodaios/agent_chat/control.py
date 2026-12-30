@@ -11,7 +11,7 @@ import re
 import time
 import uuid
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Final
 
 from .control_store import ControlStore
 from .control_types import (
@@ -29,15 +29,19 @@ log = logging.getLogger(__name__)
 _command_origin: ContextVar[CommandRequest | None] = ContextVar("chat_command_origin", default=None)
 
 
+#: The runners whose Plan is enforced, not only asked for. A new runner is
+#: refused for read-only turns until it is on this list. "unknown" is a seat
+#: that no runner answers: sending says why in its own words.
+_RESTRICTED_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"api", "brain", "claude-cli", "glm-cli", "codex-cli", "agy-cli", "grok-cli"}
+    | {"opencode-cli", "cursor-cli", "unknown"}
+)
+
+
 def supports_restricted_turn(session: Any) -> bool:
     from .service import session_runner
 
-    return session_runner(session) not in (
-        "kimi-cli",
-        "dsh-cli",
-        "devin-cli",
-        "custom-cli",
-    )
+    return session_runner(session) in _RESTRICTED_RUNNERS
 
 
 def _chat_language(current: str, text: str) -> str:
@@ -263,13 +267,7 @@ class ChatControls:
             return {}
         if command == "build":
             self._idle(sid)
-            permission = state.previous_permission or session.permission_mode
-            if permission in ("plan", "read-only"):
-                raise ValueError(
-                    "No writable mode was selected before planning; "
-                    "update the agent permissions first"
-                )
-            await self._mode(sid, permission, state)
+            await self._mode(sid, self._mode_to_build_in(session, state), state)
             if state.plan:
                 return {
                     "turn_id": await self._send(
@@ -425,12 +423,33 @@ class ChatControls:
             sid, text, output_language=self.state(sid).output_language, **kwargs
         )
 
+    @staticmethod
+    def _mode_to_build_in(session: Any, state: ChatControlState) -> str:
+        """The mode from before Plan, unless the person has picked another one since. Bypass
+        comes back only when the person builds."""
+        from .permissions import stance_of
+        from .service import by_the_person
+
+        if session.permission_mode not in ("plan", "read-only"):
+            return str(session.permission_mode)
+        permission = state.previous_permission or session.permission_mode
+        if state.previous_permission and session.build_mode:
+            permission = session.build_mode  # what the pill shows, also picked while in Plan
+        if permission in ("plan", "read-only"):
+            raise ValueError(
+                "No writable mode was selected before planning; "
+                "update the agent permissions first"
+            )
+        if stance_of(permission) >= 3 and not by_the_person():
+            raise ValueError("Only the person puts a chat into Bypass. It stays in Plan.")
+        return permission
+
     async def _mode(self, sid: str, permission: str, state: ChatControlState) -> None:
         from dodaios.core.tool_read_only import set_chat_read_only
 
         from .events import make_event
         from .permissions import ladder_key, normalize_permission, society_mode_supported
-        from .service import session_runner
+        from .service import mode_ladder, session_runner
 
         session = self.service.store.get_session(sid)
         runner = session_runner(session)
@@ -438,7 +457,7 @@ class ChatControls:
         # /plan is a chat control, not a ladder choice: the Society ladder
         # (bypass / ask / always ask) has no read-only rung, and folding
         # "plan" onto it would silently leave the turn able to write.
-        folded = normalize_permission(ladder, permission)
+        folded = normalize_permission(ladder, permission, source=mode_ladder(session))
         if permission in ("plan", "read-only") and folded not in ("plan", "read-only"):
             folded = "plan"
         permission = folded
@@ -447,7 +466,8 @@ class ChatControls:
         if session.surface == "society" and permission not in ("plan", "read-only"):
             if not society_mode_supported(runner, permission):
                 raise ValueError(f"{runner} cannot provide an actionable approval for {permission}")
-        self.service.store.update_session(sid, permission_mode=permission)
+        noted = {} if permission in ("plan", "read-only") else {"permission_ladder": ladder}
+        self.service.store.update_session(sid, permission_mode=permission, **noted)
         if session.surface == "society":
             self.service.store.set_permission_override(sid, permission)
             binder = getattr(self.service, "bind_society_session", None)

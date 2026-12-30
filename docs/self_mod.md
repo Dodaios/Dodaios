@@ -47,8 +47,10 @@ User:    "Wechsle TTS auf Gemini Flash."
 Dodaios:  "Erledigt — TTS-Provider ist jetzt gemini-flash-tts."
 ```
 
-A voice or chat change is written at once, whatever its risk tier; there is no
-"Bestätigen?" question before it <!-- i18n-allow -->
+The tool that changes a setting (`set_config_value`) has the tier `ask`, so the
+permission mode decides whether a card comes first: a chat in Ask shows one, Bypass
+(the default for voice) does not. Once the call runs, the change is written at once,
+whatever the risk tier of the setting; there is no second "Bestätigen?" question <!-- i18n-allow -->
 (`auto_apply="all"` in `dodaios/brain/factory.py`). The sentence after the change
 is rendered from the real result (`dodaios/voice/config_readback.py`), so a
 refused or rolled-back change is never announced as done. If a restart is needed,
@@ -60,8 +62,8 @@ again.
 
 ## 3. Audit trail
 
-Every mutation — success, reject, veto, timeout, pre-validate fail,
-rollback — is stored in `data/self_mod.log` as JSON Lines. Plan §AD-6:
+Every mutation — success, refusal (without the value), reject, veto, timeout,
+pre-validate fail, rollback — is stored in `data/self_mod.log` as JSON Lines. Plan §AD-6:
 no rotate, no truncate, append-only. Format:
 
 ```json
@@ -167,11 +169,6 @@ The Skills view's creator dialog uses the same service over
 The draft lands in the user skills directory and is visible in the hot-reload
 pool, but is **not active**.
 
-`spawn_skill_author` (`dodaios/brain/tools/skill_authoring.py`), the earlier
-plan for a mission-based author, is **not wired**: it is not in
-`ROUTER_TOOLS` and its constructor needs a runner the tool loader cannot
-supply. Its module docstring explains why it stays unregistered.
-
 Manual activation:
 - Web UI: the Skills view shows the draft; enabling it
   (`POST /api/skills/{name}/enable`) promotes a healthy draft.
@@ -179,7 +176,10 @@ Manual activation:
 
 The pre-promote lint blocks `eval/exec/os.system/subprocess(shell=True)`
 as well as reflective bypasses (`getattr(__builtins__, "eval")`). Skills
-that violate the allowlist fail at promote time (Plan §AP-11).
+that violate the allowlist fail at promote time (Plan §AP-11). It is a check
+of the text, no sandbox: it finds these calls under their names and common
+aliases, not behind every reflection, and does not read a block in another
+language. What a skill may do is decided when its tools are called.
 
 ## 7. Invariants (AP-SM1..14)
 
@@ -200,8 +200,7 @@ skill-authoring path must keep these:
 - **Discrete tools** (`list_mutable_settings`, `get_config_value`,
   `set_config_value`, `create-skill`), no universal setter (AP-SM8).
   Skill authoring writes only through the skill registry's writer, and only
-  drafts (AP-SM7; the mission-based `spawn_skill_author` route is not wired,
-  see §6).
+  drafts (AP-SM7).
 - **Yes/no confirmation is a deterministic pattern match**, not an LLM call
   (AP-SM12).
 - **Generated skills stay drafts**: the writer forces `state=draft` even if the

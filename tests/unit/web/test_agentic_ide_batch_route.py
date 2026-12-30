@@ -55,6 +55,7 @@ class FakeRegistry:
         agent: str | None = None,
         account: str | None = None,
         workspace_id: str | None = None,
+        by_agent: bool = False,
     ):
         self.calls.append((count, agent, account, workspace_id))
         return self._created, self._capped
@@ -121,6 +122,7 @@ async def test_a_refusal_becomes_a_conflict_with_the_reason(
             agent: str | None = None,
             account: str | None = None,
             workspace_id: str | None = None,
+            by_agent: bool = False,
         ):
             raise SessionError("Claude Code is not installed or not on this machine's PATH.")
 

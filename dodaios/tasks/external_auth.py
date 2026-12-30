@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import threading
 import time
@@ -16,6 +17,8 @@ from dodaios.core.config import get_secret
 from dodaios.core.http_pool import SyncHttpClientPool
 
 from .webhook_auth import _slot
+
+log = logging.getLogger(__name__)
 
 _google_pool = SyncHttpClientPool(timeout_s=10)
 _certificates: dict[str, tuple[float, Any]] = {}
@@ -44,7 +47,8 @@ def verify_google_token(token: str, audience: str, service_account: str) -> bool
     try:
         claims = verify_oauth2_token(token, _google_request, audience=audience)
         return claims.get("email") == service_account and claims.get("email_verified") is True
-    except (ValueError, TypeError):  # Malformed claims fail authentication closed.
+    except Exception as exc:  # broad-except: whatever failed, the caller is not verified
+        log.info("Gmail webhook token not verified (%s)", type(exc).__name__)
         return False
 
 
@@ -89,8 +93,8 @@ def verify_provider(
             signatures = [value for name, _, value in parts if name == "v1"]
         else:
             return False
-    except (ValueError, TypeError, AttributeError):  # Invalid signatures fail closed.
-        return False
+    except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        return False  # Invalid signatures fail closed.
     expected = hmac.new(key.encode("utf-8"), signed, hashlib.sha256).hexdigest()
     return any(
         re.fullmatch(r"[a-fA-F0-9]{64}", value) and hmac.compare_digest(expected, value.lower())
