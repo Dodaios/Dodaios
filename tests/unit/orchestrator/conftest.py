@@ -24,3 +24,11 @@ def holding(_cell: str, _root: str) -> dict:
 
     policy = Policy(hold=True)
     return {"policy_id": policy.id, "arm": "active", "policy_json": policy.to_text()}
+
+
+def observing(_cell: str, _root: str) -> dict:
+    """A stored control that predates automatic follow-ups."""
+    from dodaios.rsi.policy import Policy
+
+    policy = Policy(hold=False)
+    return {"policy_id": policy.id, "arm": "active", "policy_json": policy.to_text()}

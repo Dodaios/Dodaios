@@ -7,7 +7,7 @@ canonical JSON), so a run records exactly which one it ran under. Three parts:
   checked. A run that holds is not over for the lead before its verdict, and a
   finding brings it a follow-up order. A run that does not hold is judged all
   the same (scan, evidence, verdict), but the lead's job ends with the turn
-  and nothing is sent to the agent. The factory policy does not hold.
+  and nothing is sent to the agent. The factory policy holds new runs.
 
 * **O, steering parameters** the app applies after a turn: how many follow-up
   orders a run may get (``p_max``, never above the code's own limit) and how
@@ -79,7 +79,7 @@ class Policy:
     domain_block: str = ""
     #: The run is held until its output was checked, and a finding brings a
     #: follow-up order. ``False``: judged only, nothing is held or sent.
-    hold: bool = False
+    hold: bool = True
 
     def __post_init__(self) -> None:
         from dodaios.orchestrator.verification import driver

@@ -114,14 +114,53 @@ def _find_artifact_file(name: str, since_ms: int) -> str:
     return best[1]
 
 
+class _ThreadVerification(Verification):
+    """Keep the three-state tool verdict and the more specific run verdict distinct."""
+
+    def __init__(self, result: Verification, handoff: dict[str, Any]) -> None:
+        super().__init__(result.job_id, result.kind, result.verdict, result.summary, result.checks)
+        self.handoff = handoff
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "handoff": self.handoff}
+
+
+def _thread_result(job_id: str, state: str) -> Verification | None:
+    from dodaios.briefs.acceptance import with_done_when
+    from dodaios.orchestrator.verification.senior_contracts import notice
+    from dodaios.orchestrator.verification.verdict import for_job_with_handoff
+
+    recorded, card = for_job_with_handoff(job_id)
+    if state == "done":
+        judged: Verification | None = with_done_when(job_id, recorded)
+    elif recorded and card and (
+        recorded.verdict == "failed" or card.verdict in ("superseded", "needs_decision")
+    ):
+        judged = recorded
+    else:
+        return None
+    if not card or not judged:
+        return judged
+    # Confirming the brief's individual points cannot resolve a failed review
+    # or turn the agent's own checks into independent evidence.
+    if judged.verdict == "verified" and recorded and judged is not recorded:
+        judged.verdict = recorded.verdict
+        judged.summary = recorded.summary + " " + judged.summary
+    return _ThreadVerification(judged, notice(card))
+
+
 async def _resolve_ledger(job_id: str) -> Resolved:
     from dodaios.orchestrator import jobs
 
-    job = jobs.get_ledger().get(job_id)
+    job = await asyncio.to_thread(lambda: jobs.get_ledger().get(job_id))
     if job is None:
         return "No such job in the ledger."
     if not job.settled:
         return f"The job is still {job.state}; there is nothing to verify yet."
+    if job.kind == "ide_submission" and job.target.startswith("thread:"):
+        judged = await asyncio.to_thread(_thread_result, job_id, job.state)
+        if judged is not None:
+            return judged
     if job.state == "failed":
         return Verification(
             job_id,
@@ -137,16 +176,6 @@ async def _resolve_ledger(job_id: str) -> Resolved:
             record.test_command = str(job.meta.get("test_command") or record.test_command)
             record.test_result = str(job.meta.get("test_result") or record.test_result)
         return record
-    if job.kind == "ide_submission" and job.target.startswith("thread:"):
-        from dodaios.briefs.acceptance import with_done_when
-        from dodaios.orchestrator.verification.verdict import for_job
-
-        recorded = await asyncio.to_thread(for_job, job_id)
-        # The order's own done-when points, checked when the turn ended
-        # (``dodaios.briefs.acceptance``), join what the run record says.
-        judged = await asyncio.to_thread(with_done_when, job_id, recorded)
-        if judged is not None:
-            return judged
     if job.kind == "society_assignment" and job.meta.get("event_id"):
         return await _resolve_society(job_id, str(job.meta["event_id"]))
     if job.kind == "artifact":
@@ -192,7 +221,9 @@ class VerifyDelegateTool:
         "(coding:<pane id>): the diff in its folder plus the "
         "test run it recorded. Artifact (artifact:<file path>): the file exists, is not empty "
         "and parses. Society result (society:<event id>): every listed evidence ref exists. "
-        "Returns verified / unverified / failed with the checks. Read-only."
+        "Returns verified / unverified / failed with the checks. A recorded coding thread also "
+        "returns its handoff. local_verified means the app ran checks locally, self_checked "
+        "means only the agent ran them. Read-only."
     )
     schema: dict[str, Any] = {
         "type": "object",

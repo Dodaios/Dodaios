@@ -19,15 +19,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Final
 
-from dodaios.briefs import field_terms, glossary, lenses, repo_facts, terms
+from dodaios.briefs import decisions, field_terms, glossary, lenses, repo_facts, terms
 from dodaios.briefs import gaps as gaps_module
 from dodaios.briefs.effort import EffortChoice, choose
 from dodaios.briefs.lint import kind_of
 from dodaios.briefs.model import WRITER_COMPOSER, WRITER_SYNTHESIZER, Order
 from dodaios.briefs.profiles import NEUTRAL, Profile, profile_for
+from dodaios.orchestrator.verification.senior_contracts import DecisionConflict, ProjectDecision
 from dodaios.rsi import domains
 
 __all__ = ["ALREADY_KNOWN", "Kit", "build"]
@@ -63,6 +64,8 @@ class Kit:
     effort: EffortChoice | None = None
     engineering_context: str = ""
     advice: str = ""
+    decisions: tuple[ProjectDecision, ...] = ()
+    conflicts: tuple[DecisionConflict, ...] = ()
 
     @property
     def profile(self) -> Profile:
@@ -82,6 +85,12 @@ class Kit:
             out["engineering_options"] = self.advice
         if self.engineering_context:
             out["engineering_context"] = self.engineering_context
+        if self.decisions:
+            out["project_decisions"] = [asdict(item) for item in self.decisions]
+        if self.conflicts:
+            out["decision_conflicts"] = [
+                {"id": hit.decision.id, "evidence": hit.evidence} for hit in self.conflicts
+            ]
         if self.glossary:
             out["their_words_mean"] = [entry.as_dict() for entry in self.glossary]
         if not self.field_reading.empty:
@@ -145,6 +154,8 @@ def build(
 
     if files is None:
         _engineering(kit, order, request, preparing=not with_draft)
+        if folder:
+            kit.decisions, kit.conflicts = decisions.lookup(folder, request, context=draft)
     if folder:
         try:
             kit.glossary = glossary.lookup(folder, request, count=count_words)

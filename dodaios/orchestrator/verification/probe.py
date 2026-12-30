@@ -2,7 +2,7 @@
 
 A coding thread's job counts as done the moment its turn ended, unless the
 coding policy its run is bound to holds it (``Policy.hold``; the factory policy
-does not). For a run that holds, :func:`shape` answers from the run's record
+holds). For a run that holds, :func:`shape` answers from the run's record
 instead:
 
 * the run is still open (its output is being checked, checks are waited for, a
@@ -44,6 +44,11 @@ def _final(run: dict[str, Any], said: str) -> dict[str, Any]:
         return {
             "status": "completed", "detail": "verified", "report": said,
             "evidence": f"Checked by the app, independent of the agent's report: {reason}",
+        }
+    if verdict == driver.LOCAL_VERIFIED:
+        return {
+            "status": "completed", "detail": "local_verified", "report": said,
+            "evidence": f"Checked locally by the app. No CI confirmation. {reason}",
         }
     if verdict == driver.SELF_CHECKED:
         return {

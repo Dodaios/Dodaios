@@ -83,7 +83,7 @@ def test_an_objection_keeps_only_findings_the_diff_shows():
     ]), DIFF)
     assert found.verdict == "object"
     kept = [(f["file"], f["line"]) for f in found.findings]
-    assert kept == [("app/calc.py", 2), ("app/calc.py", 0)]
+    assert kept == [("app/calc.py", 2)]
     outside = [{"file": "x.py", "problem": "p"}]
     empty = review.parse(_answer(verdict="object", findings=outside), DIFF)
     assert empty.verdict == "none" and "without a finding" in empty.reason
@@ -293,7 +293,7 @@ def loop_rig(tmp_path):
     def recorder(boot_id: str = "boot-a", reviewer: Any = call, hold: bool = True) -> Any:
         made = base.rec.RunRecorder(
             rig.store, SimpleNamespace(store=rig.chat), boot_id=boot_id,
-            policy_for=base.holding if hold else None,
+            policy_for=base.holding if hold else base.observing,
             probe=lambda runner: base.Harness(runner, "2.1.330", "2.1"),
             read_evidence=rig.github, clock=rig.clock, send_follow_up=rig.sender,
             review_mode="triggered", review_call=reviewer,
@@ -390,11 +390,12 @@ def test_the_review_budgets_count_across_runs(tmp_path):
         store.close()
 
 
-def test_the_review_settings_are_off_by_default_and_reach_the_recorder(tmp_path):
+def test_reviews_default_to_triggered_without_paid_access_and_settings_reach_the_recorder(tmp_path):
     from dodaios.core.config import RsiConfig
     from dodaios.orchestrator.verification import recorder as rec
 
-    assert (RsiConfig().review, RsiConfig().review_paid) == ("off", False)
+    assert (RsiConfig().review, RsiConfig().review_paid) == ("triggered", False)
+    assert RsiConfig(review="off").review == "off"
     service = SimpleNamespace(store=None, add_event_listener=lambda _l: None)
     section = RsiConfig(enabled=True, verify="enforce", review="triggered", review_paid=True)
     made = rec.install(service, tmp_path, SimpleNamespace(rsi=section))

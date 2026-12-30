@@ -267,3 +267,58 @@ def test_a_long_list_of_findings_is_cut():
     names = prompts.failing_checks([f"job {n}" for n in range(15)])
     assert "- job 11" in names and "- job 12" not in names and "and 3 more" in names
     assert "`gh run list`" in names
+
+
+def test_a_partially_fixed_batch_never_repeats_a_finding():
+    first = _decide(found=FAILING)
+    run = _run(follow_ups=1, signatures_json=json.dumps([first.signature]))
+    for names in (["lint"], ["lint", "new"]):
+        assert _decide(run=run, found={**FAILING, "failing": names}).verdict == driver.FAILED
+
+
+LOCAL = {"command": "pytest", "status": "passed", "exit_code": 0, "duration_ms": 8}
+CHANGED = {**CLEAN, "files": 1, "committed": False}
+
+
+def test_only_checks_on_an_attributed_change_can_prove_it_locally():
+    got = _decide(scan=CHANGED, found=None, local_checks=[LOCAL])
+    assert got.verdict == driver.LOCAL_VERIFIED
+    assert "pytest" in got.reason
+    for changes in ({"tree_id": ""}, {"files": 0}, {"status": "findings"}, {"truncated": True}):
+        decision = _decide(scan={**CHANGED, **changes}, found=None, local_checks=[LOCAL])
+        assert decision.verdict == driver.UNVERIFIED
+    stale = _decide(_run(tree_id="other"), scan=CHANGED, found=None, local_checks=[LOCAL])
+    assert stale.verdict == driver.UNVERIFIED
+
+
+@pytest.mark.parametrize("status", ["error", "timeout", "passed", "failed"])
+def test_a_missing_exit_code_proves_nothing_even_after_other_checks_passed(status):
+    got = _decide(
+        scan=CHANGED, found=None,
+        local_checks=[LOCAL, {**LOCAL, "status": status, "exit_code": None}],
+        self_checks={"passed": True},
+    )
+    assert got.verdict == driver.UNVERIFIED
+
+
+def test_a_failing_local_check_uses_the_same_limits_and_a_local_order():
+    failed = [{**LOCAL, "status": "failed", "exit_code": 1}]
+    first = _decide(scan=CHANGED, found=None, local_checks=failed)
+    assert (first.action, first.template) == (FOLLOW_UP, prompts.T1)
+    assert "pytest" in first.prompt and "gh pr" not in first.prompt
+    assert _decide(scan=CHANGED, found=RUNNING, local_checks=failed).action == WAIT
+    assert _decide(scan=CHANGED, found=FAILING, local_checks=[LOCAL]).template == prompts.T1
+    for limits in (
+        {"same_boot": False}, {"root_follow_ups": MAX_ROOT_FOLLOW_UPS},
+        {"run": _run(follow_ups=MAX_FOLLOW_UPS)},
+        {"run": _run(signatures_json=json.dumps([first.signature]))},
+    ):
+        decision = _decide(scan=CHANGED, found=None, local_checks=failed, **limits)
+        assert decision.verdict == driver.FAILED
+
+
+@pytest.mark.parametrize("checks", [{"local_checks": [LOCAL]}, {"self_checks": {"passed": True}}])
+@pytest.mark.parametrize("review", [{"review_budget": "spent"}, {"reviewed": {"verdict": "none"}}])
+def test_an_inconclusive_due_review_downgrades_all_weaker_proof(checks, review):
+    got = _decide(scan=CHANGED, found=None, review_trigger="sensitive", **checks, **review)
+    assert got.verdict == driver.UNVERIFIED

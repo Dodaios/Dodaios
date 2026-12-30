@@ -24,7 +24,7 @@ from dodaios.briefs.lenses import Lens
 from dodaios.briefs.repo_facts import RepoFacts
 from dodaios.briefs.terms import OpenPhrase
 
-__all__ = ["HOW_TO_SETTLE", "Gap", "find", "has_expectation"]
+__all__ = ["HOW_TO_SETTLE", "Gap", "find", "has_expectation", "missing_intent", "scope_fork"]
 
 #: What a writer does with an open point, said once for all of them.
 HOW_TO_SETTLE: Final[str] = (
@@ -150,3 +150,30 @@ def find(
             question="Which part of the app do you mean?",
         ))
     return found
+
+
+# A scope choice needs both options and a fork. "Fix it without a refactor"
+# and "refactor X, then fix Y" have already made the choice.
+_PATCH = re.compile(r"(?i)\b(?:fix|hotfix|patch|workaround|quick[- ]?fix)\b")
+_REDESIGN = re.compile(r"(?i)\b(?:refactor\w*|restructur\w*|rewrite|redesign|overhaul)\b")
+_FORK = re.compile(r"(?i)\b(?:or|versus|vs|maybe|possibly|if needed)\b|\s/\s")
+_UNSPECIFIED = re.compile(
+    r"(?i)(?:please\s+)?(?:fix|improve|update|change|clean up|make)\s+"
+    r"(?:it|this|that|things|everything|stuff|the (?:bug|issue|problem|app))"
+    r"(?:\s+(?:work|better|please|properly))?[.!?]*"
+)
+
+
+def scope_fork(task: str) -> bool:
+    """An unresolved patch versus redesign choice in the writer's assignment."""
+    patch = _PATCH.search(task)
+    redesign = _REDESIGN.search(task)
+    if not patch or not redesign:
+        return False
+    first, second = sorted((patch.start(), redesign.start()))
+    return bool(_FORK.search(task, first, second))
+
+
+def missing_intent(task: str) -> bool:
+    """A bare request with neither a target nor an observable outcome."""
+    return bool(_UNSPECIFIED.fullmatch(task.strip()))

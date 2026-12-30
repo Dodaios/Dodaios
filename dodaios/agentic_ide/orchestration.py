@@ -796,7 +796,7 @@ class WorkspaceOrchestrator:
         """
         fallback = ""
         if spawn_mode(args.get("mode")) == VIEW_CHAT:
-            opened = await self._create_threads(args, trace_id=trace_id, claim=claim)
+            opened = await self._launch_threads(args, trace_id=trace_id, claim=claim)
             if isinstance(opened, dict):
                 return opened
             fallback = opened
@@ -922,7 +922,7 @@ class WorkspaceOrchestrator:
             result["success"] = not creation_error and _deliveries_accepted(result["deliveries"])
         return result
 
-    async def _create_threads(
+    async def _launch_threads(
         self, args: dict[str, Any], *, trace_id: str, claim: Claim,
     ) -> dict[str, Any] | str:
         """Open the new coding agents as chat threads, the IDE's Chat mode.
@@ -932,6 +932,17 @@ class WorkspaceOrchestrator:
         The call owns one claim, so that fallback happens here and is never
         left to a second call.
         """
+        from .thread_launch import ThreadBatch
+
+        batch = ThreadBatch(self.threads, str(args.get("prompt") or "").strip())
+        try:
+            return await self._create_threads(args, trace_id, claim, batch)
+        finally:
+            batch.cancel_unused()
+
+    async def _create_threads(
+        self, args: dict[str, Any], trace_id: str, claim: Claim, batch: Any,
+    ) -> dict[str, Any] | str:
         from dodaios.core.delegation import current_delegation_origin
         from dodaios.core.image_references import get_store
 
@@ -974,9 +985,6 @@ class WorkspaceOrchestrator:
         created: list[dict[str, Any]] = []
         creation_error = ""
         seen: dict[str, int] = {}
-        from dodaios.orchestrator.verification import workdir
-
-        worktrees: dict[str, Any] = {}
         try:
             for row, picks in wanted:
                 # The CLI's own name as the IDE shows it ("Claude Code"),
@@ -987,19 +995,9 @@ class WorkspaceOrchestrator:
                 label = name if name and len(rows) == 1 else (
                     f"{shown} {seen[shown]}" if several else shown
                 )
-                # A checkout of its own for the thread, only with
-                # ``[rsi] worktree_per_run = true`` (off by default); else
-                # ``None`` and the thread runs in the project folder.
-                made = await asyncio.to_thread(workdir.for_new_thread, folder, label)
-                thread = await asyncio.to_thread(
-                    self.threads.create, row=row, name=label,
-                    folder=made.folder if made is not None else folder,
-                    title=name if name and len(rows) == 1 else "", **picks,
+                thread = await batch.create(
+                    folder, label, row=row, title=name if name and len(rows) == 1 else "", **picks,
                 )
-                if made is not None:
-                    workdir.bind(made, session_of(thread["terminal_id"]))
-                    thread = {**thread, "folder": made.folder, "branch": made.branch}
-                    worktrees[thread["terminal_id"]] = made
                 created.append(thread)
         except Exception as exc:  # noqa: BLE001 - earlier threads exist; keep their IDs
             from loguru import logger
@@ -1066,29 +1064,9 @@ class WorkspaceOrchestrator:
                     )
                     for (row, _picks), thread in zip(wanted, created, strict=False)
                 ]
-            # A thread in its own worktree is told so, and reads the files the
-            # brief names there: what it is shown and what it reads alike.
-            sent: list[str] = []
-            for index, thread in enumerate(created):
-                made = worktrees.get(thread["terminal_id"])
-                if made is None:
-                    sent.append(prompt)
-                    continue
-                sent.append(workdir.localize(prompt, made))
-                if briefs[index] is not None:
-                    from dataclasses import replace
-
-                    briefs[index] = replace(
-                        briefs[index], text=workdir.localize(briefs[index].text, made)
-                    )
             deliveries = await asyncio.gather(
-                *(
-                    self.threads.send(
-                        session_of(thread["terminal_id"]), text, name=thread["name"],
-                        origin=origin, images=images, brief=brief,
-                    )
-                    for thread, text, brief in zip(created, sent, briefs, strict=True)
-                )
+                *(batch.send(thread, brief, origin, images)
+                  for thread, brief in zip(created, briefs, strict=True))
             )
             if decision is not None:
                 result["brief"] = handoff.receipt(
@@ -1345,7 +1323,7 @@ class WorkspaceOrchestrator:
             if action == "context":
                 # Pages of the whole conversation, newest first: the cursor says
                 # how many entries the pages before this one already held.
-                cursor = args.get("cursor") if isinstance(args.get("cursor"), dict) else {}
+                cursor = args["cursor"] if isinstance(args.get("cursor"), dict) else {}
                 skip = int(cursor.get("offset") or 0)
             seen = await self.threads.observe(
                 session_id, limit=args.get("limit", 30), skip=skip
@@ -1698,7 +1676,7 @@ class WorkspaceOrchestrator:
         fallback = ""
         if (folder or project_ref) and spawn_mode(args.get("mode")) == VIEW_CHAT:
             # The tab name of a workspace is not a thread's title.
-            opened = await self._create_threads(
+            opened = await self._launch_threads(
                 {**args, "name": "", "workspace": "", "workspace_id": ""},
                 trace_id=trace_id, claim=claim,
             )
@@ -1888,8 +1866,14 @@ class WorkspaceOrchestrator:
             logger.opt(exception=True).warning("Brief check failed; the hand-off goes on")
             return args, None
         if not decision.send:
+            from dodaios.orchestrator.verification.run_context import pushback
+
+            await pushback(self.threads.service(), decision)
             return args, decision.reply()
-        handoff.learn_words(decision.order.recipient.folder, args.get("_resolved_words"))
+        if args.get("_resolved_words"):
+            await asyncio.to_thread(
+                handoff.learn_words, decision.order.recipient.folder, args["_resolved_words"]
+            )
         return {**args, "_brief": decision}, None
 
     async def _brief_kit(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -2161,7 +2145,7 @@ class WorkspaceOrchestrator:
             # may also carry independent work for an agent the user NAMED
             # (live 2026-10-07: "first update the PR #430 session, then start a
             # new bug-fix session" refused the update as pane reuse).
-            gated = await self._gate_existing(action, args, creations)
+            gated = await self._gate_existing(str(action), args, creations)
             if gated is not None:
                 return gated
         if creation and to_created:

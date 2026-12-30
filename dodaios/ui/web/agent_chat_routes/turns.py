@@ -14,6 +14,7 @@ from fastapi import (
 from dodaios.agent_chat import send_queue
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
+    DriftActionBody,
     PreloadBody,
     StopActivityBody,
 )
@@ -45,7 +46,7 @@ def _preload_provider_model(provider: str, model: str) -> bool:
     key = f"local-preload:{provider}"
     if key in _r._WARMING:
         return True
-    model = model.strip() or _default_model(manager, provider)
+    model = model.strip() or _default_model(manager, provider) or ""
     try:
         brain = getter(provider, model)
     except Exception:  # noqa: BLE001 — an unknown provider has nothing to load
@@ -99,9 +100,9 @@ async def warm_session(session_id: str, request: Request) -> dict[str, Any]:
 )
 async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
-    if svc.store.get_session(session_id) is None:
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    session = svc.store.get_session(session_id)
     cancelled = svc.is_running(session_id)
     sides = 0
     if session.surface == "jarvis":
@@ -149,3 +150,36 @@ async def stop_activity(
     if await asyncio.to_thread(svc.store.get_session, session_id) is None:
         raise HTTPException(status_code=404, detail="session not found")
     return {"accepted": await svc.stop_activity(session_id, body.turn_id, body.task_id)}
+
+
+@router.post(
+    "/sessions/{session_id}/delegated/{run_id}/intervene",
+    summary="Pause or steer the delegated turn that reported a drift alert",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def intervene(
+    session_id: str, run_id: str, body: DriftActionBody, request: Request,
+) -> dict[str, bool]:
+    from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
+    from dodaios.orchestrator.verification.live_watch import allows
+
+    svc = await _r._async_service(request)
+    sid = body.worker_session_id
+    if not allows(svc, run_id, sid, body.turn_id, body.action, session_id):
+        raise HTTPException(status_code=409, detail="This delegated action is no longer available.")
+    if body.action == "pause":
+        # A pause stops just this turn. A new message can continue the thread.
+        send_queue.pause(svc, sid)
+        accepted = await svc.cancel(sid, expected_turn_id=body.turn_id)
+    else:
+        if not body.text.strip():
+            raise HTTPException(status_code=422, detail="A steering message is required.")
+        author = None
+        if ASSISTANT_CALL_HEADER in request.headers:
+            from dodaios.society.roster import LEAD_AGENT_ID
+
+            author = {"agent_id": LEAD_AGENT_ID, "name": svc._assistant_name()}
+        accepted = await svc.steer(sid, body.text, author=author, expected_turn_id=body.turn_id)
+    if not accepted:
+        raise HTTPException(status_code=409, detail="The delegated turn has moved on.")
+    return {"accepted": True}

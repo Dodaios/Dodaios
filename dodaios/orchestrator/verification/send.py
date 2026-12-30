@@ -17,9 +17,11 @@ recorder nor the result hand-back reads it as the person stepping in.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from typing import Any
 
 from . import prompts
+from .run_context import RunContext
 
 __all__ = ["Refused", "follow_up", "is_follow_up"]
 
@@ -61,21 +63,25 @@ def _why_not(service: Any, session_id: str) -> str:
 
 
 async def follow_up(
-    service: Any, session_id: str, prompt: str, *, run_id: str, iteration: int
+    service: Any, session_id: str, prompt: str, *, run_id: str, iteration: int,
+    expected_turn: str = "", context: RunContext | None = None,
 ) -> str:
     """Send one follow-up order into ``session_id``. Returns the id of the turn it started."""
     from dodaios.agent_chat.service import NoSuchSession, SessionBusy
     from dodaios.safety.bypass import as_ordered
 
-    reason = _why_not(service, session_id)
+    reason = await asyncio.to_thread(_why_not, service, session_id)
     if reason:
         raise Refused(reason)
-    last = service.store.latest_turn_event(session_id) or {}
+    last = await asyncio.to_thread(service.store.latest_turn_event, session_id) or {}
     checked = str((last.get("payload") or {}).get("turn_id") or "")
+    if expected_turn and (checked != expected_turn or last.get("kind") != "turn_finished"):
+        raise Refused("the thread moved on to another turn")
     # It goes on with the work it checked, so it asks as whoever ordered that does.
     order = await asyncio.to_thread(service.turn_order, session_id, checked)
     try:
-        with as_ordered(order):
+        watch = context.watching(service, run_id, session_id) if context else nullcontext()
+        with as_ordered(order), watch:
             return str(
                 await service.send(
                     session_id,

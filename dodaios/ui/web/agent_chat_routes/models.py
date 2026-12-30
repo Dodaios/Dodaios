@@ -390,3 +390,12 @@ class PreloadBody(BaseModel):
 
 class QueuedEditBody(BaseModel):
     text: str = Field(max_length=200_000)
+
+
+class DriftActionBody(BaseModel):
+    """A person's response to an alert for a specific delegated turn."""
+
+    worker_session_id: str = Field(min_length=1, max_length=200)
+    turn_id: str = Field(min_length=1, max_length=200)
+    action: Literal["pause", "steer"]
+    text: str = Field(default="", max_length=2000)

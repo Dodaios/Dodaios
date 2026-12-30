@@ -1,13 +1,8 @@
-"""A checkout of its own for every coding thread the lead starts.
+"""Linked worktrees for delegated threads.
 
-A thread used to run in its project's folder, next to every other thread of
-that project. What one run changed could then not be told from what its
-neighbours changed, and the output scan had nothing it could pin on a run. With
-``[rsi] worktree_per_run = true`` (off by default: a worktree starts from the
-remote default branch, without the person's unpushed work and without installed
-dependencies) the app makes a linked worktree on a new branch for each new thread the lead opens:
-``<repo>/.worktrees/agent-<name>-<id>``, started from the remote default branch
-when the repository has one, else from the checked-out commit.
+Parallel orders get a separate checkout from local HEAD where possible.
+With ``[rsi] worktree_per_run = true`` every new thread gets a worktree
+from the remote default branch when available, even without concurrency.
 
 Rules that keep this safe:
 
@@ -118,6 +113,29 @@ def _is_main_folder(project_folder: str, root: Path) -> bool:
         return False
 
 
+def _parallel_base(root: Path) -> str:
+    """A local commit that can be checked out without repository-supplied programs."""
+    from dodaios.core.git_safe import safe_git_prefix
+    from dodaios.self_build.code import gitcmd
+
+    # A writable checkout must keep the person's filters. In particular Git for
+    # Windows commonly sets up LFS at system scope, even for projects without it.
+    programs = gitcmd.run(
+        [
+            *safe_git_prefix(), "config", "--show-scope", "--name-only", "--get-regexp",
+            r"^(filter\..*\.(process|smudge)|hook\..*\.command|extensions\.partialclone|"
+            r"remote\..*\.promisor|include(if\..*)?\.path)$",
+        ],
+        root,
+    )
+    if programs.code not in (0, 1) or any(
+        line.startswith(("local\t", "worktree\t")) for line in programs.out.splitlines()
+    ):
+        log.info("workdir: cannot ensure a passive checkout of %s", root)
+        return ""
+    return gitcmd.out(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root)
+
+
 def localize(prompt: str, made: WorkDir) -> str:
     """The brief for a thread that runs in ``made``: its paths, and where it is.
 
@@ -160,7 +178,7 @@ class WorkDirs:
         #: How long a thread got no message; ``0`` while one of its turns runs.
         self._idle_ms = idle_ms
         self._shared = {str(repo).strip().lower() for repo in shared if str(repo).strip()}
-        #: ``False``: the setting is off; worktrees made earlier are still restored.
+        #: ``False``: only isolate parallel orders; still restore earlier worktrees.
         self._making = making
         self._free_bytes = free_bytes or (lambda folder: shutil.disk_usage(folder).free)
         self._now_ms = now_ms
@@ -170,13 +188,13 @@ class WorkDirs:
 
     # ----------------------------------------------------------------- make
 
-    def make(self, project_folder: str, label: str) -> WorkDir | None:
+    def make(self, project_folder: str, label: str, *, parallel: bool = False) -> WorkDir | None:
         """A fresh worktree for a new thread in ``project_folder``, or ``None``.
 
         ``None`` always means "run in the project folder as before"; the reason
         is logged.
         """
-        if not self._making:
+        if not self._making and not parallel:
             return None
         try:
             return self._make(project_folder, label)
@@ -203,11 +221,16 @@ class WorkDirs:
         if self._free_bytes(str(root)) < MIN_FREE_BYTES:
             log.warning("workdir: too little free disk for a worktree of %s", repo)
             return None
-        base_sha = self._base(root)
+        base_sha = self._base(root) if self._making else _parallel_base(root)
         if not base_sha:
             return None  # a repository without a commit has nothing to branch from
         branch = f"{BRANCH_PREFIX}{_slug(label)}-{uuid.uuid4().hex[:6]}"
-        prepared = git_ops.prepare(root, "new_worktree", branch=branch, base=base_sha)
+        prepared = git_ops.prepare(
+            root, "new_worktree", branch=branch, base=base_sha, run_setup=self._making
+        )
+        if not prepared.created or prepared.branch != branch or Path(prepared.folder) == root:
+            log.warning("workdir: no fresh checkout for %s", repo)
+            return None
         made = WorkDir(
             folder=str(prepared.folder),
             branch=prepared.branch or branch,
@@ -366,10 +389,12 @@ def set_dirs(value: WorkDirs | None) -> None:
     _dirs = value
 
 
-def for_new_thread(project_folder: str, label: str) -> WorkDir | None:
+def for_new_thread(
+    project_folder: str, label: str, *, parallel: bool = False
+) -> WorkDir | None:
     """A worktree for a thread about to be opened in ``project_folder``, or ``None``."""
     current = _dirs
-    return current.make(project_folder, label) if current is not None else None
+    return current.make(project_folder, label, parallel=parallel) if current is not None else None
 
 
 def bind(made: WorkDir | None, session_id: str) -> None:

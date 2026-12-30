@@ -19,6 +19,7 @@ from dodaios.orchestrator.verification import recorder as rec
 from dodaios.orchestrator.verification.store import ENDED, VerificationStore
 from dodaios.plugins.tool import verify_delegate
 from dodaios.rsi.harness_probe import Harness
+from tests.unit.orchestrator.conftest import observing
 
 TEST = "def test_sum():\n    assert add(1, 2) == 3\n"
 
@@ -56,9 +57,9 @@ class _Rig:
         self.recorder = self.new_recorder()
 
     def new_recorder(self) -> rec.RunRecorder:
-        """A recorder on the same record, as after an app restart (factory policy)."""
+        """A recorder on the same record, as after an app restart (stored observing policy)."""
         return rec.RunRecorder(
-            self.store, SimpleNamespace(store=self.chat),
+            self.store, SimpleNamespace(store=self.chat), policy_for=observing,
             probe=lambda runner: Harness(runner, "2.1.330", "2.1"), **self.more,
         )
 
@@ -108,7 +109,7 @@ def test_an_ended_run_is_scanned_and_the_result_recorded(rig, worktree: Path):
         "follow_up_withheld", "verdict",
     ]
     assert steps[3]["detail"]["findings"][0]["rule"] == "C1"
-    # Judged, and nothing sent: the factory policy does not hold the run.
+    # Judged, and nothing sent: the stored control does not hold the run.
     assert (run["verdict"], run["follow_ups"]) == ("failed", 0)
 
 

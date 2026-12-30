@@ -148,6 +148,11 @@ class Evidence:
     transient: bool = False
 
     @property
+    def local_eligible(self) -> bool:
+        """Local fallback must never displace a CI result or an ongoing check."""
+        return self.checks in (NONE, UNKNOWN) and self.landing != PR_CLOSED
+
+    @property
     def settled(self) -> bool:
         """True when reading again later would not tell more.
 
@@ -264,7 +269,7 @@ def from_payload(payload: dict[str, Any], head_sha: str) -> Evidence:
     heads = ((pull.get("commits") or {}).get("nodes")) or []
     head = (heads[-1].get("commit") if heads and isinstance(heads[-1], dict) else None) or {}
     if pull.get("merged"):
-        merge = pull.get("mergeCommit") if isinstance(pull.get("mergeCommit"), dict) else {}
+        merge = pull["mergeCommit"] if isinstance(pull.get("mergeCommit"), dict) else {}
         checks, failing = _rollup(merge.get("statusCheckRollup"))
         checked = str(merge.get("oid") or "")
         where = "the merge commit"

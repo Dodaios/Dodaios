@@ -64,6 +64,12 @@ def _view(job: jobs.Job, *, full: bool = False) -> dict[str, Any]:
     row = job.to_dict()
     if full and job.kind == "async_tool" and job.target == "coding_plan":
         row["tasks"] = job.meta.get("tasks", [])
+    if job.kind == "ide_submission" and not job.settled:
+        from dodaios.orchestrator.verification.recorder import recorder
+
+        checking = recorder()
+        if checking and (alert := checking.drift(job.id)):
+            row["drift"] = alert
     if job.state == "blocked":
         row["needs_attention"] = True
     if full and job.kind == "async_tool" and job.settled:
@@ -200,8 +206,8 @@ class AwaitJobsTool:
         if len(ids) > _MAX_IDS:
             return ToolResult(False, "", f"At most {_MAX_IDS} ids per call.")
         try:
-            timeout = float(args.get("timeout_s") if args.get("timeout_s") is not None
-                            else DEFAULT_AWAIT_S)
+            value = args.get("timeout_s")
+            timeout = float(DEFAULT_AWAIT_S if value is None else value)
         except (TypeError, ValueError):  # said to the model: the call is rejected, not retried
             return ToolResult(False, "", "'timeout_s' must be a number of seconds.")
         timeout = min(max(timeout, 1.0), MAX_AWAIT_S)

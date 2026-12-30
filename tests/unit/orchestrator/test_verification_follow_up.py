@@ -1,6 +1,6 @@
 """A run that holds stays open until its output was checked, and may get a follow-up order.
 
-A run whose policy does not hold (the factory policy) is judged the same way,
+A run whose policy does not hold (a stored control) is judged the same way,
 but no order is sent: what the driver wanted is recorded as withheld.
 """
 
@@ -27,7 +27,7 @@ from dodaios.orchestrator.verification.store import (
     VerificationStore,
 )
 from dodaios.rsi.harness_probe import Harness
-from tests.unit.orchestrator.conftest import holding
+from tests.unit.orchestrator.conftest import holding, observing
 
 TEST = "def test_sum():\n    assert add(1, 2) == 3\n"
 CODE = "def add(a, b):\n    return a + b\n"
@@ -113,10 +113,10 @@ class Rig:
         self.verdicts: list[tuple[str, str]] = []
         self.recorder = self.new_recorder()
 
-    def new_recorder(self, *, boot_id: str = "boot-a", hold: bool = True) -> rec.RunRecorder:
+    def new_recorder(self, *, boot_id: str = "boot-a", hold: bool | None = True) -> rec.RunRecorder:
         made = rec.RunRecorder(
             self.store, SimpleNamespace(store=self.chat), boot_id=boot_id,
-            policy_for=holding if hold else None,
+            policy_for=None if hold is None else (holding if hold else observing),
             probe=lambda runner: Harness(runner, "2.1.330", "2.1"),
             read_evidence=self.github, clock=self.clock, send_follow_up=self.sender,
         )
@@ -464,9 +464,9 @@ def test_a_run_that_does_not_hold_is_judged_and_its_order_withheld(rig: Rig):
     assert rig.verdicts == [("job_1", rig.sid)]
 
 
-def test_with_the_factory_policy_a_clean_run_gets_its_verdict_and_is_not_held(rig: Rig):
+def test_with_a_stored_observing_policy_a_clean_run_gets_its_verdict_and_is_not_held(rig: Rig):
     from dodaios.orchestrator.verification.probe import shape
-    from dodaios.rsi.policy import DEFAULT
+    from dodaios.rsi.policy import Policy
 
     rig.recorder = rig.new_recorder(hold=False)
     rec.set_recorder(rig.recorder)
@@ -474,7 +474,7 @@ def test_with_the_factory_policy_a_clean_run_gets_its_verdict_and_is_not_held(ri
         rig.order()
         assert rig.recorder.holds("job_1") is False
         run = rig.turn("t1", rig.commit)
-        assert run["policy_id"] == DEFAULT.id
+        assert run["policy_id"] == Policy(hold=False).id
         assert (run["state"], run["verdict"]) == (ENDED, "verified")
         # The thread's own word goes to the lead untouched: nothing is held.
         said = {"status": "completed", "report": "Done."}
