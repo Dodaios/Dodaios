@@ -670,7 +670,12 @@ difference was archived in at most 43 of 1000 lives, for *L* = 60, 150, 400 and
 8, 12 or 30 runs before it, *q* = 0.5 and 0.75 and *p* = 0.35 and 0.65. Judged
 after every run against 1 in 20 it was archived in 43 to 282; with 1 in 20 at
 every look, in up to 147. Through the store and the review after every run
-(*q* = 0.6, *p* = 0.5, 150 runs) it was archived in 11 of 300 lives. A note
+(*q* = 0.6, *p* = 0.5, 150 runs) it was archived in 11 of 300 lives. When a
+change that will merge waits for the person while a failure ends at once (40
+runs of its cell before it, 150 runs, *q* = 0.9, *p* = 0.5, the merge waiting 8
+or 20 runs on average), it was archived in 25 and 19 of 600 lives, against 26
+with no wait; counted as runs ended, as before the looks took the runs in the
+order they opened, it was 73 and 188 of 600. A note
 that drops its cell from 1 in 2 to 1 in 5 (*q* = 0.6) is archived in 595 of
 1000 lives within 60 runs, 846 within 150, 981 within 400 and all 1000 within
 1000, after a median of 26 to 51 runs (through the store, 81 of 100 within
@@ -679,7 +684,8 @@ at most 17 of 1000. #2350 asks for a lesson with a worse record "at the stated
 count" to be archived. Read against the counts after every run, that archived
 a lesson that makes no difference 3 to 6 times as often as 1 in 20. So the
 stated count stays 8 runs on each side, the first look, the later looks share
-the bar, and a lesson's whole life is held to 1 in 10, measured under 1 in 20.
+the bar, and a lesson's whole life is held to 1 in 10 while its cells' chance
+does not drift, measured under 1 in 20.
 
 What a lesson is measured with is kernel (`EVIDENCE_PATHS` in
 `dodaios/self_change/surfaces.py`: all of `dodaios/folio/`, which records and
@@ -704,15 +710,16 @@ archived last however old (`LISTED`, `ARCHIVED_LISTED`): a lesson is archived
 only after 8 prompts and 8 settled runs with it, so by then it is seldom among
 the newest. Each comes with `cell`, `runs` (the run it came from), `uses`,
 `shown_in`, `state`, `archived_ms` and `worth`, the verdict of its last look
-and the counts it was taken on: `{"verdict", "look", "judged_at", "with":
-{"clean", "of"}, "without": {"clean", "of"}, "cells": [{"cell", "with",
-"without"}], "needed", "now", "next"}`. `verdict` is `too_few`, `worse`,
-`better` (the same rule the other way) or `unclear`; `look` is which look it
-was (0 before the first, when the verdict is `too_few` and the counts are
-those as they stand) and `judged_at` the runs with it it was taken on, so the
-page can say "judged at 16 runs"; `now` holds `with`, `without` and `cells` as
-they stand; `next` is the runs with it the next look waits for (0 once
-archived). The page lists only active lessons.
+and the counts it was taken on: `{"verdict", "look", "judged_at", "open",
+"with": {"clean", "of"}, "without": {"clean", "of"}, "cells": [{"cell",
+"with", "without"}], "needed", "now", "next"}`. `verdict` is `too_few`,
+`worse`, `better` (the same rule the other way) or `unclear`; `look` is which
+look it was (0 before the first, when the verdict is `too_few` and the counts
+are those as they stand), `judged_at` the runs opened with it that it took, so
+the page can say "judged at 16 runs", and `open` how many runs it counted
+though they had not ended after two weeks; `now` holds `with`, `without` and
+`cells` as they stand; `next` is how many runs opened with it the next look
+takes (0 once archived). The page lists only active lessons.
 
 ### Which run starts next (`choice.py`)
 

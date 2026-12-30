@@ -335,9 +335,10 @@ like a rise.
 
 ## What it found on `main`
 
-- With #2350 judged at fixed looks (8, 16, 32, ... runs with a lesson, against
-  1 in 40, 20, 80, 160, ...: a life's bars add up to 1 in 10) and the choice of
-  #2346, the `planted_lessons` world archives the misleading note in 9 of seeds
+- With #2350 judged at fixed looks (the first 8, 16, 32, ... runs opened with a
+  lesson, once they and the runs before the last of them ended, against 1 in 40,
+  20, 80, 160, ...: a life's bars add up to 1 in 10) and the choice of #2346,
+  the `planted_lessons` world archives the misleading note in 9 of seeds
   1 to 20 (1, 2, 6, 7, 11, 12, 14, 15 and 20, at 8 or 16 runs with it) and the
   good note in none. Seed 1 archives it at its second look, 1 of 16 against 5
   of 12 (about 1 in 28, under that look's 1 in 20). With the bars halving from 1
