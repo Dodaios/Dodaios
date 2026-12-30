@@ -136,7 +136,9 @@ canvas sits above the chats.
   for what is already in the thread.
 - **Stop** ends the thread.
 - Each member runs with the access mode a new thread of its coding agent gets,
-  and its approval cards and safety rules are the same as in any thread. A
+  in a team Dodaios starts with that coding agent's
+  [own default mode](agentic-ide-threads.md#the-access-mode-of-an-agent-that-dodaios-starts).
+  Its approval cards and safety rules are the same as in any thread. A
   member whose turn waits for the person is marked in the header.
 
 ## Bounds

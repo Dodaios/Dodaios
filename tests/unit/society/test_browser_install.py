@@ -190,3 +190,56 @@ def test_lock_identity_survives_platform_line_endings(installer, monkeypatch, tm
     assert install.is_installed(data)
     copy.write_bytes(original + b"# changed dependency manifest\n")
     assert not install.is_installed(data)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the made-up wheel is a POSIX one")
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+def test_uv_is_checked_against_a_shipped_hash_not_the_index_answer(tmp_path, monkeypatch, system):
+    import hashlib
+    import io
+    import zipfile
+
+    from dodaios.society.browser import bootstrap
+
+    blob = io.BytesIO()
+    with zipfile.ZipFile(blob, "w") as wheel:
+        wheel.writestr(f"uv-{bootstrap.UV_VERSION}.data/scripts/uv", "#!/bin/sh\nexit 1\n")
+    data = blob.getvalue()
+    vouched = {"sha256": hashlib.sha256(data).hexdigest()}
+    names = ("manylinux_2_17_x86_64.manylinux2014_x86_64", "macosx_10_12_x86_64")
+    answer = {"urls": [
+        {"filename": f"uv-{bootstrap.UV_VERSION}-py3-none-{name}.whl", "digests": vouched,
+         "url": "https://files.pythonhosted.org/packages/uv.whl"} for name in names
+    ]}
+    monkeypatch.setattr(bootstrap.sys, "platform", system)
+    monkeypatch.setattr(bootstrap.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        bootstrap.urllib.request, "urlopen",
+        lambda url, timeout=0: io.BytesIO(
+            json.dumps(answer).encode() if str(url).endswith("/json") else data),
+    )
+    with pytest.raises(RuntimeError):
+        bootstrap.ensure_uv(tmp_path / "bootstrap")
+    assert not (tmp_path / "bootstrap" / "uv").exists()
+    # The same download, once the app was built with its hash.
+    monkeypatch.setattr(
+        bootstrap, "UV_WHEELS", dict.fromkeys(bootstrap.UV_WHEELS, vouched["sha256"])
+    )
+    assert Path(bootstrap.ensure_uv(tmp_path / "bootstrap")).is_file()
+
+
+def test_every_pip_step_takes_only_wheels_with_a_shipped_hash(installer, monkeypatch):
+    data_dir, *_ = installer
+    fake_run, steps = install._run, []
+
+    def run(cmd, **kwargs):
+        steps.append([str(part) for part in cmd])
+        return fake_run(cmd, **kwargs)
+
+    monkeypatch.setattr(install, "_run", run)
+    install.ensure_installed(data_dir)
+    pips = [cmd for cmd in steps if cmd[1:4] == ["-m", "pip", "install"]]
+    assert len(pips) == 2
+    for cmd in pips:
+        assert "--require-hashes" in cmd and "--only-binary=:all:" in cmd

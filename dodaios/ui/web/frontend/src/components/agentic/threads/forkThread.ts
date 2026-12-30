@@ -1,3 +1,6 @@
+import { fill, translate } from "@/i18n";
+import { nameFiles } from "@/lib/checkpointApi";
+import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadChatStore } from "./threadModel";
 
@@ -19,6 +22,9 @@ export async function forkCodingThread(input: {
     title: input.title,
     ...(input.upToTurnId ? { up_to_turn_id: input.upToTurnId } : {}),
   });
+  if (copy.not_restored?.length) {
+    useEventStore.getState().pushToast("warning", fill(translate("ide_threads.not_restored"), { files: nameFiles(copy.not_restored) }));
+  }
   if (input.projectId) {
     useIdeThreadsStore.getState().rememberProject(copy.session_id, input.projectId);
   }

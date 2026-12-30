@@ -48,6 +48,7 @@ async function evaluate(session, mode, input = {}) {
     expression: `(${inspectPage.toString()})(${JSON.stringify(mode)},${JSON.stringify(input)})`,
     contextId: world.executionContextId, returnByValue: true, awaitPromise: false,
   }, cleanup);
+  if (/^Error: Element changed\b/.test(result.exceptionDetails?.exception?.description)) throw new Error("Element changed");
   if (result.exceptionDetails || !result.result?.value) throw new Error("Page inspection unavailable");
   return result.result.value;
 }
@@ -169,7 +170,8 @@ async function act(session, args) {
     throw new Error("Cannot verify the active X account");
   }
   const targetArgs = {index: values.index, observation_id: args.observation_id,
-    expected_url: before.url, expected_identity: before.identity};
+    expected_url: before.url, expected_identity: before.identity,
+    expected_label: args.expected_label, waited_s: args.waited_s};
   const target = await evaluate(session, "target", targetArgs);
   if (target.href && !allowedUrl(target.href, session.domains)) throw new Error("Target website is not permitted");
   if (target.target && target.target !== "_self") {
@@ -179,6 +181,7 @@ async function act(session, args) {
   if (op === "input" && !target.editable) throw new Error("Target is not editable");
   await evaluate(session, "pointer", target);
   await cdp(session, "Input.dispatchMouseEvent", {type: "mouseMoved", x: target.x, y: target.y});
+  targetArgs.pointed = true;
   const freshTarget = await evaluate(session, "target", targetArgs);
   if (freshTarget.x !== target.x || freshTarget.y !== target.y) throw new Error("Element moved before click");
   const finalGuard = await guard(session);
@@ -241,7 +244,11 @@ export async function dispatch(message, transport = socket) {
     }
     return {manual: session.manual, message: session.manual ? "Sign in directly in Chrome. The model and preview are paused." : ""};
   }
-  if (message.op === "action") return act(session, args);
+  if (message.op === "action") return act(session, args).catch((error) => {
+    // Thrown only before the first press: the agent can look again and decide anew.
+    if (error.message !== "Element changed") throw error;
+    return {ok: false, changed: true, error: "The element changed after it was observed; nothing was pressed"};
+  });
   if (session.manual) throw new Error("Chrome is under manual control");
   if (message.op === "observe") {
     const observation = await evaluate(session, "observe");

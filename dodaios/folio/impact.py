@@ -45,10 +45,12 @@ def landed_revision(deps: Deps, project: Project, run: Run) -> str:
 def sample(folder: str, rev: str, node: str, key: str) -> float | None:
     with tempfile.TemporaryDirectory(prefix="dodaios-measure-") as temp:
         tree = Path(temp) / "tree"
-        added = gitcmd.git(["worktree", "add", "--detach", str(tree), rev], folder)
+        added = gitcmd.git(["worktree", "add", "--detach", "--no-checkout", str(tree), rev], folder)
         if not added.ok:
             return None
         try:
+            if not gitcmd.git(["read-tree", "-m", "-u", "HEAD"], tree).ok:
+                return None
             argv = checks.resolve(["python", "-m", "pytest", "-q", "-s", node], tree)
             run = gitcmd.run(argv, tree, timeout=60, env=judge._env(tree))
             values = re.findall(rf"(?m)^MEASURE {re.escape(key)}=(-?\d+(?:\.\d+)?)$", run.out)

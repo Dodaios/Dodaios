@@ -114,6 +114,12 @@ def test_builtin_name_is_refused(tmp_path: Path) -> None:
         _install(_zip(_files(look_id="pulse-ring")), tmp_path, look_id="pulse-ring")
 
 
+def test_a_damaged_file_in_the_pack_is_refused_as_a_bad_look(tmp_path: Path) -> None:
+    data = _zip(_files())
+    with pytest.raises(LookInstallError):
+        _install(data.replace(b"<p>ring</p>", b"<p>ding</p>"), tmp_path)
+
+
 def test_not_a_zip(tmp_path: Path) -> None:
     with pytest.raises(LookInstallError, match="zip"):
         _install(b"not a zip at all", tmp_path)

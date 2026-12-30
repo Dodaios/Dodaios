@@ -25,6 +25,10 @@ Only ``same`` and ``system`` count as the local user. Supported on Windows
 (``GetExtendedTcpTable``) and Linux (``/proc/net/tcp``); elsewhere there is no
 cheap, dependency-free lookup, so the check stays out of the way there.
 
+The other direction is :func:`listener_verdict`: a program that sends this
+person's control key to a loopback port asks first who listens there. That
+question is rare enough for macOS to answer it with ``lsof``.
+
 Dependency-light on purpose (stdlib only): the module is imported by the
 security boundary on the boot critical path.
 """
@@ -42,6 +46,9 @@ from typing import Any, Literal
 Verdict = Literal["same", "system", "other", "unknown"]
 #: ``(client_host, client_port, server_host, server_port) -> Verdict``
 Resolver = Callable[[str, int, str, int], Verdict]
+
+#: The verdicts that count as the local user; ``None`` is "no lookup here".
+LOCAL_USER: tuple[Verdict | None, ...] = (None, "same", "system")
 
 #: Scope key set by :func:`from_socket`. Clients cannot forge it: an ASGI
 #: scope is built by the server from the wire request, and no header or
@@ -160,8 +167,76 @@ def peer_is_local_user(scope: MutableMapping[str, Any]) -> bool:
     True when no lookup applies (an in-process request, or a platform without
     a lookup), so callers combine it with their other loopback checks.
     """
-    verdict = peer_verdict(scope)
-    return verdict is None or verdict in ("same", "system")
+    return peer_verdict(scope) in LOCAL_USER
+
+
+#: "unknown" is mostly "nobody", so a known owner says more.
+_WORST_FIRST: tuple[Verdict, ...] = ("other", "system", "same", "unknown")
+
+
+def listener_verdict(host: str, port: int) -> Verdict | None:
+    """The owner of the program that listens on loopback ``host:port``.
+
+    ``unknown`` when nobody does or nobody can tell, ``None`` on a platform
+    without a lookup. A control key goes to no other verdict than :data:`LOCAL_USER`.
+    """
+    if host == "localhost":  # a client may try either
+        both = [listener_verdict(address, port) for address in ("127.0.0.1", "::1")]
+        return min((v for v in both if v), key=_WORST_FIRST.index, default=None)
+    host = host.removeprefix("::ffff:")  # an IPv4 address in IPv6 spelling
+    # Who connects to "every address" reaches loopback.
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)  # noqa: S104 - read, not bound
+    try:
+        if sys.platform == "win32":
+            return _windows_listener(host, port)
+        if sys.platform == "darwin":
+            return _macos_listener(host, port)
+        if sys.platform.startswith("linux"):
+            return _linux_listener(host, port)
+    except Exception:  # broad-except: a failed lookup vouches for nobody
+        return "unknown"
+    return None
+
+
+def anothers_program(base_url: str) -> bool:
+    """Whether a program of another account answers ``base_url`` on this computer.
+
+    The address is looked up like the connection will be, so its spelling does not
+    matter (``127.1``, a name of the hosts file, this computer's own LAN address).
+    """
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(base_url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if not parts.hostname:
+            return False
+        found = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
+    except (OSError, ValueError):  # no address, so nothing will be sent to one either
+        return False
+    for family, _kind, _proto, _name, address in found:
+        try:  # only an address of this computer can be bound
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                probe.bind((address[0], 0, *address[2:]))
+        except OSError:  # another machine's program is not looked up here
+            continue
+        if listener_verdict(str(address[0]).partition("%")[0], port) == "other":
+            return True
+    return False
+
+
+def _serving(host: str, found: list[tuple[str, Verdict]]) -> Verdict:
+    """The verdict for whoever answers ``host`` among the listeners on its port.
+
+    The kernel prefers a listener on the address itself over one on every address.
+    """
+    every = ("::",) if ":" in host else ("0.0.0.0", "::")  # noqa: S104 - read, not bound
+    for addresses in ((host,), every):
+        verdicts = [verdict for address, verdict in found if address in addresses]
+        if verdicts:
+            return min(verdicts, key=_WORST_FIRST.index)
+    return "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -231,10 +306,129 @@ def _linux_owner(client_host: str, client_port: int, server_host: str, server_po
         uid = _uid_from_proc_table(table, client_host, client_port, server_host, server_port)
         if uid is None:
             continue
-        if uid == os.geteuid():  # type: ignore[attr-defined]  # POSIX only
-            return "same"
-        return "system" if uid == 0 else "other"
+        return _uid_verdict(uid)
     return "unknown"
+
+
+def _uid_verdict(uid: int) -> Verdict:
+    if uid == os.geteuid():  # type: ignore[attr-defined]  # POSIX only
+        return "same"
+    return "system" if uid == 0 else "other"
+
+
+_SOCK_DIAG = 4  # the netlink family; linux/sock_diag.h and linux/inet_diag.h name the rest
+_SOCK_DIAG_BY_FAMILY = 20
+_INET_DIAG_CGROUP_ID = 21
+
+
+def made_by(client: tuple[str, int], server: tuple[str, int]) -> tuple[int, int | None] | None:
+    """The account a connection's client end was made under, and the control group it was made in
+    (:func:`control_group`), which Linux also says of a program that hides what it has open.
+
+    ``None`` when this computer holds no such end, and on another system.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    import socket
+    import struct
+
+    here, there = ipaddress.ip_address(client[0]), ipaddress.ip_address(server[0])
+    family = socket.AF_INET6 if here.version == 6 else socket.AF_INET
+    asked = struct.pack("=BBxxI", family, socket.IPPROTO_TCP, 0xFFFFFFFF)  # in any state
+    asked += struct.pack("!HH16s16s", client[1], server[1], here.packed, there.packed)
+    asked += struct.pack("=I8s", 0, b"\xff" * 8)  # on any card, without a cookie
+    head = struct.pack("=IHHII", 16 + len(asked), _SOCK_DIAG_BY_FAMILY, 1, 0, 0)
+    try:
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, _SOCK_DIAG) as kernel:
+            kernel.settimeout(1.0)
+            kernel.send(head + asked)
+            said = kernel.recv(65536)
+    except OSError:  # a kernel or a sandbox without this table
+        return None
+    if struct.unpack_from("=H", said, 4)[0] != _SOCK_DIAG_BY_FAMILY:  # an error: no such end
+        return None
+    at, group = 88, None  # behind both heads, the attributes
+    while at + 4 <= len(said):
+        size, kind = struct.unpack_from("=HH", said, at)
+        if kind == _INET_DIAG_CGROUP_ID:
+            group = int(struct.unpack_from("=Q", said, at + 4)[0])
+        at += max(size + 3 & ~3, 4)
+    return int(struct.unpack_from("=I", said, 80)[0]), group
+
+
+def control_group(pid: int) -> int | None:
+    """The id of the control group a program runs in; ``None`` when Linux does not say."""
+    root = "/sys/fs/cgroup"
+    if not os.path.exists(f"{root}/cgroup.controllers"):  # beside the groups of the older kind
+        root += "/unified"
+    try:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="surrogateescape") as lines:
+            named = next((line for line in lines if line.startswith("0::")), None)
+        return None if named is None else os.stat(root + named[3:].rstrip("\n")).st_ino
+    except OSError:  # it has ended, or the groups are not to be seen from here
+        return None
+
+
+_PROC_LISTEN = "0A"
+
+
+def _linux_listener(host: str, port: int) -> Verdict:
+    found: list[tuple[str, Verdict]] = []
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, encoding="ascii", errors="replace") as fh:
+                rows = [line.split() for line in fh.read().splitlines()[1:]]
+        except OSError:  # no such table here (IPv6 off); the other one decides
+            continue
+        for fields in rows:
+            local = _proc_address(fields[1]) if len(fields) > 7 else None
+            if local is not None and local[1] == port and fields[3] == _PROC_LISTEN:
+                found.append((str(local[0]), _uid_verdict(int(fields[7]))))
+    return _serving(host, found)
+
+
+# ---------------------------------------------------------------------------
+# macOS — lsof shows an ordinary account the sockets of its own programs only.
+# ---------------------------------------------------------------------------
+
+
+def _macos_listener(host: str, port: int) -> Verdict:
+    import socket
+
+    verdict = _macos_listed(host, port)
+    if verdict == "unknown":
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
+            probe.settimeout(1.0)
+            if probe.connect_ex((host, port)) == 0:
+                # Somebody answers. This person's own program may have started since the
+                # first look; one that lsof still does not show belongs to somebody else.
+                verdict = _macos_listed(host, port)
+                return "other" if verdict == "unknown" else verdict
+    return verdict
+
+
+def _macos_listed(host: str, port: int) -> Verdict:
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    listed = subprocess.run(  # noqa: S603 - fixed program, numeric argument
+        ["/usr/sbin/lsof", "-nP", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-Fun"],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    ).stdout
+    found: list[tuple[str, Verdict]] = []
+    owner: Verdict = "unknown"
+    for line in listed.splitlines():
+        if line.startswith("u"):
+            owner = _uid_verdict(int(line[1:]))
+        elif line.startswith("n"):
+            address = line[1:].rpartition(":")[0].strip("[]")
+            found.append(("0.0.0.0" if address == "*" else address, owner))  # noqa: S104
+    return _serving(host, found)
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +437,7 @@ def _linux_owner(client_host: str, client_port: int, server_host: str, server_po
 
 _AF_INET = 2
 _AF_INET6 = 23
+_TCP_TABLE_OWNER_PID_LISTENER = 3
 _TCP_TABLE_OWNER_PID_CONNECTIONS = 4
 _ERROR_INSUFFICIENT_BUFFER = 122
 _ERROR_ACCESS_DENIED = 5
@@ -267,7 +462,7 @@ def _win32_api() -> dict[str, Any]:
         import ctypes
         from ctypes import wintypes
 
-        iphlpapi = ctypes.WinDLL("iphlpapi")  # type: ignore[attr-defined]
+        iphlpapi = ctypes.WinDLL("iphlpapi")
         get_table = iphlpapi.GetExtendedTcpTable
         get_table.argtypes = [
             ctypes.c_void_p,
@@ -279,8 +474,8 @@ def _win32_api() -> dict[str, Any]:
         ]
         get_table.restype = wintypes.DWORD
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
         kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         kernel32.OpenProcess.restype = wintypes.HANDLE
         kernel32.GetCurrentProcess.restype = wintypes.HANDLE
@@ -327,13 +522,56 @@ def _win32_api() -> dict[str, Any]:
         return _WIN32_CACHE
 
 
+def _windows_table(family: int, kind: int) -> Any | None:
+    """The TCP table of ``family``, or ``None`` when Windows does not give it."""
+    import ctypes
+    from ctypes import wintypes
+
+    get_table = _win32_api()["get_table"]
+    size = wintypes.DWORD(0)
+    get_table(None, ctypes.byref(size), False, family, kind, 0)
+    for _ in range(4):  # the table can grow between the size call and the read
+        buf = ctypes.create_string_buffer(size.value + 4096)
+        size = wintypes.DWORD(len(buf))
+        rc = get_table(buf, ctypes.byref(size), False, family, kind, 0)
+        if rc == 0:
+            return buf
+        if rc != _ERROR_INSUFFICIENT_BUFFER:
+            return None
+    return None
+
+
+def _windows_listeners(table: bytes, family: int, port: int) -> list[tuple[str, int]]:
+    """``(address, pid)`` of the listeners on ``port`` in one TCP table."""
+    import struct
+
+    # Offsets of the local address, the local port and the pid (see _windows_pid).
+    ipv4 = family == _AF_INET
+    row, at, size, port_at, pid_at = (24, 4, 4, 8, 20) if ipv4 else (56, 0, 16, 20, 52)
+    (count,) = struct.unpack_from("<I", table, 0)
+    found = []
+    for base in range(4, min(4 + count * row, len(table) - row + 1), row):
+        if table[base + port_at : base + port_at + 2] == port.to_bytes(2, "big"):
+            address = ipaddress.ip_address(bytes(table[base + at : base + at + size]))
+            found.append((str(address), int(struct.unpack_from("<I", table, base + pid_at)[0])))
+    return found
+
+
+def _windows_listener(host: str, port: int) -> Verdict:
+    found: list[tuple[str, Verdict]] = []
+    for family in (_AF_INET, _AF_INET6):
+        table = _windows_table(family, _TCP_TABLE_OWNER_PID_LISTENER)
+        if table is not None:
+            pids = _windows_listeners(table.raw, family, port)
+            found += [(address, _windows_pid_owner(pid)) for address, pid in pids]
+    return _serving(host, found)
+
+
 def _windows_pid(
     client_host: str, client_port: int, server_host: str, server_port: int
 ) -> int | None:
     """PID of the process whose socket is the client end, or ``None``."""
-    import ctypes
     import struct
-    from ctypes import wintypes
 
     try:
         client_ip = ipaddress.ip_address(client_host)
@@ -343,20 +581,8 @@ def _windows_pid(
     if client_ip.version != server_ip.version:
         return None
     family = _AF_INET if client_ip.version == 4 else _AF_INET6
-
-    get_table = _win32_api()["get_table"]
-    size = wintypes.DWORD(0)
-    get_table(None, ctypes.byref(size), False, family, _TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
-    buf = ctypes.create_string_buffer(0)
-    for _ in range(4):  # the table can grow between the size call and the read
-        buf = ctypes.create_string_buffer(size.value + 4096)
-        size = wintypes.DWORD(len(buf))
-        rc = get_table(buf, ctypes.byref(size), False, family, _TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
-        if rc == 0:
-            break
-        if rc != _ERROR_INSUFFICIENT_BUFFER:
-            return None
-    else:
+    buf = _windows_table(family, _TCP_TABLE_OWNER_PID_CONNECTIONS)
+    if buf is None:
         return None
 
     (count,) = struct.unpack_from("<I", buf, 0)
@@ -419,10 +645,13 @@ def _windows_token_user(kernel32: Any, advapi32: Any, token: Any) -> Any | None:
 def _windows_owner(
     client_host: str, client_port: int, server_host: str, server_port: int
 ) -> Verdict:
+    return _windows_pid_owner(_windows_pid(client_host, client_port, server_host, server_port))
+
+
+def _windows_pid_owner(pid: int | None) -> Verdict:
     import ctypes
     from ctypes import wintypes
 
-    pid = _windows_pid(client_host, client_port, server_host, server_port)
     if pid is None or pid == 0:
         return "unknown"
     if pid == _SYSTEM_PID:
@@ -469,10 +698,15 @@ def _windows_owner(
 
 
 __all__ = [
+    "LOCAL_USER",
     "SOCKET_SCOPE_KEY",
     "Resolver",
     "Verdict",
+    "anothers_program",
+    "control_group",
     "from_socket",
+    "listener_verdict",
+    "made_by",
     "peer_is_local_user",
     "peer_verdict",
     "set_resolver",

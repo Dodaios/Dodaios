@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_json, redact_secrets
 from dodaios.orchestrator.watchdog.checks import Finding
 
 #: A resolved finding that comes back is announced again only after this long.
@@ -140,7 +141,7 @@ class WatchdogStore:
                 "SELECT state, notified_ms FROM findings WHERE key = ?", (finding.key,)
             ).fetchone()
             fields = (
-                finding.kind, finding.title, json.dumps(finding.evidence, default=str),
+                finding.kind, finding.title, redact_json(finding.evidence),
                 json.dumps(list(finding.actions)), finding.open_ref, finding.repair,
             )
             if row is None:
@@ -234,14 +235,16 @@ class WatchdogStore:
         return cur.rowcount > 0
 
     def set_repair_result(self, key: str, text: str) -> None:
+        text = redact_secrets(text)[:300]
         with self._lock:
-            self._conn.execute("UPDATE findings SET repair_result=? WHERE key=?", (text[:300], key))
+            self._conn.execute("UPDATE findings SET repair_result=? WHERE key=?", (text, key))
             self._conn.commit()
 
     def set_judged(self, key: str, note: str) -> None:
+        note = redact_secrets(note)[:300]
         with self._lock:
             self._conn.execute(
-                "UPDATE findings SET judged=1, judge_note=? WHERE key=?", (note[:300], key)
+                "UPDATE findings SET judged=1, judge_note=? WHERE key=?", (note, key)
             )
             self._conn.commit()
 
@@ -250,10 +253,11 @@ class WatchdogStore:
     def log(
         self, event: str, *, key: str = "", kind: str = "", detail: str = "", now: int | None = None
     ) -> None:
+        detail = redact_secrets(detail)[:400]
         with self._lock:
             self._conn.execute(
                 "INSERT INTO events (ts_ms, event, key, kind, detail) VALUES (?,?,?,?,?)",
-                (now if now is not None else now_ms(), event, key, kind, detail[:400]),
+                (now if now is not None else now_ms(), event, key, kind, detail),
             )
             self._conn.execute(
                 "DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?", (_EVENTS_KEEP,)

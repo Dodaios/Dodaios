@@ -23,8 +23,8 @@ the runner and protocol shape without the argument vector.
 
 ## Runtime matrix
 
-The keys below come from `agent_chat/runner_cli/plans.py`,
-`agent_runtimes.RUNNER_RUNTIMES` and `agent_chat/runner_api.BRAIN_BY_PROVIDER`.
+The keys below come from `agent_chat/runner_cli/plans.py` and
+`agent_chat/runner_api.BRAIN_BY_PROVIDER`.
 Model-family formatting in `briefs/profiles.py` is independent of the wire
 protocol. The same model family can be reached over different transports.
 

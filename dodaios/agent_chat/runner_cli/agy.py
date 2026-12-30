@@ -304,7 +304,7 @@ def _plan_agy_acp(
         acp_mode = ""
     else:
         argv.append("--dangerously-skip-permissions=false")
-        acp_mode = "plan" if mode == "plan" else "accept-edits"
+        acp_mode = mode
     acp_model, acp_effort = _agy_acp_model_and_effort(
         model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live()
     )
@@ -342,7 +342,9 @@ def plan_agy(
     cloud: bool = False,
     cloud_env: str = "",
 ) -> CliPlan:
-    mode = normalize_permission("agy-cli", permission_mode)
+    # Only a coding thread asks before edits ("default"); an assistant's seat has no such mode.
+    source = "agy-cli" if identity is None else ""
+    mode = normalize_permission("agy-cli", permission_mode, source=source)
     work = _resolved_cwd(cwd)
     env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
     env.setdefault("AGY_CLI_HIDE_LOGO", "1")
@@ -357,13 +359,18 @@ def plan_agy(
             resume=resume,
             env=env,
         )
+    if mode == "default":
+        raise CliUnavailable(
+            "This thread asks before every edit, and Antigravity can only ask on this computer."
+        )
     # agy has no system-prompt flag: the identity rides in front of the prompt
     # on stdin, on a fresh conversation (a resumed one already knows).
     prompt = _identity_message("agy-cli", prompt, identity, resume)
-    if identity is not None and not cloud:
+    after_turn = None
+    if identity is not None and not cloud and not _REMOTE_PLANNING.get():
         # agy has no --mcp-config; a workspace plugin is how print-mode
         # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
-        dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
+        after_turn = dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
     argv = [
         *_rc.agy_argv_prefix(),
         "--output-format",
@@ -401,7 +408,7 @@ def plan_agy(
         argv += ["--conversation", resume]
     # Prompt on stdin: no argv length limit, and no ``-p`` that could swallow
     # the next flag as its value.
-    return CliPlan(argv, env, prompt, "agy", resume)
+    return CliPlan(argv, env, prompt, "agy", resume, after_turn=after_turn)
 
 
 _AGY_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}

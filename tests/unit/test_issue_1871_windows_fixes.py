@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import io
 import json
+import ntpath
+import os
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
 
 from dodaios.agent_chat import proactive_voice, runner_cli
+from dodaios.agent_chat.approval_card import resolved_path
 from dodaios.agent_chat.runner_cli import agy_model_args, agy_model_catalog
 from dodaios.credential_broker import vault_guard
+from dodaios.missions.workers.api_agent_tools import _path_behind_letters
 from dodaios.society.retirement import Retirement, retire_named_agents
 
 # --------------------------------------------------- 1: npm shim and cmd.exe
@@ -261,3 +265,16 @@ def test_an_ineligible_gemini_account_is_an_account_problem_not_a_network_one() 
         "for individuals. Please migrate to Antigravity"
     )
     assert manager._classify_provider_error(message, default="call_fail") == "account_blocked"
+
+
+def test_a_path_without_a_drive_lies_on_the_drive_of_its_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The app itself may run on another drive; the command or tool does not start there."""
+    with monkeypatch.context() as windows:
+        windows.setattr(os, "path", ntpath)
+        windows.setattr(ntpath, "lexists", lambda path: str(path) == r"Q:\secret")
+        shown = resolved_path("/secret/x", r"Q:\work")
+        opened = vault_guard._Shell("Q:/work", []).place("/secret/x")
+        judged = _path_behind_letters("-C/secret/x", PureWindowsPath("Q:/work"))
+    assert (shown, opened, judged) == (r"Q:\secret\x", "Q:/secret/x", "/secret/x")

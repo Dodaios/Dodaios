@@ -53,6 +53,8 @@ On `cancel()`, all subprocess harnesses get: first `process.terminate()` (SIGTER
 - t+~700ms: task queue pauses (`state='cancelled'` for all running)
 - t+~1500ms: pending elevation requests in the helper are answered with `{"status":"rejected_by_kill"}` and the pipe is closed
 
+**What is connected today:** the tray menu's emergency stop and "Stop everything" publish the event. `dodaios/control/wiring.py` also holds the hotkey `Ctrl+Alt+Shift+K` and the spoken kill phrase, but nothing in the app starts them, so neither stops anything yet. Escape cancels a computer-use mission while its indicator says so.
+
 ## Consequences
 
 + Kill takes effect deterministically, even in the middle of a streaming LLM call.

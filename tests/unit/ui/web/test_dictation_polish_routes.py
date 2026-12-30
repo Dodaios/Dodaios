@@ -720,6 +720,27 @@ def test_the_settings_route_names_the_provider_that_will_answer(
     assert block["spec_id"].endswith("-polish")
 
 
+def test_a_keyed_model_nobody_picked_is_offered_as_a_choice_not_as_a_missing_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a wording key, none for speech: dictations are read here and stay here."""
+    from dodaios.core import config as jarvis_config
+    from dodaios.dictation.polish import reset_polish_state
+
+    reset_polish_state()
+    monkeypatch.setattr(
+        jarvis_config,
+        "get_secret",
+        lambda key, env_fallback=None: "k" if key == "cerebras_api_key" else None,
+    )
+
+    block = client.get("/api/dictation/settings").json()["wording_provider"]
+    reset_polish_state()
+
+    assert block["ready"] is False and block["stays_here"] is True
+    assert block["secret_key"] == ""  # another key would send recordings away as well
+
+
 def test_a_host_with_no_key_still_gets_a_key_to_paste(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -30,11 +30,14 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 PREVIEW_DIR = Path(".claude") / "worktrees" / "dev-preview"
 PREVIEW_REF = "refs/dev-preview/head"
+#: In the preview worktree's git folder: the last load ran code from outside.
+UNTRUSTED_MARK = "dev-preview-untrusted"
 FRONTEND = Path("dodaios") / "ui" / "web" / "frontend"
 DIST = Path("dodaios") / "ui" / "web" / "dist"
 DEV_DATA_DIR = "data-dev"
@@ -70,12 +73,16 @@ def pull_request_number(target: str) -> str | None:
     return target if target.isdigit() else None
 
 
-def fetch_spec(target: str) -> str:
-    """The refspec that fetches ``target`` into :data:`PREVIEW_REF`."""
+def source_ref(target: str) -> str:
+    """The one ref of ``origin`` that ``target`` names, however it is written."""
     number = pull_request_number(target)
-    name = target.strip().lstrip("#")
-    source = f"refs/pull/{number}/head" if number else f"refs/heads/{name}"
-    return f"+{source}:{PREVIEW_REF}"
+    name = target.strip().lstrip("#").strip().removeprefix("refs/heads/")
+    return f"refs/pull/{number}/head" if number else f"refs/heads/{name}"
+
+
+def fetch_spec(target: str, ref: str = PREVIEW_REF) -> str:
+    """The refspec that fetches ``target`` into ``ref``."""
+    return f"+{source_ref(target)}:{ref}"
 
 
 def _answer(cmd: list[str], cwd: Path, timeout: float = 120) -> str | None:
@@ -228,8 +235,7 @@ def prepare_worktree(
     """
     trusted = True
     number = pull_request_number(target)
-    branch_name = target.strip().removeprefix("refs/heads/")
-    if not number and branch_name.startswith(QUEUE_BRANCH_PREFIX.removeprefix("refs/heads/")):
+    if source_ref(target).startswith(QUEUE_BRANCH_PREFIX):
         if not run_untrusted:
             raise SystemExit(
                 f"branch {target!r} is a GitHub merge-queue branch and may hold fork code.\n"
@@ -241,8 +247,11 @@ def prepare_worktree(
             f"WARNING: branch {target!r} is a merge-queue branch. "
             "Its code runs on this machine now."
         )
-    _git("fetch", "--quiet", "origin", fetch_spec(target), cwd=repo)
-    sha = _git("rev-parse", PREVIEW_REF, cwd=repo)
+    # A ref of its own: another run may fetch a refused pull request right now.
+    ref = f"{PREVIEW_REF}-{uuid.uuid4().hex}"
+    _git("fetch", "--quiet", "origin", fetch_spec(target, ref), cwd=repo)
+    sha = _git("rev-parse", ref, cwd=repo)
+    _git("update-ref", "-d", ref, cwd=repo)
     if number:
         why = refusal(
             sha, on_branch=on_origin_branch(repo, sha), facts=pull_request_facts(repo, number)
@@ -266,7 +275,28 @@ def prepare_worktree(
         _git("checkout", "--quiet", "--force", "--detach", sha, cwd=wt)
     else:
         _git("worktree", "add", "--quiet", "--detach", str(wt), sha, cwd=repo)
+    keep_outside_code_apart(wt, trusted=trusted)
     return wt, sha, trusted
+
+
+def keep_outside_code_apart(wt: Path, *, trusted: bool) -> None:
+    """Nothing code from outside built is served by a later load or written elsewhere."""
+    mark = Path(_git("rev-parse", "--absolute-git-dir", cwd=wt)) / UNTRUSTED_MARK
+    modules = FRONTEND / "node_modules"
+    if trusted:
+        if mark.exists():
+            for built in (wt / DIST, wt / modules):
+                if _is_link(built):
+                    _unlink_dir_link(built)
+                elif built.exists():
+                    shutil.rmtree(built)
+            mark.unlink()
+        return
+    mark.write_text("", encoding="utf-8")
+    for folder in (DIST, modules):
+        for part in (folder, *folder.parents):
+            if part != Path(".") and _is_link(wt / part):
+                raise SystemExit(f"not loaded: {part.as_posix()} is a link in that code.")
 
 
 def _is_link(path: Path) -> bool:
@@ -558,6 +588,8 @@ def main(argv: list[str] | None = None) -> int:
 
     wt, sha, trusted = prepare_worktree(repo, args.target, run_untrusted=args.run_untrusted_code)
     print(f"preview worktree: {wt} at {sha[:10]}")
+    if args.no_build and not (wt / DIST / "index.html").exists():
+        raise SystemExit("There is no frontend bundle to show. Load it without --no-build.")
     if not args.no_build:
         print(ensure_node_modules(repo, wt, share=trusted))
         print(build_frontend(wt, remember=trusted))

@@ -78,7 +78,12 @@ def get_settings() -> dict[str, Any]:
     return load_settings().to_dict()
 
 
-@router.put("/settings", summary="Change notifications: turn them on or off, set quiet hours")
+@router.put(
+    "/settings",
+    summary="Change notifications: turn them on or off, set quiet hours",
+    # It says who is rung, where and when, so an agent asks before it changes that.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def put_settings(body: SettingsPatch) -> dict[str, Any]:
     """Quiet hours are a do-not-disturb time every day."""
     patch = body.model_dump(exclude_none=True)
@@ -109,17 +114,19 @@ async def test_notification(request: Request) -> dict[str, Any]:
 @router.get("/telegram")
 def telegram_state(request: Request) -> dict[str, Any]:
     """Whether a waiting approval could reach the owner's Telegram right now."""
-    from dodaios.channels.telegram_approvals import owner_chat_id
+    from dodaios.channels.telegram_approvals import owner_chat_id, telegram_owner
 
     manager = getattr(request.app.state, "channel_manager", None)
-    connected = False
+    channel = None
     try:
-        connected = manager is not None and "telegram" in manager.started()
+        if manager is not None and "telegram" in manager.started():
+            channel = manager.get("telegram")
     except Exception:  # noqa: BLE001 — a manager mid-start counts as not connected
-        connected = False
+        channel = None
     cfg = getattr(request.app.state, "config", None) or getattr(request.app.state, "cfg", None)
-    owner = owner_chat_id(cfg) if cfg is not None else None
-    return {"connected": bool(connected), "owner_known": owner is not None}
+    live = getattr(channel, "telegram_config", None)
+    owner = telegram_owner(live) if live is not None else owner_chat_id(cfg)
+    return {"connected": channel is not None, "owner_known": owner is not None}
 
 
 @router.get("/slack")

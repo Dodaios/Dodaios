@@ -12,13 +12,16 @@ Rules this module keeps:
 
 * **One switch.** Nothing happens unless ``[screen_context].enabled`` is on —
   the same switch every other look obeys. There is no second setting.
-* **Ask-shaped, never ambient.** Only a message that refers to something by a
-  deictic ("this", "that mail", "das hier", "esto") gets a capture. Ordinary
-  messages pass through untouched and never start the capture stack.
-* **No question back.** An ambiguous "what is that?" is resolved by looking,
-  not by a clarifying question (the person turned Screen Context on). The note
-  tells the model to ignore the picture when the message plainly meant the
-  conversation.
+* **Ask-shaped, never ambient.** Only a message that points at something with
+  "this" ("summarize this", "this mail", "das hier", "esto") gets a capture.
+  So does one that names the current window, tab, page, dialog or open document.
+  "That" speaks of the conversation, or of anything: it counts in "what is
+  that?", after "translate" or "summarize" alone, and before a page or a window
+  ("what does that page say?"). Everything else passes through untouched and
+  never starts the capture stack.
+* **No question back.** "What is that?" is resolved by looking, not by a
+  clarifying question (the person turned Screen Context on). The note tells the
+  model to ignore the picture when the message plainly meant the conversation.
 * **Looking is not operating.** A request to click or type on the screen is
   Computer-Use's, and is left alone here.
 * **Fails quiet.** Any failure costs the picture, never the turn.
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -76,7 +80,7 @@ _THINGS: Final[str] = (
     r"(?:e-?mails?|mails?|messages?|pages?|documents?|docs?|files?|texts?|articles?|"
     r"invoices?|errors?|tables?|lists?|forms?|events?|invitations?|invites?|pictures?|"
     r"images?|photos?|screenshots?|windows?|tabs?|sites?|websites?|posts?|tweets?|threads?|"
-    r"chats?|offers?|orders?|receipts?|tickets?|charts?|graphs?|slides?|emails?|"
+    r"offers?|orders?|receipts?|tickets?|charts?|graphs?|slides?|emails?|"
     # German / Spanish / Portuguese  i18n-allow: input vocabulary
     r"nachricht(?:en)?|seite|dokument|datei|artikel|rechnung|fehler(?:meldung)?|"  # i18n-allow
     r"tabelle|liste|formular|termin|einladung|bild|fenster|bestellung|angebot|"  # i18n-allow
@@ -87,36 +91,123 @@ _THINGS: Final[str] = (
 )
 
 _POINTED_THING_RE: Final = re.compile(
-    r"\b(?:this|that|these|those)\s+(?:\w+\s+)?" + _THINGS + r"\b"
+    r"\b(?:this|these)\s+(?:\w+\s+)?" + _THINGS + r"\b"
     r"|\b(?:diese[nrms]?|die\s+hier|das\s+hier|der\s+hier)\s+(?:\w+\s+)?"  # i18n-allow: DE
     + _THINGS
     + r"\b"
     r"|\b(?:die|das|den)\s+" + _THINGS + r"\s+(?:hier|da)\b"  # i18n-allow: DE
-    r"|\b(?:este|esta|estos|estas|ese|esa|esos|esas)\s+(?:\w+\s+)?" + _THINGS + r"\b"
-    r"|\b(?:esse|essa|esses|essas)\s+(?:\w+\s+)?" + _THINGS + r"\b",
+    r"|\b(?:este|esta|estos|estas)\s+(?:\w+\s+)?" + _THINGS + r"\b",
     re.IGNORECASE,
 )
 
-# A verb that acts on "this" with the pronoun alone ("summarize this",
-# "fass das zusammen", "traduce esto"). The pronoun must be an object, so it
-# follows the verb directly or after a preposition.
+# A verb that acts on "this" or on "this <anything>" ("summarize this", "check
+# this contract", "traduce esto"). Not when the words say which one: work with a
+# name of its own ("explain this function"), this chat, or a time ("check this week").
+# "Remember this" and "save this" are about what was just said, and "turn this
+# off" is about a lamp: turning something INTO something needs to see it.
+_NOT_NAMED: Final[str] = (
+    r"(?!\s+(?:(?!(?:into|to|for|in|as)\b)\w+\s+)?"
+    r"(?:functions?|methods?|class(?:es)?|modules?|variables?|algorithms?|"
+    r"concepts?|ideas?|theor(?:y|ies)|approach(?:es)?|topics?|projects?|repo(?:sitor(?:y|ies))?|"
+    r"folders?|director(?:y|ies)|branch(?:es)?|commits?|chats?|conversations?|"
+    r"mornings?|afternoons?|evenings?|weeks?|weekends?|months?|years?|time|way)\b)"
+)
+_NOT_NAMED_DE: Final[str] = (  # i18n-allow: input vocabulary
+    r"(?!\s+(?:\w+\s+)?(?:funktion(?:en)?|methoden?|klassen?|module?|"  # i18n-allow
+    r"variablen?|algorithm\w+|"  # i18n-allow
+    r"konzepte?|ideen?|theorien?|ansaetze?|ansatz|themen|thema|projekte?|ordner|"  # i18n-allow
+    r"chats?|gespraeche?|unterhaltung|wochen?|monate?|jahre?|mal)\b)"  # i18n-allow
+)
+# "that" and "das" alone, with nothing after them that says what is meant.
+_ALONE: Final[str] = (
+    r"(?=\s*(?:[^\w\s]|$)|\s+(?:for|into|to|as|in|and|with|please)\b)"
+)
+_ALONE_DE: Final[str] = (  # i18n-allow: input vocabulary
+    r"(?=\s*(?:[^\w\s]|$)"
+    r"|\s+(?:mal|bitte|doch|kurz|jetzt|und|zusammen|fuer|ins?|auf|als)\b)"  # i18n-allow
+)
 _ACT_ON_IT_RE: Final = re.compile(
     r"\b(?:summari[sz]e|translate|explain|proofread|rewrite|reply\s+to|respond\s+to|"
-    r"answer|read|save|remember|track|forward|turn|convert|copy|note|check)\s+"
-    r"(?:this|that|these|those|it\s+here)\b(?!\s+(?:is|was|we|you|i|one|time|way|much|many)\b)"
+    r"answer|read|forward|convert|copy|check)\s+(?:this|these|it\s+here)\b" + _NOT_NAMED +
+    r"|\bturn\s+(?:this|these)\b[^.?!]{0,60}\binto\b"
+    r"|\b(?:summari[sz]e|translate)\s+(?:that|those)\b" + _ALONE +
+    # A page or a window is on the screen, also after "that".
+    r"|\b(?:summari[sz]e|translate|explain|read|copy\s+(?:\w+\s+){1,4}from|what\s+does|"
+    r"what(?:['’]?s|\s+is)\s+on)\s+that\s+(?:web\s?)?(?:page|site|window|tab|screen)\b"
     # Typed contractions the speech classifier does not see ("what's this?").
-    r"|\bwhat['’]?s\s+(?:this|that)(?:\s+(?:here|there|now))?\s*[.?!]*\s*$"
-    r"|\bwhat\s+does\s+(?:this|that)\s+(?:say|mean)\b"
+    r"|\bwhat(?:['’]?s|\s+is)\s+(?:this|that)(?:\s+(?:here|there|now))?\s*[.?!]*\s*$"
+    r"|\bwhat\s+does\s+this\s+(?:say|mean)\b"
     # German  i18n-allow: input vocabulary
-    r"|\b(?:fass|uebersetz|uebersetze|erklaer|erklaere|beantworte|speicher|speichere|"  # i18n-allow
-    r"merk|lies|pruef|pruefe|antworte\s+auf)\s+(?:mir\s+)?(?:mal\s+)?"  # i18n-allow
-    r"(?:das|dies|diese[ns]?|das\s+hier)\b"  # i18n-allow
+    r"|\b(?:fass|uebersetze?|erklaere?|beantworte|lies|pruefe?|antworte\s+auf)\s+"  # i18n-allow
+    r"(?:mir\s+)?(?:mal\s+)?(?:dies|das\s+hier|diese[ns]?)\b" + _NOT_NAMED_DE +  # i18n-allow
+    r"|\b(?:fass|uebersetze?)\s+(?:mir\s+)?(?:mal\s+)?das\b" + _ALONE_DE +  # i18n-allow
+    r"|\bwas\s+ist\s+das(?:\s+denn)?(?:\s+(?:hier|da))?\s*[.?!]*\s*$"  # i18n-allow
     r"|\bwas\s+steht\s+(?:da|hier)\b"  # i18n-allow
     # Spanish / Portuguese  i18n-allow: input vocabulary
     r"|\b(?:resume|resumeme|traduce|traduceme|explica|explicame|responde\s+a|"  # i18n-allow
-    r"contesta|"  # i18n-allow
-    r"guarda|lee)\s+(?:esto|eso)\b"  # i18n-allow
-    r"|\b(?:resume|traduz|explica|responde\s+a|guarda|le)\s+(?:isto|isso)\b",  # i18n-allow
+    r"contesta|lee)\s+esto\b"  # i18n-allow
+    r"|\b(?:resume|resumeme|traduce|traduceme)\s+eso\b"  # i18n-allow
+    r"|\bque\s+es\s+eso\s*[.?!]*\s*$"  # i18n-allow
+    r"|\b(?:resume|traduz|explica|responde\s+a|le)\s+isto\b"  # i18n-allow
+    r"|\b(?:resume|traduz)\s+isso\b"  # i18n-allow
+    r"|\bo\s+que\s+e\s+isso\s*[.?!]*\s*$",  # i18n-allow
+    re.IGNORECASE,
+)
+# What the shared classifier calls ambiguous ("is this right?") counts with one of these:
+# "this", or a window by its name, but not one to put something into ("add it to that page").
+_NEAR_RE: Final = re.compile(
+    r"\b(?:this|these|dies\w*|hier|est[aeo]s?|aqui|ist[oa]|nest[ae])\b"  # i18n-allow
+    r"|\bthe\s+(?:active|current|front|open)\b"
+    r"|(?<!\bto\s)\bthat\s+(?:window|tab|dialog(?:ue)?|page)\b"
+    r"|\bi[nm]\s+(?:dem|\w+en)\s+(?:fenster|tab|reiter|dialog)\b"  # i18n-allow
+    r"|(?<!\ba\s)\bess?[ae]\s+"  # i18n-allow
+    r"(?:ventana|pestana|pagina|dialogo|janela|separador)\b",  # i18n-allow
+    re.IGNORECASE,
+)
+# The current window or the open document, which the classifier knows in English only.
+_CURRENT_RE: Final = re.compile(
+    r"\b(?:aktuell|aktiv|offen|geoeffnet)e[nmrs]?\s+"  # i18n-allow
+    r"(?:fenster|tab|reiter|dialog|seite|dokument)\b"  # i18n-allow
+    r"|\b(?:ventana|pestana|pagina|dialogo|documento|janela|separador)\s+"  # i18n-allow
+    r"(?:actual|activ[ao]|abiert[ao]|atual|ativ[ao]|abert[ao])\b",  # i18n-allow
+    re.IGNORECASE,
+)
+
+
+# The message brings the thing along ("translate this into French: ...", "summarize
+# these files: a.txt", a link, a pasted text below), so "this" is not what is on
+# screen. After "reply to this mail:" comes the reply, and a question or another
+# order after the colon is no such thing either.
+_DEICTIC: Final[str] = (
+    r"(?:this|that|these|those|here|das|dies|diese[ns]?|hier|"  # i18n-allow
+    r"est[aeo]s?|eso|isto|isso)\b"  # i18n-allow
+)
+_THEN_CONTENT: Final[str] = (
+    r"\s*[:\n]\s*(?!\s|(?:wh\w+|how|is|are|does|and|then|please|thanks?|was|wie|warum|"
+    r"ist|und|dann|bitte|danke|que|como|y|e)\b)"  # i18n-allow
+)
+_BROUGHT_ALONG_RE: Final = re.compile(
+    r"https?://"
+    r"|\b" + _DEICTIC + _THEN_CONTENT +
+    r"|(?<!\bto\s)(?<!\banswer\s)(?<!\bauf\s)(?<!\bbeantworte\s)(?<!\ba\s)\b"  # i18n-allow
+    + _DEICTIC + r"(?:\s+\w+){1,2}" + _THEN_CONTENT +
+    r"|\b(?:convert|translate|uebersetze?|traduce|traduz)\s+"  # i18n-allow
+    + _DEICTIC + r"[^.?!:\n]{0,60}" + _THEN_CONTENT +
+    r"|\b" + _DEICTIC + r"\s+(?:\w+\s+){0,2}[\w./\\~-]+\.[a-z]{2,5}\b(?![\w.-]*@)",
+    re.IGNORECASE,
+)
+_ON_SCREEN_RE: Final = re.compile(
+    r"screen|appshot|window|bildschirm|monitor|fenster|pantalla|ventana|ecra|janela",  # i18n-allow
+    re.IGNORECASE,
+)
+
+# "explain this again" points at the last answer, although verb and pronoun look
+# like the pattern above.
+_IN_THE_CONVERSATION_RE: Final = re.compile(
+    r"\b(?:in\s+(?:more|greater)\s+detail|again|once\s+more|one\s+more\s+time|further)\b"
+    r"|\b(?:genauer|naeher|ausfuehrlicher|noch\s?(?:ein)?mal|nochmals)\b"  # i18n-allow
+    r"|\b(?:mas\s+detalles?|en\s+detalle|otra\s+vez|una\s+vez\s+mas|de\s+nuevo)\b"  # i18n-allow
+    r"|\b(?:mais\s+detalhes?|em\s+detalhe|outra\s+vez|mais\s+uma\s+vez|de\s+novo)\b",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -130,10 +221,11 @@ def _fold(text: str) -> str:
 def refers_to_screen(text: str) -> bool:
     """Whether ``text`` points at something on the screen with a deictic.
 
-    Deterministic regex, no model call (the turn must not wait for one). A
-    Screen Context look request ("what's on my screen", "what is this?") counts
-    through the shared classifier, so the two vocabularies cannot drift apart;
-    an operation request ("click this button") never counts.
+    Deterministic regex, no model call (the turn must not wait for one). A clear
+    look request ("what's on my screen", "read this") counts through the shared
+    classifier, so the two vocabularies cannot drift apart; one it finds
+    ambiguous needs "this" or the name of a window. An operation request
+    ("click this button") never counts.
     """
     said = (text or "").strip()
     if not said or len(said.split()) > MAX_WORDS:
@@ -141,16 +233,23 @@ def refers_to_screen(text: str) -> bool:
     from dodaios.screen_context import intent as intent_module
 
     try:
-        verdict = intent_module.classify(said)
-        if verdict.intent.value != "none":
-            return True
+        verdict = intent_module.classify(said).intent.value
         folded = _fold(said)
         if intent_module.requests_screen_operation(folded):
             return False
     except Exception:  # noqa: BLE001 — a classifier defect means "no look", never a broken turn
         log.warning("screen reference: classifier failed", exc_info=True)
         return False
-    return bool(_POINTED_THING_RE.search(folded) or _ACT_ON_IT_RE.search(folded))
+    if _BROUGHT_ALONG_RE.search(folded) and not _ON_SCREEN_RE.search(folded):
+        return False
+    if verdict in ("screen", "window"):
+        return "check that out" not in folded and "check it out" not in folded
+    return bool(
+        (verdict == "ambiguous" and _NEAR_RE.search(folded))
+        or _CURRENT_RE.search(folded)
+        or _POINTED_THING_RE.search(folded)
+        or (_ACT_ON_IT_RE.search(folded) and not _IN_THE_CONVERSATION_RE.search(folded))
+    )
 
 
 def _switch_on() -> bool:
@@ -182,7 +281,11 @@ def _saved_picture(cwd: str, image: bytes, mime: str) -> str:
     except (drops.DropError, OSError) as exc:
         log.info("screen reference: capture not saved in the chat folder (%s)", exc)
         return ""
-    return stored[0].relative_path if stored else ""
+    try:
+        os.chmod(stored[0].absolute_path, 0o600)  # nobody else on this computer reads it
+    except OSError as exc:  # a volume without modes: the turn still needs the picture
+        log.info("screen reference: capture keeps the folder's mode (%s)", exc)
+    return stored[0].relative_path
 
 
 async def screen_context_block(

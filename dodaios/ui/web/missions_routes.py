@@ -49,6 +49,7 @@ from dodaios.missions.state_machine import (
 from dodaios.missions.stream_evidence import clean_request_body
 from dodaios.missions.tool_approvals import MissionToolApprovalCoordinator
 from dodaios.missions.voice.readback import approved_summary
+from dodaios.safety.bypass import asks_first
 from dodaios.ui.web.missions_worker import extract_worker_missions
 
 logger = logging.getLogger(__name__)
@@ -507,6 +508,18 @@ async def deny_mission_tool_call(
 # ---------------------------------------------------------------------------
 
 
+def _asks_before_a_mission(request: Request) -> bool:
+    """Whether a mission whose text looks destructive waits for a second yes: not in Bypass,
+    the app's or that of the chat which starts it. What the mission does follows the app's."""
+    from dodaios.safety.bypass import bypass_counts
+
+    from .control_auth import assistant_in_bypass
+
+    safety = getattr(getattr(request.app.state, "config", None), "safety", None)
+    in_bypass = getattr(safety, "approval_mode", "ask") == "bypass" or assistant_in_bypass(request)
+    return not (in_bypass and bypass_counts())
+
+
 @router.post("/dispatch", status_code=201, openapi_extra={"x-jarvis-dangerous": True})
 async def dispatch_mission(
     body: DispatchBody,
@@ -519,8 +532,8 @@ async def dispatch_mission(
     only dispatched (PENDING header + MissionDispatched event) — the caller
     gets the ``mission_id`` back and can follow the lifecycle via WS.
 
-    Phase-5 safety gate: if the prompt looks destructive (rm -rf, drop table,
-    git push --force, etc.) AND ``confirmed=false`` -> HTTP 409 with
+    Phase-5 safety gate, not in Bypass: if the prompt looks destructive (rm -rf,
+    drop table, git push --force, etc.) AND ``confirmed=false`` -> HTTP 409 with
     ``requires_confirm: true``. The UI shows an AlertDialog, the user clicks OK,
     and re-POSTs with ``confirmed: true``.
     """
@@ -529,7 +542,7 @@ async def dispatch_mission(
     from dodaios.missions.safety.destructive_confirm import is_destructive
 
     # Phase-5 destructive_confirm gate (UI path; the voice path isn't active yet)
-    if not body.confirmed:
+    if not body.confirmed and _asks_before_a_mission(request):
         is_destr, det = is_destructive(body.prompt)
         if is_destr and det is not None:
             return JSONResponse(
@@ -820,7 +833,7 @@ async def rerun_mission(
 
     # Destructive re-gate: a re-run must not bypass the safety check the
     # original dispatch enforced. Same helper + same 409 shape as /dispatch.
-    if not body.confirmed:
+    if not body.confirmed and _asks_before_a_mission(request):
         is_destr, det = is_destructive(prompt)
         if is_destr and det is not None:
             return JSONResponse(
@@ -847,12 +860,14 @@ async def rerun_mission(
         source_actor_reason = "ui_restart"
 
     safe_language = coerce_mission_language(language)
-    new_mission_id = await mgr.dispatch(
-        prompt=prompt,
-        language=safe_language,
-        source_actor="ui",
-        parent_mission_id=mission_id,
-    )
+    # Work from outside, or of a chat that asks, stays that whoever runs it again.
+    with asks_first(await mgr.store.order_of(mission_id)):
+        new_mission_id = await mgr.dispatch(
+            prompt=prompt,
+            language=safe_language,
+            source_actor="ui",
+            parent_mission_id=mission_id,
+        )
     logger.info(
         "rerun_mission: %s (%s) of source %s as new mission %s",
         action,

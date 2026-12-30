@@ -6,9 +6,15 @@ disappears across an app close / PC restart.
 """
 
 import re
+from pathlib import Path
 
+import keyring
+import keyring.backend
 import pytest
+from keyring.errors import KeyringLocked, PasswordDeleteError
 
+from dodaios.core import config as cfg
+from dodaios.core import plugin_token_store
 from dodaios.marketplace.token_store import (
     ChunkedBackend,
     InMemoryBackend,
@@ -405,3 +411,95 @@ def test_legacy_tail_failure_preserves_manifest_and_retries_exact_extent():
     store.delete("gmail")
 
     assert backend.store == {}
+
+
+@pytest.fixture
+def file_store_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A host that kept tokens in the credential file so far."""
+    monkeypatch.setattr(cfg, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(cfg, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(cfg, "_PLATFORM_KEYRING_BACKEND", None)
+    monkeypatch.setattr(cfg, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+    plugin_token_store._invalidate_token_read_cache()  # what another test loaded
+    before = keyring.get_keyring()
+    yield tmp_path
+    keyring.set_keyring(before)
+
+
+@pytest.mark.parametrize("stored", [None, '{"access":"from-marketplace"}'])
+def test_environment_and_dotenv_are_no_source_of_plugin_tokens(
+    monkeypatch: pytest.MonkeyPatch, file_store_host: Path, stored: str | None
+) -> None:
+    if stored:
+        cfg._FileCredStore().set(cfg.KEYRING_SERVICE, "plugin_github_tokens", stored)
+    monkeypatch.setenv("PLUGIN_GITHUB_TOKENS", '{"access":"from-environment"}')
+    (file_store_host / ".env").write_text(
+        'PLUGIN_GITHUB_TOKENS={"access":"from-dotenv"}\n', encoding="utf-8"
+    )
+    tokens = TokenStore().load("github")
+    assert (tokens.access if tokens else None) == ("from-marketplace" if stored else None)
+
+
+class _LockingKeyring(keyring.backend.KeyringBackend):
+    """An OS store that refuses its next ``locked`` calls (a dismissed unlock prompt)."""
+
+    priority = 5  # type: ignore[assignment]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: dict[tuple[str, str], str] = {}
+        self.locked = 0
+
+    def _gate(self) -> None:
+        if self.locked:
+            self.locked -= 1
+            raise KeyringLocked("locked")
+
+    def get_password(self, service: str, username: str) -> str | None:
+        self._gate()
+        return self.rows.get((service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self._gate()
+        self.rows[service, username] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        self._gate()
+        if self.rows.pop((service, username), None) is None:
+            raise PasswordDeleteError("absent")
+
+
+@pytest.mark.usefixtures("file_store_host")
+@pytest.mark.parametrize("refused", [1, 2, 3, 7])
+def test_a_refused_read_never_passes_for_a_deleted_token(refused: int) -> None:
+    store = _LockingKeyring()
+    keyring.set_keyring(store)
+    TokenStore().save("github", Tokens(access="A" * 2300, refresh="REFRESH"))
+    store.locked = refused
+    try:
+        TokenStore().delete("github")
+    except RuntimeError:  # reported as not verified: the person unlocks and retries
+        store.locked = 0
+        TokenStore().delete("github")
+    assert [name for _, name in store.rows if name.startswith("plugin_github")] == []
+
+
+@pytest.mark.usefixtures("file_store_host")
+def test_a_disconnect_removes_every_piece_before_it_reports_a_kept_copy() -> None:
+    file = cfg._FileCredStore()
+    file._path().write_bytes(b"{damaged")
+    cfg._install_file_cred_backend("test")
+    TokenStore().save("github", Tokens(access="A" * 2300, refresh="REFRESH"))
+    with pytest.raises(RuntimeError, match="could not be verified"):
+        TokenStore().delete("github")
+    assert file.usernames(cfg.KEYRING_SERVICE) == ()
+
+
+def test_a_lost_size_entry_hides_no_stored_piece() -> None:
+    backend = InMemoryBackend()
+    store = TokenStore(ChunkedBackend(backend))
+    store.save("github", Tokens(access="A" * 2300))
+    del backend._store["plugin_github_tokens__b0_extent"]
+    store.delete("github")
+    assert backend._store == {}

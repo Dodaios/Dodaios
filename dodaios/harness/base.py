@@ -99,9 +99,11 @@ class SubprocessHarness:
         that could race between parallel ``invoke()`` calls. Cancel tracking
         via ``self._active_processes`` (set, safe for concurrent add/discard).
         """
+        from dodaios.safety.bypass import app_program_env
+
         t_start = time.perf_counter()
         cmd = self.build_command(task)
-        env = self.environment(task)
+        env = app_program_env(self.environment(task))
         cwd = task.cwd or None
 
         log.info("[%s] start cmd=%s", self.name, " ".join(cmd[:6]) + ("..." if len(cmd) > 6 else ""))

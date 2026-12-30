@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+
 import pytest
 
-from dodaios.memory.vault import MemoryVault
+from dodaios.memory.secret_guard import contains_secret
+from dodaios.memory.vault import MemoryVault, consolidate, episodes, foreign_import, store
+from dodaios.notify import reminders
 
 
 class Clock:
@@ -57,6 +65,77 @@ def test_invalidate_closes_without_replacement(vault):
     assert vault.list() == []
     assert vault.list(include_closed=True)[0].id == m.id
     assert not vault.invalidate(m.id)
+
+
+def test_forgotten_words_are_left_in_no_file(tmp_path):
+    def copies() -> dict[str, int]:
+        return {p.name: p.read_bytes().lower().count(b"canarykayak") for p in tmp_path.iterdir()}
+
+    vault = MemoryVault(tmp_path / "vault.db")
+    memory = vault.remember(
+        "CANARYKAYAK my locker number is 7731.", "profile", origin="user"
+    ).memory
+    assert any(copies().values())
+    assert vault.forget(memory.id) == 1
+    assert not any(copies().values())
+    vault.close()
+    assert not any(copies().values())
+
+
+def test_a_reader_elsewhere_delays_the_log_and_not_the_person(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "_LOG_RETRY_S", 0.05)
+    vault = MemoryVault(tmp_path / "vault.db")
+    memory = vault.remember("CANARYKAYAK is my boat.", "profile", origin="user").memory
+    reader = sqlite3.connect(tmp_path / "vault.db")
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM meta").fetchall()
+    started = time.monotonic()
+    assert vault.forget(memory.id) == 1
+    assert time.monotonic() - started < 2
+    reader.close()
+
+    def left() -> bool:
+        try:
+            files = [p.read_bytes().lower() for p in tmp_path.iterdir()]
+        except PermissionError:  # Windows: the vault holds a file while it cleans up
+            return True
+        return any(b"canarykayak" in data for data in files)
+
+    deadline = time.monotonic() + 10
+    while left() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not left()
+    vault.close()
+
+
+def test_forgetting_a_selection_cleans_the_files_once(tmp_path, monkeypatch):
+    waiting = []
+
+    class Timer:
+        def __init__(self, *call):
+            waiting.append(call)
+
+        def start(self):
+            """Never: only how many wait counts."""
+
+    monkeypatch.setattr(store.threading, "Timer", Timer)
+    vault = MemoryVault(tmp_path / "vault.db")
+    ids = [vault.remember(f"Boat number {i} is blue.", "profile").memory.id for i in range(20)]
+    reader = sqlite3.connect(tmp_path / "vault.db")
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM meta").fetchall()
+    ran = []
+    vault._db.set_trace_callback(ran.append)
+    assert len(vault.forget_many([*ids[:15], ids[0]]).memories) == 15
+    assert sum("optimize" in sql or "wal_checkpoint" in sql for sql in ran) == 2
+    for one in ids[15:]:
+        assert vault.forget(one) == 1
+    assert len(waiting) == 1
+    reader.close()
+    _wait_s, retry, args = waiting[0]
+    retry(*args)
+    assert (tmp_path / "vault.db-wal").stat().st_size == 0
+    vault.close()
 
 
 def test_forget_purges_every_version_and_blocks_inferred_rewrite(vault):
@@ -201,3 +280,126 @@ def test_profile_block_prioritizes_user_preferences_and_reserves_budget(vault, c
         assert block.index("Prefers short replies without emojis.") < block.index(
             "Likes formal email openings."
         )
+
+
+def _tables_with(vault: MemoryVault, word: str) -> list[str]:
+    tables = ("memory", "memory_fts", "entity", "audit", "meta")
+    return [
+        t
+        for t in tables
+        if any(word in str(tuple(r)) for r in vault._db.execute(f"SELECT * FROM {t}"))  # noqa: S608
+    ]
+
+
+def test_forget_erases_what_was_merged_into_it_and_every_same_sentence(vault, clock):
+    texts = [f"The user sees Dr Quillfeather {day}" for day in ("weekly", "on Mondays")]
+    group = [vault.remember(t, "relationship", origin="inferred").memory for t in texts]
+    merged = "The user sees Dr Quillfeather every Monday"
+    assert consolidate.apply(vault, [group], [{"ids": [m.id for m in group], "text": merged}])
+    [current] = vault.list()
+    vault.invalidate(vault.remember(merged, "profile").memory.id)
+
+    saved = vault.forget_many([current.id])
+    assert len(saved.memories) == 4
+
+    assert vault.search("Quillfeather", include_closed=True) == []
+    assert _tables_with(vault, "Quillfeather") == []
+    assert vault.restore(saved) == 4, "the short undo brings all of it back"
+
+
+def test_forget_scrubs_a_waiting_conversation_summary(vault):
+    memory = vault.remember("The user sees Dr Quillfeather on Mondays", "relationship").memory
+    episodes.enqueue(vault, "lead", 7, "They see Dr Quillfeather on Mondays. They bought a desk.")
+    episodes.enqueue(vault, "lead", 9, "They see Dr Quillfeather on Mondays.")
+    waiting = vault.get_meta(episodes.QUEUE_KEY)
+    erased = vault.forget_many([memory.id])
+    assert _tables_with(vault, "Quillfeather") == []
+    assert "They bought a desk." in str(vault.get_meta(episodes.QUEUE_KEY))
+    vault.restore(erased)
+    assert vault.get_meta(episodes.QUEUE_KEY).count("Quillfeather") == waiting.count("Quillfeather")
+
+
+def test_one_long_word_does_not_make_two_sentences_the_same(vault):
+    memory = vault.remember(
+        "The user is working on the presentation for Stuttgart", "project"
+    ).memory
+    waiting = "They booked a flight to Stuttgart. The presentation of the kitchen was nice."
+    episodes.enqueue(vault, "lead", 7, waiting)
+    vault.forget(memory.id)
+    assert waiting in str(vault.get_meta(episodes.QUEUE_KEY))
+
+
+def test_forget_takes_the_sentence_out_of_another_memorys_quote(vault):
+    said = "My doctor is Quillfeather and I drive a Skoda"
+    learned = {"origin": "inferred", "source": {"evidence": "My doctor is Quillfeather"}}
+    doctor = vault.remember("The user's doctor is Quillfeather", **learned).memory
+    car = vault.remember("The user drives a Skoda", source={"evidence": said, "via": "x"}).memory
+    vault.invalidate(vault.remember("The user drives a Fiat").memory.id, reason=said)
+    erased = vault.forget_many([doctor.id])
+    assert vault.get(car.id).source == {"evidence": "[withheld]", "via": "x"}
+    assert _tables_with(vault, "Quillfeather") == []
+    vault.restore(erased)
+    assert vault.get(car.id).source["evidence"] == said
+
+
+def test_forgetting_a_task_leaves_an_open_reminder_with_the_same_words(vault, clock):
+    tomorrow = datetime.fromisoformat(vault.now()) + timedelta(days=1)
+    task = reminders.create_task(vault, "Call mum").memory
+    reminder = reminders.create_reminder(vault, "Call mum", tomorrow).memory
+    assert vault.forget(task.id) == 1
+    reminders.mark_done(vault, reminder.id)
+    again = reminders.create_reminder(vault, "Call mum", tomorrow + timedelta(days=1)).memory
+    assert vault.forget(reminder.id) == 1
+    assert [row["id"] for row in reminders.list_due(vault)] == [again.id]
+
+
+def test_a_large_selection_is_forgotten_in_one_sweep(vault, monkeypatch):
+    sweeps = []
+    monkeypatch.setattr(vault, "_sweep_files", lambda: sweeps.append(1))
+    ids = [vault.remember(f"Note {n} about subject {n * 7}").memory.id for n in range(30)]
+    assert len(vault.forget_many(ids).memories) == 30
+    assert len(sweeps) == 1
+
+
+def test_forget_leaves_no_bytes_in_the_files(vault):
+    memory = vault.remember("The user sees Dr Quillfeather", "relationship").memory
+    vault.remember("The user lives in Berlin", "profile")
+    vault.forget(memory.id)
+    files = [vault.path, Path(f"{vault.path}-wal")]
+    left = [f.name for f in files if f.exists() and b"quillfeather" in f.read_bytes().lower()]
+    assert left == []
+    assert vault._db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+
+def test_a_forgotten_sentence_stays_forgotten_under_every_kind(vault):
+    text = "The user prefers tea over coffee"
+    vault.forget(vault.remember(text, "preference").memory.id)
+    assert vault.remember(text, "profile", origin="inferred").action == "blocked"
+    assert vault.remember(text, "profile", asked=False).action == "blocked"
+    other = vault.remember("The user drinks water", "profile").memory
+    assert vault.supersede(other.id, text, origin="inferred").action == "blocked"
+    # Saving it again is the user's choice, and it lifts every tombstone of it.
+    assert vault.remember(text, "profile").action == "added"
+    assert vault.tombstones() == []
+
+
+@pytest.mark.parametrize("read", ["saying", "get", "list", "search", "history", "get_meta"])
+def test_a_read_waits_for_the_lock_that_closing_takes(vault, read):
+    """The learning loop reads in threads of its own. A file that is closed meanwhile takes the
+    whole process down."""
+    args = {"saying": ["I like tea"], "search": ["tea"], "list": []}.get(read, ["an id"])
+    with ThreadPoolExecutor(1) as pool:
+        with vault.exclusive():
+            reading = pool.submit(getattr(vault, read), *args)
+            with pytest.raises(TimeoutError):
+                reading.result(timeout=0.2)
+        assert not reading.result(timeout=5)
+
+
+def test_a_header_line_is_refused_before_its_line_breaks_go(vault):
+    header = "Header for my home server:\nAuthorization: dXNlcjpwYXNzd29yZA12"
+    assert contains_secret(header)
+    assert vault.remember(header).action == "refused"
+    old = vault.remember("The user runs a home server.").memory
+    assert vault.supersede(old.id, header).action == "refused"
+    assert foreign_import.save(vault, [{"text": header}])["refused"] == 1

@@ -57,43 +57,32 @@ def test_enable_with_user_id_locks_owner(monkeypatch):
     calls = {}
     monkeypatch.setattr(dc, "set_secret", lambda k, v: True)
     monkeypatch.setattr(dc, "_set_discord_enabled", lambda on: None)
-    monkeypatch.setattr(
-        dc, "_add_discord_allowed_user_id", lambda uid: calls.__setitem__("uid", uid)
-    )
-    monkeypatch.setattr(dc, "_set_discord_pairing", lambda on: calls.__setitem__("pairing", on))
+    monkeypatch.setattr(dc, "_lock_discord_to_owner", lambda uid: calls.__setitem__("uid", uid))
     dc.on_discord_connected("bot-token", 4242)
     assert calls["uid"] == 4242
-    assert calls["pairing"] is False
 
 
 def test_owner_lock_enables_channel_last(monkeypatch):
-    # Security: the allowlist + pairing-off must be persisted BEFORE the enable
-    # flag, so a crash mid-sequence never leaves the channel enabled with an open
-    # (pair-on-first-DM) allowlist.
+    # Security: the allowlist + pairing-off (one write) must be persisted BEFORE
+    # the token and the enable flag, so a crash mid-sequence never leaves the
+    # channel enabled with an open (pair-on-first-DM) allowlist.
     order: list = []
     monkeypatch.setattr(dc, "set_secret", lambda k, v: order.append("secret") or True)
     monkeypatch.setattr(dc, "_set_discord_enabled", lambda on: order.append(("enabled", on)))
-    monkeypatch.setattr(dc, "_add_discord_allowed_user_id", lambda uid: order.append("allowlist"))
-    monkeypatch.setattr(dc, "_set_discord_pairing", lambda on: order.append(("pairing", on)))
+    monkeypatch.setattr(dc, "_lock_discord_to_owner", lambda uid: order.append(("lock", uid)))
 
     dc.on_discord_connected("bot-token", 4242)
 
-    assert order[-1] == ("enabled", True)
-    assert order.index("allowlist") < order.index(("enabled", True))
-    assert order.index(("pairing", False)) < order.index(("enabled", True))
+    assert order == [("lock", 4242), "secret", ("enabled", True)]
 
 
 def test_enable_without_user_id_leaves_allowlist_untouched(monkeypatch):
-    calls = {"uid": "untouched", "pairing": "untouched"}
+    calls = {"uid": "untouched"}
     monkeypatch.setattr(dc, "set_secret", lambda k, v: True)
     monkeypatch.setattr(dc, "_set_discord_enabled", lambda on: None)
-    monkeypatch.setattr(
-        dc, "_add_discord_allowed_user_id", lambda uid: calls.__setitem__("uid", uid)
-    )
-    monkeypatch.setattr(dc, "_set_discord_pairing", lambda on: calls.__setitem__("pairing", on))
+    monkeypatch.setattr(dc, "_lock_discord_to_owner", lambda uid: calls.__setitem__("uid", uid))
     dc.on_discord_connected("bot-token", None)
     assert calls["uid"] == "untouched"
-    assert calls["pairing"] == "untouched"
 
 
 def test_enable_raises_when_secret_store_fails(monkeypatch):

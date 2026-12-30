@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from dodaios.core.redact import secret_kinds
 from dodaios.memory.learning.guard import contains_secret, hidden_characters
 from dodaios.memory.vault import runtime as vault_runtime
 from dodaios.memory.vault.models import Memory
@@ -87,7 +88,8 @@ def usable(text: str) -> bool:
     words = text.split()
     if not _MIN_WORDS <= len(words) <= _MAX_WORDS or text.lstrip().startswith("/"):
         return False
-    return not (hidden_characters(text) or contains_secret(text))
+    # A memory may keep a link with ``?token=`` in it; this text is sent to a model again.
+    return not (hidden_characters(text) or contains_secret(text) or secret_kinds(text))
 
 
 def candidates_for(vault: MemoryVault, text: str, in_mind: frozenset[str]) -> tuple[Memory, ...]:

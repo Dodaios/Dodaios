@@ -7,6 +7,7 @@ REST/CLI keep the SAFE-auto / ASK-confirm split. The store carries the policy:
 """
 from __future__ import annotations
 
+import time
 import tomllib
 from pathlib import Path
 
@@ -20,7 +21,8 @@ from dodaios.core.self_mod import (
     SecretAccessError,
     SelfModAudit,
 )
-from dodaios.core.self_mod.schema import MutationRequest
+from dodaios.core.self_mod.errors import SelfModError
+from dodaios.core.self_mod.schema import AuditActor, MutationRequest
 
 FIXTURE = Path(__file__).parent / "fixtures" / "minimal_dodaios.toml"
 
@@ -89,3 +91,40 @@ class TestDefaultSafeOnly:
             store.create(_req("trigger.session_idle_timeout_s", "not-a-number"))
         assert len(store) == 0
         assert writer.config_path.read_text(encoding="utf-8") == before
+
+
+class TestEveryAttemptIsAudited:
+    """docs/self_mod.md, section 3."""
+
+    @pytest.mark.parametrize("path", ["security.admin_password_hash", "nope.nothing"])
+    def test_a_refused_change_is_logged_without_its_value(
+        self, writer: AtomicConfigWriter, path: str
+    ) -> None:
+        store = PendingMutationStore(writer=writer)
+        with pytest.raises(SelfModError):
+            store.create(
+                MutationRequest(path=path, new_value="CANARY", actor=AuditActor.HAUPTJARVIS)
+            )
+        [entry] = store._audit.tail()
+        assert (entry["path"], entry["ok"], entry["requested_by"]) == (path, False, "hauptjarvis")
+        assert "CANARY" not in str(entry)
+
+    def test_an_expired_change_is_logged_and_gone(
+        self, writer: AtomicConfigWriter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store = PendingMutationStore(writer=writer)
+        pending = store.create(_req("tts.provider", "elevenlabs"))
+        # Setting the computer's clock back does not keep it alive.
+        started, tick = time.time(), time.monotonic()
+        monkeypatch.setattr(time, "time", lambda: started - 3600)
+        monkeypatch.setattr(time, "monotonic", lambda: tick + 301)
+        assert store.get(pending.id) is None
+        [entry] = store._audit.tail()
+        assert (entry["path"], entry["ok"], entry["error"]) == ("tts.provider", False, "expired")
+
+    def test_a_manual_restore_is_logged(self, writer: AtomicConfigWriter) -> None:
+        writer.mutate(_req("tts.speed", 1.5))
+        backup = writer.list_backups()[0].filename
+        writer.rollback(backup)
+        entry = writer._audit.tail()[-1]
+        assert (entry["new_value"], entry["ok"], entry["rolled_back"]) == (backup, True, True)

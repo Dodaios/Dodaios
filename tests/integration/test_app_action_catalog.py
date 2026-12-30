@@ -91,7 +91,6 @@ REQUESTS: dict[str, str] = {
     "undo memory forget": "POST /api/memory/vault/undo/{undo_id}",
     "add word to dictionary": "POST /api/dictionary",
     "change pet": "POST /api/pets/active",
-    "enable skill": "POST /api/skills/{name}/enable",
     "disable mcp server": "POST /api/mcps/{name}/disable",
     # Projects, terminals and git.
     "add project folder": "POST /api/chat-library/projects",
@@ -108,6 +107,8 @@ REQUESTS: dict[str, str] = {
 
 #: Not an app action: the search answers with who or what does it instead.
 POINTERS: dict[str, str] = {
+    # What a skill may do starts with the person's yes, which this tool asks for.
+    "enable skill": "skill-enable",
     "restart app": "only the person can restart",
     "switch to grid view": "arrange_app_window",
     "send prompt to terminal": "cannot write into a terminal",
@@ -243,6 +244,7 @@ def test_what_only_the_person_may_say_yes_to_is_kept_from_agents(
         "POST /api/remote-tunnel/start",
         "PATCH /api/custom-apis/connections/{api_id}",
         "POST /api/agentic-ide/git/github/review/submit",
+        "PUT /api/notify/settings",
     ):
         assert offered[route].dangerous, route
 

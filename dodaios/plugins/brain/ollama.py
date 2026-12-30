@@ -198,6 +198,7 @@ class OllamaBrain:
         # Per-model ``/api/show`` capability cache, shared by discovery and the
         # image path so one turn never probes the same download twice.
         self._caps_cache: dict[str, set[str] | None] = {}
+        self._runs_remote: set[str] = set()
         # The same answer's native context window, for the automatic sizing,
         # and the ``num_ctx`` the model's own Modelfile declares, if any.
         self._native_context: dict[str, int | None] = {}
@@ -304,14 +305,13 @@ class OllamaBrain:
                 f"Ollama not reachable at {root} — is it running? Start it "
                 "(or install from https://ollama.com/download), then retry."
             ) from exc
-        from dodaios.brain.ollama_inventory import is_hidden_alias
+        from dodaios.brain.ollama_inventory import is_cloud_row, is_hidden_alias
 
         local = [
             m
             for m in models
             if (name := str(m.get("name") or "").strip())
-            and not name.endswith(":cloud")
-            and not m.get("remote")
+            and not is_cloud_row(m)
             and not is_hidden_alias(name)
         ]
         if not local:
@@ -323,6 +323,8 @@ class OllamaBrain:
         for m in local:
             name = str(m.get("name")).strip()
             caps = await self._capabilities(name, root)
+            if name in self._runs_remote:
+                continue
             if caps is not None:
                 if "completion" not in caps:
                     continue
@@ -386,6 +388,9 @@ class OllamaBrain:
                 resp.raise_for_status()
                 shown = resp.json()
                 caps = shown.get("capabilities")
+                if shown.get("remote_host") or shown.get("remote_model"):
+                    # A custom tag can reveal its remote origin only here.
+                    self._runs_remote.add(name)
             if isinstance(caps, list):
                 caps_set = {str(c) for c in caps}
             from dodaios.brain.ollama_inventory import (  # noqa: PLC0415 — lazy (AP-26)
@@ -589,7 +594,7 @@ class OllamaBrain:
         except Exception as exc:  # broad-except: the first round's thoughts still stand
             if spoke:
                 raise
-            log.warning("ollama: the round without thinking failed (%s)", exc)
+            log.warning("ollama: the round without thinking failed (%s)", type(exc).__name__)
         finally:
             await retry.aclose()
         if not spoke and thoughts.strip():

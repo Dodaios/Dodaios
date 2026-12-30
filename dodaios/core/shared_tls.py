@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import ssl
+    from collections.abc import Callable
     from types import ModuleType
 
 #: Transport parameters the patch reads; a transport lacking any is left alone.
@@ -135,11 +136,15 @@ def install(httpx_module: ModuleType) -> bool:
     return patched
 
 
-class _InstallOnImport:
-    """One-shot ``sys.meta_path`` finder: patch httpx right after it loads."""
+class _RunAfterImport:
+    """One-shot ``sys.meta_path`` finder: call ``hook(module)`` right after ``name`` loads."""
+
+    def __init__(self, name: str, hook: Callable[[ModuleType], Any]) -> None:
+        self._name = name
+        self._hook = hook
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
-        if fullname != "httpx":
+        if fullname != self._name:
             return None
         try:
             sys.meta_path.remove(self)
@@ -153,22 +158,29 @@ class _InstallOnImport:
         if exec_module is None:
             return spec
 
-        def exec_and_install(module: ModuleType) -> None:
+        def exec_and_run(module: ModuleType) -> None:
             exec_module(module)
-            install(module)
+            self._hook(module)
 
-        loader.exec_module = exec_and_install  # type: ignore[union-attr]
+        loader.exec_module = exec_and_run  # type: ignore[union-attr]
         return spec
+
+
+def run_after_import(name: str, hook: Callable[[ModuleType], Any]) -> None:
+    """Call ``hook`` with module ``name`` now if it is loaded, else once it first is."""
+    module = sys.modules.get(name)
+    if module is not None:
+        hook(module)
+    elif not any(
+        isinstance(finder, _RunAfterImport) and finder._name == name  # noqa: SLF001 - own class
+        for finder in sys.meta_path
+    ):
+        sys.meta_path.insert(0, _RunAfterImport(name, hook))
 
 
 def install_when_imported() -> None:
     """Patch httpx now if it is loaded, else the moment it first is."""
-    module = sys.modules.get("httpx")
-    if module is not None:
-        install(module)
-        return
-    if not any(isinstance(finder, _InstallOnImport) for finder in sys.meta_path):
-        sys.meta_path.insert(0, _InstallOnImport())
+    run_after_import("httpx", install)
 
 
-__all__ = ["install", "install_when_imported", "shared_ssl_context"]
+__all__ = ["install", "install_when_imported", "run_after_import", "shared_ssl_context"]

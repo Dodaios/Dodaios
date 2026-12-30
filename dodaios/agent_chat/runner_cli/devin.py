@@ -69,8 +69,9 @@ def plan_devin(
         resume=resume,
         mode=mode,
         model=model,
-        # Bypass is Devin's own mode. What still asks there is an
-        # organisation's rule, and that stays a question for the person.
+        # Bypass is Devin's own mode. What still asks there (an organisation's
+        # rule) is answered for the person: nothing asks in Bypass.
+        auto_allow=mode == "bypass",
         auto_deny=mode == "plan",
         mcp_servers=[
             *dodaios_harness.acp_mcp_servers(app_tools.session_for(identity)),

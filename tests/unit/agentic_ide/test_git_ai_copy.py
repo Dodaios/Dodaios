@@ -158,7 +158,7 @@ def test_create_pull_request_passes_body_to_gh_and_fallback(
     recorded_args: list[list[str]] = []
     real_run = git_ops._run
 
-    def _fake_run(args, cwd, *, timeout=60, program="git", extra_env=None):
+    def _fake_run(args, cwd, *, program="git", **options):
         if program == "gh":
             recorded_args.append(list(args))
             return subprocess.CompletedProcess(
@@ -167,7 +167,7 @@ def test_create_pull_request_passes_body_to_gh_and_fallback(
                 stdout="https://example.invalid/pr/42\n",
                 stderr="",
             )
-        return real_run(args, cwd, timeout=timeout, program=program, extra_env=extra_env)
+        return real_run(args, cwd, program=program, **options)
 
     monkeypatch.setattr(git_ops, "gh_available", lambda: True)
     monkeypatch.setattr(git_ops, "push", lambda _path: "origin/feat/body")

@@ -30,7 +30,9 @@ Detection is one ``echo`` that each shell answers differently
 
 from __future__ import annotations
 
+import contextlib
 import re
+import secrets
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -414,19 +416,24 @@ def pane_launcher_script(
     agent). tmux hands its command to the login shell — fish included — so the
     only thing on that line is ``sh "<this file>" run``. A missing folder stops
     with a sentence instead of starting the agent in the home folder.
+
+    Only the ``run`` half reads the shared logins: a tmux server keeps the
+    environment it was started with and gives it to every later pane.
     """
     session = shlex.quote(name)
     folder = shlex.quote(cwd)
+    # tmux runs ``#(...)`` in a start folder; ``##`` is a plain ``#``.
+    tmux_folder = shlex.quote(cwd.replace("#", "##"))
     return (
         env_preamble(host)
-        + _source_agent_env()
         + 'if [ "${1:-}" = run ]; then\n'
+        + _source_agent_env()
         + f"  cd -- {folder} || {{ printf 'The folder %s is missing on this computer.\\n' "
         + f"{folder}; sleep 5; exit 97; }}\n"
         + f"  exec {shlex.join(argv)}\n"
         + "fi\n"
         + f'self="$HOME"/{shlex.quote(self_path)}\n'
-        + f"exec tmux -u new-session -A -s {session} -x {cols} -y {rows} -c {folder} "
+        + f"exec tmux -u new-session -A -s {session} -x {cols} -y {rows} -c {tmux_folder} "
         + '"sh \\"$self\\" run" '
         + f"\\; set-option -t {session} status off "
         + f"\\; set-option -t {session} mouse off "
@@ -465,7 +472,8 @@ async def upload_text(
     """Write ``text`` (UTF-8) to ``path`` on the computer, creating its folder.
 
     ``private`` makes the file readable by its owner only (POSIX; a Windows
-    profile folder already is).
+    profile folder already is), from the first byte on: it is written under a
+    new name and then takes the place of whatever stood at ``path``.
     """
     import asyncssh
 
@@ -481,14 +489,27 @@ async def upload_text(
                     await sftp.makedirs(folder, attrs=dir_attrs, exist_ok=True)
                 else:
                     await sftp.makedirs(folder, exist_ok=True)
-            file_attrs = (
-                asyncssh.SFTPAttrs(permissions=0o600) if private and not host.windows else None
-            )
-            open_kwargs: dict[str, object] = {"attrs": file_attrs} if file_attrs is not None else {}
-            async with sftp.open(remote, "wb", **open_kwargs) as handle:
-                await handle.write(text.encode("utf-8"))
-            if private and not host.windows:
-                await sftp.chmod(remote, 0o600)
+            data = text.encode("utf-8")
+            if not private or host.windows:
+                async with sftp.open(remote, "wb") as handle:
+                    await handle.write(data)
+                return
+            fresh = f"{remote}.{secrets.token_hex(8)}"
+            try:
+                owner_only = asyncssh.SFTPAttrs(permissions=0o600)
+                async with sftp.open(fresh, "xb", attrs=owner_only) as handle:
+                    await sftp.chmod(fresh, 0o600)  # for a server that ignores the attributes
+                    await handle.write(data)
+                try:
+                    await sftp.posix_rename(fresh, remote)
+                except asyncssh.SFTPOpUnsupported:  # not OpenSSH: its rename replaces nothing
+                    if await sftp.lexists(remote):
+                        await sftp.remove(remote)
+                    await sftp.rename(fresh, remote)
+            except (asyncssh.Error, OSError):
+                with contextlib.suppress(asyncssh.Error, OSError):  # the first error is reported
+                    await sftp.remove(fresh)
+                raise
     except (asyncssh.Error, OSError) as exc:
         raise SshError("protocol", f"A file could not be written there: {exc}") from exc
 

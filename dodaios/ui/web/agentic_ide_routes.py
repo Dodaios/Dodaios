@@ -145,10 +145,13 @@ from dodaios.agentic_ide.session import (
     prompt_sent_event,
     sanitize_prompt,
     terminals_added_event,
+    without_controls,
     workspace_changed_event,
 )
 from dodaios.agentic_ide.terminal_input import classify_terminal_input, is_terminal_report_only
 from dodaios.core import presence
+from dodaios.core.app_call import BY_AGENT
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
 from dodaios.ui.web import ide_placement
 
@@ -2104,7 +2107,15 @@ def _resolve_workspace_file(workspace_id: str, path: str) -> Path:
         raise HTTPException(status_code=404, detail="That workspace file is unavailable.") from exc
     if not target.is_file():
         raise HTTPException(status_code=404, detail="That workspace file is unavailable.")
+    _refuse_own_secret(target)
     return target
+
+
+def _refuse_own_secret(target: Path) -> None:
+    from dodaios.core.secret_files import is_own_secret_file
+
+    if is_own_secret_file(target):
+        raise HTTPException(status_code=403, detail="This file holds a secret of the app.")
 
 
 def _read_workspace_file_preview(target: Path) -> dict[str, object]:
@@ -2212,11 +2223,13 @@ async def _editor_location(workspace_id: str, path: str) -> tuple[str, str, bool
     """
     folder = await _workspace_folder(workspace_id)
     if not file_editing.is_outside_key(path):
+        await asyncio.to_thread(_refuse_own_secret, Path(folder) / path)
         return folder, path, False
     try:
         target = outside_files.granted_target(folder, path)
     except file_editing.EditError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await asyncio.to_thread(_refuse_own_secret, target)
     return str(target.parent), target.name, True
 
 
@@ -2556,6 +2569,7 @@ async def copy_workspace_entry(
 @router.post(
     "/workspaces/{workspace_id}/entries/delete",
     summary="Delete a file or folder in a workspace",
+    openapi_extra={"x-jarvis-dangerous": True},
 )
 async def delete_workspace_entry(
     workspace_id: str, req: DeleteWorkspaceEntryRequest
@@ -3052,6 +3066,7 @@ async def start_session(
             # The folder's trust pre-seed and the resume point run once this
             # has answered; every pane's start still waits for the trust.
             later=after_answer.add_task if after_answer is not None else None,
+            by_agent=BY_AGENT.get(),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3773,6 +3788,7 @@ async def add_terminal(request: Request, req: AddTerminalRequest) -> dict:
             # A pane for a computer is set up there after this returns, as for
             # a new workspace: the pane shows the copy instead of the dialog.
             on_placed=ide_placement.placement_listener(request),
+            by_agent=BY_AGENT.get(),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3844,7 +3860,7 @@ async def place_workspace(request: Request, workspace_id: str, req: PlaceRequest
 
 
 @router.post("/terminals/{name}/fork", summary="Fork a terminal's chat into a new terminal")
-async def fork_terminal(name: str, req: ForkTerminalRequest) -> dict:
+async def fork_terminal(name: str, req: ForkTerminalRequest, request: Request) -> dict:
     """Open a new pane that continues a copy of this pane's conversation.
 
     Same CLI, account, model, effort and permission stance, opened beside the
@@ -3858,6 +3874,8 @@ async def fork_terminal(name: str, req: ForkTerminalRequest) -> dict:
             worktree=req.worktree,
             name=req.name,
             direction=req.direction,
+            run_setup=ASSISTANT_CALL_HEADER not in request.headers,
+            by_agent=BY_AGENT.get(),
         )
     except SessionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3888,6 +3906,7 @@ async def add_terminals(request: Request, req: AddTerminalsRequest) -> dict:
             agent=req.agent,
             account=req.account,
             workspace_id=selected_id,
+            by_agent=BY_AGENT.get(),
         )
     except SessionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -4936,9 +4955,8 @@ async def terminal_attach(
                 # here to be described. A failure is not fatal: the reference
                 # still ships, the file simply goes undescribed.
                 try:
-                    body = await asyncio.to_thread(
-                        drops.read_for_analysis, Path(session.folder) / inside
-                    )
+                    here = await asyncio.to_thread(Path(session.folder).expanduser().resolve)  # noqa: ASYNC240
+                    body = await asyncio.to_thread(drops.read_for_analysis, here / inside)
                 except OSError as exc:
                     log.info("Agentic IDE attach: %r not readable for analysis (%s)", inside, exc)
                 else:
@@ -4952,7 +4970,7 @@ async def terminal_attach(
         if not await asyncio.to_thread(resolved.is_file):
             log.info("Agentic IDE attach: unreadable dropped path %r", candidate)
             continue
-        to_copy.append((resolved.name, resolved))
+        to_copy.append((resolved.name, await asyncio.to_thread(resolved.resolve)))
 
     # 2. Bytes the browser handed over directly. The web server has already
     #    spooled each upload to a temporary file; it is copied from there.
@@ -5018,7 +5036,8 @@ async def terminal_attach(
         else:
             # Typed, not submitted: the user still wants to say what to DO with
             # the file. A leading space keeps it off whatever they already typed.
-            if not registry.write(term.key, f"{payload} "):
+            # A file name can hold Ctrl-C or ESC; the pane would read it as a key.
+            if not registry.write(term.key, f"{without_controls(payload)} "):
                 raise HTTPException(
                     status_code=409,
                     detail=f"{term.name} is not accepting input right now.",
@@ -5154,7 +5173,8 @@ async def fanout(request: Request, req: FanOutRequest) -> dict:
         for group in req.spawn:
             try:
                 opened, capped = await registry.add_terminals(
-                    group.count, agent=group.agent, account=group.account
+                    group.count, agent=group.agent, account=group.account,
+                    by_agent=BY_AGENT.get(),
                 )
             except SessionError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -5992,7 +6012,7 @@ def _writer_candidates() -> list[tuple[str, bool]]:
 
         config = load_config()
         return [
-            (provider, resolver._subscription_connected(provider))
+            (provider, resolver.signed_in(provider))
             for provider in resolver._subscription_candidates(config)
         ]
     except Exception:  # noqa: BLE001 - a settings page must still render

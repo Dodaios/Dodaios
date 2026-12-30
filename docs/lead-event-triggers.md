@@ -32,6 +32,19 @@ default.
 - External text is quoted data inside a fenced block of the prompt and inside
   the work order of an `act` job. A trigger cannot widen what the assistant may
   do; sends, changes and deletes still go through the risk tiers and approvals.
+- An `act` job runs in the `ask` permission mode, a coding CLI's own shell and file
+  tools included. It may look, and write a draft into its own folder. Every other call
+  that asks goes to the owner's approval queue, and the job is told so. On a model that
+  cannot ask in a background chat the job does not start. A teammate the job writes to, on
+  a coding CLI in Bypass for example, works under the same rule for that turn, and so does
+  every routine the job sets up, such as the one that keeps a page current. An artifact is
+  built by a worker with a shell of its own, so the job asks before it starts one. The job
+  cannot rewrite a standing task or add to its notes; it may propose a new one.
+- What the owner changes while the model decides counts: only a rule that still stands,
+  word for word, may act, under the accept mode of that moment. A notice held during
+  quiet hours is dropped when the owner has turned triggers down since.
+- A rule that names a source the intake does not know covers nothing. `gmail` and `email`
+  mean `mail`, `google_calendar` means `calendar`.
 - The model runs on a connected subscription only. With none connected,
   candidates wait (up to a day); no API key is ever used.
 - Notices are written, never spoken, deduplicated per rule and thread for a
@@ -75,17 +88,22 @@ inbox of the connected AgentMail plugin) and the senders who may send it work
   AgentMail usage card say so.
 - Mail that reaches the address (read by the own-inbox poller, or by the Gmail
   poller when the address is an alias) takes a separate route. From an
-  allow-listed sender it is a request: observing records "would have done",
-  `auto` starts one lead routine (billing hold and approvals apply). From anyone
-  else it is only a candidate for the owner's rules, whatever the mail source
-  mode says; `ignore` still drops it.
+  allow-listed sender the provider authenticated it is a request: observing records
+  "would have done", `auto` starts one lead routine (billing hold and approvals
+  apply). From anyone else, a forged sender included, it is only a candidate for the
+  owner's rules, whatever the mail source mode says; `ignore` still drops it.
+- Authenticated means: Gmail's own check says DMARC passed for the sender's domain, or,
+  for a domain without DMARC, DKIM or SPF did. AgentMail keeps mail that failed these
+  checks out of its list. A payload that claims this route (an integration event, the
+  events API) is an ordinary event.
 - No mail server is built. Without a connected inbox plugin the setting is
   inert; the Gmail poller can still route mail to an alias of the owner's
   account.
 
 Settings and the decision log live in the society store and are read and set
 through `/api/agent-chat/lead/triggers`; the app has no screen for them since the
-front page's activity panel was removed.
+front page's activity panel was removed. The assistant can change the accept mode, the
+rules and the preparation kinds for the owner; outside Bypass each such call asks first.
 
 ## Thread subscriptions and direct delivery
 
@@ -97,9 +115,11 @@ The table is many-to-many (`thread_subscriptions.db`).
 - Later events on the thread pass stage 1 and are then handed to the owning job
   by code, with no model decision, through the kind's own message path (an
   agent's chat for a society assignment, the pane prompt for a coding pane).
+  An agent in Bypass asks in the turn such an event starts. A pane in Bypass
+  cannot, so it gets none.
   The lead's model only sees events nobody owns, or that the job could not take
-  (`busy`, `gone`, no direct path for the kind): those fall back to the lead as
-  ordinary candidates.
+  (`busy`, `gone`, no direct path for the kind, a pane in Bypass): those fall back
+  to the lead as ordinary candidates.
 - A worker can return an event outside its task with `handback_event(event_id,
   reason)`, optionally unsubscribing. The lead gets it as a normal candidate; it
   never bounces back to the same owner.
@@ -135,7 +155,10 @@ Rules that hold for all three:
 
 - Nothing is sent, booked, bought or applied. Results are stored in
   `prepared_items.db` and carry `sent: false` / `applied: false`; using one still goes
-  through the normal approval.
+  through the normal approval. The background job behind it may only look: any call that
+  would change something is refused in code, a draft, a calendar entry, a saved note or a
+  message to another agent included. The `ci_failure` job also gets a shell, which
+  it needs to try the check; what a command does there is not limited by code.
 - Delivery is passive: items show when the owner looks (`GET /api/agent-chat/lead/prepared`
   with an optional `thread_key`, the next brief, the `prepared` count and rows of the
   status light). Never a notification, never spoken. Unused items expire silently after

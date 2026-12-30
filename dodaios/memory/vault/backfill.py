@@ -56,6 +56,7 @@ def _read(db: Path, sql: str, args: tuple[Any, ...]) -> list[sqlite3.Row]:
 
 def collect_user_turns(data_dir: Path, *, since_days: int = SINCE_DAYS) -> list[str]:
     """The user's own sentences from the old chats, oldest first, personal ones only."""
+    from dodaios.agent_chat.events import person_words
     from dodaios.memory.learning.signals import has_signal
 
     cutoff_ms = int((time.time() - since_days * 86400) * 1000)
@@ -68,10 +69,12 @@ def collect_user_turns(data_dir: Path, *, since_days: int = SINCE_DAYS) -> list[
         (cutoff_ms,),
     ):
         try:
-            text = str((json.loads(row["payload"]) or {}).get("text") or "")
+            payload = json.loads(row["payload"])
         except (TypeError, ValueError):  # a malformed event is skipped
             continue
-        rows.append((int(row["ts"]), text))
+        if isinstance(payload, dict):
+            words = person_words([{"kind": "user_message", "payload": payload}])
+            rows += [(int(row["ts"]), w["content"]) for w in words]
     for row in _read(
         data_dir / "chats.db",
         "SELECT timestamp_ns AS ts, text FROM chat_messages "

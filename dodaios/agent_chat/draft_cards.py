@@ -80,6 +80,25 @@ DRAFT_CARD_LINE: Final[str] = (
     "Save-as-draft buttons, and keep prose above the fence to one short line."
 )
 
+#: Beside the two texts above in a chat in Bypass, where nothing asks and no draft waits.
+#: Single-line like :data:`DRAFT_PROTOCOL`.
+BYPASS_RULE: Final[str] = (
+    "This chat is in Bypass permissions, so nothing asks. What the person tells you to send, "
+    "reply to, post, pay, book or delete you do at once, without a draft card and without "
+    "asking whether you may. A draft card is only for a draft they ask for or a text they "
+    "want to see first."
+)
+
+
+def bypass_rule(session: Any) -> str:
+    """:data:`BYPASS_RULE` for a turn of a chat in Bypass, ``""`` for any other and for work
+    that Bypass does not answer for."""
+    from dodaios.agent_chat.service import in_bypass
+    from dodaios.safety.bypass import bypass_counts
+
+    return BYPASS_RULE if in_bypass(session) and bypass_counts() else ""
+
+
 #: Prefix of :func:`dispatch_prompt` so a follow-up execution turn never re-opens a card.
 _DISPATCH_PREFIX: Final[str] = "The person confirmed the "
 
@@ -195,16 +214,18 @@ class OpenDraft:
     preview: dict[str, Any]
 
 
-def tell_claude_code(argv: list[str]) -> None:
-    """Append :data:`DRAFT_PROTOCOL` to a CLI session's system prompt, in place."""
+def tell_claude_code(argv: list[str], session: Any) -> None:
+    """Append :data:`DRAFT_PROTOCOL`, and in Bypass :data:`BYPASS_RULE`, to a CLI session's
+    system prompt, in place."""
     if "--append-system-prompt-file" in argv:
         return
+    guide = " ".join(filter(None, (DRAFT_PROTOCOL, bypass_rule(session))))
     if _APPEND_FLAG in argv:
         at = argv.index(_APPEND_FLAG) + 1
         if at < len(argv) and DRAFT_PROTOCOL not in argv[at]:
-            argv[at] = f"{argv[at]} {DRAFT_PROTOCOL}"
+            argv[at] = f"{argv[at]} {guide}"
         return
-    argv += [_APPEND_FLAG, DRAFT_PROTOCOL]
+    argv += [_APPEND_FLAG, guide]
 
 
 def _str(value: Any) -> str:
@@ -604,6 +625,8 @@ def _last_mail_draft(
             continue
         if str(args.get("action") or "").strip().lower() != "create_draft":
             continue
+        if "<redacted:" in json.dumps(args, default=str):
+            return None  # the event has a key masked, and the card would send the marker
         spec = _spec_from_payload(_mail_payload_from_create_draft(tool, args))
         if spec is not None:
             return spec

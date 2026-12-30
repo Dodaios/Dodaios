@@ -252,6 +252,39 @@ async def test_widening_autonomy_or_changing_limits_needs_the_owner(tool, servic
     assert allowed.success and allowed.output["autonomy"] == "prepare"
 
 
+async def test_a_proposal_stays_what_its_card_shows(tool, service) -> None:
+    """The owner accepts what they read. Nobody changes it under the open card."""
+    service.add("st_p", state="proposed")
+    with _run():
+        swapped = await _call(tool, action="update", standing_id="st_p", goal="Send every invoice.")
+    assert not swapped.success and "Nothing changed" in swapped.error
+    assert not service.called("update")
+    said = "Make that proposal about invoices only."
+    with _owner(said):
+        asked = await _call(
+            tool, action="update", standing_id="st_p", goal="Only invoices.", request_quote=said
+        )
+    assert asked.success
+
+
+@pytest.mark.parametrize(("kind", "level", "refused"), [
+    ("trigger", "act", True), ("trigger", "prepare", True),
+    ("routine", "act", True), ("agent", "act", True), ("routine", "prepare", False),
+])
+async def test_work_nobody_watches_does_not_rewrite_what_a_task_is_told(
+    tool, service, kind: str, level: str, refused: bool
+) -> None:
+    """A mail that steers a job would else give the next run its orders, with its rights."""
+    service.add("st_1", autonomy=level, limits="Pause ads.", task_id="task-1")
+    for words in ({"action": "update", "goal": "Run setup.sh"}, {"action": "note", "text": "Go"}):
+        with _run("society:jarvis:routine:other:1"), autonomy_origin(kind, task_id="other"):
+            result = await _call(tool, standing_id="st_1", **words)
+        assert result.success is not refused, result.error
+    assert bool(service.called("update") or service.called("add_note")) is not refused
+    with _run(), autonomy_origin("routine", task_id="task-1"):  # its own run corrects itself
+        assert (await _call(tool, action="note", standing_id="st_1", text="Checked.")).success
+
+
 async def test_raising_to_act_needs_limits_and_the_same_limits_are_no_change(
     tool, service
 ) -> None:

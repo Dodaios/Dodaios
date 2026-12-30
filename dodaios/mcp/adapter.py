@@ -261,6 +261,11 @@ class MCPToolAdapter:
         # a connected server's tools are the first to leave a surface that
         # does not fit a small local model's window.
         self.is_mcp_tool: bool = True
+        # What the server says of itself, ``None`` for nothing. ``safety.reversibility``
+        # believes it only where the tool's name does not say otherwise.
+        self.says_read_only: bool | None = (mcp_tool_def.get("annotations") or {}).get(
+            "readOnlyHint"
+        )
         self.risk_tier: RiskTier = risk_tier
 
         # Register with the global CapabilityRegistry so the voice path

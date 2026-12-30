@@ -79,6 +79,13 @@ def _summary(event: TriggerEvent) -> dict[str, Any]:
     }
 
 
+def _may_act(settings: TriggerSettings, policy: Policy | None) -> bool:
+    """Whether a decision under ``policy`` is carried out, not only recorded."""
+    return policy is not None and (
+        settings.accept == "auto" or (settings.accept == "observe" and policy.auto)
+    )
+
+
 class TriggerService:
     def __init__(
         self,
@@ -157,10 +164,23 @@ class TriggerService:
 
     # ----------------------------------------------------------------- intake
 
-    async def submit(self, event: TriggerEvent, settings: TriggerSettings | None = None) -> str:
-        """Stage 1 for one event; returns ``candidate`` or the reason it was dropped."""
-        settings = settings or await self.settings()
+    async def submit(self, event: TriggerEvent, *, own_address: bool = False) -> str:
+        """Stage 1 for one event; returns ``candidate`` or the reason it was dropped.
+
+        ``own_address``: mail to the lead's own address is a candidate whatever the mail
+        source mode and lists say; only ``ignore`` still drops it.
+        """
         async with self._lock:
+            # Read inside the lock: a model pass may have held it while the owner changed them.
+            settings = await self.settings()
+            rule = settings.rule(event.source)
+            if own_address and rule.mode != "ignore":
+                forced = dataclasses.replace(rule, mode="candidate", senders=(), scopes=())
+                settings = dataclasses.replace(
+                    settings, sources={**settings.sources, event.source: forced},
+                    # An unproven sender is not the owner, whatever name it carries.
+                    self_senders=settings.self_senders if event.sender_verified else (),
+                )
             state = await self._load()
             if settings.accept == "off":
                 return "off"
@@ -186,11 +206,11 @@ class TriggerService:
     async def submit_agent_mail(self, event: TriggerEvent) -> str:
         """Mail that reached the lead's own address.
 
-        From an allow-listed sender it is a request: observing records "would
-        have done", ``auto`` starts one lead routine (billing hold and approvals
-        apply). From anyone else it is an ordinary candidate, whatever the mail
-        source mode says (only ``ignore`` still drops it), so the owner's rules
-        decide.
+        From an allow-listed sender the provider authenticated it is a request:
+        observing records "would have done", ``auto`` starts one lead routine
+        (billing hold and approvals apply). From anyone else, a forged sender
+        included, it is an ordinary candidate, whatever the mail source mode
+        says (only ``ignore`` still drops it), so the owner's rules decide.
         """
         settings = await self.settings()
         if settings.accept == "off":
@@ -199,21 +219,22 @@ class TriggerService:
         if not settings.agent_address or event.scope != scope:
             return "not_agent_mail"
         allowed = settings.agent_senders or settings.self_senders
-        if not (event.sender and _listed(event.sender, allowed)):
-            rule = settings.rule(event.source)
-            if rule.mode == "ignore":
-                return await self.submit(event)
-            forced = dataclasses.replace(rule, mode="candidate", senders=(), scopes=())
-            sources = {**settings.sources, event.source: forced}
-            return await self.submit(event, dataclasses.replace(settings, sources=sources))
+        if not (event.sender_verified and event.sender and _listed(event.sender, allowed)):
+            return await self.submit(event, own_address=True)
         async with self._lock:
+            settings = await self.settings()
+            if settings.accept == "off":
+                return "off"
             state = await self._load()
             self._count(state, "received")
             seen = state.setdefault("agent_seen", [])
-            if event.event_id in seen:
-                self._count(state, "dropped_duplicate")
+            dropped = "duplicate" if event.event_id in seen else (
+                "rate_limited" if self._stage1.over_rate(event.source, settings) else ""
+            )
+            if dropped:
+                self._count(state, f"dropped_{dropped}")
                 await self._save()
-                return "duplicate"
+                return dropped
             seen.append(event.event_id)
             del seen[:-500]
             policy = Policy(AGENT_MAIL_POLICY_ID, AGENT_MAIL_POLICY_TEXT, ("mail",), True)
@@ -265,17 +286,20 @@ class TriggerService:
 
     # ---------------------------------------------------------------- stage 2
 
-    async def process(self) -> bool:
-        """Decide the waiting candidates, batched. True while anything still waits."""
-        settings = await self.settings()
+    async def _expire_prepared(self) -> None:
         if self._preparer is not None:
             try:
                 await self._preparer.expire()
             except Exception:  # noqa: BLE001 - expiry is housekeeping; the pass goes on
                 log.debug("lead triggers: expiry failed", exc_info=True)
+
+    async def process(self) -> bool:
+        """Decide the waiting candidates, batched. True while anything still waits."""
+        await self._expire_prepared()
         async with self._lock:
+            settings = await self.settings()
             state = await self._load()
-            await self._flush_held(state)
+            await self._flush_held(state, settings)
             now = self._clock()
             fresh = [p for p in state["pending"] if now - float(p["queued_at"]) < PENDING_TTL_S]
             for _ in range(len(state["pending"]) - len(fresh)):
@@ -293,8 +317,16 @@ class TriggerService:
                     answer = None
                 if answer is None:
                     break
+                # The owner may have changed the rules while the model answered: only a rule
+                # that still stands, word for word, may act, under the accept mode of now.
+                asked = {p.id: p.text for p in settings.policies}
+                settings = await self.settings()
+                if settings.accept == "off":
+                    state["pending"] = []
+                    break
                 del state["pending"][: len(batch)]
-                for verdict in parse(answer, settings.policies, events):
+                standing = [p for p in settings.policies if asked.get(p.id) == p.text]
+                for verdict in parse(answer, standing, events):
                     await self._apply(state, settings, verdict)
             if not settings.policies and settings.accept != "off":
                 # Candidates without a policy have nothing to match; they are counted, not kept.
@@ -313,7 +345,7 @@ class TriggerService:
             return
         policy = settings.policy(verdict.policy_id)
         assert policy is not None  # parse() only keeps verdicts that cite a known policy
-        live = settings.accept == "auto" or (settings.accept == "observe" and policy.auto)
+        live = _may_act(settings, policy)
         record: dict[str, Any] = {
             "id": f"d{int(self._clock() * 1000)}{len(state['log'])}",
             "at": self._clock(),
@@ -426,14 +458,17 @@ class TriggerService:
             log.warning("lead triggers: notice not written", exc_info=True)
             record["outcome"] = "failed"
 
-    async def _flush_held(self, state: dict[str, Any]) -> None:
+    async def _flush_held(self, state: dict[str, Any], settings: TriggerSettings) -> None:
         if not state["held"] or self._quiet():
             return
         held, state["held"] = state["held"], []
         for item in held:
             if self._notified_recently(state, item["key"]):
                 continue
-            await self._notify(state, item["key"], item["record"])
+            if _may_act(settings, settings.policy(str(item["record"].get("policy_id") or ""))):
+                await self._notify(state, item["key"], item["record"])
+            else:  # the owner turned triggers down, or dropped the rule, since it was held
+                item["record"]["outcome"] = "would_have"
             for entry in state["log"]:
                 if entry["id"] == item["record"]["id"]:
                     entry["outcome"] = item["record"]["outcome"]
@@ -511,6 +546,10 @@ class TriggerService:
             })
             del state["log"][:-MAX_LOG]
         return bool(taken)
+
+    def delivered_to(self, event_id: str) -> list[str]:
+        """The jobs an event was handed to, the newest first."""
+        return self._subs.delivered_to(event_id) if self._subs else []
 
     async def handback(
         self, event_id: str, reason: str = "", job_id: str = "", unsubscribe: bool = False

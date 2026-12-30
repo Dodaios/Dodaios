@@ -25,8 +25,8 @@ export async function threadFromTerminal(
 export async function forkAgentChatSession(
   sessionId: string,
   input: { worktree?: boolean; name?: string; title?: string; up_to_turn_id?: string } = {},
-): Promise<AgentChatSession> {
-  const session = await json<AgentChatSession>(
+): Promise<AgentChatSession & { not_restored?: string[] }> {
+  const session = await json<AgentChatSession & { not_restored?: string[] }>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/fork`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

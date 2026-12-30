@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, mode_after_plan
+from dodaios.agent_chat.permissions import PLAN_MODES
 from dodaios.agent_chat.questions import (
     CANCELLED,
     DEFAULTED,
@@ -379,9 +379,11 @@ def format_question_answer_text(answer: QuestionAnswer) -> str:
 
 
 async def leave_cloud_plan_mode(handle: Any, runner: str) -> str:
-    """Transition a cloud coding thread from Plan mode to its build permission mode."""
+    """Transition a cloud coding thread from Plan mode to its build permission mode. A turn that
+    may do less than its thread keeps that (``service.turn_access``)."""
     from dataclasses import replace
 
+    from dodaios.agent_chat.service import modes_after_plan
     from dodaios.agent_chat.surface_kits import kit_for
     from dodaios.core.tool_read_only import set_chat_read_only
 
@@ -396,15 +398,11 @@ async def leave_cloud_plan_mode(handle: Any, runner: str) -> str:
     read = getattr(store, "get_session", None)
     sid = str(getattr(session, "session_id", "") or "")
     now = (read(sid) if callable(read) and sid else None) or session
-    build = mode_after_plan(
-        ladder_key(surface, runner),
-        str(getattr(now, "permission_mode", "") or ""),
-        str(getattr(now, "build_mode", "") or ""),
-    )
-    if store is not None and sid and build != getattr(now, "permission_mode", ""):
-        updated = await asyncio.to_thread(store.update_session, sid, permission_mode=build)
+    mode, build = modes_after_plan(handle, runner, now)
+    if store is not None and sid and mode != getattr(now, "permission_mode", ""):
+        updated = await asyncio.to_thread(store.update_session, sid, permission_mode=mode)
         now = updated or now
-        await handle.emit(make_event("session_updated", {"permission_mode": build}))
+        await handle.emit(make_event("session_updated", {"permission_mode": mode}))
     if getattr(now, "permission_mode", "") != build:
         try:
             now = replace(now, permission_mode=build)

@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -164,10 +165,24 @@ def _extra_configs(
     return extras
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def _atomic_write_text(path: Path, text: str, *, like: Path | None = None) -> None:
+    """Replace ``path`` and keep it as private as ``like`` (itself by default) is.
+
+    These files can hold tokens: a new one is readable by its owner only, and a
+    config that is a link into a dotfiles folder stays that link.
+    """
+    path = Path(os.path.realpath(path))
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = stat.S_IMODE((like or path).stat().st_mode)
+    except FileNotFoundError:  # a new file has no mode to keep: private
+        mode = 0o600
     tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(tmp, mode)
     os.replace(tmp, path)
 
 
@@ -191,7 +206,10 @@ def _trust_json(
             if spec.backup:
                 backup = cfg.with_name(cfg.name + ".jarvis-bak")
                 if not backup.exists():
-                    backup.write_text(raw, encoding="utf-8")
+                    _atomic_write_text(backup, raw, like=cfg)
+                else:  # earlier versions wrote it readable for every account
+                    allowed = backup.stat().st_mode & cfg.stat().st_mode
+                    os.chmod(backup, stat.S_IMODE(allowed))
         else:
             data = {}
         if not isinstance(data, dict):

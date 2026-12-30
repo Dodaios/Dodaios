@@ -76,7 +76,7 @@ change of load cannot move a running turn.
 | Local work changes while a turn is away | Git applies the returned patch if it fits. On conflict a recovery branch keeps the returned work. A failed delivery blocks a reset until recovery succeeds. |
 | The folder has no Git history | Copying uses an archive. There is no automatic return path for this folder. Save work on the host before sending another copy. |
 | The desktop quits | The opt-in transfer only considers live local IDE panes. Each group checks its commands before moving. Computers displays the last confirmed and unconfirmed workspace counts. Reopen an unconfirmed pane to check its location. |
-| A tunnel stops unexpectedly | The client clears an exited process's URL. If shutdown cannot be verified it retains the provider and offers Stop again. |
+| A tunnel stops unexpectedly | The client clears an exited process's URL. If shutdown cannot be verified it retains the provider and offers Stop again. A tunnel that outlived the app (a crash, a hard exit) is shown as running at the next start, with Stop. |
 
 A pane move restarts the command. Runners with transferable conversation
 files can resume. Other runners start fresh, and a pending command in the

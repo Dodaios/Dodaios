@@ -157,8 +157,10 @@ or coding workflow:
    and wake word are always reachable later in **Settings**.
 5. Desktop restarts only happen when wake-word activation or interface language
    changed during setup; fast-track setup enters the workspace in place.
-6. Permissions are requested just in time when a feature needs them and never
-   approve risky actions automatically.
+6. System permissions are requested just in time when a feature needs them. What
+   asks first is a separate choice: a new chat with your assistant asks, while
+   voice and scheduled work start in **Bypass**, where nothing asks. See [Safety
+   and Approvals](safety-and-approvals).
 
 ## Check That It Works
 

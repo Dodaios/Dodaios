@@ -11,6 +11,11 @@ terminal is unchanged.
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+import sys
+
 import httpx
 import pytest
 
@@ -23,6 +28,7 @@ from dodaios.cli_ctl.client import (
     JarvisClient,
     route_path,
 )
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: Routes the app-action catalog keeps from the assistant, one per reason.
 KEPT = [
@@ -33,6 +39,11 @@ KEPT = [
     "/api/secrets/openai",  # credentials
     "/api/self-improvement/locks",  # the person's locks on what the assistant learned
     "/api/self-improvement/locks/remove",
+    "/api/trust/resume-everything",  # only the owner lifts the owner's stop
+    # A person approves these each time, through a tool that asks.
+    "/api/mcps/files/enable",
+    "/api/marketplace/community/install/three-bullet-brief",
+    "/api/skills/notes/enable",
 ]
 
 
@@ -84,11 +95,102 @@ def test_no_spelling_of_a_kept_route_gets_through(spelling: str) -> None:
 
 
 @pytest.mark.usefixtures("as_assistant")
+@pytest.mark.parametrize(
+    ("base", "path"),
+    [
+        ("http://test", "//x/api/brain/switch"),
+        ("http://test", "x:/api/brain/switch"),
+        ("http://test/api/brain/switch?x=", "/api/tasks"),
+        ("http://test/api/control/", "/api/tasks"),
+        ("http://test", "/api/skills/../control/api-key"),
+    ],
+)
+def test_the_url_that_is_sent_decides(base: str, path: str) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={})
+
+    client = JarvisClient(base, "jctl_k", transport=httpx.MockTransport(handler))
+    with pytest.raises(ApiError):
+        client.request("POST", path, json={})
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/brain/switch", "/api/settings/approval-modes", "/api/trust/vault/secrets/X"]
+)
+def test_the_mark_reaches_the_program_the_cli_tool_starts(path: str) -> None:
+    """A real child process: importing ``dodaios`` renames ``DODAIOS_`` variables first."""
+    code = (
+        "import sys; from dodaios.cli_ctl.client import kept_from_assistant as kept; "
+        "print(kept(sys.argv[1]), kept('/api/tasks'))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, path],
+        env={**os.environ, ASSISTANT_CALLER_ENV: ASSISTANT},
+        capture_output=True, encoding="utf-8", timeout=60, check=True,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert done.stdout.split() == ["True", "False"]
+
+
+@pytest.mark.usefixtures("as_assistant")
+def test_every_operation_marked_not_an_app_action_is_refused() -> None:
+    from dodaios.api_v1 import routes as api_v1_routes
+    from dodaios.ui.web import (
+        agentic_ide_routes,
+        marketplace_routes,
+        mcp_routes,
+        self_improvement_routes,
+        skills_routes,
+    )
+
+    marked = [
+        (method, re.sub(r"\{[^}]+\}", "x1", route.path))
+        for module in (
+            agentic_ide_routes, api_v1_routes, marketplace_routes, mcp_routes,
+            self_improvement_routes, skills_routes,
+        )
+        for route in module.router.routes
+        if (getattr(route, "openapi_extra", None) or {}).get("x-jarvis-exclude")
+        for method in route.methods
+    ]
+    assert len(marked) > 10
+    seen: list[str] = []
+    for method, path in marked:
+        with pytest.raises(ApiError):
+            _client(seen).request(method, path)
+    assert seen == []
+
+
+@pytest.mark.usefixtures("as_assistant")
+def test_the_clis_own_two_reads_stay_open() -> None:
+    seen: list[str] = []
+    for path in ("/api/openapi.json", "/api/control/auth/probe"):
+        assert _client(seen).request("GET", path) == {"ok": True}
+        with pytest.raises(ApiError):
+            _client(seen).request("POST", path)
+    assert len(seen) == 2
+
+
+@pytest.mark.usefixtures("as_assistant")
 def test_the_assistant_still_reaches_every_other_route() -> None:
     seen: list[str] = []
     assert _client(seen).request("GET", "/api/tasks") == {"ok": True}
     assert _client(seen).request("POST", "/api/self-build/undo/b1") == {"ok": True}
-    assert seen == ["/api/tasks", "/api/self-build/undo/b1"]
+    # Taking access away, or reading beside a kept change, is no such step.
+    others = [
+        ("POST", "/api/mcps/files/disable"), ("POST", "/api/skills/notes/disable"),
+        ("DELETE", "/api/marketplace/community/install/x"), ("GET", "/api/trust/stop-holds"),
+        ("GET", "/api/agentic-ide/terminals"),
+        # A word of the catalog in a name is not a credential.
+        ("GET", "/api/docs/providers-and-api-keys"), ("GET", "/api/skills/password-notes"),
+    ]
+    for method, path in others:
+        assert _client(seen).request(method, path) == {"ok": True}
+    assert seen == ["/api/tasks", "/api/self-build/undo/b1", *(path for _, path in others)]
 
 
 @pytest.mark.parametrize("value", ["", "person", "assistantx"])

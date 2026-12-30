@@ -14,6 +14,7 @@ import {
   CheckSquare,
   CircleOff,
   Compass,
+  EyeOff,
   MessageSquareQuote,
   MousePointerClick,
   Pencil,
@@ -36,6 +37,7 @@ import {
   forgetMemory,
   pinMemory,
   setMemoryScope,
+  setMemorySensitive,
   useVaultHistory,
   MEMORY_KINDS,
   MEMORY_SCOPES,
@@ -671,6 +673,11 @@ function Inspector({
                 setDraft(memory.text);
                 setEditing(true);
               }}
+            />
+            <Action
+              icon={<EyeOff />}
+              label={memory.sensitivity === "sensitive" ? t("vault.private_off") : t("vault.private_on")}
+              onClick={() => act(() => setMemorySensitive(memory.id, memory.sensitivity !== "sensitive"), t("vault.updated"))}
             />
             <Action icon={<CircleOff />} label={t("vault.end")} onClick={() => act(() => endMemory(memory.id), t("vault.ended"))} />
           </>

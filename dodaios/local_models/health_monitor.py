@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.redact import redact_data
+
 log = logging.getLogger(__name__)
 
 __all__ = [
@@ -92,7 +94,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary.write_text(json.dumps(redact_data(payload), indent=2), encoding="utf-8")
         os.replace(temporary, path)
         return True
     except OSError:

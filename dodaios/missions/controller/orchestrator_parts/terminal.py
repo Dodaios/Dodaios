@@ -138,6 +138,7 @@ class _TerminalMixin(_HostBase):
                     "steps": steps,
                     "task_answers": task_answers,
                     "partial_artifacts": partial_artifacts,
+                    **_o.handed_on(),  # the resume asks too when whoever ordered it does
                 },
             ))
         except OSError:

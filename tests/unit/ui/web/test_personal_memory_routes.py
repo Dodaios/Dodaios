@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.memory.vault import lessons
 from dodaios.memory.vault import runtime as vault_runtime
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.ui.web.personal_memory_routes import router
@@ -106,6 +107,27 @@ def test_overview_names_what_is_in_mind_and_files_render(client, vault):
     assert "I live in Berlin." in files[1]["content"]
 
 
+def test_the_private_mark_can_be_set_and_taken_back(client):
+    text = "I have MS"
+    item = client.post("/api/memory/vault/items", json={"text": text, "kind": "profile"}).json()
+    url = f"/api/memory/vault/items/{item['item']['id']}"
+    assert item["item"]["sensitivity"] == "sensitive"
+    assert text not in client.get("/api/memory/vault").json()["prompt_block"]
+    assert client.put(f"{url}/sensitive", json={"sensitive": False}).json() == {"ok": True}
+    assert text in client.get("/api/memory/vault").json()["prompt_block"]
+    assert client.put(f"{url}/sensitive", json={"sensitive": True}).status_code == 200
+    # Adding it again as a private one is the owner's word as well.
+    client.put(f"{url}/sensitive", json={"sensitive": False})
+    again = {"text": text, "kind": "profile", "sensitive": True}
+    assert client.post("/api/memory/vault/items", json=again).json()["action"] == "existing"
+    assert text not in client.get("/api/memory/vault").json()["prompt_block"]
+    # An edit does not take the mark off, whatever the new words are.
+    edited = client.put(url, json={"text": "I see Dr Roth monthly"}).json()["item"]
+    assert edited["sensitivity"] == "sensitive"
+    gone = client.put("/api/memory/vault/items/nope/sensitive", json={"sensitive": True})
+    assert gone.status_code == 404
+
+
 def _add(client, text, **extra):
     return client.post("/api/memory/vault/items", json={"text": text, **extra}).json()["item"]
 
@@ -170,3 +192,14 @@ def test_undo_window_expires(client, vault, monkeypatch):
     monkeypatch.setattr(routes.time, "monotonic", lambda: real() + routes.UNDO_WINDOW_SECONDS + 1)
     assert client.post(f"/api/memory/vault/undo/{done['undo_token']}").status_code == 410
     assert vault.get(item["id"]) is None
+
+
+def test_a_pin_the_person_sets_is_theirs(client, vault):
+    """The tidy-up leaves it alone, also when the learning loop had pinned it first."""
+    memory = vault.remember("Send reports as PDF.", "procedural", origin="inferred").memory
+    vault.pin(memory.id, True)
+    lessons.note_auto_pin(vault, memory.id)
+    assert not lessons.owner_pinned(vault, vault.get(memory.id))
+    for pinned in (False, True):
+        client.post(f"/api/memory/vault/items/{memory.id}/pin", json={"pinned": pinned})
+    assert lessons.owner_pinned(vault, vault.get(memory.id))

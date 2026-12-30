@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .registry import get_registry
+from .registry import dispatched_for, get_registry
 
 router = APIRouter(prefix="/api/v1", tags=["dodaios-api-v1"])
 
@@ -125,7 +125,8 @@ async def api_v1_action_detail(action_name: str) -> dict[str, Any]:
 )
 async def api_v1_invoke(body: InvokeBody, request: Request) -> dict[str, Any]:
     reg = get_registry()
-    return await reg.invoke(body.action, body.params, app=request.app)
+    with dispatched_for(request):
+        return await reg.invoke(body.action, body.params, app=request.app)
 
 
 @router.post(
@@ -136,9 +137,10 @@ async def api_v1_invoke(body: InvokeBody, request: Request) -> dict[str, Any]:
 async def api_v1_batch(body: BatchBody, request: Request) -> dict[str, Any]:
     reg = get_registry()
     calls = [{"action": c.action, "params": c.params} for c in body.calls]
-    return await reg.invoke_batch(
-        calls,
-        parallel=body.parallel,
-        stop_on_error=body.stop_on_error,
-        app=request.app,
-    )
+    with dispatched_for(request):
+        return await reg.invoke_batch(
+            calls,
+            parallel=body.parallel,
+            stop_on_error=body.stop_on_error,
+            app=request.app,
+        )

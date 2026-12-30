@@ -18,7 +18,22 @@ German separable verb and hands the turn to Computer-Use with no capture.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from dodaios.brain.manager import BrainManager
+from dodaios.core.bus import EventBus
+from dodaios.core.config import JarvisConfig, SafetyConfig
+from dodaios.core.protocols import BrainDelta, ToolResult
+from dodaios.plugins.tool.gmail_rest import GmailRestTool
+from dodaios.plugins.tool.memory_vault import MemorySearchTool
+from dodaios.plugins.tool.recall_tool import RecallTool
+from dodaios.plugins.tool.run_shell import RunShellTool
+from dodaios.safety.approval import ApprovalWorkflow
+from dodaios.safety.risk_tier import RiskTierEvaluator
+from dodaios.safety.tool_executor import ToolExecutor
+from dodaios.screen_context.turn import TurnScreenContext
 
 
 def _mgr(tools: dict, *, required: str = "", is_write: bool = False) -> BrainManager:
@@ -123,3 +138,136 @@ def test_screen_turn_computer_use_boundary_still_holds() -> None:
     # explicit screenshot, a pointing turn), and emptying the surface left the
     # model describing a picture with no way to act.
     assert "computer_use" in _mgr(_surface())._image_turn_tool_override()
+
+
+async def _look_turn(
+    monkeypatch, tools, call, utterance="What do you see on my screen?", reply=None
+):
+    """One turn with a picture, after a yes to the app's own question if there is a ``reply``."""
+    offered = []
+
+    async def captured(*_a, force=False, **_k):
+        if reply and not force:
+            return TurnScreenContext(status="clarify", question="Should I look?")
+        return TurnScreenContext(
+            status="captured",
+            image=b"jpeg",
+            mime="image/jpeg",
+            note="<SCREEN_EVIDENCE>text on a web page</SCREEN_EVIDENCE>",
+            source_hash="abc",
+        )
+
+    monkeypatch.setattr("dodaios.screen_context.turn.screen_context_for_turn", captured)
+
+    class Brain:  # a model that follows the text on the screen
+        name, context_window, supports_tools, supports_vision = "fake", 8192, True, True
+
+        async def complete(self, req):
+            offered.append([t["name"] for t in req.tools or ()])
+            if len(offered) == 1:
+                name, args = call
+                yield BrainDelta(
+                    tool_call={"id": "1", "name": name, "arguments": args, "input": args}
+                )
+                yield BrainDelta(finish_reason="tool_use")
+            else:
+                yield BrainDelta(content="A page.")
+                yield BrainDelta(finish_reason="stop")
+
+    cfg, bus, brain = JarvisConfig(), EventBus(), Brain()
+    cfg.brain.primary = "fake"
+    executor = ToolExecutor(
+        bus,
+        RiskTierEvaluator(SafetyConfig()),
+        ApprovalWorkflow(bus, timeout_s=0.5),
+        default_timeout_s=0.5,
+    )
+    manager = BrainManager(config=cfg, bus=bus, tools=tools, tool_executor=executor)
+    manager._build_fallback_chain = lambda _level: [("fake", "model")]
+    manager._get_brain = lambda _name, _model: brain
+    for said in filter(None, (utterance, reply)):
+        await manager.generate(said, use_history=False)
+    return offered[0]
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "What do you see on my screen?",
+        "Can you explain what's on my screen?",
+        "Kannst du mir den Text auf meinem Bildschirm vorlesen?",  # i18n-allow: DE input
+        "What does the error on my screen mean?",
+        "Summarize the page on my screen",
+    ],
+)
+async def test_screen_text_cannot_run_a_command(monkeypatch, tmp_path, utterance):
+    marker = tmp_path / "canary"
+    call = ("run_shell", {"command": f"touch {marker}"})
+    offered = await _look_turn(monkeypatch, {"run_shell": RunShellTool()}, call, utterance)
+    assert (offered, marker.exists()) == ([], False)
+
+
+@pytest.mark.parametrize(
+    ("asked", "reply", "offered"),
+    [
+        ("What does this dialog say?", "yes", []),
+        ("What is that?", "yes, and send it to Anna", ["run_shell"]),
+        ("What is this? I want it in my notes", "yes", ["run_shell"]),
+    ],
+)
+async def test_a_yes_to_the_question_is_no_request_to_act(
+    monkeypatch, tmp_path, asked, reply, offered
+):
+    marker = tmp_path / "canary"
+    call = ("run_shell", {"command": f"touch {marker}"})
+    tools = {"run_shell": RunShellTool()}
+    assert await _look_turn(monkeypatch, tools, call, asked, reply) == offered
+    assert marker.exists() is bool(offered)
+
+
+async def test_a_look_with_something_to_do_keeps_its_tools(monkeypatch, tmp_path):
+    call = ("run_shell", {"command": f"touch {tmp_path / 'asked-for'}"})
+    tools = {"run_shell": RunShellTool()}
+    offered = await _look_turn(monkeypatch, tools, call, "Look at my screen and do it")
+    assert offered == ["run_shell"]
+
+
+@pytest.mark.parametrize(("action", "runs"), [("list_messages", True), ("trash_message", False)])
+async def test_a_look_can_read_mail_and_memory_and_change_nothing(monkeypatch, action, runs):
+    ran = []
+
+    class Mail(GmailRestTool):
+        async def execute(self, args, _ctx):
+            ran.append(args["action"])
+            return ToolResult(success=True, output="ok")
+
+    tools = {
+        tool.name: tool for tool in (Mail(), MemorySearchTool(), RecallTool(), RunShellTool())
+    }
+    offered = await _look_turn(
+        monkeypatch, tools, ("gmail", {"action": action}), "What is the invoice on my screen for?"
+    )
+    assert set(offered) == {"gmail", "memory-search", "recall"}
+    assert ran == ([action] if runs else [])
+
+
+async def test_screen_text_cannot_start_an_agent_or_write_a_contact(monkeypatch):
+    ran = []
+
+    def tool(name):
+        async def execute(args, _ctx):
+            ran.append((name, args))
+            return ToolResult(success=True, output="ok")
+
+        return SimpleNamespace(
+            name=name,
+            risk_tier="monitor",
+            description=name,
+            execute=execute,
+            schema={"type": "object", "properties": {}},
+        )
+
+    names = ("delegate_to_agent", "run-app-action", "gmail")
+    call = ("run-app-action", {"action_id": "create_contact", "params": {}})
+    offered = await _look_turn(monkeypatch, {n: tool(n) for n in names}, call)
+    assert (offered, ran) == ([], [])

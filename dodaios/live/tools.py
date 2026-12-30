@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import sys
+import time
+from collections.abc import Callable, Set
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
@@ -46,28 +49,6 @@ _BUILTIN_TOOLS = frozenset(
         "today_brief", "start_ritual",
     }
 )
-# An approval is a short answer made only of go-ahead words: "Ja, send ihn"
-# approves (refused live 2026-10-01 by an exact-phrase list), while "yes,
-# change the target" or "ja, aber warte" carry something else and do not.
-_GO_AHEAD_WORDS = frozenset(
-    {
-        # English
-        "yes", "yeah", "yep", "sure", "ok", "okay", "please", "confirm", "confirmed",
-        "do", "it", "go", "ahead", "send", "run", "start", "that", "now",
-        # German  # i18n-allow: spoken confirmation vocabulary
-        "ja", "jo", "jep", "klar", "gerne", "genau", "bitte", "bestätigen",  # i18n-allow
-        "bestätigt", "mach", "machs", "das", "es", "ihn", "sie",  # i18n-allow
-        "schick", "schicke", "schicks",  # i18n-allow
-        "sende", "senden", "los", "ab", "raus", "jetzt", "starte", "starten",  # i18n-allow
-        # Spanish
-        "sí", "si", "claro", "vale", "dale", "confirmo", "hazlo", "envía", "envialo",
-        "envíalo", "adelante",
-        # European Portuguese  # i18n-allow: spoken confirmation vocabulary
-        "sim", "avança", "avanca", "força", "forca", "pode", "podes", "faz",
-        "isso", "manda", "envia", "certo", "confirmado",
-    }
-)  # fmt: skip
-_APPROVAL_LOCALES = ("de", "en", "es", "pt")
 _RECENT_SEGMENTS = 4
 _REQUEST_TEXT_CHARS = 1200
 # Declared before every other tool so the size budget never drops them: the
@@ -91,8 +72,56 @@ MOVE_ON_GRACE_S = 0.6
 _BOARD_ERROR_CHARS = 200
 _APPROVAL_NEXT_STEP = (
     "Ask the user to approve this action. After an explicit yes, call confirm_action "
-    "directly (not through call_tool) with this approval_id. A yes is never a hang-up."
+    "directly (not through call_tool) with this approval_id. A yes is never a hang-up. If they "
+    "say or ask anything else first, answer it, then call this tool again before you ask once more."
 )
+_BRIDGE_ASKS = (
+    "Dodaios itself asks the user for the approval at the next pause, runs the action on a yes "
+    "and hands you the outcome. Tell the user in one short sentence that it needs their approval. "
+    "Do not ask for the yes yourself and do not call confirm_action."
+)
+# How long the user has to stay silent after a yes on a voice that reports when
+# someone starts to speak, and how long the words of such speech may take.
+ANSWER_SILENCE_S = 1.0
+_WORDS_FOLLOW_S = 6.0
+_ACTION_LINE_CHARS = 300
+# The phone bridge's own calls; those of a model start with the number of its wire.
+_BRIDGE_CALL = "bridge:"
+#: ``delete_event``, but not the name in an address or a path.
+_JOINED_WORDS = re.compile(r"(?<![\w@./-])[a-z]+(?:_+[a-z]+)+(?![\w@./-])")
+
+
+def _in_words(value: Any) -> str:
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {_in_words(item)}" for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return ", ".join(_in_words(item) for item in value)
+    return " ".join(str(value).split())
+
+
+def _action_line(tool: str, args: dict, lang: str) -> str:
+    """An action in one line to be read out: the approval card's own preview.
+
+    Where that names nothing of the action, or cuts a command short, the
+    arguments themselves are read. What is still left out is said to be.
+    """
+    from dodaios.agent_chat.approval_preview import build_preview, compact_line, undo_note
+    from dodaios.core.redact import redact_secrets
+    from dodaios.i18n import catalog as i18n_catalog
+
+    preview: dict[str, Any] = build_preview(tool, args) or {"class": "", "fields": []}
+    line = compact_line(preview, lang).replace(" | ", ", ")
+    named = any(field["value"] and field["value"][:20] in line for field in preview["fields"])
+    mark = ""
+    if named and not (preview["class"] == "shell" and "…" in line):
+        line = redact_secrets(line)
+    else:
+        line = redact_secrets(f"{tool}: {_in_words(args)}" if args else tool)
+        line = _JOINED_WORDS.sub(lambda name: re.sub("_+", " ", name[0]), line)
+        mark = undo_note(preview, lang)
+    if len(line) > _ACTION_LINE_CHARS:
+        line = i18n_catalog.t("notify.call_action_cut", lang, action=line[:_ACTION_LINE_CHARS])
+    return line + mark
 
 
 def _wire_size(value: Any) -> int:
@@ -183,6 +212,17 @@ class _Approval(NamedTuple):
     args: dict
     revision: int
     segment: str
+    #: What the model was told when it proposed the action.
+    offer: dict
+    #: The model's turn it was asked in.
+    turn: int = 0
+    #: The segment that said something other than a yes since it was asked ("":
+    #: the model went on to something else).
+    other_words: str | None = None
+
+    @property
+    def ask_again(self) -> bool:
+        return self.other_words is not None
 
 
 class LiveTools:
@@ -246,6 +286,25 @@ class LiveTools:
         self._defer_catalog = False
         self.end_requested = False
         self.accepting = True
+        # False on a call with somebody else: only ``end_call`` is left.
+        self.owner_on_line = True
+        # A live session reports when its model speaks; the approvals whose
+        # question it has not begun to ask yet cannot be answered.
+        self.hears_assistant = False
+        self._unasked: set[str] = set()
+        self._spoke = False
+        self._assistant_turns = 0
+        # When the user last started to speak, and last said something new.
+        self._speech_at = self._words_at = float("-inf")
+        self._speech_certain = False
+        self.answer_silence_s: Callable[[], float] = lambda: ANSWER_SILENCE_S
+        self._more_words = asyncio.Event()
+        self._waiting_for_more: set[str] = set()
+        # A phone bridge that asks for approvals in the app's own words
+        # (``PhoneCall``), and the approvals it has yet to bring an answer to.
+        self.ask_approval: Any = None
+        self._being_asked: set[str] = set()
+        self._withdrawals: set[asyncio.Task] = set()
 
     @property
     def hangup_pending(self) -> bool:
@@ -268,6 +327,8 @@ class LiveTools:
                 waiter.set_result(None)
 
     def catalog(self):
+        if not self.owner_on_line:
+            return ()
         read = getattr(self.gateway, "voice_catalog", self.gateway.catalog)
         return read()
 
@@ -356,6 +417,8 @@ class LiveTools:
                 [],
             ),
         ]
+        if not self.owner_on_line:
+            return definitions[:1]  # end_call
         # One snapshot per declaration set. Execution checks the live grant again.
         # Screen rounds, memory requests, and deferred chat delivery need their
         # own declarations even when the rest of the catalog is deferred.
@@ -610,11 +673,149 @@ class LiveTools:
 
     def approval_presented(self, approval_id: str) -> None:
         """A background task's approval question has now reached the user."""
+        if self.ask_approval is not None:
+            return  # the bridge asks, and it alone reads the answer
         pending = self._pending.get(str(approval_id or ""))
         if pending is not None and pending.revision == sys.maxsize:
             self._pending[str(approval_id)] = pending._replace(
                 revision=self.revision, segment=self._caption_segment_id,
+                turn=self._assistant_turns,
             )
+
+    def note_assistant_speech(self) -> None:
+        """The model speaks: an approval it was handed before is now being asked."""
+        self._spoke = True
+        for approval_id in self._unasked:
+            self.approval_presented(approval_id)
+        self._unasked.clear()
+
+    def note_assistant_turn_end(self) -> None:
+        """The model spoke and is done; the user may answer the approvals it asked.
+
+        One that was asked in an earlier turn and got no word since is closed:
+        this turn was about something else ("Are you still there?"), and so is
+        the next yes.
+        """
+        if not self._spoke:
+            return
+        self._spoke = False
+        for approval_id, pending in self._pending.items():
+            if pending.revision == self.revision and pending.turn < self._assistant_turns:
+                self._close_to_a_yes(approval_id)
+        self._assistant_turns += 1
+
+    def note_user_speech(self, *, certain: bool = True) -> None:
+        """The user starts to speak, and the words follow; not ``certain``: words
+        already here may be what the voice reports so late."""
+        # Not monotonic(): on Windows it moves in steps of 16 ms, and speech right after
+        # the words would look no newer than they are.
+        self._speech_at, self._speech_certain = time.perf_counter(), certain
+
+    def _close_to_a_yes(self, approval_id: str, segment_id: str = "") -> None:
+        """Keep an action, but let no yes run it before it is proposed anew."""
+        pending = self._pending.get(approval_id)
+        if pending is not None and not pending.ask_again:
+            self._pending[approval_id] = pending._replace(other_words=segment_id)
+
+    def _note_reply(self, text: str, segment_id: str) -> None:
+        """What was said after an approval question, once it is final.
+
+        Only a yes as the whole answer to that very question approves, and a
+        bare no withdraws the action. Whatever else is said, a question back
+        too, may lead the model on to a question of its own: from then on no
+        yes counts until it proposes the action anew (``_offer_again``).
+        """
+        from dodaios.voice.echo_confirmation import is_bare_no, is_plain_yes
+
+        if not text.strip():
+            return
+        refused = is_bare_no(text) and not self.hangup_pending
+        for approval_id, pending in tuple(self._pending.items()):
+            if pending.revision == sys.maxsize or (segment_id and segment_id == pending.segment):
+                continue  # not asked yet, or the order's own words arriving late
+            if is_plain_yes(self._said_since(pending)):
+                if segment_id and segment_id == pending.other_words:  # "go" became "go ahead"
+                    self._pending[approval_id] = pending._replace(other_words=None)
+            elif refused and not pending.ask_again:
+                self._withdraw(approval_id)
+            else:
+                self._close_to_a_yes(approval_id, segment_id)
+
+    def _withdraw(self, approval_id: str) -> None:
+        pending = self._pending.pop(approval_id)
+        log.info("Live approval of %s dropped: the user said no", pending.tool)
+        task = asyncio.ensure_future(self.gateway.cancel_pending(pending.trace))
+        self._withdrawals.add(task)
+        task.add_done_callback(self._withdrawals.discard)
+
+    def _offer_again(self, tool: str, args: dict) -> dict | None:
+        """The offer of an action closed to a yes, when the model proposes it anew.
+
+        On a phone call that of any open one, so nobody is asked twice.
+        """
+        for approval_id, pending in self._pending.items():
+            if (pending.tool, pending.args) != (tool, args):
+                continue
+            if approval_id in self._being_asked:
+                return dict(pending.offer)
+            if pending.ask_again or self.ask_approval is not None:
+                self._pending[approval_id] = pending._replace(
+                    revision=sys.maxsize if self.hears_assistant else self.revision,
+                    segment=self._caption_segment_id,
+                    other_words=None,
+                )
+                self._have_asked(approval_id)
+                return dict(pending.offer)
+        return None
+
+    def _have_asked(self, approval_id: str, *, by_report: bool = False) -> None:
+        """Get the approval question to the user: by the phone bridge, else by the model."""
+        if self.ask_approval is None:
+            if not by_report:  # else its report asks (``approval_presented``)
+                self._unasked.add(approval_id)
+            return
+        pending = self._pending[approval_id]
+        action = _action_line(pending.tool, pending.args, self.language)
+        self._being_asked.add(approval_id)
+        self.ask_approval(approval_id, action, self.language)
+
+    async def settle_approval(
+        self, approval_id: str, answer: str | None, words: str, *, deadline_s: float,
+    ) -> dict:
+        """Act on the answer the phone bridge got; returns what the model has to know."""
+        self._being_asked.discard(approval_id)
+        pending = self._pending.get(approval_id)
+        if pending is None:
+            return {"executed": False, "error": "This action is no longer open."}
+        told: dict[str, Any] = {
+            "tool": pending.tool, "arguments": pending.args, "user_said": words,
+        }
+        if answer == "yes":
+            told["result"] = await self.execute_releasable(
+                f"{_BRIDGE_CALL}{uuid4()}", "confirm_action", {"approval_id": approval_id},
+                self.revision, deadline_s=deadline_s,
+            )
+            told["next_step"] = (
+                "The user approved it. Tell them the outcome in one short sentence, and go on "
+                "with what else they said."
+            )
+        elif answer == "no":
+            self._withdraw(approval_id)
+            told["next_step"] = "The user said no; it was dropped. Go on with what else they said."
+        elif answer is None:
+            self._close_to_a_yes(approval_id)
+            told["next_step"] = (
+                "Dodaios could not ask the user on this call. The action has not run; it stays "
+                "open and comes up in the chat after the call. Say so, and do not call it again."
+            )
+        else:
+            self._close_to_a_yes(approval_id)
+            told["next_step"] = (
+                "Dodaios got no clear yes or no. The action has not run and stays open. Answer "
+                "what the user said. If they still want it, call its tool again with the same "
+                "arguments: Dodaios then asks once more."
+            )
+        return told
 
     async def _task_status(self, args: dict) -> dict:
         wanted = str(args.get("cancel") or "").strip()
@@ -830,6 +1031,13 @@ class LiveTools:
             name, args = str(args["name"]), inner
         if name == "end_call":
             return await self._execute_end_call(revision)
+        if not self.owner_on_line:
+            log.warning("Live tool %s refused: the person on the line is not the owner", name)
+            return {
+                "success": False,
+                "executed": False,
+                "error": "The person on the line is not the owner: no tool runs on this call.",
+            }
         if name == "discover_tools":
             # One ranked search for every provider. The native path's old rule
             # (every query word in one tool) found nothing for "die Jarvis
@@ -916,12 +1124,57 @@ class LiveTools:
         self._shell_commands[call_id] = key
         return None
 
+    def _not_approved(self, approval_id: str, *, said_yes: bool) -> dict:
+        """Say why, or the model asks the same question again and again."""
+        pending = self._pending.get(approval_id)
+        reason = "the user's latest words are not a plain yes"
+        next_step = (
+            "Ask for a plain yes or no to exactly this action, then call confirm_action again."
+        )
+        if pending is None:
+            reason = "no pending approval"
+            if not self._pending:
+                next_step = (
+                    "It ran already or was withdrawn when the user said no: no yes can start "
+                    "it now. If the user still wants it, call the action's own tool again."
+                )
+        elif not pending.ask_again:
+            if self.ask_approval is not None:
+                next_step = _BRIDGE_ASKS
+        else:
+            if said_yes:
+                reason = "the user said something else since you asked about this action"
+            if self.hears_assistant:
+                # What the model says next may be about anything; proposing the
+                # action anew is not.
+                next_step = (
+                    f"No yes can start it now. If the user still wants it, call {pending.tool} "
+                    "again with the same arguments and follow what it answers."
+                )
+            else:  # nobody can tell whether it is asked again
+                self._pending[approval_id] = pending._replace(
+                    segment=self._caption_segment_id, other_words=None,
+                )
+        return {
+            "success": False,
+            "executed": False,
+            "error": "This action has not been explicitly approved.",
+            "reason": reason,
+            "approval_ids": list(self._pending),
+            "next_step": next_step,
+        }
+
     async def _confirm_action(self, call_id: str, approval_id: str) -> dict:
+        by_bridge = self.ask_approval is not None and call_id.startswith(_BRIDGE_CALL)
         if (approval_id not in self._pending and approval_id not in self._confirming
-                and len(self._pending) == 1):
+                and len(self._pending) == 1 and not by_bridge):
             # One open question, so the yes can only mean it; a voice
             # model that mistypes the 36-character id must not void it.
             approval_id = next(iter(self._pending))
+        if not by_bridge:
+            if self.ask_approval is not None and approval_id in self._pending:
+                return self._not_approved(approval_id, said_yes=False)
+            await self._user_is_done(approval_id)
         pending = self._pending.get(approval_id)
         if pending is None and approval_id in self._confirming:
             # The same yes delivered twice: the first call is carrying it out.
@@ -931,18 +1184,9 @@ class LiveTools:
                 "status": "already_running",
                 "error": "This approved action is already being carried out.",
             }
-        if pending is None or not self._user_approved(pending):
-            # Say why, or the model asks the same question again and again.
-            return {
-                "success": False,
-                "executed": False,
-                "error": "This action has not been explicitly approved.",
-                "reason": "no pending approval"
-                if pending is None
-                else "the user's latest words are not a plain yes",
-                "approval_ids": list(self._pending),
-                "next_step": "Ask for a plain yes or no, then call confirm_action again.",
-            }
+        said_yes = pending is not None and (by_bridge or self._user_approved(pending))
+        if pending is None or pending.ask_again or not said_yes:
+            return self._not_approved(approval_id, said_yes=said_yes)
         duplicate = self._claim_shell(call_id, pending.tool, pending.args)
         if duplicate is not None:
             return duplicate
@@ -988,6 +1232,9 @@ class LiveTools:
                     "Use workspace-orchestrate find and observe. No agent was started "
                     "or assigned work by this call.",
                 }
+        offer = self._offer_again(canonical, args)
+        if offer is not None:
+            return offer
         duplicate = self._claim_shell(call_id, canonical, args)
         if duplicate is not None:
             return duplicate
@@ -1005,21 +1252,14 @@ class LiveTools:
                 await self.gateway.cancel_pending(trace, reason="voice_session_closed")
                 return {"success": False, "status": "voice_closed_before_confirmation"}
             approval_id = str(trace)
-            # A yes counts only when it was said after the question. A call
-            # that already left its turn has not asked yet: its approval is
-            # unanswerable until its report was told (``approval_presented``).
-            asked_at = sys.maxsize if call_id in self._released else self.revision
-            self._pending[approval_id] = _Approval(
-                trace, canonical, dict(args), asked_at, self._caption_segment_id,
-            )
+            # A yes counts only when it was said after the question: the model
+            # still has to ask (``note_assistant_speech``), and a call that
+            # already left its turn asks in its report (``approval_presented``).
+            released = call_id in self._released
+            asked_at = sys.maxsize if released or self.hears_assistant else self.revision
             out = result.output if isinstance(result.output, dict) else {}
             draft_in_chat = bool(out.get("draft_in_chat"))
-            spoken_hint = str(out.get("spoken_hint") or "").strip()
-            next_step = (
-                f"{spoken_hint} {_APPROVAL_NEXT_STEP}"
-                if spoken_hint
-                else _APPROVAL_NEXT_STEP
-            )
+            how = _BRIDGE_ASKS if self.ask_approval is not None else _APPROVAL_NEXT_STEP
             payload: dict[str, Any] = {
                 "success": False,
                 "confirmation_required": True,
@@ -1027,12 +1267,16 @@ class LiveTools:
                 "tool": canonical,
                 "arguments": args,
                 "impact": result.output,
-                "next_step": next_step,
+                "next_step": f"{out.get('spoken_hint') or ''} {how}".strip(),
             }
             if draft_in_chat:
                 payload["draft_in_chat"] = True
                 if out.get("draft_id"):
                     payload["draft_id"] = str(out["draft_id"])
+            self._pending[approval_id] = _Approval(
+                trace, canonical, dict(args), asked_at, self._caption_segment_id, dict(payload),
+            )
+            self._have_asked(approval_id, by_report=released)
             return payload
         return self._result(result)
 
@@ -1122,6 +1366,9 @@ class LiveTools:
     def note_user_caption(self, text: str, segment_id: str, *, is_final: bool = False) -> None:
         """Update a snapshot in place. Only the provider decides when work starts."""
         text = text or ""
+        if (segment_id, text) != (self._caption_segment_id, self.user_text):
+            self._words_at = time.perf_counter()
+            self._more_words.set()
         for index, (previous, _) in enumerate(self._recent_user):
             if segment_id and previous == segment_id:
                 self._recent_user[index] = (segment_id, text)
@@ -1132,6 +1379,8 @@ class LiveTools:
             self._recent_user.append((segment_id, text))
             del self._recent_user[:-_RECENT_SEGMENTS]
         self._caption_final = is_final
+        if is_final and self._pending:
+            self._note_reply(text, segment_id)
         if (
             is_final
             and self._hangup_confirmation.is_pending
@@ -1231,16 +1480,30 @@ class LiveTools:
             pending = next(iter(self._pending.values()))
         return self.steering_replay_key(pending.tool, pending.args) if pending else None
 
-    def _user_approved(self, pending: _Approval) -> bool:
-        """True when the latest user text is a short, unvetoed yes in any locale.
+    async def _user_is_done(self, approval_id: str) -> None:
+        """Until nothing more follows for a moment: "Yes, ... but only tomorrow" is one answer."""
+        if not self.hears_assistant or self._caption_segment_id.startswith("typed-"):
+            return
+        self._waiting_for_more.add(approval_id)
+        try:
+            while self.accepting and approval_id in self._pending:
+                done_at = self._words_at + self.answer_silence_s()
+                if speaking := self._speech_at > self._words_at:
+                    done_at = self._speech_at + _WORDS_FOLLOW_S
+                left = done_at - time.perf_counter()
+                if left <= 0 and speaking and self._speech_certain:
+                    self._close_to_a_yes(approval_id)  # still speaking, and nobody knows what
+                if left <= 0 or self._pending[approval_id].ask_again:
+                    return
+                self._more_words.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._more_words.wait(), left)
+        finally:
+            self._waiting_for_more.discard(approval_id)
 
-        The session language cannot pick the locale ("auto" resolves to English
-        before anyone speaks), so every supported locale vets the answer: one
-        must read it as a confirmation and none as a veto. Every word must be a
-        go-ahead word, so an answer that adds a condition or a new instruction
-        is not an approval of the old action.
-        """
-        from dodaios.voice.echo_confirmation import classify_response
+    def _user_approved(self, pending: _Approval) -> bool:
+        """True when all the user said since the question is a short, unvetoed yes."""
+        from dodaios.voice.echo_confirmation import is_plain_yes
 
         # A delegation may arrive ahead of its final transcript. Neither an
         # interim yes nor a correction to the order itself answers the question.
@@ -1251,12 +1514,20 @@ class LiveTools:
         segment = self._caption_segment_id
         if segment and segment in (pending.segment, self._last_approval_segment):
             return False
-        text = self.user_text
-        words = re.sub(r"[^\w\s]", " ", text.casefold()).split()
-        if not words or any(word not in _GO_AHEAD_WORDS for word in words):
-            return False
-        verdicts = {classify_response(text, language=locale) for locale in _APPROVAL_LOCALES}
-        return "confirm" in verdicts and "veto" not in verdicts
+        return is_plain_yes(self._said_since(pending))
+
+    def _said_since(self, pending: _Approval) -> str:
+        """The user's whole answer so far: a voice may send "Yes" and "please" apart.
+
+        Never the words that approved another action: one yes is for one action.
+        """
+        before = (pending.segment, self._last_approval_segment)
+        pieces: list[str] = []
+        for segment, text in reversed(self._recent_user):
+            if pieces and (not segment or segment in before):
+                break
+            pieces.insert(0, text)
+        return " ".join(pieces)
 
     def _request(self, trace: UUID) -> SupervisorToolRequest:
         return SupervisorToolRequest(
@@ -1276,7 +1547,7 @@ class LiveTools:
 
     @staticmethod
     def _result(result: Any) -> dict:
-        from dodaios.core.redact import redact_secrets
+        from dodaios.core.redact import redact_data
 
         payload = {
             "success": result.success,
@@ -1288,7 +1559,7 @@ class LiveTools:
             ),
         }
         images = take_images(payload)
-        sanitized = json.loads(redact_secrets(json.dumps(payload, default=str)))
+        sanitized = redact_data(json.loads(json.dumps(payload, default=str)), field_chars=8)
         sanitized["artifacts"].extend({**image, "type": "image"} for image in images)
         return sanitized
 
@@ -1297,7 +1568,21 @@ class LiveTools:
 
         get_store().clear_scope("live:" + self.session_id)
         self.accepting = False
+        # A yes that only waited whether the user speaks on: now they cannot.
+        answered = {
+            approval_id for approval_id in self._waiting_for_more & self._pending.keys()
+            if self._speech_at <= self._words_at and self._user_approved(self._pending[approval_id])
+        }
+        # A yes the phone bridge took, whose call has not reached its action yet.
+        answered |= {
+            json.loads(identity)["approval_id"]
+            for call_id, (_, identity, _) in self._inflight.items()
+            if call_id.startswith(_BRIDGE_CALL)
+        }
+        self._more_words.set()
         for approval_id, pending in tuple(self._pending.items()):
+            if approval_id in answered:
+                continue
             record_post_hangup_result(
                 self.session_id,
                 InflightVoiceWork(
@@ -1316,10 +1601,9 @@ class LiveTools:
                     requires_followup=True,
                 ),
             )
-        await self._cancel_confirmations("voice_session_closed")
+        await self._cancel_confirmations("voice_session_closed", keep=answered)
 
-    async def _cancel_confirmations(self, reason: str) -> None:
-        pending = tuple(self._pending.values())
-        self._pending.clear()
+    async def _cancel_confirmations(self, reason: str, *, keep: Set[str] = frozenset()) -> None:
+        pending = [self._pending.pop(item) for item in tuple(self._pending) if item not in keep]
         for approval in pending:
             await self.gateway.cancel_pending(approval.trace, reason=reason)

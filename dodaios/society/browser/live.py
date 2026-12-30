@@ -398,6 +398,8 @@ class LiveSessions:
         self._starting_sessions: dict[str, LiveSession] = {}
         self._closed = False
         self.stopped_turns: dict[tuple[str, str], None] = {}
+        #: Sites whose stored login the owner said no to, per agent and turn.
+        self.declined_logins: dict[tuple[str, str], set[str]] = {}
         self.profiles = BrowserProfiles(data_dir)
         from .chrome import ChromeConnections
 
@@ -412,6 +414,14 @@ class LiveSessions:
             self.stopped_turns[(agent_id, trace_id)] = None
             while len(self.stopped_turns) > 512:
                 self.stopped_turns.pop(next(iter(self.stopped_turns)))
+
+    def decline_logins(self, agent_id: str, trace_id: str, sites: set[str]) -> set[str]:
+        """Remember these sites; every site declined in this turn so far."""
+        if sites and trace_id:
+            self.declined_logins.setdefault((agent_id, trace_id), set()).update(sites)
+            while len(self.declined_logins) > 512:
+                self.declined_logins.pop(next(iter(self.declined_logins)))
+        return sites | self.declined_logins.get((agent_id, trace_id), set())
 
     async def cancel(self, session: LiveSession, *, end_turn: bool = True) -> dict:
         # end_turn is the viewer's Stop button. A bare cancel only releases the
@@ -573,6 +583,7 @@ class LiveSessions:
                         agent_id=agent.agent_id,
                         allowed_domains=list(binding.domains),
                         workspace=self.data_dir / "society" / agent.agent_id / "workspace",
+                        agent_domains=tuple(getattr(agent, "browser_allowed_domains", ())),
                     )
                     self.sessions[agent.agent_id] = session
                 else:
@@ -1168,6 +1179,7 @@ class LiveSessions:
         trace_id: str = "",
         chat_session_id: str = "",
         sensitive_data: dict[str, dict[str, str]] | None = None,
+        read_only: bool = False,
     ) -> dict:
         session = await self.ensure(agent)
         await claim_browser(session, chat_session_id)
@@ -1195,6 +1207,7 @@ class LiveSessions:
                         "vision": vision,
                         "files": files or [],
                         "sensitive_data": sensitive_data or {},
+                        "read_only": read_only,
                     },
                     timeout=600,
                 )

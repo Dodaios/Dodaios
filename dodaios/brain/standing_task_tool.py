@@ -10,12 +10,14 @@ hand on them. See ``docs/standing-tasks.md``.
 Who may do what is decided from trusted provenance, never from an argument:
 
 * ``take_on``, ``accept``, raising autonomy and changing ``limits`` need the owner's own
-  message in the lead's chat (``current_chat_turn`` with ``direct_user``) and an exact
+  message in the lead's chat (``current_chat_turn.persons_message``) and an exact
   quote from it, the rule ``society_propose_change`` uses for ``apply``. A ``take_on``
   without that is not refused: it is stored as a proposal for the owner to accept.
 * ``resume``, ``run_now`` and ``end`` need the owner's own message too (no quote): a run
   nobody started must not undo a pause or start work that bills as a manual start.
 * ``report`` is accepted only from the run of that task's own backing routine.
+* ``update`` and ``note`` are refused in work an event from outside or somebody else's words
+  started, and for a task at the level ``act`` in any other work nobody watches.
 """
 
 from __future__ import annotations
@@ -284,7 +286,7 @@ class StandingTaskTool:
         from dodaios.safety.reversibility import unattended_origin
 
         turn = current_chat_turn.get()
-        if turn is None or not turn.direct_user or turn.origin not in ("", "chat"):
+        if turn is None or not turn.persons_message or turn.origin not in ("", "chat"):
             return None
         if unattended_origin(getattr(ctx, "config", None)):
             return None
@@ -343,8 +345,9 @@ class StandingTaskTool:
             return _view(await service.accept(sid, origin_session=owner.session_id))
         if action == "decline":
             return _view(await service.decline(sid))
-        if action == "update":
-            return await self._update(service, sid, args, owner)
+        if action in ("update", "note"):
+            _refuse_unwatched(await _existing(service, sid), ctx)
+            return await self._reword(service, sid, args, owner)
         if action == "pause":
             return _view(await service.pause(sid))
         if action in _OWNER_ONLY:
@@ -356,11 +359,6 @@ class StandingTaskTool:
                 )
             call = {"resume": service.resume, "run_now": service.run_now, "end": service.end}
             return _view(await call[action](sid))
-        if action == "note":
-            text = _text(args, "text")
-            if not text:
-                raise StandingError("invalid", "note needs text.")
-            return _view(await service.add_note(sid, text))
         return await self._report(service, sid, args)
 
     async def _take_on(self, service: Any, args: dict[str, Any], owner: Any) -> Any:
@@ -381,8 +379,16 @@ class StandingTaskTool:
         )
         task = await service.propose(**fields, reason=reason)
         turn = current_chat_turn.get()
-        typed = turn is not None and turn.direct_user
+        typed = turn is not None and turn.persons_message
         return _noted(task, _NOT_OWNER_NOTE if typed else _UNATTENDED_NOTE)
+
+    async def _reword(self, service: Any, sid: str, args: dict[str, Any], owner: Any) -> Any:
+        if args.get("action") == "update":
+            return await self._update(service, sid, args, owner)
+        text = _text(args, "text")
+        if not text:
+            raise StandingError("invalid", "note needs text.")
+        return _view(await service.add_note(sid, text))
 
     async def _update(self, service: Any, sid: str, args: dict[str, Any], owner: Any) -> Any:
         task = await _existing(service, sid)
@@ -402,14 +408,8 @@ class StandingTaskTool:
         autonomy = changes.get("autonomy")
         if autonomy is not None and autonomy not in AUTONOMY:
             raise StandingError("invalid", f"autonomy must be one of: {', '.join(AUTONOMY)}.")
-        widens = autonomy is not None and _rank(autonomy) > _rank(str(task.autonomy))
-        relimits = "limits" in changes and changes["limits"] != str(task.limits or "").strip()
-        if (widens or relimits) and (owner is None or not self._quoted(owner, args)):
-            raise StandingError(
-                "state",
-                "Raising autonomy or changing limits needs the owner's request in their "
-                "current message, quoted in request_quote. Nothing changed; ask them.",
-            )
+        if owner is None or not self._quoted(owner, args):
+            _refuse_without_the_owner(task, changes)
         limits = changes["limits"] if "limits" in changes else str(task.limits or "").strip()
         if (autonomy or str(task.autonomy)) == "act" and not limits:
             raise StandingError("invalid", _ACT_NEEDS_LIMITS)
@@ -451,6 +451,44 @@ class StandingTaskTool:
             session_id=str(getattr(turn, "session_id", "") or ""),
         )
         return _view(updated)
+
+
+def _refuse_unwatched(task: Any, ctx: Any) -> None:
+    """Raise when work nobody watches would put its words into what a task is told to do.
+
+    What an event or somebody else says steers its job, so that job rewrites no task. Other work
+    leaves alone a task that acts unasked; the task's own run may correct itself.
+    """
+    from dodaios.safety.bypass import started_outside
+    from dodaios.safety.reversibility import unattended_origin
+
+    origin = unattended_origin(getattr(ctx, "config", None))
+    outside = origin == "trigger" or started_outside()
+    own_run = _run_task_id(current_chat_turn.get()) == str(getattr(task, "task_id", "") or "-")
+    if outside or (origin and str(task.autonomy) == "act" and not own_run):
+        raise StandingError(
+            "state",
+            "This work runs without the owner, so it cannot change what the task is told to do. "
+            "Nothing changed; say in your final reply what you would change.",
+        )
+
+
+def _refuse_without_the_owner(task: Any, changes: dict[str, Any]) -> None:
+    """Raise for a change that only the owner's own quoted words may make."""
+    autonomy = changes.get("autonomy")
+    widens = autonomy is not None and _rank(autonomy) > _rank(str(task.autonomy))
+    if widens or ("limits" in changes and changes["limits"] != str(task.limits or "").strip()):
+        raise StandingError(
+            "state",
+            "Raising autonomy or changing limits needs the owner's request in their "
+            "current message, quoted in request_quote. Nothing changed; ask them.",
+        )
+    if task.state == "proposed":
+        raise StandingError(
+            "state",
+            "The owner has the proposal's card in front of them, and it shows the task as "
+            "it was suggested. Nothing changed; decline it and propose the new version.",
+        )
 
 
 def _fields(args: dict[str, Any]) -> dict[str, Any]:

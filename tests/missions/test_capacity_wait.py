@@ -571,3 +571,29 @@ def test_readback_names_the_new_paid_reasons(lang: str, reason: str) -> None:
     )
     head = CAPACITY_WAIT_PHRASES[lang][reason].format(provider="Claude")
     assert text.startswith(head)
+
+
+def _cli_key() -> str | None:
+    return mi._anthropic_key_for_cli_env(
+        "sk-ant-api03-FAKE", cli_present=True, pinned=mi.install_is_pinned()
+    )
+
+
+def test_the_key_stays_out_of_the_cli_once_a_working_login_was_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.brain import background_policy
+    from dodaios.missions.workers import claude_direct_worker, codex_direct_worker
+
+    login: list[bool | None] = [True]
+    monkeypatch.setattr(mi, "_positive_subscription_login", _REAL_LOGIN_PROBE)
+    monkeypatch.setattr(mi, "_claude_subscription_login_state", lambda: login[0])
+    monkeypatch.setattr(claude_direct_worker, "_resolve_claude_binary", lambda: "claude")
+    monkeypatch.setattr(codex_direct_worker, "_codex_oauth_available", lambda: False)
+    assert _cli_key() is None
+    login[0] = None  # it expired
+    assert _cli_key() is None
+    background_policy._marker_path().write_text("{damaged", encoding="utf-8")
+    assert _cli_key() is None, "a marker that cannot be read still counts"
+    background_policy.forget("claude-cli")  # Disconnect in the app
+    assert _cli_key() == "sk-ant-api03-FAKE"

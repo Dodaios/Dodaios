@@ -366,9 +366,12 @@ class OpenRouterSTT:
             try:
                 response = await client.post(url, headers=headers, json=body)
             except httpx.HTTPError as exc:
+                from dodaios.plugins.stt.capabilities import request_failure_text
+
                 raise RuntimeError(
-                    f"OpenRouter STT request failed (network/unreachable): {exc}"
-                ) from exc
+                    "OpenRouter STT request failed (network/unreachable): "
+                    f"{request_failure_text(exc)}"
+                ) from None
 
             if response.status_code < 400:
                 payload = response.json()

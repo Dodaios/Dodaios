@@ -440,6 +440,21 @@ def no_real_detector(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://hooks.example.test/run?token=" + "A1b2C3d4E5f6G7h8J9k0L1m2",
+        '{"api_key": "' + "A1b2C3d4E5f6G7h8J9k0" + '"}',
+    ],
+)
+def test_a_request_with_what_the_logs_mask_is_left_out(value):
+    """Also a link that a memory may keep: a task is sent to a model again."""
+    changes = {REPO: {1: change(1, WITH_TESTS)}}
+    for said in ([(0, f"{REQUEST} using {value}")], [(0, REQUEST), (1, f"and use {value}")]):
+        mined = mine([session(*said, (5, 1))], changes)
+        assert not mined.tasks and dict(mined.left_out) == {LeftOut.CREDENTIAL: 1}
+
+
 def test_one_piece_of_work_becomes_a_brief_task_and_a_coding_task():
     mined = mine(
         [session((0, REQUEST), (1, "Keep the old names"), (5, 1))],
