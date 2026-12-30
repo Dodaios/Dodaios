@@ -28,6 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_folio_autopsy.py` | Why a goal was missed (#2348): the causes the counts name, a scripted reviewer and listed seats, what each cause decides, and records past the page `Folio` reads for its lists. It judges the mutants of area `autopsy`. |
 | `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
 | `tests/unit/folio/test_folio_policy_rules.py` | Each rule of Folio's own rules (#2355) on a decision log written by hand (`policy_log.py`), with the stand-in `tests/fakes/fake_range.py` for the kernel's sequential test, which needs numpy: what the `policy` mutants are judged by. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
@@ -48,7 +49,8 @@ the mutants of what the page carries), `tests/unit/folio/test_folio_runs.py`
 and `tests/unit/folio/test_folio_parts.py` (they judge mutants of the judge's
 checks too, on real git repositories), `tests/unit/folio/test_folio_merges.py`
 (the lives of one run, generated, that judge the mutants of how merges are
-settled), `tests/unit/folio/test_folio_decisions.py`
+settled), `tests/unit/folio/test_folio_autopsy.py` (it judges the mutants of
+why a goal was missed), `tests/unit/folio/test_folio_decisions.py`
 (it judges the mutants of the decision log that no world reaches),
 `tests/unit/folio/test_charter.py` or the check itself changed since the merge
 base (`origin/main` without `--base`). It runs
@@ -145,15 +147,18 @@ a decaying cell restores it, a run anywhere else changes nothing.
 One step is one pass of `Folio._tick` with the coding agent's work in between
 (`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
-goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
-baseline in its place), `Folio._begin` opens the run (and a run Folio chose by
-itself goes into its decision log), `builder._start` makes its worktree and
-sends the coding agent the prompt Folio composes (the lessons `store.recall`
-picks, what earlier runs established, the checks Folio keeps; the world reads
-them back from that prompt), the planted truth decides what the agent leaves,
-`builder._check` judges it (`checks.judge_change` and the critic), once for
-every version the agent hands in, and the run ends through `builder.publish`
-and `review.settle`, `builder.fail`, `builder.decline` or `builder.hold`, which
+goals up to date (and judges goals, naming a missed goal's cause by its
+counts), `Folio.autopsies()` asks the reviewer about a miss the counts cannot
+explain (the world has no free seat for one, so such a goal ends as not
+examined), the choice is made (`Folio._next()`, or a baseline in its place),
+`Folio._begin` opens the run (and a run Folio chose by itself goes into its
+decision log), `builder._start` makes its worktree and sends the coding agent
+the prompt Folio composes (the lessons `store.recall` picks, what earlier runs
+established, the checks Folio keeps; the world reads them back from that
+prompt), the planted truth decides what the agent leaves, `builder._check`
+judges it (`checks.judge_change` and the critic), once for every version the
+agent hands in, and the run ends through `builder.publish` and
+`review.settle`, `builder.fail`, `builder.decline` or `builder.hold`, which
 remove its worktree.
 Then 8 hours pass.
 
@@ -281,6 +286,7 @@ and the reference rule's widens by 0.01.
 | `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; on seeds 1 to 4 the reference rule 2.0 to 3.2 times as many, Folio's rule 1.6 to 2.8. |
 | `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; on seeds 1 to 4 the reference rule keeps 0.67 to 0.78, Folio's rule 0.75 to 0.80. |
 | `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. Folio's lot draws 56 of 300 starts in `mixed` (0.19) on every seed: it is seeded with the number of runs opened, so the same starts are drawn. |
+| `claims.CHANCE_FALSE_ALARM`, `CHANCE_UPPER` | 1/20, 0.99 | The chance rule's bar (`autopsy.CHANCE_LEVEL`, "once in twenty") is its false-alarm rate: a miss that truly was chance falls past it about one time in twenty and goes to the reviewer. So "a miss among coin flips is put down to chance" holds as a count over the scenario's seeds pooled: at most the one-sided 99% binomial upper limit at 1/20 of the misses planted as chance (`claims.binomial_upper`, 6 of the 43 on today's seeds) may go to the reviewer, each ending with the reviewer's cause or not examined. See "A changed claim" below. |
 | `driver.STEP_MS` | 8 hours | Three self-started runs a day stay under Folio's cap of four. |
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
 | `driver.OUTAGE_HELD` | 0.5 | Half the runs of an outage are held, half fail: both ends a broken CLI or CI cause. |
@@ -320,7 +326,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
-| A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
+| A missed goal gets the cause the world planted, chance as often as its bar allows | #2348 | `outage`, `missed_by_chance` | passes |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
 | Goals end as the doc's table says; at most 2 open | #2345 | six worlds | passes |
@@ -416,12 +422,36 @@ goal's baseline), in what a replay gives the rule (the goals, the moment, the
 seed), in how it counts and from how many runs of known end it goes by (10),
 and in the bound (the newest 500, each project's apart).
 
+## A changed claim: chance, as often as its bar allows (#2348)
+
+`claims.causes_named` first asked every miss planted as chance to be named
+chance, on each seed. A rule with a bar of one in twenty cannot keep that: by
+design about one true-chance miss in twenty falls past the bar and goes to the
+reviewer, so zero of them could only hold by luck. It did, until #2419 changed
+which runs a world starts: over seeds 1 to 12, 14 of the 288 misses planted as
+chance went to the reviewer before #2419 (none on the scenario seeds 1 and 2)
+and 5 of 303 after it (one on each of seeds 1 and 2). The claim now states the
+rule's contract, as hard as the rule allows:
+
+- a planted cause other than chance (the surroundings; a world plants no
+  other) is named exactly, so such a miss is never put down to chance;
+- of the misses planted as chance, over the scenario's seeds pooled, at most
+  the one-sided 99% binomial upper limit at 1/20 go to the reviewer
+  (`claims.binomial_upper`, computed in the claim), and each of those ends
+  with a cause the reviewer proved or as not examined, never with a cause the
+  counts named.
+
+Mutants show it still bites: `chance-bar-at-one-half` (the bar at one in two:
+28 of 41 go to the reviewer), `chance-rule-dropped` (every one does) and
+`everything-chance` (a miss of the broken surroundings put down to chance),
+beside `chance-before-surroundings`.
+
 ## Adding a mutant
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy`, `map`,
-  `charter` or `worth`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `autopsy`,
+  `policy`, `map`, `charter` or `worth`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
@@ -429,7 +459,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the charter, area
-  `charter`: `test_charter.py`; for the rules of the page
+  `charter`: `test_charter.py`; for the reviewer of a missed goal, area
+  `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or seats the test
+  lists, and records past any page of them; for the rules of the page
   `test_folio_learning.py`; for the question about worth, area `worth`, its
   scenarios and `test_folio_worth.py`, whose fake clock pins what a world of
   8-hour steps cannot: the review hold, the switch and the moment a question
@@ -452,8 +484,39 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests among them
   that way too). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
-  pytest's "tests failed" counts as killed. A mutant that survives, or breaks
+  pytest's "tests failed" counts as killed, and only when the failure is the
+  rule's. The planted text did not run as code, so the mutant was never
+  planted, when ruff's undefined-name rules (`F821`, `F822`, `F823`) find a
+  name in the planted file that nothing defines (its tests are then not run,
+  so this also holds on a line no test reaches; ruff is installed in the
+  `folio-mutants` job for this, and a ruff that cannot be started or fails
+  without naming a finding stops the check, never reads as "no names"); when <!-- rule: check.ruff-runs-or-the-check-stops -->
+  the failure is a
+  `NameError`, `UnboundLocalError`, `ImportError`, `ModuleNotFoundError` or
+  `SyntaxError`; or when it ends in an `AttributeError` or a `TypeError`
+  raised on a planted line itself (the innermost frame pytest prints is in the
+  mutated file, on a line the replacement filled). What the guard cannot see:
+  an error raised on a planted line and caught by code that turns it into a
+  result, as `autopsy.examine` turns a failing reviewer into `not_examined`:
+  an `AttributeError` or a `TypeError`, and also one of the five errors named
+  above (an `ImportError`, say) when ruff does not find the name, all reported
+  killed; one raised in a function the planted text
+  calls, not on the planted line; and a fault that runs as code but is not the
+  one the mutant names. A mutant that survives, was never planted, or breaks
   the run another way, fails the gate.
+
+Guards of the check itself are tested the same way: each of `CHECK_MUTANTS`
+is planted into the check, and a test of `test_folio_mutation_check.py` it
+names must fail with it (`ruff-failure-reads-as-no-names`: a ruff that did not
+run read as "no undefined names").
+
+`docs/folio.md` maps its rules to their guards: a rule ends with a marker
+(`<!-- rule: <id> -->`), and a table headed `| Rule | Test | Mutant |` names
+the test that shows it and the mutants it kills. `test_folio_rule_map.py`
+fails on a marker without a row or a row without a marker, a test or case that
+is not there, a mutant the check does not have, and a mutant that test does
+not judge; a rule no behaviour can show is allowed only as `none (why)`. A
+change to a rule adds its marker and its row.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a
@@ -560,6 +623,20 @@ reason in the pull request).
   checked against what the backend returns; after changing an answer on
   purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
   page's test.
+- The reviewer of a missed goal asks a model, and a world has no free seat for
+  one. Nearly every miss in a world is put down to chance or the surroundings
+  by its counts (`folio.md`, "Why a goal was missed"): in `outage` 19 of 22
+  misses over both seeds go to the surroundings and 3 to chance, in
+  `missed_by_chance` 41 of 43 and in `gamed_level` all 59 to chance. A level
+  goal whose window had no clean run after 3 of 5 before goes to the reviewer
+  (5 misses over both seeds, 2 in `missed_by_chance` and 3 in `gamed_nudges`,
+  most of them among coin flips: a rule of once in twenty sends some chance to
+  the reviewer) and, with no seat, ends as not examined. The
+  reviewer's causes, its evidence rule, its seat and what each cause decides
+  (a follow-up goal among them, which a world never opens) are tested with a
+  scripted reviewer in `test_folio_autopsy.py`, whose mutants (area `autopsy`)
+  it judges; the counts' mutants are judged by the worlds where a world plants
+  the cause, and by the count tests of `test_folio_autopsy.py` otherwise.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What Folio's rule does (#2346)

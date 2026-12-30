@@ -13,6 +13,7 @@ import asyncio
 import sqlite3
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,7 +31,7 @@ from dodaios.ui.web.folio_routes import router
 from tests.folio_world.clock import EPOCH_MS, SimClock
 from tests.unit.self_build.code_sandbox import sandbox
 
-from .test_folio_learning import ended, proposal
+from .test_folio_learning import ended, keep, proposal
 from .world import make_world
 
 DAY = 86_400_000
@@ -886,6 +887,23 @@ def _wants_source_and_nudges() -> tuple[list[Run], list[Proposal]]:
     return runs, [*proposals, *declined]
 
 
+def _review(
+    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal], now: int
+) -> bool:
+    """``goals.review`` of ``project`` once ``folio.db`` holds ``runs`` and ``proposals``, as
+    its own when the project is not :data:`KEY` (each row under an id of that project)."""
+    if project != KEY:
+        runs = [
+            replace(run, id=f"{project}-{run.id}", proposal=f"{project}-{run.proposal}")
+            for run in runs
+        ]
+        proposals = [replace(p, id=f"{project}-{p.id}") for p in proposals]
+        for row in (*runs, *proposals):
+            row.project = project
+    keep(store, runs, proposals)
+    return goals.review(store, project, now)
+
+
 def test_two_not_worth_in_a_row_rest_the_kind_of_goal(plain: FolioStore) -> None:
     now = 2 * DAY
     _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
@@ -897,13 +915,13 @@ def test_two_not_worth_in_a_row_rest_the_kind_of_goal(plain: FolioStore) -> None
 
     # While it rests no goal of that kind opens; the other kinds still do.
     runs, proposals = _wants_nudges()
-    goals.review(plain, KEY, runs, proposals, until - 1)
+    _review(plain, KEY, runs, proposals, until - 1)
     assert [g.kind for g in plain.goals(KEY, states=("open",))] == ["level"]
     # Only in its own project.
-    goals.review(plain, "other", runs, proposals, until - 1)
+    _review(plain, "other", runs, proposals, until - 1)
     assert sorted(g.kind for g in plain.goals("other", states=("open",))) == ["level", "nudges"]
     # Once the rest is over the record opens it again.
-    goals.review(plain, KEY, runs, proposals, until)
+    _review(plain, KEY, runs, proposals, until)
     assert sorted(g.kind for g in plain.goals(KEY, states=("open",))) == ["level", "nudges"]
 
 
@@ -946,9 +964,9 @@ def test_while_the_level_kind_rests_no_level_goal_opens(plain: FolioStore) -> No
     assert worth.resting(plain, KEY, until - 1) == {"level": until}
     assert plain.goals(KEY, states=("open",)) == []
     runs, proposals = _wants_nudges()
-    goals.review(plain, KEY, runs, proposals, until - 1)
+    _review(plain, KEY, runs, proposals, until - 1)
     assert [g.kind for g in plain.goals(KEY, states=("open",))] == ["nudges"]
-    goals.review(plain, KEY, runs, proposals, until)
+    _review(plain, KEY, runs, proposals, until)
     assert sorted(g.kind for g in plain.goals(KEY, states=("open",))) == ["level", "nudges"]
 
 
@@ -978,7 +996,7 @@ def test_a_resting_level_kind_keeps_at_most_two_goals_open(
         )
     )
     runs, proposals = _wants_source_and_nudges()
-    goals.review(plain, KEY, runs, proposals, later + 1)
+    _review(plain, KEY, runs, proposals, later + 1)
     open_now = plain.goals(KEY, states=("open",))
     assert sorted((g.kind, g.subject) for g in open_now) == [("level", "2"), ("source", "issue")]
     assert len(open_now) == goals.MAX_OPEN
@@ -998,7 +1016,7 @@ def test_a_resting_level_kind_keeps_at_most_two_goals_open(
             opened_ms=later,
         )
     )
-    goals.review(unrested, KEY, runs, proposals, later + 1)
+    _review(unrested, KEY, runs, proposals, later + 1)
     kept = unrested.goals(KEY, states=("open",))
     assert sorted((g.kind, g.subject) for g in kept) == [("level", "1"), ("source", "issue")]
     assert unrested.goals(KEY, states=("superseded",))[0].id == "lv2"
@@ -1031,7 +1049,7 @@ def test_a_resting_kind_other_than_level_still_lets_the_level_goal_be_replaced(
         )
     )
     runs, proposals = _wants_source_and_nudges()
-    goals.review(plain, KEY, runs, proposals, later + 1)
+    _review(plain, KEY, runs, proposals, later + 1)
     assert [g.id for g in plain.goals(KEY, states=("superseded",))] == ["lv2"]
     open_now = plain.goals(KEY, states=("open",))
     assert sorted((g.kind, g.subject) for g in open_now) == [("level", "1"), ("source", "issue")]
@@ -1756,7 +1774,9 @@ def test_a_folio_db_from_before_the_question_gets_the_indexes_its_pass_reads_thr
 ) -> None:
     """The pass reads the merged runs and the met goals of the period through an index on
     each. A ``folio.db`` written before those indexes, with its runs and goals, gets both
-    when the app opens it, on the columns the pass filters by."""
+    when the app opens it, on the columns the pass filters by, the runs' with the id they
+    are ordered by among those of one millisecond; so does one whose runs index an
+    earlier version wrote without it."""
     path = tmp_path / "folio.db"
     old = FolioStore(path)
     _merge(old, 1)
@@ -1773,8 +1793,18 @@ def test_a_folio_db_from_before_the_question_gets_the_indexes_its_pass_reads_thr
     def columns(index: str) -> list[str]:
         return [str(row[2]) for row in conn.execute(f"PRAGMA index_info({index})")]
 
-    assert columns("runs_project") == ["project", "state", "updated_ms"]
+    assert columns("runs_project") == ["project", "state", "updated_ms", "id"]
     assert columns("goals_settled") == ["project", "state", "settled_ms"]
     assert [r.state for r in store.runs(project=KEY)] == ["merged"]
     assert [g.id for g in store.goals(KEY)] == ["g1"]
+    store.close()
+    raw = sqlite3.connect(path)  # the runs index as an earlier version wrote it
+    raw.execute("DROP INDEX runs_project")
+    raw.execute("CREATE INDEX runs_project ON runs(project, state, updated_ms)")
+    raw.commit()
+    raw.close()
+    store = FolioStore(path)
+    conn, _lock = store.database()
+    assert columns("runs_project") == ["project", "state", "updated_ms", "id"]
+    assert [r.state for r in store.runs(project=KEY)] == ["merged"]
     store.close()

@@ -414,9 +414,10 @@ jobs:
           # pytest, pytest-asyncio, hypothesis, tomlkit, fastapi and aiosqlite: the check runs
           # the Folio harness (tests/folio_world) and Folio end to end (test_folio_runs.py:
           # the supervisor reads the coding thread through dodaios.society, which imports
-          # aiosqlite) against each planted mutant. The check hides everything else even
+          # aiosqlite) against each planted mutant. ruff: before a mutant runs, its planted
+          # text is checked for names nothing defines. The check hides everything else even
           # where more is installed (GATE_STEP in its script).
-          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi aiosqlite
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi aiosqlite ruff
       - name: Plant and judge this shard's mutants
         env:
           SHARD: ${{ matrix.shard }}

@@ -1244,10 +1244,16 @@ def merge_then_bring_in(run: Any, how: str) -> Any:
 @pytest.mark.parametrize(
     ("how", "follow_up"),
     [
-        pytest.param("squash", merge_then_rewrite, id="the-follow-up-is-made-one-commit"),
-        pytest.param("amend", merge_then_rewrite, id="the-agent-amends-its-commit"),
-        pytest.param("noff", merge_then_bring_in, id="the-agent-merges-a-merge-commit-in"),
-        pytest.param("ff", merge_then_bring_in, id="the-agent-merges-a-fast-forward-in"),
+        ("squash", merge_then_rewrite),
+        ("amend", merge_then_rewrite),
+        ("noff", merge_then_bring_in),
+        ("ff", merge_then_bring_in),
+    ],
+    ids=[
+        "the-follow-up-is-made-one-commit",
+        "the-agent-amends-its-commit",
+        "the-agent-merges-a-merge-commit-in",
+        "the-agent-merges-a-fast-forward-in",
     ],
 )
 async def test_a_local_merge_made_while_a_follow_up_was_built_is_settled_whatever_it_did(
@@ -1658,18 +1664,16 @@ async def test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its
 @pytest.mark.parametrize(
     ("unwritten", "noted", "folder", "state"),
     [
-        pytest.param(
-            ("proved", "proved_on", "area"),
-            None,
-            "extra/",
-            "active",
-            id="neither-what-passed-nor-its-folder",
-        ),
-        pytest.param((), "docs/", "extra/", "active", id="the-whole-last-judgement"),
-        pytest.param(("area",), "docs/", "docs/", "active", id="what-passed-but-not-its-folder"),
-        pytest.param(
-            ("proved_on",), None, "extra/", "candidate", id="what-passed-but-not-on-which-commit"
-        ),
+        (("proved", "proved_on", "area"), None, "extra/", "active"),
+        ((), "docs/", "extra/", "active"),
+        (("area",), "docs/", "docs/", "active"),
+        (("proved_on",), None, "extra/", "candidate"),
+    ],
+    ids=[
+        "neither-what-passed-nor-its-folder",
+        "the-whole-last-judgement",
+        "what-passed-but-not-its-folder",
+        "what-passed-but-not-on-which-commit",
     ],
 )
 async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did(

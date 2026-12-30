@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -114,7 +115,11 @@ async def test_the_emergency_stop_ends_a_step_the_person_started(
     [
         ('"$PY" work.py; true', False),
         ('"$PY" work.py & wait', False),
-        ("timeout 60 \"$PY\" work.py; true", False),
+        pytest.param(
+            'timeout 60 "$PY" work.py; true',
+            False,
+            marks=pytest.mark.skipif(not shutil.which("timeout"), reason="macOS has no timeout"),
+        ),
         # The script has ended, its job still holds the output, as after opening a browser:
         # the owner's stop ends it, the time limit of the step does not.
         ('("$PY" work.py &)', True),

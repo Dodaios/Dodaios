@@ -89,7 +89,8 @@ lock it.
 
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the
-numbers.
+numbers it was counted from: the last five finished builds at each level up to
+the project's (at level 4, at levels 1 to 3).
 
 > [!warning] In **All the way to main** a change can reach your default branch
 > without you seeing it first. Use it only where automated checks would catch a
@@ -151,7 +152,10 @@ sources of ideas it is resting, the lessons it gives the next coding agent, and
 the checks it runs on later changes. A check counts once the very version it
 passed is merged; until then its row says **waits for a merge**. A version
 changed after the check ran keeps none. A check that keeps failing is archived,
-and it stays archived even when a later merged change passes it.
+and it stays archived even when a later merged change passes it. When it misses
+a goal it set itself, it first looks for the cause; a miss by chance, or while
+the project, its checks or the coding agent's tools were broken, leaves no
+lesson.
 
 ## Answer the Weekly Question
 
@@ -185,9 +189,12 @@ not filter proposals yet.
 - Your assistant starts at most four builds a day per project by itself. What you
   approve does not count.
 - Builds and research use your subscriptions, or a local model for the smaller
-  steps. They are not billed per use, but they do use up your plan.
+  steps. They are not billed per use, but they do use up your plan. So does the
+  one short question asked about a missed goal whose cause the numbers do not
+  show; it never goes to the plan that built the work.
 - No build starts while a usage window of the plan is 80 percent full or more.
-- Research steps aside while you work with the same subscription.
+- Research, and that question, step aside while you work with the same
+  subscription.
 - A failed check on the pull request goes back to the coding agent at most twice.
   After that it waits for you.
 

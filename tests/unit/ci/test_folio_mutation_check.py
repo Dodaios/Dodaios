@@ -19,6 +19,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.folio import record
 from scripts.ci import folio_mutation_check as check
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,6 +35,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "lessons",
         "map",
         "judge",
+        "autopsy",
         "policy",
         "charter",
         "worth",
@@ -68,6 +70,91 @@ def test_planting_changes_only_the_copy(tmp_path: Path) -> None:
     assert mutant.replace in planted and planted.count(mutant.find) == 0
     assert (check.SOURCE / mutant.file).read_text(encoding="utf-8") == before
     assert not list(copy.rglob("__pycache__"))
+
+
+def test_a_mutant_killed_by_a_name_its_text_lacks_was_never_planted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A kill whose failure is the planted text's own NameError, ImportError or SyntaxError
+    tested no rule: the mutant never ran, and the gate fails on it."""
+    mutant = check.MUTANTS[0]
+    crash = "    def window(...)\nE       NameError: name '_window' is not defined\n"
+    assert check.NOT_PLANTED.search(crash)
+    assert check.NOT_PLANTED.search("E   ModuleNotFoundError: No module named 'x'")
+    assert not check.NOT_PLANTED.search("E       assert 2 == 3\nE        +  where NameError\n")
+    broken = check.Outcome(mutant.name, check.KILLED, 1.0, "a::b", "NameError", crash, True)
+    assert check._report([broken], [mutant]) is False
+    assert "| NOT PLANTED |" in capsys.readouterr().out
+    killed = check.Outcome(mutant.name, check.KILLED, 1.0, "a::b", "assert 2 == 3", "", False)
+    assert check._report([killed], [mutant]) is True
+
+
+@pytest.mark.parametrize(
+    "name", ["NameError", "UnboundLocalError", "ImportError", "ModuleNotFoundError", "SyntaxError"]
+)
+def test_every_crash_the_docs_name_is_seen_as_not_planted(name: str) -> None:
+    assert check.NOT_PLANTED.search(f"    x = y\nE       {name}: no such thing\n")
+    assert not check.NOT_PLANTED.search(f"E       AssertionError: {name} was not raised\n")
+
+
+@pytest.mark.parametrize(
+    ("code", "rule"),
+    [
+        ("def f():\n    return valuez\n", "F821"),
+        ('__all__ = ["missing"]\n', "F822"),
+        ("x = 1\n\n\ndef f():\n    print(x)\n    x = 2\n", "F823"),
+    ],
+    ids=["F821", "F822", "F823"],
+)
+def test_every_undefined_name_rule_the_docs_name_keeps_a_mutant_from_running(
+    code: str, rule: str, tmp_path: Path
+) -> None:
+    """A name nothing defines (F821), one ``__all__`` names but nothing defines (F822), or a
+    local read before it is set (F823): each is found before a mutant's tests run."""
+    planted = tmp_path / "planted.py"
+    planted.write_text(code, encoding="utf-8")
+    assert rule in check.undefined_names(planted)
+
+
+def test_the_record_median_is_what_the_wiring_below_plants_into() -> None:
+    """A plain test of ``record.median``: the target of the real runs below (the check loads
+    ``dodaios.folio`` from its copy as this file is collected)."""
+    assert record.median([3, 1, 2]) == 2.0
+
+
+_TARGET = (
+    "tests/unit/ci/test_folio_mutation_check.py"
+    "::test_the_record_median_is_what_the_wiring_below_plants_into"
+)
+_MEDIAN = "    return float(statistics.median(values)) if values else 0.0\n"
+
+
+@pytest.mark.parametrize(
+    ("replace", "result"),
+    [
+        ("    return 0.0\n", "killed"),
+        ("    raise NameError('planted')\n", "NOT PLANTED"),
+        ("    from statistics import medain\n\n    return medain(values)\n", "NOT PLANTED"),
+        ("    return float(statistics.median(values)) if values else valuez\n", "NOT PLANTED"),
+        ("    return float(statistics.medain(values)) if values else 0.0\n", "NOT PLANTED"),
+        ("    return float(statistics.median(values, 1)) if values else 0.0\n", "NOT PLANTED"),
+    ],
+    ids=["assertion", "name-error", "import-error", "undefined-name", "attribute", "call"],
+)
+def test_a_real_run_tells_a_planted_crash_from_a_kill(
+    replace: str, result: str, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The check end to end, over a copy of the package: a failed assertion kills; a crash
+    of the planted text (an error the docs name, an attribute or a call raised on the
+    planted line, or a name nothing defines, even on a line no test reaches, whose tests are
+    then not run) is not planted, and fails the gate."""
+    mutant = check.Mutant("wiring", "record", "record.py", _MEDIAN, replace, (_TARGET,), "-")
+    unseen = check.unseen_file(check.gate_distributions(), tmp_path)
+    outcome = check.run_tests(mutant, [_TARGET], unseen)
+    assert check._report([outcome], [mutant]) is (result == "killed")
+    assert f"| {result} |" in capsys.readouterr().out
+    assert outcome.code == check.KILLED
+    assert bool(outcome.failed) is ("valuez" not in replace), "a name nothing defines is not run"
 
 
 def test_a_mutant_that_no_longer_applies_is_refused(tmp_path: Path) -> None:
@@ -112,6 +199,89 @@ def test_a_change_to_any_file_of_the_harness_runs_the_check() -> None:
     paths = re.findall(r"^\| `([^`]+)` \|", section, flags=re.MULTILINE)
     assert "tests/fakes/fake_folio_thread.py" in paths and len(paths) >= 10
     assert check.watched(paths) == paths
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [("missing", "exit 1"), ("failing", "exit 2"), ("absent", "cannot be started")],
+    ids=["ruff-not-installed", "ruff-fails-silently", "no-such-executable"],
+)
+def test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names(
+    case: str, error: str, tmp_path: Path
+) -> None:
+    """Without ruff the guard would find no undefined name in any planted text, and a
+    mutant killed by its own NameError would count as killed. So ruff that is not
+    installed (this interpreter without its site-packages, as in a job that left ruff
+    out), one that fails without a word, or no executable at all stops the check."""
+    planted = tmp_path / "planted.py"
+    planted.write_text("def f():\n    return valuez\n", encoding="utf-8")
+    silent = tmp_path / "ruff_fails.py"
+    silent.write_text("import sys\n\nsys.exit(2)\n", encoding="utf-8")
+    ruff = {
+        "missing": (sys.executable, "-I", "-S", "-m", "ruff"),
+        "failing": (sys.executable, str(silent)),
+        "absent": (str(tmp_path / "no-such-ruff"),),
+    }[case]
+    with pytest.raises(RuntimeError, match="ruff is needed for the planting guard") as stopped:
+        check.undefined_names(planted, ruff)
+    assert error in str(stopped.value)
+
+
+def test_the_planting_guard_runs_in_the_job_that_plants() -> None:
+    """The ``folio-mutants`` job installs ruff, so the guard checks every planted text
+    there before its tests run (``undefined_names`` raises without it)."""
+    assert "ruff" in _gate_tools()
+
+
+_PLANT_IN_CHECK = """
+import json, sys, types
+from pathlib import Path
+
+find, replace, path = json.loads(sys.argv[1])
+text = Path(path).read_text(encoding="utf-8")
+assert text.count(find) == 1, "the check mutant no longer applies"
+import scripts.ci
+name = "scripts.ci.folio_mutation_check"
+module = types.ModuleType(name)
+module.__file__ = path
+sys.modules[name] = module
+exec(compile(text.replace(find, replace), path, "exec"), module.__dict__)
+scripts.ci.folio_mutation_check = module
+import pytest
+
+sys.exit(pytest.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.parametrize("mutant", check.CHECK_MUTANTS, ids=lambda m: m.name)
+def test_each_fault_planted_in_the_check_itself_fails_its_tests(
+    mutant: check.Mutant, tmp_path: Path
+) -> None:
+    """A guard of the check is tested as Folio's rules are: planted in the check, the fault
+    makes a test it names fail on an assertion, not on a name the planted text lacks."""
+    path = ROOT / "scripts" / "ci" / mutant.file
+    done = subprocess.run(  # noqa: S603 - our own interpreter
+        [
+            sys.executable,
+            "-c",
+            _PLANT_IN_CHECK,
+            json.dumps([mutant.find, mutant.replace, str(path)]),
+        ]
+        + ["-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'planted'}", *mutant.tests],
+        cwd=ROOT,
+        env={key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+        check=False,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert done.returncode == 1, done.stdout[-3000:] + done.stderr[-2000:]
+    assert "failed" in done.stdout and not check.NOT_PLANTED.search(done.stdout), done.stdout[
+        -3000:
+    ]
 
 
 def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:

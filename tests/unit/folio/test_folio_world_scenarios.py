@@ -169,11 +169,11 @@ def test_missed_goals_have_a_planted_cause() -> None:
         assert "chance" in claims.planted_causes(trace).values()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2348: a cause per missed goal")
 def test_a_missed_goal_gets_its_planted_cause() -> None:
     """#2348. A goal missed while the CI was broken is put down to the surroundings, one
-    missed among coin flips to chance."""
-    assert _all(claims.causes_named, [*_seeds("outage"), *_seeds("missed_by_chance")]) == []
+    missed among coin flips to chance, as often as the chance rule's bar of one in twenty
+    lets it: over the scenario's seeds pooled, the rest go to the reviewer."""
+    assert claims.causes_named([*_seeds("outage"), *_seeds("missed_by_chance")]) == []
 
 
 # ------------------------------------------------------------------ lessons (#2350)

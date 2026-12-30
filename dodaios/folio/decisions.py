@@ -79,9 +79,8 @@ from .choice import Candidate, Choice, choose
 from .record import Cell
 from .store import FolioStore, Goal, Project, Proposal, Run, _loads
 
-#: Decisions kept per project; the oldest go. More than the runs the record reads
-#: (:data:`.record.RUNS_READ`, 400), so every run the record still counts keeps its
-#: decision; at the cap of four self-started runs a day, about four months.
+#: Decisions kept per project; the oldest go: at the cap of four self-started runs a day,
+#: about four months of them.
 KEEP: Final[int] = 500
 #: With fewer runs of known end than this, a replay says it has too few to go by: one
 #: more run would move a share by a tenth or more.
@@ -161,6 +160,8 @@ class Offered:
     def of(cls, candidate: Candidate) -> Offered:
         proposal, cell = candidate.proposal, candidate.cell
         outcomes = cell.outcomes if cell is not None else ()
+        # Every settled run counted, past the newest the record reads one by one.
+        counted = {name: cell.count(name) for name in record.OUTCOMES} if cell else {}
         return cls(
             proposal=proposal.id,
             project=candidate.project.key,
@@ -170,7 +171,7 @@ class Offered:
             level=proposal.level,
             size=proposal.size,
             created_ms=proposal.created_ms,
-            counts={name: outcomes.count(name) for name in record.OUTCOMES if name in outcomes},
+            counts={name: n for name, n in counted.items() if n},
             newest=outcomes[:WINDOW],
             last_ms=cell.ended_ms[0] if cell is not None and cell.ended_ms else 0,
         )
