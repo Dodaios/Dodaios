@@ -1362,7 +1362,10 @@ def page(store: FolioStore, project: str) -> dict[str, Any]:
     them ``refused``, ``duplicate``, ``passed``, ``chosen``; never a share) and its rows:
     every ranked one by rank (the chosen are the top of it), then the unranked ones in
     the order written. Before the first round ``round`` is ``null``: none ran yet.
-    ``next_ms`` is when the next may run, 0 when it may run now and none ran yet."""
+    ``next_ms`` is the earliest time the next round may run as far as the week and any
+    wait (:func:`defer`) go; a time at or before now means they let it run now. The end
+    of a wait stays once it has passed, so it is 0 only while no round ran and none had
+    to wait."""
     last = last_round(store, project)
     rows = (
         candidates(store, project, round_id=str(last.get("id") or ""), limit=PAGE_ROWS)

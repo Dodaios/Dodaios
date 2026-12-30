@@ -1030,8 +1030,11 @@ switched on: `{project, round, next_ms, candidates}`.
   `written` (a reshaped one counts as its reshaping ended); `reshaped` (how
   many were reshaped) and `unreadable` (entries of the proposal and of the
   reshaping that could not be read, not stored).
-- `next_ms`: when the next round may run, also after a round that could not
-  finish; 0 when it may run now and none ran yet.
+- `next_ms`: the earliest time the next round may run as far as the week and the
+  wait of a round that could not finish go; a time at or before now means they let
+  it run now. The end of a wait stays once it has passed, so a project whose first
+  round could not finish gives that time, not 0: it is 0 only while no round ran
+  and none had to wait.
 - `candidates`: the newest round's rows, at most 60: every one that passed by
   its rank (the chosen are its top), then the rest in the order written. Each
   has `id`, `project`, `round` (the round's id), `source`, `move`, `job` and
@@ -1041,7 +1044,8 @@ switched on: `{project, round, next_ms, candidates}`.
   (`{}` while it passes; else its `code`: an evidence rule's, `need_not_person`
   with `refs`, `invert_limit` with the `limit` it would invert, `limit` with
   `limit`, `limits`, `why`, `final`, `reshaped_into` and any `unanswered`,
-  `unjudged` with `unanswered`, or `duplicate` with `of`, `id`, `job` and
+  `unjudged` with `unanswered` and `final` (always true: no limit is named to
+  reshape it around), or `duplicate` with `of`, `id`, `job` and
   `distance`), `reshaped_from` (the id it reshapes, or empty), `distance`
   (0 to 1, to the nearest of what it was measured against; `null` for one
   refused before it was measured), `rank` (its place among what passed, from

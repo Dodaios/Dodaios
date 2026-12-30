@@ -2542,6 +2542,118 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_OPPS}::test_a_table_an_earlier_build_wrote_keeps_its_rows_with_their_words",),
         "a candidate never measured carries no distance, also in a table an earlier build wrote",
     ),
+    # Round 4 of the opportunity round's verification: ties, the round's own index, the
+    # rebuild, a call's time, which refusals count, the map's weights, the page's wait.
+    Mutant(
+        "nearest-keeps-the-first-scored-of-equals",
+        "opportunities",
+        "opportunities.py",
+        "                if score > best[2] or (score == best[2] and place < first):",
+        "                if score > best[2]:",
+        (
+            f"{_OPPS}::test_of_equally_near_jobs_the_first_held_is_the_nearest_whichever_word_reaches_it",
+        ),
+        "of equally near jobs the first held is the nearest, whichever word reaches it first",
+    ),
+    Mutant(
+        "nearest-stops-at-a-tie",
+        "opportunities",
+        "opportunities.py",
+        "            if 2 * rest / (asked + rest) < best[2] - _EVEN:",
+        "            if 2 * rest / (asked + rest) <= best[2]:",
+        (
+            f"{_OPPS}::test_of_equally_near_jobs_the_first_held_is_the_nearest_whichever_word_reaches_it",
+        ),
+        "a job that can still tie the best is scored, so the first held of equals is found",
+    ),
+    Mutant(
+        "nearest-rounding-stops-a-tie",
+        "opportunities",
+        "opportunities.py",
+        "_EVEN: Final[float] = 1e-12",
+        "_EVEN: Final[float] = -1e-9",
+        (
+            f"{_OPPS}::test_of_equally_near_jobs_the_first_held_is_the_nearest_whichever_word_reaches_it",
+        ),
+        "a bound below the best by rounding alone still scores a job that could tie it",
+    ),
+    Mutant(
+        "same-round-held-by-its-text",
+        "opportunities",
+        "opportunities.py",
+        "        before.add(row.id, row.job, capabilities._words(row.job))",
+        "        before.add(row.id, row.job, capabilities._words(row.text))",
+        (f"{_OPPS}::test_a_candidate_of_the_round_is_held_by_its_job_not_its_text",),
+        "a candidate that passed earlier in the same round is weighed by its job",
+    ),
+    Mutant(
+        "rebuild-outside-a-transaction",
+        "opportunities",
+        "opportunities.py",
+        '    conn.execute("BEGIN")\n    with conn:\n',
+        "    with conn:\n",
+        (
+            f"{_OPPS}::test_a_rebuild_that_fails_half_way_leaves_the_earlier_table_whole_and_runs_again",
+        ),
+        "a table an earlier build wrote is rebuilt in one transaction, every row kept",
+    ),
+    Mutant(
+        "call-time-of-one-budget",
+        "opportunities",
+        "capacity.py",
+        "    timeout_s = seconds_for(system, prompt, max_tokens)\n",
+        "    timeout_s = seconds_for(system, prompt, 1_500)\n",
+        (f"{_OPPS}::test_each_call_may_take_the_time_its_own_prompt_and_budget_need",),
+        "a call may take the time the slowest seat needs to write its whole budget",
+    ),
+    Mutant(
+        "inverting-a-limit-counts-for-novelty",
+        "opportunities",
+        "opportunities.py",
+        '    return state != "refused" or _loads(reason, {}).get("code") == "limit"',
+        '    return state != "refused"'
+        ' or _loads(reason, {}).get("code") in ("limit", "invert_limit")',
+        (f"{_OPPS}::test_an_idea_refused_by_any_evidence_rule_may_come_again",),
+        "one an evidence rule refused, inverting a limit among them, may come again",
+    ),
+    Mutant(
+        "refusal-counted-by-its-words",
+        "opportunities",
+        "opportunities.py",
+        '    return state != "refused" or _loads(reason, {}).get("code") == "limit"',
+        '    return state != "refused" or "limit" in str(reason)',
+        (f"{_OPPS}::test_an_idea_refused_by_any_evidence_rule_may_come_again",),
+        "only a refusal for crossing a hard limit counts, whatever else its reason names",
+    ),
+    Mutant(
+        "page-next-zero-once-the-wait-passed",
+        "opportunities",
+        "opportunities.py",
+        '        "next_ms": max(regular, deferred(store, project).get("at_ms", 0)),\n',
+        '        "next_ms": 0 if not last and due(store, project, now_ms())'
+        ' else max(regular, deferred(store, project).get("at_ms", 0)),\n',
+        (f"{_OPPS}::test_the_page_gives_the_earliest_time_the_next_round_may_run",),
+        "next_ms is the earliest time the next round may run, 0 only while none ran or waited",
+    ),
+    Mutant(
+        "map-weighs-one-entry-alone",
+        "map",
+        "capabilities.py",
+        "            return weight(held.get(word, 0), total)\n",
+        "            return math.log(1 + (total - held.get(word, 0) + 0.5)"
+        " / (held.get(word, 0) + 0.5))\n",
+        (f"{_MAP}::test_one_entry_alone_is_weighed_as_one_of_two",),
+        "N counts as at least 2: one entry alone is weighed as one of two",
+    ),
+    Mutant(
+        "map-counts-one-entry-more",
+        "map",
+        "capabilities.py",
+        "            return weight(held.get(word, 0), total)\n",
+        "            return weight(held.get(word, 0), total + 1)\n",
+        (f"{_MAP}::test_one_entry_alone_is_weighed_as_one_of_two",),
+        "a word weighs by how many of the project's N entries hold it",
+    ),
     # ------------------------------------------------------------ judge
     Mutant(
         "merged-check-not-kept",

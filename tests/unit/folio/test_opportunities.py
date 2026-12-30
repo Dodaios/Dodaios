@@ -1124,6 +1124,50 @@ def test_the_nearest_is_the_one_scoring_every_job_finds_and_only_jobs_that_can_w
     assert len(scored) == 1
 
 
+def test_of_equally_near_jobs_the_first_held_is_the_nearest_whichever_word_reaches_it() -> None:
+    """Jobs that tie are reached through different words, a later one often first: the
+    first held is still the nearest, so a job that can only tie the best is scored too."""
+    # "bravo" and "foxtrot" weigh the same and "bravo" is taken first: e2 is scored
+    # before e1, which ties it.
+    index = held("echo hotel", "foxtrot", "bravo", "golf charlie")
+    assert index.nearest("bravo foxtrot") == ("e1", "foxtrot", pytest.approx(2 / 3))
+    # "delta" reaches e2 first, "golf" then reaches e1 at the same score.
+    index = held("charlie", "golf echo bravo hotel", "delta echo foxtrot alpha")
+    assert index.nearest("foxtrot hotel golf delta")[0] == "e1"
+    # Small indexes of few words are full of ties: the answer is always the one scoring
+    # every job finds, the first held of equals.
+    import random
+
+    pick = random.Random(0)  # noqa: S311 - jobs for a test, not a secret
+    words = "alpha bravo charlie delta echo foxtrot golf hotel".split()
+    for _ in range(2_000):
+        jobs = [" ".join(pick.sample(words, pick.randint(1, 4))) for _ in range(pick.randint(2, 6))]
+        job = " ".join(pick.sample(words, pick.randint(1, 4)))
+        index = held(*jobs)
+        assert index.nearest(job) == nearest_of_all(index, job), (jobs, job)
+
+
+def test_a_candidate_of_the_round_is_held_by_its_job_not_its_text() -> None:
+    """One that passed earlier in the round is measured as an earlier round's is, by
+    its job: a later one restating that job is a duplicate whatever their texts say."""
+    found = [
+        opp.Candidate(
+            id="c1", project="p", round="r", n=1, source="transfer", move="transfer",
+            job="print a plan to a file", text="Surveyors hand the crew a sheet.",
+        ),
+        opp.Candidate(
+            id="c2", project="p", round="r", n=2, source="transfer", move="serve",
+            job="print a plan as a pdf file", text="Architects send a drawing.",
+        ),
+    ]  # fmt: skip
+    opp._measure(found, [], [])
+    assert (found[0].state, found[1].state) == ("chosen", "duplicate")
+    assert found[1].reason == {
+        "code": "duplicate", "of": "candidate", "id": "c1", "job": "print a plan to a file",
+        "distance": 0.301,
+    }  # fmt: skip
+
+
 def test_a_restatement_is_a_duplicate_however_few_jobs_are_held_and_another_job_is_new() -> None:
     """One job alone cannot tell a word that names its job from one every job would
     have: weighed as one of two, its words still say what it is."""
@@ -1449,6 +1493,82 @@ async def test_an_idea_refused_by_an_evidence_rule_or_left_unjudged_may_come_aga
     )  # fmt: skip
     assert opp.counts("refused", '{"code": "limit"}') and opp.counts("duplicate", "{}")
     assert not opp.counts("refused", '{"code": "unjudged"}')
+
+
+def evidence_codes() -> set[str]:
+    """Every code an evidence rule refuses with, read from the rules themselves, so a
+    rule added later is covered by the test below as soon as it exists."""
+    import inspect
+    import re
+
+    rules = inspect.getsource(opp.founded) + inspect.getsource(opp._source_unfounded)
+    return set(re.findall(r'\{"code": "(\w+)"', rules))
+
+
+async def test_an_idea_refused_by_any_evidence_rule_may_come_again(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of the refused, only a candidate that crosses a hard limit counts for later rounds:
+    one refused by any evidence rule, inverting a limit among them, was never judged as
+    an idea, however its reason is worded."""
+    project, _work = await looked_after(world, tmp_path)
+    # The third principle is also a hard limit: an invert of it is refused.
+    confirm_charter(world, project.key, principles=[*PRINCIPLES, LIMITS[0]])
+    refs = build_map(world, project)
+    world.folio._research.read = Search()
+    world.folio._research.opportunities.noticed = lambda: []
+    share, remind = refs["share a board with someone"], refs["schedule a reminder for a card"]
+    # Each idea founded, and as each evidence rule refuses it.
+    ideas: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+        "need_not_person": (
+            cand("need", "automate", "copy cards into the weekly report", refs=["thread:1"]),
+            {"refs": [share]},
+        ),
+        "adjacent_no_pair": (
+            cand("adjacent", "combine", "send a reminder to whoever shares", refs=[share, remind]),
+            {"refs": [share]},
+        ),
+        "outside_no_source": (
+            cand("outside", "transfer", "photograph paper boards at day's end", refs=["source:1"]),
+            {"refs": []},
+        ),
+        "transfer_no_field": (
+            cand("transfer", "transfer", "plan cards like a flight roster", field="aviation"),
+            {"field": ""},
+        ),
+        "invert_no_principle": (
+            cand("transfer", "invert", "work on a board with no network", field="mining",
+                 inverts=1),
+            {"inverts": 9},
+        ),
+        "invert_limit": (
+            cand("outside", "invert", "keep every board on our own machines", refs=["source:1"],
+                 inverts=2),
+            {"inverts": 3},
+        ),
+    }  # fmt: skip
+    assert set(ideas) == evidence_codes()
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [{**idea, **unfounded} for idea, unfounded in ideas.values()]
+    }
+    assert await run(world, project, ["move cards by hand"])
+    before = rows(world, project)
+    for code, (idea, _unfounded) in ideas.items():
+        row = before[idea["job"]]
+        assert (row.state, row.reason["code"]) == ("refused", code)
+        assert not opp.counts(row.state, json.dumps(row.reason)), code
+    assert before["keep every board on our own machines"].reason["limit"] == LIMITS[0]
+    # A week later each comes back founded: none is a duplicate of its refusal.
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**15)
+    model.propose = lambda kind, data: {"candidates": [idea for idea, _u in ideas.values()]}
+    assert await run(world, project, ["move cards by hand"])
+    assert model.data("propose", 1)["earlier"] == []
+    newest = opp.last_round(world.store, project.key)["id"]
+    later = {row.job: row for row in opp.candidates(world.store, project.key, round_id=newest)}
+    assert {job: row.state in ("passed", "chosen") for job, row in later.items()} == {
+        idea["job"]: True for idea, _u in ideas.values()
+    }
 
 
 async def test_a_round_is_shown_the_jobs_of_the_40_newest_earlier_candidates(
@@ -1994,6 +2114,35 @@ async def test_with_no_free_seat_nothing_runs_and_nothing_fails(
 
 def gone(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     raise brain.BackgroundDeferred("no subscription or local model answered")
+
+
+async def test_the_page_gives_the_earliest_time_the_next_round_may_run(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``next_ms`` is the earliest time the week and any wait allow the next round: a
+    time at or before now means it may run now, and it is 0 only while no round ran and
+    none had to wait."""
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    key, hour, day = project.key, 3_600_000, 86_400_000
+    clock = {"now": 10**13}
+    monkeypatch.setattr(opp, "now_ms", lambda: clock["now"])
+    assert opp.page(world.store, key)["next_ms"] == 0 and opp.due(world.store, key, clock["now"])
+    model = Model(monkeypatch)
+    model.propose = gone  # a first round that could not finish
+    with pytest.raises(CapacityDeferred):
+        await run(world, project, threads)
+    start = clock["now"]
+    assert opp.page(world.store, key)["next_ms"] == start + hour
+    # Long after its wait, with no round run yet: it may run now, and the page still
+    # gives the end of the wait, a time already passed, not 0.
+    clock["now"] = start + 30 * day
+    page = opp.page(world.store, key)
+    assert page["round"] is None and opp.due(world.store, key, clock["now"])
+    assert page["next_ms"] == start + hour < clock["now"]
+    # A round that finishes ends the wait: the next may run a week after it.
+    model.propose = lambda kind, data: {"candidates": []}
+    assert await run(world, project, threads)
+    assert opp.page(world.store, key)["next_ms"] == clock["now"] + 7 * day
 
 
 async def test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits(
@@ -2877,6 +3026,53 @@ async def test_a_round_finishes_on_a_slow_local_model_and_waits_when_it_stops(
     assert opp.deferred(world.store, project.key)["times"] == 1
 
 
+async def test_each_call_may_take_the_time_its_own_prompt_and_budget_need(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time a seat is given follows the call: its prompt and its own budget, the
+    proposal's, each judgement's and the reshaping's, never one budget for all."""
+    from dodaios.folio import capacity
+
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    model = Model(monkeypatch)
+    relay = "sync boards through a hosted relay"
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", relay, field="aviation"),
+            cand("need", "automate", "move finished cards to the archive", refs=["thread:1"]),
+        ]
+    }
+    model.check = lambda kind, data: crossing(data, {relay: 1})
+    model.reshape = lambda kind, data: {
+        "candidates": [{"candidate": 1, "job": "sync boards between two laptops", "text": "P2P."}]
+    }
+    answer = brain._override
+    assert answer is not None
+    given: list[tuple[str, str, int, float | None]] = []
+
+    async def ask_seat(
+        seat: brain.Seat,
+        system: str,
+        prompt: str,
+        *,
+        max_tokens: int = 1_500,
+        timeout_s: float | None = None,
+    ) -> str:
+        given.append((system, prompt, max_tokens, timeout_s))
+        return await answer(system, prompt, max_tokens)
+
+    monkeypatch.setattr(brain, "seats", lambda config: [brain.Seat("local", None, "local")])
+    monkeypatch.setattr(brain, "available", lambda config: True)
+    monkeypatch.setattr(brain, "ask_seat", ask_seat)
+    world.folio._research.opportunities.occupied_seats = lambda: set()
+    assert await run(world, project, threads)
+    assert model.kinds() == ["propose", "check", "reshape", "check"]
+    assert [tokens for _s, _p, tokens, _t in given] == [b for _kind, b in model.budgets]
+    assert len({b for _kind, b in model.budgets}) == 4
+    for system, prompt, tokens, seconds in given:
+        assert seconds == capacity.seconds_for(system, prompt, tokens)
+
+
 #: The table as the build before words and unmeasured distances wrote it.
 OLD_TABLE = """
 CREATE TABLE opportunities (
@@ -2919,6 +3115,48 @@ async def test_a_table_an_earlier_build_wrote_keeps_its_rows_with_their_words(
     newest = opp.last_round(world.store, project.key)["id"]
     (row,) = opp.candidates(world.store, project.key, round_id=newest)
     assert (row.state, row.reason["id"]) == ("duplicate", "a")
+
+
+def test_a_rebuild_that_fails_half_way_leaves_the_earlier_table_whole_and_runs_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rebuild is one transaction: one that fails after the table was renamed and
+    created again leaves the earlier table as it was, every row in it, and the next
+    open rebuilds it."""
+    conn, lock = world.store.database()
+    job = "plan cards like a flight roster"
+    with lock:
+        conn.executescript("DROP TABLE IF EXISTS opportunities;" + OLD_TABLE)
+        conn.execute(
+            "INSERT INTO opportunities (id, project, round, n, source, move, job, text, state,"
+            " distance, created_ms) VALUES ('a', 'p', 'r1', 1, 'transfer', 'serve', ?, 't',"
+            " 'passed', 0.7, 1)",
+            (job,),
+        )
+        conn.commit()
+    split = capabilities._words
+
+    def failing(text: str) -> frozenset[str]:
+        raise OSError("the disk is full half way through the rebuild")
+
+    monkeypatch.setattr(capabilities, "_words", failing)
+    with pytest.raises(OSError, match="half way"):
+        opp.candidates(world.store, "p")
+    with lock:
+        tables = [
+            name
+            for (name,) in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                " AND name LIKE 'opportunities%' ORDER BY name"
+            )
+        ]
+        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(opportunities)")}
+        kept = conn.execute("SELECT id, job, distance FROM opportunities").fetchall()
+    assert tables == ["opportunities"] and "words" not in columns
+    assert kept == [("a", job, 0.7)]
+    monkeypatch.setattr(capabilities, "_words", split)
+    assert [(row.id, row.distance) for row in opp.candidates(world.store, "p")] == [("a", 0.7)]
+    assert opp._earlier(world.store, "p") == [("a", job, split(job))]
 
 
 async def test_earlier_candidates_are_read_with_their_words_and_never_split_again(

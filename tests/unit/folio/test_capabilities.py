@@ -7,6 +7,7 @@ A scripted answer stands in for the model; no model is asked.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -453,6 +454,29 @@ async def test_nearest_tells_no_match_from_a_match(store: FolioStore, tmp_path: 
     assert cmap.nearest("many", "run a scheduled task each morning")[0].entry.area == "schedule"
     assert cmap.nearest("many", "Sign-in with passwords")[0].entry.area == "account"
     assert cmap.nearest("many", "a backup copy")[0].entry.area == "backup"
+
+
+def test_one_entry_alone_is_weighed_as_one_of_two(store: FolioStore, project: Project) -> None:
+    """`N` counts as at least 2: one entry alone holds every word it has, so it cannot
+    tell a word that names its job from one every job would have. A restatement of it
+    scores as it does beside a second entry that shares none of its words; from two
+    entries on, a word weighs by how many of the `N` hold it."""
+    cmap, tree = CapabilityMap(store), head(project)
+    restated = "export a board as a PDF file"  # export, board and file held; pdf not
+
+    def weighs(held: int, total: int) -> float:
+        return math.log(1 + (total - held + 0.5) / (held + 0.5))
+
+    def score(total: int) -> float:
+        held, lacking = weighs(1, total), weighs(0, total)
+        return round(2 * 3 * held / (3 * held + lacking + 3 * held), 3)
+
+    cmap.add("boards", "export a board to a file", "export", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(2)] == [0.699]
+    cmap.add("boards", "schedule a reminder for a card", "reminders", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(2)]
+    cmap.add("boards", "share a column with someone", "sharing", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(3)] == [0.739]
 
 
 async def test_nearest_reads_scripts_without_spaces(store: FolioStore, project: Project) -> None:
