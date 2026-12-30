@@ -11,13 +11,15 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { FolioView } from "@/views/FolioView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
 import { CHARTER_SECTIONS, type Charter, type CharterLine } from "@/lib/folioCharterApi";
 import { useEventStore } from "@/store/events";
 import { workingOverview } from "@/views/folio/testFixtures";
+// The charter's answers as the real backend gave them, recorded by tests/unit/folio/test_charter.py.
+import recorded from "../../../../../../../tests/unit/folio/charter_pages.json";
 
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
 
@@ -88,6 +90,7 @@ function backend() {
       if (url.endsWith(suffix) && method !== "GET") return json({ detail }, status);
     }
     if (url === "/api/folio") return json(workingOverview());
+    if (url === "/api/folio/pause") return json({ paused: body?.paused });
     const match = /^\/api\/folio\/projects\/([^/]+)\/charter(\/\w+)?$/.exec(url);
     if (!match) return json({ detail: "Not found" }, 404);
     if (match[1] !== "harbor-notes") return json(charterOf("none", { project: match[1] }));
@@ -157,11 +160,34 @@ const title = (row: HTMLElement) => {
 };
 const titles = (list: HTMLElement) => rows(list).map(title);
 const meta = (row: HTMLElement) => within(row).getByTestId("folio-charter-line-meta").textContent;
+/** The glyph a row's state icon draws, by lucide's own class for it (for example `circle-plus`). */
+const glyph = (row: HTMLElement) => {
+  const names = within(row).getByTestId("folio-charter-line-icon").querySelector("svg")?.getAttribute("class")?.split(/\s+/) ?? [];
+  return names.find((name) => name.startsWith("lucide-"))?.slice("lucide-".length) ?? "";
+};
 
 async function openLine(list: HTMLElement, at: number): Promise<HTMLElement> {
   fireEvent.click(rows(list)[at]);
   return screen.findByTestId("folio-charter-detail");
 }
+
+async function closeLine(): Promise<void> {
+  fireEvent.click(within(screen.getByTestId("folio-charter-detail")).getByTestId("folio-charter-detail-back"));
+  await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+}
+
+/** Back to the work, then the charter once more: the page is made anew, the actions are not. */
+async function leaveAndOpenAgain(before: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(screen.getByTestId("folio-charter-back"));
+  await screen.findByTestId("folio-project");
+  fireEvent.click(screen.getByTestId("folio-charter-open"));
+  const page = await screen.findByTestId("folio-charter");
+  await within(page).findByTestId("folio-charter-facts");
+  expect(before.isConnected).toBe(false);
+  return page;
+}
+
+const CHANGED = "The charter changed since you read it. Look at it once more, then decide.";
 
 /** A catalog key that reached the screen unresolved. */
 function rawKeys(): string[] {
@@ -207,9 +233,23 @@ describe("the way to the charter", () => {
     await waitFor(() => expect(link.dataset.state).toBe("draft"));
     expect(link.textContent).toContain("Charter");
     expect(link.textContent).toContain("A draft waits for you");
+    expect(link.title).toBe("A draft waits for you");
     // The project's work is still what the page shows until the person opens the charter.
     expect(screen.getByTestId("folio-project")).toBeTruthy();
     expect(screen.queryByTestId("folio-charter")).toBeNull();
+  });
+
+  it.each([
+    ["draft", true],
+    ["amendment", true],
+    ["confirmed", false],
+    ["none", false],
+  ] as const)("carries a dot while something waits for the person (%s: %s)", async (state, dot) => {
+    charter = charterOf(state);
+    renderView();
+    const link = await screen.findByTestId("folio-charter-open");
+    await waitFor(() => expect(link.dataset.state).toBe(state));
+    expect(within(link).queryByTestId("folio-charter-waits") !== null).toBe(dot);
   });
 
   it("opens in place of the project's work and leads back to it", async () => {
@@ -265,6 +305,33 @@ describe("the page reads as one list", () => {
     expect(rawKeys()).toEqual([]);
   });
 
+  it("gives every state of a line its own icon", async () => {
+    const page = await openCharter();
+    expect(rows(section(page, "limits")).map(glyph)).toEqual(["circle-dashed", "circle-dashed"]);
+    cleanup();
+
+    const base = charterOf("amendment");
+    charter = {
+      ...base,
+      sections: {
+        ...base.sections,
+        limits: [
+          { ...drafted("l1", "Nothing may need a server we run.", "It runs without servers of our own."), by: "person", change: "changed" },
+          { ...drafted("l3", "No account is needed.", "It needs no account."), change: "new" },
+          drafted("l4", "Not a spreadsheet.", "Proj is not a spreadsheet."),
+        ],
+      },
+      removed: { ...base.removed, limits: [drafted("l2", "Every feature works on three operating systems.", "It works on Windows, macOS and Linux.")] },
+    };
+    const amendment = await openCharter();
+    expect(Object.fromEntries(rows(section(amendment, "limits")).map((row) => [title(row), [row.dataset.change, glyph(row)]]))).toEqual({
+      "Nothing may need a server we run.": ["changed", "circle-dot"],
+      "No account is needed.": ["new", "circle-plus"],
+      "Not a spreadsheet.": ["", "circle-check"],
+      "Every feature works on three operating systems.": ["removed", "circle-minus"],
+    });
+  });
+
   it("puts the newest line first and a line without a time last", async () => {
     const now = start;
     charter = charterOf("draft");
@@ -300,8 +367,23 @@ describe("the page reads as one list", () => {
     fireEvent.click(all);
     expect(rows(principles)).toHaveLength(8);
     expect(all.getAttribute("aria-expanded")).toBe("true");
+    expect(all.textContent).toBe("Show fewer");
     fireEvent.click(within(principles).getByTestId("folio-charter-view-all"));
     expect(rows(principles)).toHaveLength(6);
+  });
+
+  it.each([
+    [6, false],
+    [7, true],
+  ])("a list of %i rows has View all: %s", async (count, link) => {
+    charter = charterOf("draft");
+    charter.sections.principles = Array.from({ length: count }, (_, n) =>
+      drafted(`p${n}`, `Principle ${n + 1}.`, "Proj is a pocket calculator.", start - (n + 1) * MINUTE),
+    );
+    const page = await openCharter();
+    const principles = section(page, "principles");
+    expect(rows(principles)).toHaveLength(6);
+    expect(within(principles).queryByTestId("folio-charter-view-all") !== null).toBe(link);
   });
 
   it("filters by one small button at a time, and the field adds to the list it picked", async () => {
@@ -375,6 +457,68 @@ describe("a line opens over the list", () => {
     await waitFor(() => expect(titles(section(page, "limits"))).toEqual(["No change may need a server of our own."]));
   });
 
+  it("removes the line it was opened on, also the first of its list", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    expect(detail.dataset.key).toBe("line:l1");
+    fireEvent.click(within(detail).getByTestId("folio-charter-remove"));
+    await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+    expect((sent("/charter")[0].body!.sections as Record<string, unknown>).limits).toEqual([
+      { id: "l2", text: "Every feature works on three operating systems." },
+    ]);
+  });
+
+  it("rewords the line it was opened on, also the last of its list, and leaves the others as they are", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 1);
+    expect(detail.dataset.key).toBe("line:l2");
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "It works on every desktop system." } });
+    fireEvent.click(within(detail).getByTestId("folio-charter-save"));
+    await waitFor(() => expect(sent("/charter")).toHaveLength(1));
+    expect((sent("/charter")[0].body!.sections as Record<string, unknown>).limits).toEqual([
+      { id: "l1", text: "No change may need a server of our own." },
+      { id: "l2", text: "It works on every desktop system." },
+    ]);
+  });
+
+  it("sends nothing for a rewording that leaves the words as they were", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "   " } });
+    expect((within(detail).getByTestId("folio-charter-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), {
+      target: { value: "  No change may need  a server of our own. " },
+    });
+    fireEvent.click(within(detail).getByTestId("folio-charter-save"));
+    await waitFor(() => expect(within(detail).queryByTestId("folio-charter-editor")).toBeNull());
+    expect(sent("/charter")).toHaveLength(0);
+  });
+
+  it("forgets the words of a rewording the person cancelled", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "Half a thought" } });
+    fireEvent.click(within(detail).getByTestId("folio-charter-cancel"));
+    expect(within(detail).queryByTestId("folio-charter-editor")).toBeNull();
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    expect((within(detail).getByTestId("folio-charter-edit-text") as HTMLInputElement).value).toBe("No change may need a server of our own.");
+    expect(sent("/charter")).toHaveLength(0);
+  });
+
+  it("keeps the person's words in the editor when a rewording is refused", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "Nothing may need a server we run." } });
+    fireEvent.click(within(detail).getByTestId("folio-charter-save"));
+    expect((await within(detail).findByTestId("folio-charter-line-error")).textContent).toBe(CHANGED);
+    expect((within(detail).getByTestId("folio-charter-edit-text") as HTMLInputElement).value).toBe("Nothing may need a server we run.");
+  });
+
   it("says a refusal in words inside the detail, not on the page's head", async () => {
     failing = { "/charter": [409, "charter_changed"] };
     const page = await openCharter();
@@ -407,6 +551,119 @@ describe("a line opens over the list", () => {
     expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
     expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
   });
+
+  it("keeps a line's refusal with that line when the person leaves the charter and opens it again", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    expect(removing.dataset.key).toBe("line:l2");
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    await closeLine();
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+
+    const again = await leaveAndOpenAgain(page);
+    // Nothing was pressed at the head or in the field, so neither says it.
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(within(again).queryByTestId("folio-charter-add-error")).toBeNull();
+    const other = await openLine(section(again, "limits"), 0);
+    expect(other.dataset.key).toBe("line:l1");
+    expect(within(other).queryByTestId("folio-charter-line-error")).toBeNull();
+    await closeLine();
+    // The line it came from still does, until the next action.
+    const same = await openLine(section(again, "limits"), 1);
+    expect(same.dataset.key).toBe("line:l2");
+    expect(within(same).getByTestId("folio-charter-line-error").textContent).toBe(CHANGED);
+  });
+
+  it("keeps a line's refusal with that line when another of Folio's controls acts", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    await closeLine();
+
+    // Folio is paused from the page's head: an action of another control, not the charter's.
+    fireEvent.click(screen.getByTestId("folio-pause"));
+    await waitFor(() => expect(sent("/pause")).toHaveLength(1));
+    await waitFor(() => expect((screen.getByTestId("folio-pause") as HTMLButtonElement).disabled).toBe(false));
+    const same = await openLine(section(page, "limits"), 1);
+    expect(same.dataset.key).toBe("line:l2");
+    expect(within(same).getByTestId("folio-charter-line-error").textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+  });
+
+  it("a line's change still under way is not said at the head when the charter is opened again", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "PUT") await held;
+        return answer(input, init);
+      }),
+    );
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    const draft = () => within(screen.getByTestId("folio-charter")).getByTestId("folio-charter-draft") as HTMLButtonElement;
+    await waitFor(() => expect(draft().disabled).toBe(true));
+    expect(draft().textContent).toBe("Read the files again");
+    await closeLine();
+
+    const again = await leaveAndOpenAgain(page);
+    // One change at a time still holds, but the head's own button did not start this one.
+    expect(draft().disabled).toBe(true);
+    expect(draft().textContent).toBe("Read the files again");
+    release();
+    await waitFor(() => expect(titles(section(again, "limits"))).toEqual(["No change may need a server of our own."]));
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+  });
+
+  it.each([
+    ["went through", undefined],
+    ["was refused", [409, "charter_no_model"] as [number, string]],
+  ])("says it is working at the head while the head's draft runs, and not while a line's change after it does (the draft %s)", async (_, refusal) => {
+    if (refusal) failing = { "/charter/draft": refusal };
+    // Every change waits until the test lets it through, one at a time, in the order it was sent.
+    const held: (() => void)[] = [];
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") !== "GET") await new Promise<void>((resolve) => held.push(resolve));
+        return answer(input, init);
+      }),
+    );
+    const release = async () => {
+      await waitFor(() => expect(held).toHaveLength(1));
+      held.shift()!();
+    };
+    const page = await openCharter();
+    const draft = () => within(page).getByTestId("folio-charter-draft") as HTMLButtonElement;
+
+    fireEvent.click(draft());
+    await waitFor(() => expect(draft().textContent).toBe("Working on it"));
+    expect(draft().disabled).toBe(true);
+    await release();
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(draft().textContent).toBe("Read the files again");
+    expect(within(page).queryByTestId("folio-charter-action-error") !== null).toBe(Boolean(refusal));
+
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await waitFor(() => expect(draft().disabled).toBe(true));
+    // One change at a time still holds, but the head's own button did not start this one.
+    expect(draft().textContent).toBe("Read the files again");
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+    await release();
+    await waitFor(() => expect(titles(section(page, "limits"))).toEqual(["No change may need a server of our own."]));
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(draft().textContent).toBe("Read the files again");
+  });
 });
 
 describe("the field at the top", () => {
@@ -427,10 +684,89 @@ describe("the field at the top", () => {
     expect(title(first)).toBe("No telemetry.");
     expect(meta(first)).toBe("Your line · written now");
     expect(first.dataset.by).toBe("person");
+    // What waits is no longer what the files gave: the person changed it.
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(
+      "Harbor Notes · A draft waits for you · nothing in force until you confirm it · 3 of 4 drafted lines kept · changed now",
+    );
+    // A line of the person's own rests on no passage.
+    const own = await openLine(section(page, "limits"), 0);
+    expect(within(own).queryByTestId("folio-charter-evidence")).toBeNull();
+    await closeLine();
     // Once confirmed, nothing waits any more, and the field no longer says it does.
     fireEvent.click(within(page).getByTestId("folio-charter-confirm"));
     await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
     expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+  });
+
+  it("sends no line of spaces, and no Enter that ends a composition", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    const add = within(page).getByTestId("folio-charter-add") as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(add.disabled).toBe(true);
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent("/charter")).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "  No   telemetry. " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(sent("/charter")).toHaveLength(1));
+    expect((sent("/charter")[0].body!.sections as Record<string, { id: string; text: string }[]>).limits.at(-1)).toEqual({
+      id: "",
+      text: "No telemetry.",
+    });
+  });
+
+  it("adds to the list it picked and sends every other list as it stands", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(sent("/charter")).toHaveLength(1));
+    expect(sent("/charter")[0].body!.sections).toEqual({
+      audience: [{ id: "a1", text: "Field engineers who work offline." }],
+      jobs: [],
+      principles: [],
+      limits: [
+        { id: "l1", text: "No change may need a server of our own." },
+        { id: "l2", text: "Every feature works on three operating systems." },
+        { id: "", text: "No telemetry." },
+      ],
+      not: [],
+    });
+  });
+
+  it("stops saying a line was added once the person writes the next one or picks another list", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    const add = async (text: string) => {
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect((await within(page).findByTestId("folio-charter-added")).textContent).toBe(
+        "Added to Hard limits. It waits for your confirmation.",
+      );
+    };
+    await add("No telemetry.");
+    fireEvent.change(field, { target: { value: "N" } });
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+
+    await add("No ads.");
+    fireEvent.click(within(page).getByTestId("folio-charter-add-list"));
+    fireEvent.click(await screen.findByRole("option", { name: "Jobs it takes off people" }));
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("jobs");
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+  });
+
+  it("says a line added to a confirmed charter waits for the person's confirmation", async () => {
+    charter = charterOf("confirmed");
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("amendment"));
+    expect(within(page).getByTestId("folio-charter-added").textContent).toBe("Added to Hard limits. It waits for your confirmation.");
   });
 
   it("sends to the list picked beside the send button", async () => {
@@ -457,6 +793,37 @@ describe("the field at the top", () => {
     );
     fireEvent.keyDown(within(page).getByTestId("folio-charter-add-text"), { key: "Enter" });
     expect(sent("/charter")).toHaveLength(0);
+  });
+
+  it("keeps its refusal beside the field when the person leaves the charter and opens it again", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect((await within(page).findByTestId("folio-charter-add-error")).textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+
+    // The line was not added: the field keeps it, and says nothing was added.
+    expect((within(page).getByTestId("folio-charter-add-text") as HTMLTextAreaElement).value).toBe("No telemetry.");
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+
+    const again = await leaveAndOpenAgain(page);
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(within(again).getByTestId("folio-charter-add-error").textContent).toBe(CHANGED);
+  });
+
+  it("sends a line once when Enter is pressed twice before the page answers", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    act(() => {
+      fireEvent.keyDown(field, { key: "Enter" });
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    await waitFor(() => expect(titles(section(page, "limits"))).toHaveLength(3));
+    expect(sent("/charter")).toHaveLength(1);
+    expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
   });
 });
 
@@ -490,6 +857,193 @@ describe("the decision", () => {
       expect(within(page).getByTestId("folio-charter-action-error").textContent).toContain("The charter changed since you read it"),
     );
     expect(rawKeys()).toEqual([]);
+    // The head's own refusal is still said at the head once the charter is opened again.
+    const again = await leaveAndOpenAgain(page);
+    expect(within(again).getByTestId("folio-charter-action-error").textContent).toBe(CHANGED);
+    expect(within(again).queryByTestId("folio-charter-add-error")).toBeNull();
+  });
+});
+
+describe("a refused discard", () => {
+  it("is said at the head, beside the buttons, and not beside the field", async () => {
+    failing = { "/charter/discard": [409, "charter_changed"] };
+    const page = await openCharter();
+    fireEvent.click(within(page).getByTestId("folio-charter-discard"));
+    expect((await within(page).findByTestId("folio-charter-action-error")).textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
+    expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("draft");
+  });
+});
+
+describe("one change at a time", () => {
+  /** Every change waits until the test lets it through; reads go through at once. */
+  function holdChanges(): () => Promise<void> {
+    const held: (() => void)[] = [];
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") !== "GET") await new Promise<void>((resolve) => held.push(resolve));
+        return answer(input, init);
+      }),
+    );
+    return async () => {
+      await waitFor(() => expect(held).toHaveLength(1));
+      held.shift()!();
+    };
+  }
+
+  it("while one is under way, every control that sends one waits for it", async () => {
+    const release = holdChanges();
+    const page = await openCharter();
+    const button = (scope: HTMLElement, id: string) => within(scope).getByTestId(id) as HTMLButtonElement;
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(button(page, "folio-charter-confirm").disabled).toBe(true));
+    for (const id of ["folio-charter-discard", "folio-charter-draft", "folio-charter-add"]) expect(button(page, id).disabled).toBe(true);
+    const detail = await openLine(section(page, "limits"), 0);
+    for (const id of ["folio-charter-edit", "folio-charter-remove"]) expect(button(detail, id).disabled).toBe(true);
+    await closeLine();
+
+    await release();
+    await waitFor(() => expect(titles(section(page, "limits"))).toHaveLength(3));
+    await waitFor(() => expect(button(page, "folio-charter-confirm").disabled).toBe(false));
+    for (const id of ["folio-charter-discard", "folio-charter-draft"]) expect(button(page, id).disabled).toBe(false);
+    expect(sent("/charter")).toHaveLength(1);
+  });
+
+  it("a rewording under way holds its own save button", async () => {
+    const release = holdChanges();
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "Nothing may need a server we run." } });
+    const save = within(detail).getByTestId("folio-charter-save") as HTMLButtonElement;
+    fireEvent.click(save);
+    await waitFor(() => expect(save.disabled).toBe(true));
+    await release();
+    await waitFor(() => expect(within(detail).queryByTestId("folio-charter-editor")).toBeNull());
+    expect(sent("/charter")).toHaveLength(1);
+  });
+
+  it("the next change waits until the charter is read again, so it carries what the person now reads", async () => {
+    let reading: Promise<void> | null = null;
+    let releaseRead = () => {};
+    let readsHeld = 0;
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const reply = await answer(input, init);
+        if (method === "PUT") reading = new Promise<void>((resolve) => (releaseRead = resolve));
+        else if (method === "GET" && reading && String(input).endsWith("/charter")) {
+          readsHeld += 1;
+          await reading;
+        }
+        return reply;
+      }),
+    );
+    const page = await openCharter();
+    const confirm = () => within(page).getByTestId("folio-charter-confirm") as HTMLButtonElement;
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(readsHeld).toBe(1));
+    // The line is stored; the page still shows the charter as it was before it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(titles(section(page, "limits"))).toHaveLength(2);
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(confirm());
+
+    releaseRead();
+    await waitFor(() => expect(titles(section(page, "limits"))).toHaveLength(3));
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    fireEvent.click(confirm());
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
+    expect(sent("/charter/confirm").map((c) => c.body)).toEqual([{ seen: 101 }]);
+  });
+
+  it("a refusal goes once the next action starts, wherever that one started", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    await closeLine();
+
+    fireEvent.click(within(page).getByTestId("folio-charter-draft"));
+    await waitFor(() => expect(sent("/charter/draft")).toHaveLength(1));
+    await waitFor(() => expect((within(page).getByTestId("folio-charter-draft") as HTMLButtonElement).disabled).toBe(false));
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+    const same = await openLine(section(page, "limits"), 1);
+    expect(same.dataset.key).toBe("line:l2");
+    expect(within(same).queryByTestId("folio-charter-line-error")).toBeNull();
+  });
+});
+
+describe("the backend's own answers", () => {
+  /**
+   * An answer as test_charter.py recorded it from the real backend, moved in time so that it
+   * was given just now. The head is built on its times and counts, which a hand-written answer
+   * would only repeat back.
+   */
+  function answered(step: string): Charter {
+    const entry = recorded.find((s) => s.step === step)!;
+    const shift = (ms: number) => (ms > 0 ? ms + start - entry.at_ms : 0);
+    const page = entry.page as unknown as Charter;
+    const moved = (all: Charter["sections"]) =>
+      Object.fromEntries(CHARTER_SECTIONS.map((s) => [s, all[s].map((line) => ({ ...line, at_ms: shift(line.at_ms) }))])) as Charter["sections"];
+    return {
+      ...page,
+      confirmed_ms: shift(page.confirmed_ms),
+      drafted_ms: shift(page.drafted_ms),
+      changed_ms: shift(page.changed_ms),
+      sections: moved(page.sections),
+      removed: moved(page.removed),
+    };
+  }
+
+  const SERVERS = "No change may need a server of our own.";
+  const SYSTEMS = "Every feature works on three operating systems.";
+  const DRAFT = "Harbor Notes · A draft waits for you · nothing in force until you confirm it";
+  const AMENDMENT = "Harbor Notes · Changes wait for you · the confirmed charter stays in force until then";
+
+  it.each([
+    ["drafted", `${DRAFT} · 4 of 4 drafted lines kept · drafted now`, [SERVERS, SYSTEMS]],
+    ["edited", `${DRAFT} · 4 of 4 drafted lines kept · changed now`, ["No telemetry.", SERVERS, SYSTEMS]],
+    ["confirmed", "Harbor Notes · In force · 4 of 4 drafted lines kept · confirmed now", ["No telemetry.", SERVERS, SYSTEMS]],
+    ["amended", `${AMENDMENT} · 4 of 4 drafted lines kept · changed now`, ["No ads.", "No telemetry.", SERVERS, SYSTEMS]],
+    ["discarded", "Harbor Notes · In force · 4 of 4 drafted lines kept · confirmed 2 minutes ago", ["No telemetry.", SERVERS, SYSTEMS]],
+    ["redrafted", `${AMENDMENT} · 3 of 4 drafted lines kept · drafted now`, [SYSTEMS, "No telemetry.", SERVERS]],
+  ])("%s: the head and the lists say what the answer holds", async (step, facts, limits) => {
+    charter = answered(step);
+    const page = await openCharter();
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(facts);
+    expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
+      "Not found in this project: an index of the docs, decision records.",
+    );
+    expect(titles(section(page, "limits"))).toEqual(limits);
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("stops both fields at the longest line the backend keeps, 240 characters", async () => {
+    // The person sent a line of 308 characters; the backend kept what its answer holds.
+    charter = answered("shortened");
+    const kept = charter.sections.jobs.map((line) => line.text.length);
+    expect(kept).toEqual([240]);
+    const page = await openCharter();
+    expect((within(page).getByTestId("folio-charter-add-text") as HTMLTextAreaElement).maxLength).toBe(240);
+    const detail = await openLine(section(page, "jobs"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    expect((within(detail).getByTestId("folio-charter-edit-text") as HTMLInputElement).maxLength).toBe(240);
+  });
+
+  it("holds every step test_charter.py records", () => {
+    expect(recorded.map((s) => s.step)).toEqual(["drafted", "edited", "confirmed", "amended", "discarded", "redrafted", "shortened"]);
   });
 });
 
@@ -502,14 +1056,19 @@ describe("the other states", () => {
     expect(within(page).queryByTestId("folio-charter-missing")).toBeNull();
     expect(within(page).getAllByTestId("folio-charter-empty")).toHaveLength(5);
     expect(within(page).getByTestId("folio-charter-add-text")).toBeTruthy();
-    fireEvent.click(within(page).getByTestId("folio-charter-draft"));
+    const draft = within(page).getByTestId("folio-charter-draft");
+    expect(draft.textContent).toBe("Draft it from the project's files");
+    fireEvent.click(draft);
     await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("draft"));
     expect(sent("/charter/draft")).toHaveLength(1);
+    expect(within(page).getByTestId("folio-charter-draft").textContent).toBe("Read the files again");
     expect(rawKeys()).toEqual([]);
   });
 
   it("a discarded draft leaves no charter, and the head still says what the reading of the files kept and did not find", async () => {
     const page = await openCharter();
+    expect(within(page).getByTestId("folio-charter-confirm").textContent).toBe("Confirm the charter");
+    expect(within(page).getByTestId("folio-charter-discard").textContent).toBe("Discard the draft");
     fireEvent.click(within(page).getByTestId("folio-charter-discard"));
     await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("none"));
     expect(sent("/charter/discard").map((c) => c.body)).toEqual([{ seen: 100 }]);
@@ -519,6 +1078,13 @@ describe("the other states", () => {
     );
     expect(within(page).getAllByTestId("folio-charter-empty")).toHaveLength(5);
     expect(rawKeys()).toEqual([]);
+  });
+
+  it("says nothing of missing files when the reading found every kind", async () => {
+    charter = charterOf("draft", { missing: [] });
+    const page = await openCharter();
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toContain("3 of 4 drafted lines kept");
+    expect(within(page).queryByTestId("folio-charter-missing")).toBeNull();
   });
 
   it("a confirmed charter read fresh counts what its last draft kept", async () => {
@@ -578,6 +1144,7 @@ describe("the other states", () => {
     await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
 
     expect(within(page).getByTestId("folio-charter-confirm").textContent).toBe("Confirm the changes");
+    expect(within(page).getByTestId("folio-charter-discard").textContent).toBe("Discard the changes");
     fireEvent.click(within(page).getByTestId("folio-charter-discard"));
     await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
     expect(sent("/charter/discard").map((c) => c.body)).toEqual([{ seen: 100 }]);

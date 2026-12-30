@@ -42,7 +42,7 @@ import asyncio
 import json
 import math
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -67,16 +67,18 @@ KNOWN_SHOWN: Final[int] = 60
 #: Unreadable answers after which a batch of surfaces is left out, so that one
 #: batch a model cannot answer does not hold up the rest of the map for ever.
 ROUND_TRIES: Final[int] = 3
-#: Evidence items one entry keeps: enough to check, short enough to read. What is
-#: there comes before what is gone, so the cap drops what is gone first.
+#: Evidence items one entry keeps while some of them are gone. Everything that is
+#: there is kept, first: it is what proves the entry current, and each surface is put
+#: to a model only once. What is gone fills the rest, up to this many items in all.
 EVIDENCE_LIMIT: Final[int] = 24
 #: Earlier wordings of an entry the person corrected that still point at it.
 WORDINGS_KEPT: Final[int] = 8
 #: Entries :func:`nearest` returns unless asked otherwise.
 NEAREST: Final[int] = 5
-#: The least similarity :func:`nearest` reports. Two texts that share only words
-#: most entries of the map have stay below it; one shared word that few entries
-#: have, between two short jobs, is well above it (about 0.3).
+#: The least score :func:`nearest` reports. In a map of ten entries or more, a job
+#: sentence and an entry (job and area) of five words each that share one word only
+#: that entry holds are above it; sharing a word half of the entries hold instead, they
+#: are far below it.
 NEAREST_FLOOR: Final[float] = 0.15
 #: How long the map of a project rests after its step failed (git could not read
 #: the tree, a hostile file, a model call that broke): research keeps every pass
@@ -84,6 +86,14 @@ NEAREST_FLOOR: Final[float] = 0.15
 FAILED_WAIT_MS: Final[int] = 3_600_000
 JOB_LIMIT: Final[int] = 160
 AREA_LIMIT: Final[int] = 40
+#: What the object id a stored route, command, setting or heading keeps means: the id
+#: of a file seen to declare it. Before this version (the map as #2367 shipped it) an
+#: item found gone took the id of the file that dropped it and was read back as there
+#: at the next revision that left that file alone, so such a row can be current with
+#: evidence that does not exist. A map opened on older rows repairs them once
+#: (:meth:`CapabilityMap._repair`).
+EVIDENCE_VERSION: Final[int] = 2
+_VERSION_KEY: Final[str] = "capabilities.evidence_version"
 
 #: The states the map shows. ``removed`` and ``merged`` are the person's tombstones.
 LISTED: Final[tuple[str, ...]] = ("current", "stale")
@@ -144,7 +154,8 @@ class Entry:
     job: str
     area: str = ""
     #: ``{"kind", "path", "text", "oid"}`` each, with ``"gone": True`` once it left the
-    #: tree; ``oid`` is the file's object id when it was last seen to hold the item.
+    #: tree; ``oid`` is the file's object id when it was last seen to hold the item, and
+    #: is left as it was when the item is found gone.
     evidence: list[dict[str, Any]] = field(default_factory=list)
     #: The last revision at which evidence of this entry was seen to exist.
     revision: str = ""
@@ -183,8 +194,9 @@ class Near:
     """An entry :func:`nearest` found, with how close it is."""
 
     entry: Entry
-    #: 0 to 1: the weight of the words both texts hold over the mean weight of the words
-    #: of each, a word weighing more the fewer entries of the map hold it.
+    #: 0 to 1: twice the weight of the words the text's job sentence and the entry both
+    #: hold, over the weight of the words of each (a word weighing more the fewer entries
+    #: of the map hold it). 1 only when they hold the same words.
     score: float
 
 
@@ -218,15 +230,15 @@ def _items(evidence: Iterable[Any]) -> list[dict[str, Any]]:
 
 
 def _ordered(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Evidence as an entry keeps it: each item once (the first of equal ones), what is
-    there before what is gone, at most :data:`EVIDENCE_LIMIT`. So the cap only ever
-    drops what is gone, or else the last of what is there."""
+    """Evidence as an entry keeps it: each item once (the first of equal ones), all that
+    is there, then what is gone while the entry holds fewer than :data:`EVIDENCE_LIMIT`
+    items. The cap only ever drops what is gone."""
     kept: dict[str, dict[str, Any]] = {}
     for item in items:
         kept.setdefault(_item_key(item), item)
     there = [item for item in kept.values() if not item.get("gone")]
     gone = [item for item in kept.values() if item.get("gone")]
-    return [*there, *gone][:EVIDENCE_LIMIT]
+    return [*there, *gone[: max(0, EVIDENCE_LIMIT - len(there))]]
 
 
 def _state(evidence: list[dict[str, Any]]) -> str:
@@ -269,7 +281,7 @@ _FUNCTION_WORDS: Final[frozenset[str]] = frozenset(
     ).split()
     + (  # i18n-allow: input vocabulary
         "alle allem allen aller alles als auch auf aus bei bin bis"  # i18n-allow
-        " bist das dass dem den der des die dir doch durch ein eine"  # i18n-allow
+        " bist dann das dass dem den der des die dir doch durch ein eine"  # i18n-allow
         " einem einen einer eines für hat hatte habe haben ihm ihn"  # i18n-allow
         " ihr ihre im ist jede jedem jeden jeder jedes kann können"  # i18n-allow
         " man mit nach nicht noch nur oder sein seine sich sie sind"  # i18n-allow
@@ -332,6 +344,222 @@ def weight(held: int, total: int) -> float:
     return math.log(1 + (total - held + 0.5) / (held + 0.5))
 
 
+#: Where a sentence or a line may end: a full stop, question or exclamation mark before
+#: a space, with the quotes and brackets it closes between them ('"Archive." Then'):
+#: :func:`_ends` tells whether it does; the same marks as Chinese and Japanese write them,
+#: or a line break.
+_SENTENCE_END = re.compile(r"[.!?][)\]\"'’”“»«]*\s+|[\u3002\uff01\uff1f]|\n")
+#: The word just before a stop, letters only, with stops between single letters ("e.g",
+#: "z.B", "a.m", "U.S"), and no stop just before it ("main.c" and "notes.md" end in no
+#: such word): read in the last :data:`_WORD_WINDOW` characters, so a stop costs the
+#: same however long the text before it.
+_LAST_WORD = re.compile(r"(?:^|[^\w.])((?:[^\W\d_]\.)*[^\W\d_]+)$")
+#: A number and a space or more just before a word, read in the same window: the word is
+#: its unit ("3 a.m"). The word before a stop starts after a character that is no letter,
+#: digit or stop (:data:`_LAST_WORD`), so a number is never joined to it.
+_AFTER_A_NUMBER = re.compile(r"\d\s+$")
+#: A number just before a stop and the word before it, a space between them, read in the
+#: same window: not the end of "1,000", "1.000" or "A4".
+_RANK = re.compile(r"(?<!\w)([^\W\d_]+)\s+\d+$")
+#: A day of a month (1 to 31) just before a stop, and the same with its stop just before
+#: a word: not the end of "1,15", "1.000", "2027", "45" or "v2".
+_DAY = r"(?<![\w.,])(?:0?[1-9]|[12]\d|3[01])"
+_DAY_END = re.compile(_DAY + r"$")
+_DAY_AND_STOP = re.compile(_DAY + r"\.\s+$")
+#: The word just after a stop, read in the same window, and what joins a word to more
+#: ("A4", "In-App"): then it is not that word alone.
+_NEXT_WORD = re.compile(r"[^\W\d_]+")
+_JOINED = re.compile(r"[\d_-]")
+#: Holds the longest word of :data:`_NEEDS_A_WORD` with the character before it (seven),
+#: a unit with the number and the space before it ("3 a.m", five), and a word of
+#: :data:`_RANK_WORDS` with a space and a number of up to six digits ("jeden 100000",
+#: twelve).
+_WORD_WINDOW: Final[int] = 12
+#: Titles before a name, as the languages of :data:`_FUNCTION_WORDS` write them: a stop
+#: after one never ends a sentence ("Let Prof. Smith export", "Recordar al Sr. García").
+#: Only as a title is written, a capital and then small letters: "500 ms." and "1 hr."
+#: end one, as "MS." does.
+_TITLES: Final[frozenset[str]] = frozenset(
+    "dr dra fr hr hrn mr mrs ms mx prof profa sr sra srta st".split()
+)
+#: Abbreviations that always have a word after them, in those languages: a stop after
+#: one never ends a sentence ("Aufgaben bzw. Termine", "ca. 5 Minuten", "p. ej. a PDF"),
+#: in any form but capitals ("CA." ends one). Words that often end one ("etc.", "usw.")
+#: are not among them.
+_NEEDS_A_WORD: Final[frozenset[str]] = frozenset(
+    "approx cf e.g esp i.e incl vs".split()
+    + "bspw bzw ca d.h evtl ggf inkl nr sog vgl z.b zzgl".split()  # i18n-allow: input vocabulary
+    + "aprox ej p.ej ex p.ex".split()  # i18n-allow: input vocabulary
+)
+#: Function words as a sentence starts with one, written with a capital: those of
+#: :data:`_FUNCTION_WORDS` but the forms written so anywhere, the German forms of address
+#: ("Sie", "Ihr", "Ihre") and English "I" (never listed), and those of one and two
+#: letters, too short for :func:`_words`, per language.
+_STARTERS: Final[frozenset[str]] = (_FUNCTION_WORDS - {"sie", "ihr", "ihre"}) | frozenset(
+    "a an as at be by do he if in is it my no of on or so to up we".split()
+    + "am da du er es im ob um wo zu".split()  # i18n-allow: input vocabulary
+    + "a al de e el en la lo me mi o se si su tu u un y ya".split()  # i18n-allow: input vocabulary
+    + "a ao à da do e é em eu na o os um".split()  # i18n-allow: input vocabulary
+)
+#: The short forms of months in those languages, but those that are words a sentence
+#: ends with ("may", "set", "out", "ago", "mai"). A stop after one ends no sentence
+#: beside a number ("Jan. 1", "Okt. 2027", "15. Dez. Geschenke") and ends it elsewhere,
+#: as after a name ("with Jan. Export").
+_MONTH_SHORT: Final[frozenset[str]] = frozenset(
+    "jan feb mar apr jun jul aug sep sept oct nov dec".split()
+    + "mär mrz okt dez ene abr dic fev".split()  # i18n-allow: input vocabulary
+)
+#: The months as German writes them after a day and its stop ("1. Mai", "15. Dez."),
+#: in full and short.
+_MONTHS: Final[frozenset[str]] = frozenset(
+    (  # i18n-allow: input vocabulary
+        "januar jänner februar märz april mai juni juli august september"  # i18n-allow
+        " oktober november dezember jan feb mär mrz apr jun jul aug sep sept okt"  # i18n-allow
+        " nov dez"
+    ).split()
+)
+#: The German words before a number that ranks the word after it ("jeden 1. Montag",
+#: "am 3. Tag", "zum 2. Mal", "jeden 100. Kunden"): the articles, the prepositions joined
+#: with one, and "jede". English never writes a rank so, and a number after any other
+#: word ends its sentence ("to 50.", "um 8.", "bis 10.").
+_RANK_WORDS: Final[frozenset[str]] = frozenset(
+    "der die das den dem des am im vom zum zur beim ins"  # i18n-allow: input vocabulary
+    " jede jeden jedem jeder jedes".split()  # i18n-allow: input vocabulary
+)
+
+
+def _ends(text: str, mark: re.Match[str], start: int) -> bool:
+    """Whether ``mark`` ends the sentence that begins at ``start``.
+
+    A line break and the marks of Chinese and Japanese always do. A stop, question or
+    exclamation mark before a space, after the quotes and brackets it closes too, does
+    unless the next word starts with a small letter ("e.g. the team lead", "etc. from the
+    trash", "a Yahoo! account"). For a full stop the word before it
+    decides, read in :data:`_WORD_WINDOW` characters, and for some the word after it:
+
+    - a word that never ends a sentence (:func:`_needs_a_word`): a title before a name
+      ("Mr.", "Prof.", "Fr."), or an abbreviation that always has a word after it
+      ("e.g.", "bzw.", "ca."): the sentence goes on;
+    - a word that may end one, and what follows tells: the short form of a month
+      (:func:`_dates`), one letter or letters with stops between them (:func:`_initial`),
+      a number (:func:`_counts`);
+    - any other word, a unit ("500 ms."), an acronym ("CA.") or "etc." among them, ends
+      it."""
+    found = mark.group()
+    if found[0] not in ".!?" or "\n" in found:
+        return True
+    if text[mark.end() : mark.end() + 1].islower():
+        return False
+    if found[0] != ".":
+        return True
+    stop = mark.start()
+    window = text[max(0, stop - _WORD_WINDOW) : stop]
+    word = _LAST_WORD.search(window)
+    if word is None:  # a number, a bracket or a quote before the stop
+        return not _counts(text, mark, start)
+    letters = word.group(1)
+    if _needs_a_word(letters):
+        return False
+    if letters.lower() in _MONTH_SHORT:
+        return not _dates(text, mark, start, stop - len(letters))
+    if "." in letters or len(letters) == 1:
+        return not _initial(text, mark, window[: word.start(1)])
+    return True
+
+
+def _needs_a_word(letters: str) -> bool:
+    """Whether a stop after ``letters`` never ends a sentence: a title as titles are
+    written, a capital and then small letters (:data:`_TITLES`), or an abbreviation of
+    :data:`_NEEDS_A_WORD` not written in capitals."""
+    lower = letters.lower()
+    if lower in _TITLES:
+        return letters[0].isupper() and not letters.isupper()
+    return lower in _NEEDS_A_WORD and not letters.isupper()
+
+
+def _initial(text: str, mark: re.Match[str], before: str) -> bool:
+    """Whether a stop after one letter or letters with stops between them, the stop of
+    ``mark``, closes an initial or the short form of the words after it ("J. Smith",
+    "U.S. Office", "z. B. Notizen"): the sentence goes on. It ends after a number, where
+    the letters are its unit ("at 3 a.m. Export"; ``before`` is what the window holds
+    before them), and before a word that starts a sentence (:func:`_starts`: "Plan B.
+    Then")."""
+    return not _AFTER_A_NUMBER.search(before) and not _starts(text, mark.end())
+
+
+def _starts(text: str, at: int) -> bool:
+    """Whether the word at ``at`` starts a sentence: one of :data:`_STARTERS` written with
+    a capital, as those languages write a function word only at the start of a sentence
+    ("Then", "The", "Dann", "Die", "A teammate"). Not when a digit, a hyphen or ``_``
+    joins it to more ("In-App", "A4"), nor one letter with a stop after it: an initial
+    ("J. A. Smith")."""
+    word = _NEXT_WORD.match(text, at, at + _WORD_WINDOW)
+    if word is None or not word.group().istitle():
+        return False
+    if word.group().lower() not in _STARTERS or _JOINED.match(text, word.end(), word.end() + 1):
+        return False
+    return len(word.group()) > 1 or not text.startswith(".", word.end())
+
+
+def _dates(text: str, mark: re.Match[str], start: int, month: int) -> bool:
+    """Whether the short form of a month that starts at ``month`` and ends at the stop of
+    ``mark`` is one beside a number: a day or a year after it ("Jan. 1", "Okt. 2027"), or a
+    day and its stop before it in its sentence ("15. Dez. Geschenke kaufen")."""
+    if text[mark.end() : mark.end() + 1].isdigit():
+        return True
+    since = max(start, month - _WORD_WINDOW)
+    return _DAY_AND_STOP.search(text, since, month) is not None
+
+
+def _counts(text: str, mark: re.Match[str], start: int) -> bool:
+    """Whether the stop of ``mark`` closes a number that dates or ranks the word after
+    it, as German writes them: a day before a month, whatever comes before the day ("Am
+    Freitag, 1. Mai", "seit 1. Januar"), or a number after one of :data:`_RANK_WORDS`
+    of its sentence before a word that can name a job ("jeden 1. Montag", "am 3. Tag").
+    A list's "1. Export" has no word before its number, and "to 50. Users", "um 8.
+    Teams", "in version 2. Share", "am 1. Und" and "of 10. (Users" end there."""
+    stop = mark.start()
+    following = _NEXT_WORD.match(text, mark.end(), mark.end() + _WORD_WINDOW)
+    if following is None:
+        return False
+    after = following.group()
+    since = max(start, stop - _WORD_WINDOW)
+    if after.lower() in _MONTHS and _DAY_END.search(text, since, stop):
+        return True
+    rank = _RANK.search(text, since, stop)
+    if rank is None or rank.group(1).lower() not in _RANK_WORDS:
+        return False
+    return bool(_words(after))
+
+
+def _sentences(text: str) -> Iterator[str]:
+    """The sentences and lines of ``text`` in order, each with its closing mark, read
+    once from the start: a sentence costs only the text up to its end."""
+    start = 0
+    for mark in _SENTENCE_END.finditer(text):
+        if _ends(text, mark, start):
+            yield text[start : mark.start() + len(mark.group().rstrip())]
+            start = mark.end()
+    yield text[start:]
+
+
+def _job_sentence(text: str) -> str:
+    """Where ``text`` names its job: its first sentence or line that holds a word that
+    can name one, cut to :data:`JOB_LIMIT` characters, as long as an entry's job may be.
+
+    A title, a candidate's opening sentence, one line: what is proposed comes first.
+    What a page goes on to mention in passing ("share it with the team, export it to
+    a file") is not what it proposes, and a page holds such words for many entries."""
+    for sentence in _sentences(text):
+        sentence = " ".join(sentence.split())
+        if len(sentence) > JOB_LIMIT:  # cut at a space where there is one
+            head = sentence[: JOB_LIMIT + 1]
+            sentence = head.rsplit(" ", 1)[0] if " " in head else head[:JOB_LIMIT]
+        if _words(sentence):
+            return sentence
+    return ""
+
+
 # ------------------------------------------------------------------ the map
 
 
@@ -351,6 +579,41 @@ class CapabilityMap:
                     "ALTER TABLE capabilities ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"
                 )
             self._conn.commit()
+            self._repair()
+
+    def _repair(self) -> None:
+        """Rows written before :data:`EVIDENCE_VERSION`: forget the object ids of their
+        routes, commands, settings and headings, once, and survey their projects again
+        at the revision they were at. Each such item is then read in its file before it
+        counts as there, and keeps the id of a file seen to declare it. The caller holds
+        the lock."""
+        if self.store.meta(_VERSION_KEY) == str(EVIDENCE_VERSION):
+            return
+        projects: set[str] = set()
+        rows = self._conn.execute("SELECT id, project, evidence FROM capabilities").fetchall()
+        for entry_id, project, evidence in rows:
+            items = [item for item in _loads(evidence, []) if isinstance(item, dict)]
+            unproven = [item for item in items if _claims(item) and "oid" in item]
+            if not unproven:
+                continue
+            for item in unproven:
+                del item["oid"]
+            self._conn.execute(
+                "UPDATE capabilities SET evidence = ? WHERE id = ?",
+                (json.dumps(items, ensure_ascii=False), entry_id),
+            )
+            projects.add(str(project))
+        for project in sorted(projects):  # its revision is no longer noted as surveyed
+            key = f"capabilities.status.{project}"
+            status = _loads(self.store.meta(key), {})
+            if status.get("revision"):
+                self.store.set_meta(key, json.dumps({**status, "revision": ""}))
+        self.store.set_meta(_VERSION_KEY, str(EVIDENCE_VERSION))  # commits the rows too
+        if projects:
+            logger.info(
+                "folio: the capability map of {} project(s) reads its evidence again",
+                len(projects),
+            )
 
     # ------------------------------------------------------------ reading
 
@@ -371,13 +634,17 @@ class CapabilityMap:
             aliases=[str(x) for x in _loads(row[11], []) if isinstance(x, str)],
         )
 
-    def entries(self, project: str, *, states: tuple[str, ...] = LISTED) -> list[Entry]:
-        """A project's entries in ``states``, by area and then in the order they were found."""
+    def entries(
+        self, project: str, *, states: tuple[str, ...] = LISTED, by_area: bool = True
+    ) -> list[Entry]:
+        """A project's entries in ``states`` in the order they were added, by area first
+        unless ``by_area`` is false."""
         marks = ", ".join("?" for _ in states)
+        order = "area, n" if by_area else "n"
         with self._lock:
             rows = self._conn.execute(
                 f"SELECT {_COLS} FROM capabilities WHERE project = ? AND state IN ({marks})"  # noqa: S608 - fixed columns, bound values
-                " ORDER BY area, n",
+                f" ORDER BY {order}",
                 (project, *states),
             ).fetchall()
         return [self._entry(row) for row in rows]
@@ -391,21 +658,31 @@ class CapabilityMap:
         return self._entry(row) if row else None
 
     def nearest(self, project: str, text: str, limit: int = NEAREST) -> list[Near]:
-        """The entries of ``project`` closest to ``text`` by words, the closest first,
-        each with its score; none below :data:`NEAREST_FLOOR`, so an empty list means
-        that no entry shares a word that tells jobs apart.
+        """The entries of ``project`` closest to the job ``text`` names, the closest
+        first, at most ``limit``, each with its score; none below :data:`NEAREST_FLOOR`,
+        so an empty list means that no entry is that close.
 
-        The score is a weighted Dice coefficient over the words of the job and its area
-        (:func:`_words`), a word weighing :func:`weight` when ``n`` of the project's ``N``
-        entries hold it: a word every entry has says little, one that only this entry
-        has says a lot. Scored in Python over the project's
-        list, so every SQLite build answers the same. Current and stale entries are
-        both returned (``state`` tells them apart): whether a vanished capability still
+        Only the sentence that names the job is read (:func:`_job_sentence`): a page is
+        read up to the end of its first sentence or line, so callers pass a proposal's
+        title, or a candidate's job sentence, first. The score is the Dice measure of
+        that sentence and the entry (its job and its area, :func:`_words`): twice the
+        weight of the words both hold over the weight of the words of each, a word
+        weighing :func:`weight` when ``n`` of the project's ``N`` entries hold it. A
+        word every entry holds says little, one only this entry holds a lot, and one
+        no entry holds (what a new job brings) the most: so a sentence about a new job
+        that mentions an existing one in passing is far from it, and a short entry the
+        sentence holds in full is not a match for that alone.
+        Equal scores keep the entry added first in front, whatever its area or its time
+        says (two added in one millisecond have equal times, and a clock can step back),
+        so a check of a later revision never reorders them. Scored in Python, so
+        every SQLite build answers the same. Current and stale entries are both
+        returned (``state`` tells them apart): whether a vanished capability still
         counts is the caller's decision."""
-        query = _words(text)
+        query = _words(_job_sentence(text))
         if not query or limit <= 0:
             return []
-        bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in self.entries(project)]
+        entries = self.entries(project, by_area=False)
+        bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in entries]
         held: dict[str, int] = {}
         for _, bag in bags:
             for word in bag:
@@ -424,7 +701,7 @@ class CapabilityMap:
             score = 2 * sum(weighs(w) for w in shared) / (asked + sum(weighs(w) for w in bag))
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
-        found.sort(key=lambda near: (-near.score, -near.entry.updated_ms, near.entry.id))
+        found.sort(key=lambda near: -near.score)  # stable: equal scores as they were added
         return found[: int(limit)]
 
     # ------------------------------------------------------------ writing
@@ -486,8 +763,10 @@ class CapabilityMap:
         """The evidence in its stored shape, or :class:`Refused`: an entry needs evidence,
         every path of it must be a file of the tree's revision, and every route, command,
         setting or heading must be declared in its file there. ``declared`` are surface
-        keys already collected from this tree; without them the files are read."""
-        items = _items(evidence)[:EVIDENCE_LIMIT]
+        keys already collected from this tree; without them the files are read. Every
+        item is kept: a round cites at most :data:`ROUND_SURFACES`, and each of them is
+        put to a model only once."""
+        items = _items(evidence)
         if not items:
             raise Refused("an entry needs evidence: a file, route, command or doc page")
         rev = tree.rev[:12] or "unknown"
@@ -609,7 +888,9 @@ class CapabilityMap:
         A route, command, setting or heading is there when its file is byte for byte the
         one it was last seen in, or else when the collectors still find it in that file,
         read on its own (:func:`reachable.declared_in`): whether the whole tree has more
-        such files than a collector reads does not matter. Reads git; raises
+        such files than a collector reads does not matter. An item that is gone is read
+        again whenever its file exists: the object id it keeps is that of a file that
+        held it, never proof that the file holds it now. Reads git; raises
         :class:`reachable.Unreadable` rather than guess."""
         verdicts: dict[str, tuple[bool, str]] = {}
         unsure: dict[str, str] = {}
@@ -620,8 +901,8 @@ class CapabilityMap:
                     continue
                 oid = tree.oid(path)
                 if not oid:
-                    verdicts[key] = (False, str(item.get("oid") or ""))
-                elif not _claims(item) or item.get("oid") == oid:
+                    verdicts[key] = (False, "")
+                elif not _claims(item) or (not item.get("gone") and item.get("oid") == oid):
                     verdicts[key] = (True, oid)
                 else:
                     unsure[key] = path
@@ -650,10 +931,9 @@ class CapabilityMap:
                     there, oid = verdict
                     if there:
                         item.pop("gone", None)
+                        item["oid"] = oid  # a file that holds it
                     else:
-                        item["gone"] = True
-                    if oid:
-                        item["oid"] = oid
+                        item["gone"] = True  # its oid stays that of the last file that held it
                 entry.evidence = _ordered(entry.evidence)
                 state = _state(entry.evidence)
                 went += int(state == "stale" and entry.state == "current")
