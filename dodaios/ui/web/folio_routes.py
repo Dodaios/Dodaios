@@ -30,6 +30,10 @@
                                              the page showed with it
     POST   /bets/{id}/uses                   The person used a trial once
 
+A case, an edit, a go or an undo the charter bars answers 409 ``bet_crosses_limit``
+with ``barred``: the service, the line that bars it and the word of the service it
+names, so the person sees why and can reword the case or the charter.
+
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
 window (``control_auth.person_at_window``, which also says what it cannot tell
@@ -49,10 +53,11 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, bet_steps, charter
+from dodaios.folio import Folio, bet_steps, bets, charter
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -320,10 +325,17 @@ async def bets_page(request: Request, key: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/projects/{key}/bets")
-async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any]:
+def _barred(exc: bets.Barred) -> JSONResponse:
+    """409 ``bet_crosses_limit``, with the line that bars and the word it names."""
+    return JSONResponse(status_code=409, content={"detail": str(exc), "barred": exc.barred})
+
+
+@router.post("/projects/{key}/bets", response_model=None)
+async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any] | JSONResponse:
     try:
         return await bet_steps.write_case(_folio(request), key, body.model_dump())
+    except bets.Barred as exc:
+        return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -337,11 +349,13 @@ async def bet_shares(request: Request, key: str, body: dict[str, Any]) -> dict[s
         raise _refused(exc) from exc
 
 
-@router.put("/bets/{bet_id}")
-async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, Any]:
+@router.put("/bets/{bet_id}", response_model=None)
+async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, Any] | JSONResponse:
     _person(request)
     try:
         return await bet_steps.change_case(_folio(request), bet_id, body.model_dump())
+    except bets.Barred as exc:
+        return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
 
@@ -355,16 +369,18 @@ async def bet_use(request: Request, bet_id: str) -> dict[str, Any]:
         raise _refused(exc) from exc
 
 
-@router.post("/bets/{bet_id}/{step}")
+@router.post("/bets/{bet_id}/{step}", response_model=None)
 async def bet_decide(
     request: Request,
     bet_id: str,
     step: Literal["prototype", "trial", "drop", "shelve", "end", "restore"],
     body: GoBody | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     _person(request)
     seen = body.services if body is not None else []
     try:
         return await bet_steps.decide(_folio(request), bet_id, step, seen)
+    except bets.Barred as exc:
+        return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc

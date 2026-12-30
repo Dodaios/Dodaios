@@ -8,12 +8,15 @@ nothing reaches the network.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import importlib
 import importlib.util
 import json
+import shutil
 import sqlite3
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -480,6 +483,81 @@ def test_a_removal_not_started_yet_is_withdrawn(store: FolioStore) -> None:
         "kind": "uses",
     }
     assert work_of(store, bet, "removal").state == "superseded"
+
+
+def removed_needing(
+    store: FolioStore, key: str, services: list[str], allows: dict[str, list[str]]
+) -> bets.Bet:
+    """A bet whose trial needed ``services`` (the person's goes allowed them under the
+    charter ``allows``) and ended unused: its removal merged."""
+    raw = case(services=services)
+    bet = bets.open_case(store, key, raw["title"], raw, in_force=allows)
+    bets.go_prototype(store, bet.id, say=say, in_force=allows, services=services)
+    end_work(store, work_of(store, bet, "prototype"), "review", branch="dodaios/p")
+    bets.go_trial(store, bet.id, say=say, in_force=allows, services=services, stamp=1_000)
+    trial = end_work(store, work_of(store, bet, "trial"), "merged", base="main")
+    store.save_run(trial)
+    bets.review(store, project_of(key), say=say, stamp=1_000)
+    landed = bets.get(store, bet.id)
+    assert landed is not None
+    bets.review(store, project_of(key), say=say, stamp=int(landed.data["trial"]["deadline_ms"]))
+    end_work(store, work_of(store, bet, "removal"), "merged", branch="dodaios/rm")
+    bets.review(store, project_of(key), say=say)
+    gone = bets.get(store, bet.id)
+    assert gone is not None and gone.stage == "removed"
+    return gone
+
+
+def test_an_undo_is_barred_by_a_limit_the_charter_gained(store: FolioStore) -> None:
+    """The undo of a removal brings the trial's services back: a limit that bars one of them
+    now refuses it as it refuses a go, and the bet stays removed. Under a charter that bars
+    nothing it needs no new go: the person's goes allowed its services."""
+    allows = {"jobs": ["Jobs run in order."]}
+    gone = removed_needing(store, PROJECT, ["Redis"], allows)
+    barring = {**allows, "limits": ["Never Redis: everything runs on this computer."]}
+    with pytest.raises(bets.Barred, match="bet_crosses_limit") as refused:
+        bets.restore(store, gone.id, say=say, in_force=barring)
+    assert refused.value.barred["line"] == barring["limits"][0]
+    held = bets.get(store, gone.id)
+    assert held is not None and held.stage == "removed" and "restore" not in held.data
+    assert bets.restore(store, gone.id, say=say, in_force=allows).stage == "restoring"
+
+
+def test_withdrawing_a_removal_is_barred_by_a_limit_the_charter_gained(store: FolioStore) -> None:
+    allows = {"jobs": ["Jobs run in order."]}
+    raw = case(services=["Redis"])
+    bet = bets.open_case(store, PROJECT, raw["title"], raw, in_force=allows)
+    bets.go_prototype(store, bet.id, say=say, in_force=allows, services=["Redis"])
+    end_work(store, work_of(store, bet, "prototype"), "review", branch="dodaios/p")
+    bets.go_trial(store, bet.id, say=say, in_force=allows, services=["Redis"], stamp=1_000)
+    trial = end_work(store, work_of(store, bet, "trial"), "merged", base="main")
+    store.save_run(trial)
+    bets.review(store, project_of(), say=say, stamp=1_000)
+    landed = bets.get(store, bet.id)
+    assert landed is not None
+    bets.review(store, project_of(), say=say, stamp=int(landed.data["trial"]["deadline_ms"]))
+    with pytest.raises(bets.Barred, match="bet_crosses_limit"):
+        bets.restore(store, bet.id, say=say, in_force={"not": ["A Redis cache."]})
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "removing"
+    assert work_of(store, held, "removal").state == "queued", "the removal goes on"
+
+
+async def test_an_undo_at_the_window_meets_the_charter_in_force(
+    world: World, tmp_path: Path
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    allows = {"jobs": ["Jobs run in order."]}
+    confirm_charter(world, key, allows)
+    gone = removed_needing(world.store, key, ["Redis"], allows)
+    confirm_charter(world, key, {**allows, "limits": ["Never Redis."]})
+    client = person_client(world)
+    refused = client.post(f"/api/folio/bets/{gone.id}/restore")
+    barred = {"service": "Redis", "section": "limits", "line": "Never Redis.", "word": "redis"}
+    assert refused.status_code == 409
+    assert refused.json() == {"detail": "bet_crosses_limit", "barred": barred}
+    held = bets.get(world.store, gone.id)
+    assert held is not None and held.stage == "removed"
 
 
 def test_a_step_whose_work_was_queued_before_is_refused(store: FolioStore) -> None:
@@ -2523,12 +2601,18 @@ async def test_the_page_shows_a_bar_the_charter_gained_after_the_case(
     (shown,) = client.get(base).json()["bets"][0]["services"]
     assert shown == {
         "name": "S3",
-        "lines": [{"section": "not", "text": "An S3 bucket."}],
+        "lines": [{"section": "not", "text": "An S3 bucket.", "word": "s3"}],
         "bars": True,
         "allowed": False,
     }
     barred = client.post(f"/api/folio/bets/{made['id']}/prototype", json={"services": ["S3"]})
     assert barred.status_code == 409 and barred.json()["detail"] == "bet_crosses_limit"
+    assert barred.json()["barred"] == {
+        "service": "S3",
+        "section": "not",
+        "line": "An S3 bucket.",
+        "word": "s3",
+    }
 
 
 @pytest.mark.parametrize("mode", [2, 3])
@@ -3490,6 +3574,156 @@ async def test_a_stopped_prototype_of_a_project_that_left_folio_is_no_longer_wat
     assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
 
 
+async def test_a_pass_without_github_does_not_start_the_day_again(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a look that read the pull request starts its day again: a pass with GitHub not
+    connected read nothing, so a link that drops now and then keeps no unknown pull request
+    watched for ever."""
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host, deps = world.store, world.host, world.folio.deps
+    bet, run, _pull = await github_prototype(world, key)
+    bets.shelve(store, bet.id, say=say)
+
+    def unknown(repo: str, number: int) -> Any:
+        raise GitHubError("GitHub does not know this pull request.", code="not_found")
+
+    clock = [10 * DAY]
+    monkeypatch.setattr(bet_steps, "now_ms", lambda: clock[0])
+    monkeypatch.setattr(host, "get", unknown)
+    await bet_steps.watch(deps)
+    assert (store.run(run.id) or run).data["unseen_ms"] == 10 * DAY
+    connected = deps.host
+    monkeypatch.setattr(deps, "host", lambda: None)
+    clock[0] += DAY // 2
+    await bet_steps.watch(deps)
+    assert (store.run(run.id) or run).data["unseen_ms"] == 10 * DAY, "nothing was read"
+    monkeypatch.setattr(deps, "host", connected)
+    clock[0] += DAY // 2
+    await bet_steps.watch(deps)
+    assert not watching(store, run), "a day since the first unknown answer"
+    held = bets.get(store, bet.id)
+    assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
+
+
+def logged_at_info() -> tuple[list[str], int]:
+    from loguru import logger
+
+    told: list[str] = []
+    return told, logger.add(lambda message: told.append(str(message)), level="INFO")
+
+
+async def test_a_stopped_local_prototype_whose_folder_git_cannot_read_is_watched_for_a_day(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its folder deleted, moved or no longer a git repository: each pass looks at it for a
+    day from the first such look, a look that reads it starts the day again, then it is no
+    longer watched and its bet stays as it ended. One line in the log at the first such
+    look, one at the end, no traceback."""
+    from loguru import logger
+
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store = world.store
+    bet, run, folder = local_prototype(world, key)
+    bets.shelve(store, bet.id, say=say)
+    clock = [10 * DAY]
+    monkeypatch.setattr(bet_steps, "now_ms", lambda: clock[0])
+    away = folder.with_name(folder.name + "-away")
+    folder.rename(away)
+    await world.folio.tick()
+    assert watching(store, run) and (store.run(run.id) or run).data["unread_ms"] == 10 * DAY
+    away.rename(folder)
+    clock[0] += DAY // 2
+    await world.folio.tick()
+    assert watching(store, run) and not (store.run(run.id) or run).data["unread_ms"]
+    told, sink = logged_at_info()
+    try:
+        shutil.rmtree(folder / ".git")
+        for _ in range(3):
+            await world.folio.tick()
+        clock[0] += DAY - 1
+        await world.folio.tick()
+        assert watching(store, run), "the day started again with the next unreadable look"
+        clock[0] += 1
+        await world.folio.tick()
+        assert not watching(store, run)
+    finally:
+        logger.remove(sink)
+    about = [line for line in told if run.id in line]
+    assert len(about) == 2 and not any("Traceback" in line for line in told), about
+    assert "git cannot read the folder" in about[0] and "no longer watched" in about[1]
+    held = bets.get(store, bet.id)
+    assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
+
+
+async def test_a_local_run_in_review_whose_folder_git_cannot_read_is_closed_after_a_day(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary run, no bet's: looked at for a day from the first unreadable look (a look
+    that reads it starts the day again), then closed as one whose branch is gone, as it
+    always was; one line in the log at the first such look, one at the end, no traceback."""
+    from loguru import logger
+
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store = world.store
+    project = store.project(key)
+    assert project is not None
+    folder = Path(project.folder)
+    base_sha = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "-b", "dodaios/fix")
+    (folder / "fix.py").write_text("X = 1\n", encoding="utf-8")
+    git(folder, "add", "fix.py")
+    git(folder, "commit", "-m", "fix")
+    head = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "main")
+    proposal = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="f", prompt="p")
+    )
+    assert proposal is not None
+    run = end_work(
+        store,
+        proposal,
+        "review",
+        host="local",
+        folder=str(folder),
+        branch="dodaios/fix",
+        base="main",
+        base_sha=base_sha,
+        head=head,
+    )
+    clock = [10 * DAY]
+    monkeypatch.setattr(review, "now_ms", lambda: clock[0])
+    away = folder.with_name(folder.name + "-away")
+    await asyncio.to_thread(folder.rename, away)
+    await world.folio.tick()
+    assert (store.run(run.id) or run).data["unread_ms"] == 10 * DAY
+    await asyncio.to_thread(away.rename, folder)
+    clock[0] += DAY // 2
+    await world.folio.tick()
+    assert (store.run(run.id) or run).data["unread_ms"] == 0, "read again"
+    told, sink = logged_at_info()
+    try:
+        shutil.rmtree(folder)
+        for _ in range(3):
+            await world.folio.tick()
+        clock[0] += DAY - 1
+        await world.folio.tick()
+        assert (store.run(run.id) or run).state == "review", "a day is not over"
+        clock[0] += 1
+        await world.folio.tick()
+    finally:
+        logger.remove(sink)
+    assert (store.run(run.id) or run).state == "closed"
+    about = [line for line in told if run.id in line and "git" in line]
+    assert len(about) == 2 and not any("Traceback" in line for line in told), about
+    assert "git cannot read the folder" in about[0] and "closed" in about[1]
+
+
 def test_a_bet_of_a_stage_folio_does_not_know_can_be_dropped(store: FolioStore) -> None:
     bet = opened(store)
     conn, _lock = store.database()
@@ -3648,6 +3882,91 @@ def test_a_line_names_a_service_as_a_whole_name() -> None:
     assert not charter.names("We use PostgreSQL.", "SQL")
     assert not charter.names("We use SQLite.", "SQL")
     assert charter.names("SQL holds the notes.", "SQL")
+
+
+#: A limit that names a service by another wording of it (verification round 5): each
+#: ``(service, line, word)`` is barred, by the word of the service the line names.
+WORDED_OTHERWISE = (
+    ("Redis server", "Never Redis.", "redis"),
+    ("Redis 7", "Never Redis.", "redis"),
+    ("Redis (cache)", "Never Redis.", "redis"),
+    ("a Redis instance", "Never Redis.", "redis"),
+    ("Amazon ElastiCache for Redis", "Never Redis.", "redis"),
+    ("Redis-Server", "Kein Redis.", "redis"),  # i18n-allow: a German limit under test
+    ("PostgreSQL server", "不使用 PostgreSQL。", "postgresql"),
+    ("Café Sync", unicodedata.normalize("NFD", "Never Café Sync."), "café sync"),
+    (unicodedata.normalize("NFD", "Café Sync"), "Never Café Sync.", "café sync"),
+    ("ＲＥＤＩＳ", "Never Redis.", "redis"),
+    ("Redis", "Never ＲＥＤＩＳ.", "redis"),
+    ("阿里云", "禁止使用阿里云OSS存储。", "阿里云"),
+    ("阿里云OSS", "禁止使用阿里云。", "阿里云"),
+)
+
+
+@pytest.mark.parametrize(("service", "line", "word"), WORDED_OTHERWISE)
+@pytest.mark.parametrize("section", ["limits", "not"])
+def test_a_limit_bars_a_service_by_any_word_of_its_name(
+    store: FolioStore, service: str, line: str, word: str, section: str
+) -> None:
+    """However the case words the service, a limit that names it, or a word of its name,
+    bars it; the refusal and the page name the line and the word that barred it."""
+    barring = {section: [line]}
+    needs = case(services=[service])
+    assert charter.bars_by(line, service) == word
+    with pytest.raises(bets.Barred, match="bet_crosses_limit") as refused:
+        bets.open_case(store, PROJECT, needs["title"], needs, in_force=barring)
+    assert refused.value.barred == {
+        "service": " ".join(service.split()),
+        "section": section,
+        "line": line,
+        "word": word,
+    }
+    assert bets.bets(store, PROJECT) == [], "nothing of it is stored"
+    bet = bets.open_case(store, PROJECT, needs["title"], needs)  # before the charter
+    (shown,) = bets.to_json(bet, barring)["services"]
+    assert shown["bars"] is True
+    assert shown["lines"] == [{"section": section, "text": line, "word": word}]
+    with pytest.raises(bets.Barred, match="bet_crosses_limit"):
+        bets.go_prototype(store, bet.id, say=say, in_force=barring, services=[service])
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "case"
+
+
+def test_numbers_and_function_words_of_a_name_bar_nothing() -> None:
+    """A word of the name that is a number or a function word names no service; a word may
+    bar more than its line meant, and is said with its line so the person can reword it."""
+    assert bets.charter_refusal(case(services=["Redis 7"]), {"limits": ["Keep 7 days."]}) == ""
+    for line in ("Nothing for children.", "A plain file, and no more."):
+        assert charter.bars_by(line, "Amazon ElastiCache for Redis") == "", line
+        assert charter.bars_by(line, "a Redis instance") == "", line
+    assert charter.bars_by("Nunca un servidor.", "Un servidor Redis") == "servidor"  # i18n-allow
+    assert charter.bars_by("Never Google Analytics.", "Google Cloud Storage") == "google"
+    assert charter.bars_by("No redistribution of the builds.", "Redis server") == ""
+    assert not charter.names("Never Redis.", "Redis server"), "a word is no whole name"
+
+
+async def test_a_bar_at_the_window_names_its_line_and_word(world: World, tmp_path: Path) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    client = person_client(world)
+    base = f"/api/folio/projects/{key}/bets"
+    made = client.post(base, json=case(services=["Redis server"])).json()
+    confirm_charter(world, key, {"jobs": ["Jobs run in order."], "limits": ["Never Redis."]})
+    barred = {
+        "service": "Redis server",
+        "section": "limits",
+        "line": "Never Redis.",
+        "word": "redis",
+    }
+    for refused in (
+        client.post(base, json=case(services=["Redis server"])),
+        client.put(f"/api/folio/bets/{made['id']}", json=case(services=["Redis server"])),
+        client.post(f"/api/folio/bets/{made['id']}/prototype", json={"services": ["Redis server"]}),
+    ):
+        assert refused.status_code == 409
+        assert refused.json() == {"detail": "bet_crosses_limit", "barred": barred}
+    (shown,) = client.get(base).json()["bets"][0]["services"]
+    assert shown["bars"] is True
+    assert shown["lines"] == [{"section": "limits", "text": "Never Redis.", "word": "redis"}]
 
 
 # ------------------------------------------------------------------ a prototype's pull request

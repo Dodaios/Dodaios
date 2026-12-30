@@ -73,18 +73,19 @@ def _merged_locally(run: Run) -> bool | None:
     return gitcmd.git(["merge-base", "--is-ancestor", head, f"refs/heads/{base}"], folder).ok
 
 
-async def _see_end(deps: Deps, run: Run) -> None:
+async def _see_end(deps: Deps, run: Run) -> bool:
     """One look at a prototype's run a step stopped, until its end is seen. On GitHub its
     pull request: while it is open it is taken out of the merge queue and closed again (its
     branch stays), and its end is seen at the next look; on this computer its branch: gone,
     or merged by git. A merge seen first ends its bet ``prototype_merged``
-    (``bets._merged_at_close``). Raises when GitHub or git cannot say: it is looked at
-    again on the next pass."""
+    (``bets._merged_at_close``). True when the look read the pull request or the branch;
+    False when GitHub is not connected (looked at once it is). Raises when GitHub or git
+    cannot say: it is looked at again on the next pass."""
     store, data = deps.store, run.data
     if data.get("host") == "github" and isinstance(data.get("pr"), dict):
         host = deps.host()
         if host is None:
-            return  # GitHub is not connected: looked at once it is
+            return False
         number = int(data["pr"].get("number") or 0)
         merged = False
         if number:
@@ -95,16 +96,17 @@ async def _see_end(deps: Deps, run: Run) -> None:
                     dequeued = deps.say("journal.pull_dequeued")
                     await asyncio.to_thread(store.write, run.id, "review", dequeued)
                 await asyncio.to_thread(host.close, pull)
-                return
+                return True
             merged = pull.state == "MERGED"
     else:
         found = await asyncio.to_thread(_merged_locally, run)
         if found is None:
-            return
+            return True
         merged = found
     if merged:
         await asyncio.to_thread(_merged_at_close, store, run, deps.say)
     await asyncio.to_thread(store.save_run_in, run, ("stopped",), watched=False)
+    return True
 
 
 def _unwatch(store: Any, run: Run, why: str) -> None:
@@ -128,7 +130,9 @@ async def watch(deps: Deps) -> None:
     """Each pass: one look at every prototype's run a step stopped whose end is not seen yet
     (:func:`_see_end`), and none once it was. One that cannot be looked at now waits for
     the next pass; the others go on. One whose project left Folio is no longer watched, nor
-    one whose pull request GitHub has not known for :data:`UNSEEN_MS` (:func:`_unseen`)."""
+    one whose pull request GitHub has not known for :data:`UNSEEN_MS` (:func:`_unseen`),
+    nor one whose folder git has not read for ``review.UNREAD_MS`` (``review.unread``).
+    Only a look that read the pull request or the branch starts those days again."""
     store, stamp = deps.store, now_ms()
     for run in await asyncio.to_thread(watched, store):
         project = await asyncio.to_thread(store.project, run.project)
@@ -136,18 +140,26 @@ async def watch(deps: Deps) -> None:
             await asyncio.to_thread(_unwatch, store, run, "its project left Folio")
             continue
         try:
-            await _see_end(deps, run)
+            read = await _see_end(deps, run)
         except GitHubError as exc:
             if exc.code == "not_found":
                 await asyncio.to_thread(_unseen, store, run, stamp)
             else:  # GitHub not answering: the next pass looks again
                 logger.opt(exception=True).info("folio: stopped prototype {} not seen", run.id)
             continue
+        except review.Unreadable:
+            if await asyncio.to_thread(review.unread, store, run, ("stopped",), stamp):
+                why = "git has not read its folder for a day"
+                await asyncio.to_thread(_unwatch, store, run, why)
+            continue
         except Exception:  # noqa: BLE001  # broad-except: git or GitHub not answering: the next pass looks again
             logger.opt(exception=True).info("folio: stopped prototype {} not seen now", run.id)
             continue
+        if not read:
+            continue
         if run.data.get("unseen_ms"):
             await asyncio.to_thread(store.save_run_in, run, ("stopped",), unseen_ms=0)
+        await asyncio.to_thread(review.read_again, store, run, ("stopped",))
 
 
 async def close_prototype(deps: Deps, run: Run | None) -> None:
@@ -349,7 +361,8 @@ async def _step(
         return await asyncio.to_thread(_bet_or_refuse, store, bet_id, unreadable=True)
     if step == "end":
         return await asyncio.to_thread(end_trial, store, bet_id, say=say)
-    return await asyncio.to_thread(restore, store, bet_id, say=say)
+    in_force = await asyncio.to_thread(_in_force, folio, project.key)
+    return await asyncio.to_thread(restore, store, bet_id, say=say, in_force=in_force)
 
 
 async def use(folio: Folio, bet_id: str) -> dict[str, Any]:

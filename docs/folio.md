@@ -154,7 +154,10 @@ the unified diff (`GET /api/folio/runs/{id}/diff`), and an approval merges the
 branch into the default branch with a merge commit. The checkout that holds
 the default branch must have no uncommitted changes, and the branch must still
 be at the commit the page shows; otherwise the merge is refused with that
-reason and nothing is touched.
+reason and nothing is touched. A run whose branch is deleted is closed; one
+whose folder git cannot read (moved, a drive not mounted, deleted) is looked
+at again each pass for a day, then closed the same way (see "A step on what
+is true now" under the feature bets).
 
 ## Where proposals come from
 
@@ -893,6 +896,25 @@ sentence of the charter means, so no wording of it is ever taken for a yes. <!--
   gos, whatever else the charter says. <!-- rule: bets.charter-bars --> A line names a service as a word of its
   own, in any script ("Redistribution" names no Redis, "Редиска" no "Редис",
   "PostgreSQL" no "SQL"); Chinese, Japanese and Korean may stand right beside it. <!-- rule: bets.service-named-as-a-word -->
+  Both are read in one form first (Unicode NFKC, then case folded), so
+  "ＲＥＤＩＳ", "REDIS" and "Redis", or a composed "é" and an "e" with its accent
+  apart, read alike; a change between Chinese, Japanese or Korean and any
+  other script ends a word, as anything that is no letter or digit does
+  ("禁止使用阿里云OSS存储。" names "阿里云"). <!-- rule: bets.names-in-any-form -->
+- How the case words a service never dodges a bar: a hard limit or a "not"
+  line bars it when it names the whole service, or names as a word of its own
+  any word of the service's name that is no number and no function word (the
+  articles, prepositions and conjunctions of the supported languages), or
+  holds anywhere a run of two or more Chinese, Japanese or Korean characters
+  of the name. "Never Redis." bars "Redis server", "Redis 7", "Redis (cache)",
+  "a Redis instance" and "Amazon ElastiCache for Redis"; "Kein Redis." bars
+  "Redis-Server"; "不使用 PostgreSQL。" bars "PostgreSQL server"; "Keep 7
+  days." bars no "Redis 7". <!-- rule: bets.bar-by-a-word --> A word may bar more than its line meant ("Never
+  Google Analytics." bars "Google Cloud Storage"): that is the safe side, so
+  the refusal names the line and the word that barred it (`barred`:
+  `{service, section, line, word}` beside the 409's `detail`), and so does the
+  page, under the service, so the person sees why and can reword the case or
+  the charter. <!-- rule: bets.bar-names-its-line -->
 - **No line is a yes.** The audience, the jobs and the principles allow
   nothing, whatever a line of them says: "The job queue runs on Redis." allows
   Redis no more than "Steer clear of Redis." or "We migrated from Redis to
@@ -981,7 +1003,13 @@ GitHub does not answer, or git cannot read the project (its folder moved, a
 drive not mounted), nothing moves and the step is refused with
 `bet_pull_unread`: the person tries again. <!-- rule: bets.step-waits-without-an-answer --> A branch git cannot see is never
 taken for a branch that is gone, by a step or by a pass (`review._local` asks
-git whether it can read the repository at all first). <!-- rule: bets.unreadable-git-is-not-gone -->
+git whether it can read the repository at all first). <!-- rule: bets.unreadable-git-is-not-gone --> A run whose folder git
+cannot read is looked at again each pass for a day from the first such look
+(`review.UNREAD_MS`; a look that reads it starts the day again), then settled
+as one whose branch is gone: a run in review is closed, as it always was, and
+a stopped prototype is no longer watched, its bet as it ended. It is logged
+once at the first such look and once at the end, never with a traceback per
+pass. <!-- rule: bets.unreadable-folder-a-day -->
 
 When the person moves on to the trial or stops the bet, the prototype's run
 ends as stopped (it counts neither for the level nor in the record) in the
@@ -1005,7 +1033,9 @@ stopped prototype whose project left Folio is no longer watched, nor one whose
 pull request GitHub has not known (`not_found`: its repository deleted or
 renamed, the access lost) for a day from its first such answer (a look that
 reads it starts the day again); either is logged once, without its traceback,
-and its bet stays as it ended. <!-- rule: bets.watch-ends --> A merge
+and its bet stays as it ended. <!-- rule: bets.watch-ends --> Only a look that read the pull request starts
+that day again: a pass with GitHub not connected reads nothing, so a link that
+drops now and then keeps no unknown pull request watched for ever. <!-- rule: bets.watch-day-restarts-on-a-read --> A merge
 seen first, at the close or by a later pass, ends the bet `prototype_merged`
 all the same: one that went to its trial on it has its trial's work withdrawn
 while it has not started, and one shelved says `prototype_merged` instead of
@@ -1073,7 +1103,12 @@ rejects it there and the bet is kept (`bet_removal_running` until then). <!-- ru
 Merged (even before a pass has seen it), a restore run reverts its commits;
 once that merged, the bet is kept again (`restored`), and a restore that does
 not land leaves it removed, to be asked again. <!-- rule: bets.undo-restores --> A restore is refused while
-another bet of the project is past its case. <!-- rule: bets.restore-one-at-a-time --> A bet that ended stays as it
+another bet of the project is past its case. <!-- rule: bets.restore-one-at-a-time --> An undo brings the trial's
+services back, so the charter in force bars it as it bars a go: a hard limit
+or a "not" line that now names one of them refuses it (`bet_crosses_limit`)
+and the bet stays as it is, removed (or removing, its removal still queued).
+Its services need no new go: the person's goes allowed them, and a case does
+not change from its trial on. <!-- rule: bets.undo-meets-the-charter --> A bet that ended stays as it
 ended (`folio.db` refuses anything else); only `removed` can move on, to
 `restoring` (`bet_not_removed` for any other). <!-- rule: bets.ended-stays-ended -->
 
@@ -1151,7 +1186,8 @@ Every route but the first two needs the person at the app's window (403
 otherwise). <!-- rule: bets.person-at-the-window --> A refusal answers 409 with its code as `detail` (every `bet_...`
 code on this page, `bet_no_project` and `bet_unknown` for an unknown project
 or bet, `bet_first_visit` before the person's first visit, `bet_no_revision`
-for a project Folio cannot read yet). <!-- rule: bets.refusal-codes-at-the-window --> A body that is not a case (a field over
+for a project Folio cannot read yet; `bet_crosses_limit` also with `barred`,
+the line that bars and its word). <!-- rule: bets.refusal-codes-at-the-window --> A body that is not a case (a field over
 4,000 characters, a title over 400, a switch over 200, more than 40 services,
 a value of the wrong type), a go naming more than 40 services and an unknown
 step answer 422 before any check, and 503 means Folio is not running. <!-- rule: bets.body-checked-first -->
@@ -1167,9 +1203,10 @@ fields above with `services`, `switch` and `new_place`; `services` shows each
 service of the case, in its order, as the go names it: `{name, lines, bars,
 allowed}`, `lines` the charter's lines that name it, each `{section, text}`
 (`section` one of `audience`, `jobs`, `principles`, `limits`, `not`; empty
-when it is named nowhere or no charter is in force), `bars` true when one of
-them is a hard limit or a "not" line (both gos are then refused
-`bet_crosses_limit`), `allowed` whether the person's last go allowed it (every
+when it is named nowhere or no charter is in force), and each hard limit or
+"not" line that bars it, with the word it bars by (`{section, text, word}`),
+`bars` true when one of them is a hard limit or a "not" line (both gos are then
+refused `bet_crosses_limit`), `allowed` whether the person's last go allowed it (every
 route that answers a bet answers it so); `measure` is `{kind,
 at_least, days, name}`; `removal.waits` is `failed` or `declined` once a
 removal waits for the person; `reading` is "x of n", the use counted so far
@@ -1194,7 +1231,8 @@ a letter; <!-- rule: bets.switch-name --> trials of 7 to 60 days, a measure of 1
 of 3 to 80 characters on one line; 1000 uses kept; 2 tries of a removal; git
 asked once an hour and a fetch of 30 seconds at most; a stopped prototype's
 pull request GitHub does not know asked about for a day
-(`bet_steps.UNSEEN_MS`); 3 earlier prototypes
+(`bet_steps.UNSEEN_MS`), and a run whose folder git cannot read for a day
+(`review.UNREAD_MS`); 3 earlier prototypes
 told, with 900 characters of what each established; a 7-day share window and
 5 starts to judge it; a case drafted in 1,600 tokens at most; a prototype and a
 trial counted at level 3 (large work), a removal and a restore at level 2

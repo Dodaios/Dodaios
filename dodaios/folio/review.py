@@ -45,6 +45,10 @@ NO_CI_GRACE_MS: Final[int] = 15 * 60_000
 #: Between two looks at whether GitHub has worked out that it may merge.
 MERGE_STATE_WAIT_S: Final[float] = 2.0
 PATCH_CHARS: Final[int] = 400_000
+#: A run whose folder git cannot read (moved, a drive not mounted, deleted) is looked at
+#: again each pass for this long from the first such look in a row (:func:`unread`), then
+#: settled as one whose branch is gone.
+UNREAD_MS: Final[int] = 86_400_000
 _STATUS: Final[dict[str, str]] = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed"}
 
 
@@ -111,11 +115,39 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
 
 
 async def look(deps: Deps, run: Run) -> str:
-    """One look at a run in ``review``. Returns a follow-up order to start, or ``""``."""
+    """One look at a run in ``review``. Returns a follow-up order to start, or ``""``. A
+    local run whose folder git has not read for :data:`UNREAD_MS` is closed, as one whose
+    branch is gone (:func:`unread`)."""
     if run.data.get("host") == "github" and run.data.get("pr"):
         return await _look_pull(deps, run)
-    await _look_local(deps, run)
+    try:
+        await _look_local(deps, run)
+    except Unreadable:
+        if await asyncio.to_thread(unread, deps.store, run, _LOOKED_AT, now_ms()):
+            logger.info("folio: run {} closed: git has not read its folder for a day", run.id)
+            await settle(deps, run, "closed")
+        return ""
+    await asyncio.to_thread(read_again, deps.store, run, _LOOKED_AT)
     return ""
+
+
+def unread(store: Any, run: Run, states: tuple[str, ...], stamp: int) -> bool:
+    """Blocking: git could not read ``run``'s folder at this look. The first such look in a
+    row is noted on the run (``unread_ms``) and logged; True once it has lasted
+    :data:`UNREAD_MS`: the caller then settles the run as one whose branch is gone, and
+    says so. ``states``: those the run may be in for the note to be written."""
+    since = int(run.data.get("unread_ms") or 0)
+    if not since:
+        if store.save_run_in(run, states, unread_ms=stamp):
+            logger.info("folio: git cannot read the folder of run {}: looked at for a day", run.id)
+        return False
+    return stamp - since >= UNREAD_MS
+
+
+def read_again(store: Any, run: Run, states: tuple[str, ...]) -> None:
+    """Blocking: a look read ``run``'s folder: an earlier unreadable look no longer counts."""
+    if run.data.get("unread_ms"):
+        store.save_run_in(run, states, unread_ms=0)
 
 
 def _corrected(run: Run, pull: Any) -> bool:
@@ -317,12 +349,16 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     return ""
 
 
+class Unreadable(BuildError):
+    """git cannot read the project's folder now."""
+
+
 def _readable(folder: str) -> None:
-    """Blocking: :class:`BuildError` when git cannot read the repository in ``folder`` now
+    """Blocking: :class:`Unreadable` when git cannot read the repository in ``folder`` now
     (the folder moved, a drive is not mounted, git fails): what it says of a branch there
     is then no answer, and nothing is concluded from it."""
     if not gitcmd.git(["rev-parse", "--git-dir"], folder).ok:
-        raise BuildError("git cannot read the project's folder now")
+        raise Unreadable("git cannot read the project's folder now")
 
 
 def _local(run: Run) -> tuple[str, str]:
