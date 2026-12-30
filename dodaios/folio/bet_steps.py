@@ -12,7 +12,7 @@ and each pass looks at it until its end is seen (:func:`watch`).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 from loguru import logger
@@ -176,8 +176,12 @@ def _in_force(folio: Folio, project: str) -> dict[str, list[str]] | None:
 
 
 async def read(folio: Folio, key: str) -> dict[str, Any]:
+    """The page, each service of a case with the charter's lines that name it."""
+
     def held() -> dict[str, Any]:
-        return page(folio.store, _project(folio, key).key)
+        project = _project(folio, key)
+        charter_now = _in_force(folio, project.key)
+        return page(folio.store, project.key, in_force=charter_now)
 
     return await asyncio.to_thread(held)
 
@@ -185,15 +189,15 @@ async def read(folio: Folio, key: str) -> dict[str, Any]:
 async def write_case(folio: Folio, key: str, raw: Mapping[str, Any]) -> dict[str, Any]:
     """A case the person (or an agent) wrote. It starts nothing: it waits for the person."""
 
-    def write() -> Bet:
+    def write() -> dict[str, Any]:
         project = _project(folio, key)
-        return open_case(
-            folio.store, project.key, raw.get("title"), raw, in_force=_in_force(folio, project.key)
-        )
+        charter_now = _in_force(folio, project.key)
+        bet = open_case(folio.store, project.key, raw.get("title"), raw, in_force=charter_now)
+        return to_json(bet, charter_now)
 
-    bet = await asyncio.to_thread(write)
+    shown = await asyncio.to_thread(write)
     folio.changed()
-    return to_json(bet)
+    return shown
 
 
 async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -203,7 +207,7 @@ async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict
         edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force
     )
     folio.changed()
-    return to_json(bet)
+    return to_json(bet, in_force)
 
 
 #: The work each of the person's steps acts on, looked at once more before the step.
@@ -238,8 +242,11 @@ async def _look_now(folio: Folio, bet_id: str, step: str) -> None:
         raise Refused("bet_pull_unread") from exc
 
 
-async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
-    """One of :data:`STEPS`, taken by the person at the app's window."""
+async def decide(
+    folio: Folio, bet_id: str, step: str, services: Sequence[str] = ()
+) -> dict[str, Any]:
+    """One of :data:`STEPS`, taken by the person at the app's window. A go (``prototype``,
+    ``trial``) carries the services the page showed with it (``bets.allow``)."""
     if step not in STEPS:
         raise Refused("bet_unknown_step")
     store = folio.store
@@ -251,14 +258,26 @@ async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
     project, confirmed = await asyncio.to_thread(held)
     try:
         await _look_now(folio, bet_id, step)
-        bet = await _step(folio, bet_id, step, project, confirmed)
+        bet = await _step(folio, bet_id, step, project, confirmed, services)
     finally:  # a refused step may have settled the run it looked at: the pass goes on with it
         folio.changed()
         folio.kick()
-    return to_json(bet)
+    return await asyncio.to_thread(_shown, folio, bet)
 
 
-async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirmed: bool) -> Bet:
+def _shown(folio: Folio, bet: Bet) -> dict[str, Any]:
+    """Blocking: the bet as the page shows it, with the charter's lines on its services."""
+    return to_json(bet, _in_force(folio, bet.project))
+
+
+async def _step(
+    folio: Folio,
+    bet_id: str,
+    step: str,
+    project: Project,
+    confirmed: bool,
+    services: Sequence[str],
+) -> Bet:
     store, say = folio.store, folio.deps.say
     if step == "prototype":
         if not confirmed:
@@ -272,6 +291,7 @@ async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirme
             bet_id,
             say=say,
             in_force=in_force,
+            services=services,
             folder=project.folder,
         )
     if step == "drop":
@@ -279,7 +299,7 @@ async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirme
     if step == "trial":
         in_force = await asyncio.to_thread(_in_force, folio, project.key)
         _held, prototype = await asyncio.to_thread(
-            go_trial, store, bet_id, say=say, in_force=in_force
+            go_trial, store, bet_id, say=say, in_force=in_force, services=services
         )
         await close_prototype(folio.deps, prototype)
         # As it is after the close, which may have found the prototype merged meanwhile.
@@ -296,7 +316,7 @@ async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirme
 async def use(folio: Folio, bet_id: str) -> dict[str, Any]:
     bet = await asyncio.to_thread(note_use, folio.store, bet_id)
     folio.changed()
-    return to_json(bet)
+    return await asyncio.to_thread(_shown, folio, bet)
 
 
 async def change_shares(folio: Folio, key: str, raw: Any) -> dict[str, Any]:

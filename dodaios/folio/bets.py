@@ -15,9 +15,10 @@ by measured use (docs/folio.md, "Feature bets")::
   existing place it moves into; whether it adds a new top-level place; the
   name of the switch its trial hides behind; and the measure of its trial. A
   case without any of them, or longer than its page, is refused, never cut
-  (:func:`check_case`). The charter decides what it may need, and neither its
-  silence nor a prohibition is a yes (:func:`charter_refusal`), at the go at
-  the case, at every edit after it and again at the go before the trial.
+  (:func:`check_case`). The charter bars a service it needs, and only the
+  person allows one: a hard limit or a "not" line that names it refuses the
+  case (:func:`charter_refusal`), and no line of the charter is a yes; each go
+  allows exactly the services the person was shown with it (:func:`allow`).
 * **Nothing here starts by itself.** The person decides at the case, in every
   mode, and again before the trial. Each decision queues one piece of work as
   a sealed proposal (source ``bet``); Folio's ordinary runs build it. The
@@ -378,16 +379,11 @@ _BARRING: Final[tuple[str, ...]] = ("limits", "not")
 def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> str:
     """Why the charter stops a case that needs a service or server, ``""`` when it does not.
 
-    The charter decides, and neither its silence nor a no is a yes; nothing guesses what a
-    sentence means. Without a confirmed charter a case that names a service cannot pass its
-    case stage (``bet_needs_charter``). A **bar** comes only from a hard limit or a "not"
-    line that names the service (``bet_crosses_limit``), whatever else it says. A **yes**
-    comes only from the other lists, when a line of them names it and none of those that
-    name it holds a cue of a possible no (:func:`charter.may_negate`). A service no other
-    line names is not allowed (``bet_service_not_allowed``); one that a line with such a cue
-    names is not clearly allowed (``bet_service_unclear``), a plain line beside it or not:
-    the person says it plainly, and only plainly ("The job queue runs on Redis."), to allow
-    it.
+    The charter bars, the person allows: nothing reads what a sentence means. Without a
+    confirmed charter a case that names a service cannot pass its case stage
+    (``bet_needs_charter``). A hard limit or a "not" line that names a service bars the case
+    (``bet_crosses_limit``), whatever else it says. No line is a yes, whatever it says: a
+    service the charter does not bar is allowed only by the person's go (:func:`allow`).
     """
     services = [str(s) for s in case.get("services") or []]
     if not services:
@@ -397,13 +393,6 @@ def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] |
     barring = [line for name in _BARRING for line in in_force.get(name) or []]
     if any(charter.names(line, service) for service in services for line in barring):
         return "bet_crosses_limit"
-    others = [line for name, held in in_force.items() if name not in _BARRING for line in held]
-    for service in services:
-        naming = [line for line in others if charter.names(line, service)]
-        if not naming:
-            return "bet_service_not_allowed"
-        if any(charter.may_negate(line, service) for line in naming):
-            return "bet_service_unclear"
     return ""
 
 
@@ -411,12 +400,42 @@ def _charter_check(
     case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None, *, passed: bool
 ) -> None:
     """:class:`Refused` when the charter stops the case. A case that waits may wait for a
-    charter, or for a line of it that allows its service plainly; only a limit that bars it
-    refuses it. From the go at the case on (``passed``), everything :func:`charter_refusal`
-    says."""
+    charter; only a limit that bars it refuses it. From the go at the case on (``passed``),
+    everything :func:`charter_refusal` says."""
     refusal = charter_refusal(case, in_force)
     if refusal and (passed or refusal == "bet_crosses_limit"):
         raise Refused(refusal)
+
+
+def services_shown(bet: Bet, in_force: Mapping[str, list[str]] | None) -> list[dict[str, Any]]:
+    """Each service the case names, as the page shows it beside a go: ``{name, lines, bars,
+    allowed}``, ``lines`` the charter's lines that name it, each ``{section, text}`` (empty:
+    it is named nowhere), ``bars`` whether one of them is a hard limit or a "not" line, and
+    ``allowed`` whether the person's last go allowed it."""
+    named, allowed = bet.case.get("services"), bet.data.get("allowed") or []
+    shown = []
+    for name in [s for s in named if isinstance(s, str)] if isinstance(named, list) else []:
+        lines = [
+            {"section": section, "text": line}
+            for section, held in (in_force or {}).items()
+            for line in held
+            if charter.names(line, name)
+        ]
+        bars = any(line["section"] in _BARRING for line in lines)
+        shown.append({"name": name, "lines": lines, "bars": bars, "allowed": name in allowed})
+    return shown
+
+
+def allow(bet: Bet, seen: Sequence[str]) -> None:
+    """The person's go allows the services its case names, exactly as the page showed them
+    with it (``seen``, in the case's order): a case whose services changed since, or a go
+    that did not show them, is refused (``bet_services_unseen``) and the page asks again.
+    What a go allowed is kept with the bet (``allowed``); a service added after it waits for
+    the next go."""
+    named = [str(s) for s in bet.case.get("services") or []]
+    if list(seen) != named:
+        raise Refused("bet_services_unseen")
+    bet.data["allowed"] = named
 
 
 def removal_work(title: str, case: Mapping[str, Any]) -> dict[str, Any]:
@@ -932,13 +951,15 @@ def go_prototype(
     *,
     say: Say,
     in_force: Mapping[str, list[str]] | None,
+    services: Sequence[str] = (),
     folder: str = "",
     stamp: int = 0,
 ) -> Bet:
     """The person's go at the case: its prototype is queued. Refused while another bet of
-    the project is past its case (``bet_one_at_a_time``), and when the charter stops it.
-    ``folder``: the project's, where git says which earlier prototypes' branches are there
-    (asked before the lock is taken)."""
+    the project is past its case (``bet_one_at_a_time``), when the charter stops it, and
+    unless ``services`` are those its case names (:func:`allow`). ``folder``: the
+    project's, where git says which earlier prototypes' branches are there (asked before
+    the lock is taken)."""
     stamp = stamp or now_ms()
     there = branches_there(store, _bet_or_refuse(store, bet_id).project, folder)
     conn, lock = _db(store)
@@ -948,6 +969,7 @@ def go_prototype(
             raise Refused("bet_not_a_case")
         _busy(store, bet)
         _charter_check(bet.case, in_force, passed=True)
+        allow(bet, services)
 
         def change(proposal: Proposal) -> None:
             bet.stage = "prototype"
@@ -1009,10 +1031,13 @@ def go_trial(
     *,
     say: Say,
     in_force: Mapping[str, list[str]] | None = None,
+    services: Sequence[str] = (),
     stamp: int = 0,
 ) -> tuple[Bet, Run]:
     """The person's go before the trial. From now on its measure is fixed. The charter
-    decides once more, on the case as it stands now. The prototype's run ends as stopped in
+    bars once more, and the person allows once more (:func:`allow`), on the case as it
+    stands now: a service added since the go at the case is allowed here or not at all.
+    The prototype's run ends as stopped in
     the transaction that moves the bet, so the two never part (a follow-up a pass sends it
     afterwards finds it stopped). Returns the bet and that run, whose pull request, thread
     and worktree the caller closes (``bet_steps.close_prototype``)."""
@@ -1023,6 +1048,7 @@ def go_trial(
         if bet.stage != "prototype":
             raise Refused("bet_not_a_prototype")
         _charter_check(bet.case, in_force, passed=True)
+        allow(bet, services)
         prototype = _prototype_ready(store, bet)
         if prototype is None:
             raise Refused("bet_prototype_not_ready")
@@ -1839,7 +1865,9 @@ def shares_json(store: FolioStore, project: str, stamp: int) -> dict[str, Any]:
 # ------------------------------------------------------------------ the page
 
 
-def to_json(bet: Bet) -> dict[str, Any]:
+def to_json(bet: Bet, in_force: Mapping[str, list[str]] | None = None) -> dict[str, Any]:
+    """One bet as the page shows it; ``in_force``: the project's charter, for the lines that
+    name each service of its case (:func:`services_shown`)."""
     trial = bet.data.get("trial") or {}
     proto = bet.data.get("prototype") or {}
     reading = bet.data.get("reading") or {}
@@ -1851,6 +1879,7 @@ def to_json(bet: Bet) -> dict[str, Any]:
         "opportunity": bet.opportunity,
         "title": bet.title,
         "case": bet.case,
+        "services": services_shown(bet, in_force),
         "measure": bet.measure,
         "measure_fixed": bet.trial_ms > 0,
         "new_place": bet.new_place,
@@ -1888,12 +1917,18 @@ def to_json(bet: Bet) -> dict[str, Any]:
     }
 
 
-def page(store: FolioStore, project: str, stamp: int = 0) -> dict[str, Any]:
+def page(
+    store: FolioStore,
+    project: str,
+    stamp: int = 0,
+    in_force: Mapping[str, list[str]] | None = None,
+) -> dict[str, Any]:
     stamp = stamp or now_ms()
     every = bets(store, project)
     return {
         "project": project,
-        "bets": [to_json(bet) for bet in every],
+        "charter": in_force is not None,
+        "bets": [to_json(bet, in_force) for bet in every],
         "cases": {"waiting": sum(1 for b in every if b.stage == "case"), "of": MAX_CASES},
         "past_case": {"open": sum(1 for b in every if b.stage in PAST_CASE), "of": MAX_PAST_CASE},
         "shares": shares_json(store, project, stamp),

@@ -142,10 +142,12 @@ its trial or its end, takes it on, after a fresh look at GitHub (if GitHub does 
 answer, nothing moves and you can try again). A prototype merged on GitHub anyway
 ends its bet; take the change back in the repository.
 
-A feature bet that needs a service waits until its project's charter allows that
-service plainly: a line that names it and says no word that could mean "no", and
-no other line that names it with such a word. A limit, or a line of what the
-project is not, that names the service stops the bet.
+A feature bet that names a service (a database, a server, a hosted API) needs a
+confirmed charter. The charter can only stop it: a hard limit, or a line of what
+the project is not, that names the service stops the bet. No line of the charter
+allows a service, whatever it says; you do. Your go allows exactly the services
+the bet shows beside it, each with the charter's lines that name it, in every
+mode. A service added after your first go waits for your go before the trial.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which it has mastered

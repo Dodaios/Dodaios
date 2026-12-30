@@ -26,7 +26,8 @@
     PUT    /bets/{id}                        The person's words for a case, before its trial
     POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
                                              shelve, end (a trial) or restore (take a
-                                             removal back)
+                                             removal back); a go carries the services
+                                             the page showed with it
     POST   /bets/{id}/uses                   The person used a trial once
 
 What raises how far Folio may go by itself is the person's alone: the choice
@@ -304,6 +305,13 @@ class BetBody(BaseModel):
     measure: dict[str, Any] = Field(default_factory=dict)
 
 
+class GoBody(BaseModel):
+    """A step. A go (``prototype``, ``trial``) names the services its case needs as the page
+    showed them with it, in order: the person allows those (``bets.allow``)."""
+
+    services: list[str] = Field(default_factory=list, max_length=40)
+
+
 @router.get("/projects/{key}/bets")
 async def bets_page(request: Request, key: str) -> dict[str, Any]:
     try:
@@ -352,9 +360,11 @@ async def bet_decide(
     request: Request,
     bet_id: str,
     step: Literal["prototype", "trial", "drop", "shelve", "end", "restore"],
+    body: GoBody | None = None,
 ) -> dict[str, Any]:
     _person(request)
+    seen = body.services if body is not None else []
     try:
-        return await bet_steps.decide(_folio(request), bet_id, step)
+        return await bet_steps.decide(_folio(request), bet_id, step, seen)
     except BuildError as exc:
         raise _refused(exc) from exc

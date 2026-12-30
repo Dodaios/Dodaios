@@ -76,6 +76,7 @@ _LISTS: Final[dict[str, dict[str, _Kinds] | _Kinds]] = {
     "decisions": {"step": (str,), "at_ms": (int,)},
     "work": (str,),
     "uses": (int,),
+    "allowed": (str,),
 }
 _NUMBERS: Final[tuple[str, ...]] = ("asked_ms", "unreadable")
 

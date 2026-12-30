@@ -532,14 +532,14 @@ def test_a_trial_that_was_not_built_is_shelved(store: FolioStore, state: str) ->
 
 
 def test_a_service_needs_the_charter_and_a_limit_that_names_it_refuses(store: FolioStore) -> None:
+    """The charter bars, the person allows (the coordinator's decision, round 4): neither the
+    charter's silence nor a line that names the service is a yes; the go is."""
     needs = case(services=["Redis"])
     assert bets.charter_refusal(needs, None) == "bet_needs_charter"
     silent = {"principles": ["Plain files first."], "limits": ["Everything runs here."]}
-    assert bets.charter_refusal(needs, silent) == "bet_service_not_allowed", (
-        "the charter's silence is no yes"
-    )
+    assert bets.charter_refusal(needs, silent) == "", "the charter's silence is no bar"
     allows = {"principles": ["The job queue runs on Redis."], "limits": [], "not": []}
-    assert bets.charter_refusal(needs, allows) == ""
+    assert bets.charter_refusal(needs, allows) == "", "nor is a line that names it"
     forbids = {"principles": ["The job queue runs on Redis."], "limits": ["No redis server."]}
     assert bets.charter_refusal(needs, forbids) == "bet_crosses_limit"
     assert bets.charter_refusal(needs, {"not": ["A Redis admin tool."]}) == "bet_crosses_limit"
@@ -549,10 +549,14 @@ def test_a_service_needs_the_charter_and_a_limit_that_names_it_refuses(store: Fo
         bets.open_case(store, PROJECT, needs["title"], needs, in_force=forbids)
     bet = bets.open_case(store, PROJECT, needs["title"], needs)
     with pytest.raises(bets.Refused, match="bet_needs_charter"):
-        bets.go_prototype(store, bet.id, say=say, in_force=None)
-    with pytest.raises(bets.Refused, match="bet_service_not_allowed"):
-        bets.go_prototype(store, bet.id, say=say, in_force=silent)
-    assert bets.go_prototype(store, bet.id, say=say, in_force=allows).stage == "prototype"
+        bets.go_prototype(store, bet.id, say=say, in_force=None, services=["Redis"])
+    for charter_now in (silent, allows):
+        with pytest.raises(bets.Refused, match="bet_services_unseen"):
+            bets.go_prototype(store, bet.id, say=say, in_force=charter_now)
+    with pytest.raises(bets.Refused, match="bet_crosses_limit"):
+        bets.go_prototype(store, bet.id, say=say, in_force=forbids, services=["Redis"])
+    moved = bets.go_prototype(store, bet.id, say=say, in_force=silent, services=["Redis"])
+    assert moved.stage == "prototype" and moved.data["allowed"] == ["Redis"]
 
 
 # ------------------------------------------------------------------ shares
@@ -1363,6 +1367,8 @@ def test_only_a_prototype_is_refused_a_merge(store: FolioStore) -> None:
 
 
 def test_the_charter_decides_at_every_step_after_the_case(store: FolioStore) -> None:
+    """Every edit and the go before the trial ask the bars again; a service added after the
+    go at the case is allowed by the go before the trial or not at all."""
     forbids = {"principles": ["Plain files first."], "limits": ["No redis server, ever."]}
     bet = opened(store)
     bets.go_prototype(store, bet.id, say=say, in_force=forbids)
@@ -1370,21 +1376,24 @@ def test_the_charter_decides_at_every_step_after_the_case(store: FolioStore) -> 
     with_redis = case(services=["Redis"])
     with pytest.raises(bets.Refused, match="bet_crosses_limit"):
         bets.edit_case(store, bet.id, with_redis["title"], with_redis, in_force=forbids)
-    with pytest.raises(bets.Refused, match="bet_service_not_allowed"):
-        bets.edit_case(store, bet.id, with_redis["title"], with_redis, in_force={"limits": []})
     with pytest.raises(bets.Refused, match="bet_needs_charter"):
         bets.edit_case(store, bet.id, with_redis["title"], with_redis, in_force=None)
     assert (bets.get(store, bet.id) or bet).case["services"] == []
 
     allows = {"principles": ["The job queue runs on Redis."], "limits": []}
-    assert bets.edit_case(store, bet.id, with_redis["title"], with_redis, in_force=allows)
+    edited = bets.edit_case(store, bet.id, with_redis["title"], with_redis, in_force=allows)
+    assert edited.case["services"] == ["Redis"] and edited.data["allowed"] == []
+    assert [s["allowed"] for s in bets.to_json(edited, allows)["services"]] == [False]
     later = {**allows, "limits": ["No redis server, ever."]}
     with pytest.raises(bets.Refused, match="bet_crosses_limit"):
-        bets.go_trial(store, bet.id, say=say, in_force=later)
+        bets.go_trial(store, bet.id, say=say, in_force=later, services=["Redis"])
     with pytest.raises(bets.Refused, match="bet_needs_charter"):
-        bets.go_trial(store, bet.id, say=say, in_force=None)
+        bets.go_trial(store, bet.id, say=say, in_force=None, services=["Redis"])
+    with pytest.raises(bets.Refused, match="bet_services_unseen"):
+        bets.go_trial(store, bet.id, say=say, in_force=allows)  # added after the go: a new go
     assert (bets.get(store, bet.id) or bet).stage == "prototype"
-    assert bets.go_trial(store, bet.id, say=say, in_force=allows)[0].stage == "trial"
+    held, _run = bets.go_trial(store, bet.id, say=say, in_force=allows, services=["Redis"])
+    assert held.stage == "trial" and held.data["allowed"] == ["Redis"]
 
 
 def test_a_case_that_waits_may_wait_for_its_charter(store: FolioStore) -> None:
@@ -2232,35 +2241,44 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
         "不使用Redis。",
     ],
 )
-def test_a_line_that_rules_a_service_out_is_no_yes(line: str) -> None:
-    """A no outside the limits and the "not" list is never read as a yes, nor guessed into a
-    bar: the service is not clearly allowed until a plain line allows it, and no line that
-    names it says no. Only a limit or a "not" line bars it, and it wins over any yes (the
-    coordinator's rules, rounds 2 and 3)."""
+def test_a_line_that_rules_a_service_out_is_no_yes(store: FolioStore, line: str) -> None:
+    """A no outside the limits and the "not" list is no yes and is not guessed into a bar,
+    beside a plain line or not: only the person's go allows the service. Only a limit or a
+    "not" line bars it, and it wins over the go (the coordinator's decision, round 4)."""
     needs = case(services=["Redis"])
-    assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear"
+    assert bets.charter_refusal(needs, {"principles": [line]}) == ""
     beside = {"principles": ["Redis keeps the job queue.", line]}
-    assert bets.charter_refusal(needs, beside) == "bet_service_unclear", "a plain line beside"
+    assert bets.charter_refusal(needs, beside) == "", "a plain line beside"
     assert bets.charter_refusal(needs, {**beside, "limits": [line]}) == "bet_crosses_limit"
+    bet = bets.open_case(store, PROJECT, needs["title"], needs, in_force=beside)
+    with pytest.raises(bets.Refused, match="bet_services_unseen"):
+        bets.go_prototype(store, bet.id, say=say, in_force=beside)
 
 
 def test_a_line_names_a_service_as_a_word(store: FolioStore) -> None:
     needs = case(services=["Redis"])
-    charter = {"principles": ["Redistribution of the builds is fine."]}
-    assert bets.charter_refusal(needs, charter) == "bet_service_not_allowed"
-    assert bets.charter_refusal(needs, {"principles": ["REDIS keeps the queue."]}) == ""
-    assert bets.charter_refusal(needs, {"principles": ["队列存放在Redis中。"]}) == ""
+    assert bets.charter_refusal(needs, {"limits": ["No redistribution of the builds."]}) == ""
+    assert bets.charter_refusal(needs, {"limits": ["No REDIS server."]}) == "bet_crosses_limit"
+    assert bets.charter_refusal(needs, {"not": ["队列存放在Redis中。"]}) == "bet_crosses_limit"
+    bet = bets.open_case(store, PROJECT, needs["title"], needs)
+    charter_now = {"principles": ["Redistribution of the builds is fine.", "队列存放在Redis中。"]}
+    (shown,) = bets.to_json(bet, charter_now)["services"]
+    assert [line["text"] for line in shown["lines"]] == ["队列存放在Redis中。"]
 
 
-def test_every_service_needs_its_yes_and_any_bar_refuses() -> None:
+def test_every_service_needs_the_persons_go_and_any_bar_refuses(store: FolioStore) -> None:
     needs = case(services=["Redis", "Postgres"])
-    one = {"principles": ["Redis keeps the queue."]}
-    assert bets.charter_refusal(needs, one) == "bet_service_not_allowed"
     both = {"principles": ["Redis keeps the queue.", "Postgres holds the notes."]}
     assert bets.charter_refusal(needs, both) == ""
     assert bets.charter_refusal(needs, {**both, "limits": ["No Postgres anywhere."]}) == (
         "bet_crosses_limit"
     )
+    bet = bets.open_case(store, PROJECT, needs["title"], needs)
+    for shown in (["Redis"], ["Postgres"], ["Postgres", "Redis"], ["Redis", "Postgres", "S3"]):
+        with pytest.raises(bets.Refused, match="bet_services_unseen"):
+            bets.go_prototype(store, bet.id, say=say, in_force=both, services=shown)
+    moved = bets.go_prototype(store, bet.id, say=say, in_force=both, services=["Redis", "Postgres"])
+    assert moved.data["allowed"] == ["Redis", "Postgres"]
 
 
 # ------------------------------------------------------------------ shares, by their numbers
@@ -2427,6 +2445,111 @@ async def test_a_case_written_or_edited_at_the_window_meets_the_projects_charter
     assert client.post(f"/api/folio/bets/{plain['id']}/prototype").status_code == 200
     edited = client.put(f"/api/folio/bets/{plain['id']}", json=with_redis)
     assert edited.status_code == 409 and edited.json()["detail"] == "bet_crosses_limit"
+
+
+async def test_the_go_allows_exactly_the_services_the_page_showed_beside_it(
+    world: World, tmp_path: Path
+) -> None:
+    """The page shows each service a case needs with the charter's lines that name it, or
+    none (named nowhere); the person's go names exactly those, in order, or it answers 409
+    ``bet_services_unseen`` and the page asks again; what the go allowed is kept."""
+    key = await confirmed(world, tmp_path, mode=2)
+    plain = "The job queue runs on Redis."
+    confirm_charter(world, key, {"principles": [plain], "limits": ["No Postgres."]})
+    client = person_client(world)
+    base = f"/api/folio/projects/{key}/bets"
+    made = client.post(base, json=case(services=["Redis", "S3"])).json()
+    page = client.get(base).json()
+    assert page["charter"] is True
+    assert page["bets"][0]["services"] == [
+        {
+            "name": "Redis",
+            "lines": [{"section": "principles", "text": plain}],
+            "bars": False,
+            "allowed": False,
+        },
+        {"name": "S3", "lines": [], "bars": False, "allowed": False},
+    ]
+    go = f"/api/folio/bets/{made['id']}/prototype"
+    for body in ({}, {"services": ["Redis"]}, {"services": ["S3", "Redis"]}):
+        refused = client.post(go, json=body)
+        assert refused.status_code == 409 and refused.json()["detail"] == "bet_services_unseen"
+    assert client.post(go).json()["detail"] == "bet_services_unseen", "a go with no body"
+    barred = client.put(f"/api/folio/bets/{made['id']}", json=case(services=["Postgres"]))
+    assert barred.status_code == 409 and barred.json()["detail"] == "bet_crosses_limit"
+    assert client.put(f"/api/folio/bets/{made['id']}", json=case(services=["Redis"])).is_success
+    stale = client.post(go, json={"services": ["Redis", "S3"]})  # as shown before the edit
+    assert stale.status_code == 409 and stale.json()["detail"] == "bet_services_unseen"
+    moved = client.post(go, json={"services": ["Redis"]})
+    assert moved.status_code == 200 and moved.json()["stage"] == "prototype"
+    assert moved.json()["services"][0]["allowed"] is True
+    held = bets.get(world.store, made["id"])
+    assert held is not None and held.data["allowed"] == ["Redis"]
+
+
+async def test_the_page_shows_a_bar_the_charter_gained_after_the_case(
+    world: World, tmp_path: Path
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    client = person_client(world)
+    base = f"/api/folio/projects/{key}/bets"
+    assert client.get(base).json()["charter"] is False
+    made = client.post(base, json=case(services=["S3"])).json()
+    refused = client.post(f"/api/folio/bets/{made['id']}/prototype", json={"services": ["S3"]})
+    assert refused.status_code == 409 and refused.json()["detail"] == "bet_needs_charter"
+    confirm_charter(world, key, {"not": ["An S3 bucket."]})
+    (shown,) = client.get(base).json()["bets"][0]["services"]
+    assert shown == {
+        "name": "S3",
+        "lines": [{"section": "not", "text": "An S3 bucket."}],
+        "bars": True,
+        "allowed": False,
+    }
+    barred = client.post(f"/api/folio/bets/{made['id']}/prototype", json={"services": ["S3"]})
+    assert barred.status_code == 409 and barred.json()["detail"] == "bet_crosses_limit"
+
+
+@pytest.mark.parametrize("mode", [2, 3])
+async def test_no_mode_skips_the_persons_go(world: World, tmp_path: Path, mode: int) -> None:
+    """Autonomous modes included: a case whose charter names its service plainly waits for
+    the person's go, pass after pass, and a go that does not name its services is refused
+    in every mode."""
+    key = await confirmed(world, tmp_path, mode=mode)
+    confirm_charter(world, key, {"principles": ["The job queue runs on Redis."]})
+    shown = await bet_steps.write_case(world.folio, key, case(services=["Redis"]))
+    for _ in range(3):
+        await world.folio.tick()
+    held = bets.get(world.store, shown["id"])
+    assert held is not None and held.stage == "case" and world.store.runs() == []
+    with pytest.raises(bets.Refused, match="bet_services_unseen"):
+        await bet_steps.decide(world.folio, shown["id"], "prototype")
+    moved = await bet_steps.decide(world.folio, shown["id"], "prototype", ["Redis"])
+    assert moved["stage"] == "prototype"
+
+
+def test_a_bet_stored_before_a_go_named_its_services_reads_and_needs_its_go(
+    store: FolioStore,
+) -> None:
+    """A bet an earlier version wrote has no ``allowed`` list: it reads whole, its services
+    show as not allowed, and its next go, at the case or before the trial, needs them."""
+    needs = case(services=["Redis"])
+    waiting = bets.open_case(store, PROJECT, needs["title"], needs)
+    earlier = bets.open_case(store, "p2", needs["title"], needs)
+    bets.go_prototype(store, earlier.id, say=say, in_force={"limits": []}, services=["Redis"])
+    end_work(store, work_of(store, earlier, "prototype"), "review", branch="dodaios/p")
+    conn, _lock = store.database()
+    conn.execute("UPDATE bets SET data = json_remove(data, '$.allowed')")
+    conn.commit()
+    charter_now = {"principles": ["The job queue runs on Redis."]}
+    for bet in (waiting, earlier):
+        held = bets.get(store, bet.id)
+        assert held is not None and held.unreadable == () and "allowed" not in held.data
+        assert [s["allowed"] for s in bets.to_json(held, charter_now)["services"]] == [False]
+    with pytest.raises(bets.Refused, match="bet_services_unseen"):
+        bets.go_prototype(store, waiting.id, say=say, in_force=charter_now)
+    with pytest.raises(bets.Refused, match="bet_services_unseen"):
+        bets.go_trial(store, earlier.id, say=say, in_force=charter_now)
+    assert bets.go_trial(store, earlier.id, say=say, in_force=charter_now, services=["Redis"])
 
 
 async def test_no_prototype_is_built_on_a_project_folio_cannot_read(
@@ -3302,147 +3425,56 @@ def test_an_older_folio_db_gets_the_guard_of_an_ended_bet_anew(tmp_path: Path) -
 
 # ------------------------------------------------------------------ the charter's word on a service
 
-#: Prohibitions phrased outside the limits: never a yes, in any language of the person.
-NOS = (
+#: Lines that name Redis in every wording a charter's prose may use: prohibitions that no word
+#: list could hold (the verifiers' lines of round 4 among them), plain permissions, and both
+#: in one line. None of them allows Redis, and none of them bars it outside the limits and the
+#: "not" list: the charter bars, the person allows (the coordinator's decision, round 4).
+PROSE = (
+    "Steer clear of Redis.",
+    "Refrain from using Redis.",
+    "Redis is unnecessary here.",
+    "We migrated from Redis to SQLite.",
     "Redis is to be avoided: everything runs on this computer.",
-    "Redis is disallowed.",
-    "Redis is off-limits for this project.",
-    "Avoiding Redis keeps the app local.",
-    "Redis must stay out of this project.",
     "No Redis.",
-    "Redis wird vermieden: alles läuft auf diesem Rechner.",  # i18n-allow: a German line under test
-    "Redis ist untersagt.",  # i18n-allow: a German line under test
-    "Nichts hier läuft auf Redis.",  # i18n-allow: a German line under test
-    "Wir verzichten auf Redis.",  # i18n-allow: a German line under test
-    "Evitamos Redis: todo corre en este equipo.",  # i18n-allow: a Spanish line under test
-    "Redis está prohibida.",  # i18n-allow: a Spanish line under test
-    "No usamos Redis.",  # i18n-allow: a Spanish line under test
-    "Redis no se usa aquí.",  # i18n-allow: a Spanish line under test
-    "Redis é proibida neste projeto.",  # i18n-allow: a Portuguese line under test
-    "Evitamos o Redis.",  # i18n-allow: a Portuguese line under test
-    "Sem Redis.",  # i18n-allow: a Portuguese line under test
-    "不使用Redis。",
-    "禁止使用 Redis。",
-    "我们避免用Redis。",
-)
-#: Plain permissions: a yes in every language of the person.
-YESES = (
+    "Finger weg von Redis.",  # i18n-allow: a German line under test
+    "Wir meiden Redis.",  # i18n-allow: a German line under test
+    "Descartamos Redis.",  # i18n-allow: a Spanish line under test
+    "Redis é desnecessário.",  # i18n-allow: a Portuguese line under test
+    "No Redis em produção, só ficheiros.",  # i18n-allow: a Portuguese line under test
+    "远离 Redis。",
+    "杜绝使用 Redis。",
+    "我们不同意使用 Redis。",
     "The job queue runs on Redis.",
     "Die Warteschlange läuft auf Redis.",  # i18n-allow: a German line under test
     "La cola de trabajos corre en Redis.",  # i18n-allow: a Spanish line under test
     "Os dados ficam no Redis, neste computador.",  # i18n-allow: a Portuguese line under test
     "任务队列运行在Redis上。",
-    "我们非常依赖Redis。",
-    "无论何时都用 Redis 做缓存。",
-    "Redis 不错，用它做队列。",
-)
-#: Permissions that hold a cue of a possible no: not a yes, and never a bar.
-CUED = (
     "Use Redis, not Memcached.",
-    "The job queue runs on Redis instead of files.",
-    "Redis caches pages so we avoid slow reads.",
-    "Nothing is cached outside Redis.",
 )
 
 
-def test_a_no_outside_the_limits_is_never_a_yes() -> None:
-    needs = case(services=["Redis"])
-    for line in NOS + CUED:
-        assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear", line
-        assert bets.charter_refusal(needs, {"limits": [line]}) == "bet_crosses_limit"
-        assert bets.charter_refusal(needs, {"not": [line]}) == "bet_crosses_limit"
-
-
-def test_a_plain_permission_is_a_yes_and_never_a_bar() -> None:
-    needs = case(services=["Redis"])
-    for line in YESES:
-        assert bets.charter_refusal(needs, {"principles": [line]}) == "", line
-        assert bets.charter_refusal(needs, {"jobs": [line], "audience": [line]}) == ""
-    for line in CUED:  # a plain line beside a cued one is no yes (round 3, X-F2)
-        unclear = {"principles": [line]}
-        assert bets.charter_refusal(needs, {**unclear, "jobs": ["We use Redis."]}) == (
-            "bet_service_unclear"
-        ), line
-
-
-def test_portuguese_no_is_the_contraction_only_in_a_line_read_as_portuguese() -> None:
-    """ "roda no Redis" is "runs on the Redis", "No Redis ficam" "in the Redis stay": no cue
-    in a line the one resolver reads as Portuguese, wherever it stands. In a line it cannot
-    place, whoever's charter it is, "no" is a cue (round 3, X-F1)."""
-    needs = case(services=["Redis"])
-    for line in (
-        "Os dados ficam no Redis, neste computador.",  # i18n-allow: Portuguese under test
-        "No Redis ficam as sessões.",  # i18n-allow: Portuguese under test
-        "No Redis em produção, só ficheiros.",  # i18n-allow: Portuguese under test
-    ):
-        assert bets.charter_refusal(needs, {"principles": [line]}) == "", line
-    for line in (
-        "A fila de trabalhos roda no Redis.",  # i18n-allow: Portuguese the resolver cannot place
-        "Use no Redis anywhere.",
-        "Run no Redis at all.",
-        "Ship no Redis server.",
-        "No Redis.",
-    ):
-        assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear"
-        assert bets.charter_refusal(needs, {"limits": [line]}) == "bet_crosses_limit"
-    assert charter.may_negate("No servidor, nada de Redis.")  # i18n-allow: Portuguese
-    assert not charter.may_negate("Redis hace la cola más rápida.")  # i18n-allow: Spanish
-
-
-def test_the_cues_are_read_with_their_inflections_and_across_languages() -> None:
-    for line in (
-        "Redis is avoided.",
-        "Forbidding Redis.",
-        "We don’t run Redis.",
-        "Redis wird nicht genutzt.",  # i18n-allow: a German line under test
-        "Redis queda excluido.",  # i18n-allow: a Spanish line under test
-        "O Redis foi removido.",  # i18n-allow: a Portuguese line under test
-    ):
-        assert charter.may_negate(line, "Redis"), line
-    for word in ("非常", "不错", "无论", "免费"):
-        assert not charter.may_negate(f"Redis {word}。"), word
-    assert charter.may_negate("Redis 非常不好。"), "a no beside a plain word"
-
-
-def test_a_service_the_charter_does_not_clearly_allow_waits(store: FolioStore) -> None:
-    needs = case(services=["Redis"])
-    unclear = {"principles": ["Use Redis, not Memcached."], "limits": []}
-    bet = bets.open_case(store, PROJECT, needs["title"], needs, in_force=unclear)
-    assert bet.stage == "case", "a case may wait for a plain line"
-    with pytest.raises(bets.Refused, match="bet_service_unclear"):
-        bets.go_prototype(store, bet.id, say=say, in_force=unclear)
-    beside = {**unclear, "jobs": ["The job queue runs on Redis."]}
-    with pytest.raises(bets.Refused, match="bet_service_unclear"):
-        bets.go_prototype(store, bet.id, say=say, in_force=beside)  # the cued line still says
-    plain = {"principles": ["Use Redis for the queue."], "jobs": beside["jobs"]}
-    assert bets.go_prototype(store, bet.id, say=say, in_force=plain).stage == "prototype"
-    unplaced = {"principles": ["A fila de trabalhos roda no Redis."]}  # i18n-allow: Portuguese
-    later = bets.open_case(store, "p2", needs["title"], needs)
-    with pytest.raises(bets.Refused, match="bet_service_unclear"):
-        bets.go_prototype(store, later.id, say=say, in_force=unplaced)
-    placed = {"principles": ["Os dados ficam no Redis, neste computador."]}  # i18n-allow
-    assert bets.go_prototype(store, later.id, say=say, in_force=placed).stage == "prototype"
-
-
-async def test_the_window_reads_a_charter_line_in_its_own_language(
-    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_no_line_of_the_charter_allows_a_service_and_only_a_limit_bars_it(
+    store: FolioStore,
 ) -> None:
-    """Whoever's charter it is: a line the resolver cannot place keeps its "no" as a cue
-    (also for a person who speaks Portuguese), one it reads as Portuguese does not."""
-    from types import SimpleNamespace
-
-    key = await confirmed(world, tmp_path, mode=2)
-    portuguese = SimpleNamespace(ui=SimpleNamespace(language="pt"))
-    monkeypatch.setattr(world.deps, "config", lambda: portuguese)
-    line = "A fila de trabalhos roda no Redis."  # i18n-allow: a Portuguese line under test
-    confirm_charter(world, key, {"principles": [line]})
-    shown = await bet_steps.write_case(world.folio, key, case(services=["Redis"]))
-    with pytest.raises(bets.Refused, match="bet_service_unclear"):
-        await bet_steps.decide(world.folio, shown["id"], "prototype")
-    placed = "Os dados ficam no Redis, neste computador."  # i18n-allow: Portuguese under test
-    confirm_charter(world, key, {"principles": [placed]})
-    moved = await bet_steps.decide(world.folio, shown["id"], "prototype")
-    assert moved["stage"] == "prototype"
+    """Prose never yields a yes, in the audience, the jobs or the principles, whatever it
+    says: the case waits for the person's go, which allows the service; the page shows the
+    line beside it. The same line among the limits or in the "not" list bars it."""
+    needs = case(services=["Redis"])
+    for line in PROSE:
+        prose = {"audience": [line], "jobs": [line], "principles": [line]}
+        assert bets.charter_refusal(needs, prose) == "", line
+        assert bets.charter_refusal(needs, {"limits": [line]}) == "bet_crosses_limit", line
+        assert bets.charter_refusal(needs, {"not": [line]}) == "bet_crosses_limit", line
+        bet = bets.open_case(store, bets.new_id(), needs["title"], needs, in_force=prose)
+        with pytest.raises(bets.Refused, match="bet_services_unseen"):
+            bets.go_prototype(store, bet.id, say=say, in_force=prose)
+        (shown,) = bets.to_json(bets.get(store, bet.id) or bet, prose)["services"]
+        assert shown["lines"] == [
+            {"section": section, "text": line} for section in ("audience", "jobs", "principles")
+        ]
+        assert (shown["bars"], shown["allowed"]) == (False, False), line
+        held = bets.go_prototype(store, bet.id, say=say, in_force=prose, services=["Redis"])
+        assert held.stage == "prototype" and held.data["allowed"] == ["Redis"], line
 
 
 def test_a_service_is_named_as_a_word_in_every_script() -> None:
@@ -3451,6 +3483,13 @@ def test_a_service_is_named_as_a_word_in_every_script() -> None:
     assert charter.names("任务队列运行在Redis上。", "Redis")
     assert not charter.names("Redistribution of builds.", "Redis")
     assert charter.names("Uses .NET and C++ libs.", ".NET") and charter.names("C++ libs", "C++")
+
+
+def test_a_line_names_a_service_as_a_whole_name() -> None:
+    """Moved from ``test_bets_charter.py`` with the cue standard's removal (round 4)."""
+    assert not charter.names("We use PostgreSQL.", "SQL")
+    assert not charter.names("We use SQLite.", "SQL")
+    assert charter.names("SQL holds the notes.", "SQL")
 
 
 # ------------------------------------------------------------------ a prototype's pull request
@@ -3648,6 +3687,8 @@ async def test_folio_takes_a_building_prototypes_own_pull_request_out_of_the_que
         ("data", '{"uses": [1, "2"]}', "data.uses"),
         ("data", '{"work": {"trial": 1}}', "data.work"),
         ("data", '{"asked_ms": true}', "data.asked_ms"),
+        ("data", '{"allowed": "Redis"}', "data.allowed"),
+        ("data", '{"allowed": [5]}', "data.allowed"),
     ],
 )
 async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
@@ -3725,6 +3766,7 @@ def any_data(refs: list[str]) -> st.SearchStrategy[dict[str, Any]]:
     keys["decisions"] = ANY_JSON | st.lists(record(("step", "at_ms")), max_size=3)
     keys["work"] = ANY_JSON | st.lists(value, max_size=3)
     keys["uses"] = ANY_JSON | st.lists(value, max_size=3)
+    keys["allowed"] = ANY_JSON | st.lists(value, max_size=3)
     keys["asked_ms"] = keys["unreadable"] = value
     return st.fixed_dictionaries({}, optional=keys)
 
@@ -3763,7 +3805,8 @@ def test_no_shape_of_a_bets_data_stops_the_pass_the_page_or_a_step(store: FolioS
             store.update_proposal(work.id, state="queued")
     prototype = store.run(refs[1])
     assert prototype is not None
-    title, sound, uses = bets.check_case(case()["title"], case())
+    title, sound, uses = bets.check_case(case()["title"], case(services=["Redis"]))
+    charter_now = {"principles": ["The job queue runs on Redis."]}
     refs_measure = {"kind": "references", "at_least": 2, "days": 7, "name": "week_export"}
 
     @settings(max_examples=200, derandomize=True, database=None, deadline=None)
@@ -3794,25 +3837,29 @@ def test_no_shape_of_a_bets_data_stops_the_pass_the_page_or_a_step(store: FolioS
         bets._insert(store, bet)
         held = bets.get(store, bet.id)
         assert held is not None
-        json.dumps(bets.to_json(held), allow_nan=False)
-        json.dumps(bets.page(store, project, stamp), allow_nan=False)
+        json.dumps(bets.to_json(held, charter_now), allow_nan=False)
+        json.dumps(bets.page(store, project, stamp, charter_now), allow_nan=False)
         bets.review(store, project_of(project), say=say, stamp=stamp)
         bets._merged_at_close(store, dataclasses.replace(prototype, project=project), say, stamp)
-        raw = {**case(), "measure": measure}
+        raw = {**case(services=["Redis"]), "measure": measure}
         for step in (
             lambda: bets.note_use(store, bet.id, stamp=stamp),
-            lambda: bets.edit_case(store, bet.id, title, raw, stamp=stamp),
+            lambda: bets.edit_case(store, bet.id, title, raw, in_force=charter_now, stamp=stamp),
             lambda: bets.end_trial(store, bet.id, say=say, stamp=stamp),
             lambda: bets.restore(store, bet.id, say=say, stamp=stamp),
-            lambda: bets.go_trial(store, bet.id, say=say, stamp=stamp),
+            lambda: bets.go_trial(
+                store, bet.id, say=say, in_force=charter_now, services=["Redis"], stamp=stamp
+            ),
             lambda: bets.shelve(store, bet.id, say=say, stamp=stamp),
-            lambda: bets.go_prototype(store, bet.id, say=say, in_force=None, stamp=stamp),
+            lambda: bets.go_prototype(
+                store, bet.id, say=say, in_force=charter_now, services=["Redis"], stamp=stamp
+            ),
             lambda: bets.drop(store, bet.id, stamp=stamp),
         ):
             with contextlib.suppress(bets.Refused):
                 step()
         bets.review(store, project_of(project), say=say, stamp=stamp + 1)
-        json.dumps(bets.page(store, project, stamp), allow_nan=False)
+        json.dumps(bets.page(store, project, stamp, charter_now), allow_nan=False)
 
     check()
 
