@@ -1819,7 +1819,7 @@ async def test_a_need_that_cannot_be_read_leaves_the_others_and_no_login_is_nobo
 @pytest.fixture
 def utc_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """The person's wall clock is UTC, for the self-build store's turns. Pinned here, not
-    through the zone the UI reports, so these tests need nothing the gates job lacks
+    through the zone the UI reports, so these tests need nothing the check's CI job lacks
     (``dodaios.tasks`` loads the task store and its database driver)."""
     monkeypatch.setattr(signals, "person_zone", lambda: UTC)
 
