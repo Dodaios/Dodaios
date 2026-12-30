@@ -16,13 +16,18 @@ never be skipped when the change could break it:
 * ``python`` is a DENYLIST: it is off only when every path is provably
   outside what the test suite reads. Tests read docs/, the frontend source,
   install/ and assets/, so those keep it on.
+* ``folio`` (the Folio mutation check) is the one exception to the pipeline
+  rule: it follows ``WATCHED`` in ``scripts/ci/folio_mutation_check.py``, the one
+  list of what can turn that check red, pipeline files included. ``--full`` and
+  an empty change set still turn it on.
 * ``--proven`` is the one way every lane goes off: the caller verified that
   the merge queue already passed this exact commit (``plan_run.py proven``),
   so nothing is left to prove on the push that lands it.
 
 Outputs beyond the lanes:
 
-* ``full``           — every lane forced on (the caller also widens matrices).
+* ``full``           — every lane forced on, ``folio`` as above (the caller also
+  widens matrices).
 * ``changed_count``  — number of changed paths (0 = unknown).
 
 Usage::
@@ -43,7 +48,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci import _route_sources, _split_origins  # noqa: E402
+from scripts.ci import _route_sources, _split_origins, folio_mutation_check  # noqa: E402
 
 # Trees the Python suite never reads (verified by grepping tests/ for each).
 # Everything NOT listed keeps the python lane on — unknown means relevant.
@@ -257,6 +262,7 @@ LANES = (
     "macos_desktop",
     "installer",
     "updater",
+    "folio",
 )
 
 
@@ -292,10 +298,11 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         return {**{lane: False for lane in LANES}, "full": False}
     # A file split out of another is judged as that other file too (``_split_origins``).
     changed = _split_origins.with_origins(_normalize(paths))
-    force = full or not changed or _any(changed, _PIPELINE_PREFIXES)
-    if force:
+    unknown = full or not changed
+    folio = unknown or bool(folio_mutation_check.watched(changed))
+    if unknown or _any(changed, _PIPELINE_PREFIXES):
         result = {lane: True for lane in LANES}
-        result["full"] = True
+        result.update(folio=folio, full=True)
         return result
     return {
         "python": any(_python_relevant(p) for p in changed),
@@ -309,6 +316,7 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         "macos_desktop": _any(changed, _MACOS_PREFIXES, _MACOS_FILES),
         "installer": _any(changed, _INSTALLER_PREFIXES, _INSTALLER_FILES),
         "updater": _any(changed, _UPDATER_PREFIXES, _UPDATER_FILES),
+        "folio": folio,
         "full": False,
     }
 
