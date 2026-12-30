@@ -31,6 +31,7 @@ class Surface(StrEnum):
     CODING_POLICY = "coding_policy"  # how the app steers coding runs (dodaios.rsi.policy)
     PARAMETER = "parameter"  # a tunable number inside fixed limits (dodaios.rsi.params)
     LESSON = "lesson"  # a note the assistant wrote for itself (dodaios.rsi.adopt)
+    FOLIO_POLICY = "folio_policy"  # a value of Folio's choice and goal rules (dodaios.folio.policy)
 
 
 class State(StrEnum):
@@ -42,10 +43,13 @@ class State(StrEnum):
 
 
 #: What the person can lock (docs/self-improvement.md, "Locks"). A lock is kept only where
-#: the registry itself is what changes the value: a parameter and a coding policy. A lesson
-#: is changed by the memory outside this registry, and a skill or code change has no
-#: automatic learner, so a lock there would promise something nothing enforces.
-LOCKABLE: Final[frozenset[Surface]] = frozenset({Surface.PARAMETER, Surface.CODING_POLICY})
+#: the registry itself is what changes the value: a parameter, a coding policy and a value
+#: of Folio's rules. A lesson is changed by the memory outside this registry, and a skill or
+#: code change has no automatic learner, so a lock there would promise something nothing
+#: enforces.
+LOCKABLE: Final[frozenset[Surface]] = frozenset(
+    {Surface.PARAMETER, Surface.CODING_POLICY, Surface.FOLIO_POLICY}
+)
 
 #: The two slots of a coding policy target, ``<cell>#active`` and ``<cell>#candidate``
 #: (``dodaios.rsi.policy.target_for``). One lock on the cell covers both.
@@ -88,6 +92,8 @@ CORE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/core/self_mod/*",  # the provider lock and the settings allowlist
     "dodaios/self_build/judge.py",
     "dodaios/self_build/policy.py",
+    # Folio's policy: the limits of every learned value, the gate and its yardstick.
+    "dodaios/folio/policy.py",
     "dodaios/self_build/sandbox.py",
     "dodaios/brain/persona_loader.py",
     "dodaios/brain/DODAIOS_PERSONA.md",
@@ -111,6 +117,13 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",
+    # What Folio's policy gate replays and counts (#2355): the decision log, the record, the
+    # choice with its lot (which decisions were drawn by lot, and how), and what a clean
+    # merge is (``capability.clean``, which ``record.outcome`` reads).
+    "dodaios/folio/decisions.py",
+    "dodaios/folio/record.py",
+    "dodaios/folio/choice.py",
+    "dodaios/folio/capability.py",
     ".github/workflows/*",
 )
 

@@ -40,6 +40,12 @@ Folio chooses in this order:
 
 4. then the order Folio always had: the project, the source, the oldest first.
 
+The numbers and the two orders above are values of Folio's policy
+(:mod:`.policy`): :func:`choose` reads the policy in effect, or the one it is
+given (a replay of the decision log). As shipped they are the constants below,
+and the rule is the one above. The lot is not one of them: it is what every
+replay of the rule is measured on, so :func:`draw` reads only what ships.
+
 Every choice comes with its reason (:attr:`Choice.reason` and
 :attr:`Choice.fields`, a key of the phrase catalog under ``folio.choice``), so
 the run's journal can say why it was started (:func:`_reason`). Each reason
@@ -54,10 +60,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from .record import MASTERED_SPAN, Cell, CellKey, cell_of
+from . import policy
+from .policy import Policy
+from .record import Cell, CellKey, cell_of
 from .store import Goal, Project, Proposal
 
-SOURCE_ORDER: Final[dict[str, int]] = {"issue": 0, "scout": 1, "signal": 2, "idea": 3}
+#: The order of the sources as shipped (``choice.sources`` of :mod:`.policy`); the lot
+#: always draws in this order.
+SOURCE_ORDER: Final[dict[str, int]] = {
+    source: place for place, source in enumerate(policy.default("choice.sources"))
+}
 #: One start in this many is drawn by lot (#2346): every kind of work Folio may start keeps
 #: a chance, also one the order below would leave alone for good.
 LOT_ONE_IN: Final[int] = 5
@@ -65,29 +77,30 @@ LOT_ONE_IN: Final[int] = 5
 LOT_SEED: Final[str] = "folio-lot"
 #: Every kind of work is tried this often before any is preferred to another: one run says
 #: nothing about a learning progress. Never below 2: the progress (:func:`terms`) divides by
-#: half the runs, which one run leaves at none. Nothing but this line sets it.
-TRY_FIRST: Final[int] = 2
+#: half the runs, which one run leaves at none: the policy's limits keep it there.
+TRY_FIRST: Final[int] = policy.default("choice.try_first")
 #: The doubt a kind of work still being learned gets, divided by the square root of its
 #: runs: after 2 runs 0.71, after 4 runs 0.5, after 9 runs a third. Few runs that went
 #: flat by chance do not end its learning at once.
-DOUBT: Final[float] = 1.0
+DOUBT: Final[float] = policy.default("choice.doubt")
 #: From this many settled runs on, a kind of work that is not mastered must show a change to
 #: stay "learning": ten runs bring one that can be learned at all close to its best.
-FLAT_AFTER: Final[int] = 10
+FLAT_AFTER: Final[int] = policy.default("choice.flat_after")
 #: The change it must show, in either direction: its newest 4 runs merged unchanged at
 #: least this many times more, or this many times fewer, than the 4 before. One is what a
 #: coin flip shows more than a third of the time.
-FLAT_GAIN: Final[int] = 2
+FLAT_GAIN: Final[int] = policy.default("choice.flat_gain")
 #: A mastered kind of work no run of which ended for this long is looked at again: twelve
 #: days, so a project with a dozen mastered kinds spends about one run a day on it.
-LOOK_AGAIN_MS: Final[int] = 12 * 86_400_000
+LOOK_AGAIN_MS: Final[int] = policy.default("choice.look_again_days") * 86_400_000
 #: A kind of work still being learned gains this much weight for every
 #: :data:`LOOK_AGAIN_MS` it waits, so a slow one is not left alone for good.
-WAIT_WEIGHT: Final[float] = 0.5
+WAIT_WEIGHT: Final[float] = policy.default("choice.wait_weight")
 _DAY_MS: Final[int] = 86_400_000
 
-#: The standings in the order they are preferred, the first first.
-STANDINGS: Final[tuple[str, ...]] = ("new", "losing", "due", "learning", "mastered", "flat")
+#: The standings in the order they are preferred, the first first, as shipped
+#: (``choice.standings`` of :mod:`.policy`).
+STANDINGS: Final[tuple[str, ...]] = policy.default("choice.standings")
 #: Why a kind of work still being learned won, by the part of its score (:func:`terms`) that
 #: made the difference: its progress, its few runs (the doubt), or its wait. Then
 #: ``learning_only`` (no other kind still being learned may start) and ``learning_weighed``
@@ -146,25 +159,27 @@ def _waited(cell: Cell, now: int) -> int:
     return now - cell.ended_ms[0] if cell.ended_ms else now
 
 
-def standing(candidate: Candidate, now: int) -> str:
-    """Where the candidate's kind of work stands for the choice: one of :data:`STANDINGS`."""
+def standing(candidate: Candidate, now: int, rules: Policy | None = None) -> str:
+    """Where the candidate's kind of work stands for the choice: one of :data:`STANDINGS`,
+    by ``rules`` (the policy in effect when none is given)."""
+    rules = rules if rules is not None else policy.current()
     cell = candidate.cell
-    if cell is None or cell.settled < TRY_FIRST:
+    if cell is None or cell.settled < rules["choice.try_first"]:
         return "new"
-    if cell.losing:
+    if cell.losing_by(rules):
         return "losing"
-    if cell.mastered:
-        return "due" if _waited(cell, now) >= LOOK_AGAIN_MS else "mastered"
+    if cell.mastered_by(rules):
+        return "due" if _waited(cell, now) >= rules.look_again_ms else "mastered"
     if all(outcome == "declined" for outcome in cell.outcomes):
         return "flat"
-    gained, _span = cell.change()
+    gained, _span = cell.change(rules)
     # In either direction (#2346): a fall in clean merges is progress to learn from too.
-    if cell.settled >= FLAT_AFTER and abs(gained) < FLAT_GAIN:
+    if cell.settled >= rules["choice.flat_after"] and abs(gained) < rules["choice.flat_gain"]:
         return "flat"
     return "learning"
 
 
-def terms(cell: Cell, now: int) -> tuple[float, float, float]:
+def terms(cell: Cell, now: int, rules: Policy | None = None) -> tuple[float, float, float]:
     """The three parts of the score of a kind of work still being learned, each higher first:
 
     * its **progress**: the change in clean merges (:meth:`Cell.change`, in either
@@ -175,13 +190,16 @@ def terms(cell: Cell, now: int) -> tuple[float, float, float]:
       ended.
 
     It needs :data:`TRY_FIRST` runs or more, as every kind of work still being learned has.
+    The numbers are those of ``rules`` (the policy in effect when none is given).
     """
-    gained, span = cell.change()
-    waited = _waited(cell, now) / LOOK_AGAIN_MS
-    return abs(gained) / span, DOUBT / math.sqrt(cell.settled), WAIT_WEIGHT * waited
+    rules = rules if rules is not None else policy.current()
+    gained, span = cell.change(rules)
+    waited = _waited(cell, now) / rules.look_again_ms
+    doubt, wait = rules["choice.doubt"], rules["choice.wait_weight"]
+    return abs(gained) / span, doubt / math.sqrt(cell.settled), wait * waited
 
 
-def _worth(candidate: Candidate, kind: str, now: int) -> float:
+def _worth(candidate: Candidate, kind: str, now: int, rules: Policy) -> float:
     """Within one standing, higher first."""
     cell = candidate.cell
     if cell is None:
@@ -189,7 +207,7 @@ def _worth(candidate: Candidate, kind: str, now: int) -> float:
     if kind == "new":
         return -float(cell.settled)
     if kind == "learning":
-        progress, doubt, wait = terms(cell, now)
+        progress, doubt, wait = terms(cell, now, rules)
         return progress + doubt + wait
     if kind in ("due", "mastered"):
         return float(_waited(cell, now))
@@ -198,14 +216,14 @@ def _worth(candidate: Candidate, kind: str, now: int) -> float:
     return 0.0
 
 
-def _rank(candidate: Candidate, now: int) -> tuple[int, float, int, int, int]:
+def _rank(candidate: Candidate, now: int, rules: Policy) -> tuple[int, float, int, int, int]:
     """Lower first: the standing, what it is worth within it, then the old order."""
-    kind = standing(candidate, now)
+    kind = standing(candidate, now, rules)
     return (
-        STANDINGS.index(kind),
-        -_worth(candidate, kind, now),
+        rules["choice.standings"].index(kind),
+        -_worth(candidate, kind, now, rules),
         candidate.place,
-        SOURCE_ORDER.get(candidate.proposal.source, 9),
+        rules.source_rank(candidate.proposal.source),
         candidate.proposal.created_ms,
     )
 
@@ -258,7 +276,9 @@ def _kind_of(candidate: Candidate) -> tuple[str, CellKey]:
     return candidate.project.key, cell_of(candidate.proposal)
 
 
-def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict[str, Any]]:
+def _reason(
+    best: Candidate, pool: list[Candidate], now: int, rules: Policy
+) -> tuple[str, dict[str, Any]]:
     """Why ``best`` won in ``pool``, the proposals that may start by themselves right now.
 
     Its rivals are the proposals of another kind of work; another proposal of its own kind
@@ -272,27 +292,31 @@ def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict
         return "only", {}
     if cell is None:
         return "new", {}
-    kind = standing(best, now)
-    worth = _worth(best, kind, now)
+    kind = standing(best, now, rules)
+    worth = _worth(best, kind, now, rules)
     rivals = [other for other in pool if _kind_of(other) != _kind_of(best)]
     if not rivals or any(
-        standing(other, now) == kind and _worth(other, kind, now) == worth for other in rivals
+        standing(other, now, rules) == kind and _worth(other, kind, now, rules) == worth
+        for other in rivals
     ):
         return "order", {"n": best.settled}
-    newest = cell.outcomes[:MASTERED_SPAN].count("clean")
+    span = rules["cell.mastered_span"]
+    newest = cell.outcomes[:span].count("clean")
     if kind == "new":
         return "fewest", {"n": cell.settled}
     if kind == "losing":
-        return "losing", {"clean": newest, "n": MASTERED_SPAN}
+        return "losing", {"clean": newest, "n": span}
     if kind == "learning":
-        return _learning_reason(cell, rivals, now)
+        return _learning_reason(cell, rivals, now, rules)
     if kind in ("due", "mastered"):
         days = _waited(cell, now) // _DAY_MS
-        return kind, {"clean": newest, "n": MASTERED_SPAN, "days": days}
+        return kind, {"clean": newest, "n": span, "days": days}
     return "flat", {"clean": cell.clean, "n": cell.settled}
 
 
-def _learning_reason(cell: Cell, rivals: list[Candidate], now: int) -> tuple[str, dict[str, Any]]:
+def _learning_reason(
+    cell: Cell, rivals: list[Candidate], now: int, rules: Policy
+) -> tuple[str, dict[str, Any]]:
     """Why the kind of work ``cell``, still being learned, won over ``rivals``, each of
     another kind and each lower: one of :data:`LEARNING_REASONS`.
 
@@ -302,21 +326,21 @@ def _learning_reason(cell: Cell, rivals: list[Candidate], now: int) -> tuple[str
     most", "the fewest finished runs", "waited the longest"). Otherwise the parts are
     named together.
     """
-    gained, span = cell.change()
+    gained, span = cell.change(rules)
     recent = cell.outcomes[:span].count("clean")
     fields: dict[str, Any] = {"recent": recent, "before": recent - gained, "n": span}
     learning = [
         other.cell
         for other in rivals
-        if other.cell is not None and standing(other, now) == "learning"
+        if other.cell is not None and standing(other, now, rules) == "learning"
     ]
     if not learning:
         return "learning_only", fields
-    mine = terms(cell, now)
-    runner_up = max(learning, key=lambda rival: sum(terms(rival, now)))
-    leads = [own - theirs for own, theirs in zip(mine, terms(runner_up, now), strict=True)]
+    mine = terms(cell, now, rules)
+    runner_up = max(learning, key=lambda rival: sum(terms(rival, now, rules)))
+    leads = [own - theirs for own, theirs in zip(mine, terms(runner_up, now, rules), strict=True)]
     decided = max(range(len(leads)), key=leads.__getitem__)
-    if not all(mine[decided] > terms(rival, now)[decided] for rival in learning):
+    if not all(mine[decided] > terms(rival, now, rules)[decided] for rival in learning):
         return "learning_weighed", fields
     if decided == 1:
         fields["runs"] = cell.settled
@@ -329,24 +353,27 @@ def choose(
     goals: Sequence[Goal] = (),
     now: int = 0,
     seed: int | None = None,
+    rules: Policy | None = None,
 ) -> Choice | None:
     """The candidate to start, with the reason; ``None`` when there is none.
 
     ``goals``: the open goals of the candidates' projects. ``now``: the moment of the
     choice. ``seed``: the number of runs Folio has opened so far, which seeds the lot;
-    ``None`` draws no lot.
+    ``None`` draws no lot. ``rules``: the policy to choose by; the one in effect when none
+    is given (a replay of the decision log gives another).
     """
     if not candidates:
         return None
+    rules = rules if rules is not None else policy.current()
     drawn = draw(seed, candidates) if seed is not None else None
     if drawn is not None:
         return Choice(drawn.proposal, drawn.project, "lot", {"n": len(candidates)}, explored=True)
     counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)]
     pool = counting or candidates
-    best = min(pool, key=lambda c: _rank(c, now))
+    best = min(pool, key=lambda c: _rank(c, now, rules))
     if counting and len(counting) < len(candidates):
         goal = next(g for g in goals if counts_toward(g, best.proposal))
         reason, fields = _goal_reason(goal)
         return Choice(best.proposal, best.project, reason, fields)
-    reason, fields = _reason(best, pool, now)
+    reason, fields = _reason(best, pool, now, rules)
     return Choice(best.proposal, best.project, reason, fields)

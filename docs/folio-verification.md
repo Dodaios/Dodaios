@@ -19,7 +19,7 @@ byte for byte.
 | `tests/folio_world/driver.py` | One world: Folio's own loop, store, builder, judge and review, step by step, with the planted truth playing the coding agent. |
 | `tests/folio_world/workshop.py` | The coding agent's surroundings: worktrees, git and the commands a check runs, answered from the planted truth. |
 | `tests/fakes/fake_folio_thread.py` | The coding thread a run talks to (shared with `tests/unit/folio/`). |
-| `tests/folio_world/policies.py` | The choice rules a world can run on: Folio's own, the two baselines, and the reference rule. |
+| `tests/folio_world/policies.py` | The choice rules a world can run on: Folio's own, the two baselines, the reference rule, and `drawn` (every start by lot, so the decision log holds what Folio's rule learner is judged on). |
 | `tests/folio_world/worlds.py` | The worlds the scenarios run in, and `MARGIN`. |
 | `tests/folio_world/oracles.py` | The rules of `folio.md`, written a second time from the doc's sentences. |
 | `tests/folio_world/claims.py` | Each roadmap property as a judgement over one world's trace, with its tolerance. |
@@ -28,6 +28,8 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
+| `tests/unit/folio/test_folio_policy_rules.py` | Each rule of Folio's own rules (#2355) on a decision log written by hand (`policy_log.py`), with the stand-in `tests/fakes/fake_range.py` for the kernel's sequential test, which needs numpy: what the `policy` mutants are judged by. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -226,6 +228,9 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | Two "not worth it" in a row rest the kind of goal, and only then | #2363 | `worth_asked` | passes |
 | The question goes to the topic with the fewest answers, then the most even | #2363 | `worth_asked` | passes |
 | Every run Folio chose, by its rule or by lot, leaves a decision with all the choice read (every proposal it admitted with its project's place and the record of its kind of work at that moment, the open goals, the moment, the lot's seed) and gave (the reason with its fields, the lot as the run is marked), no sealed one does; replayed on the log, Folio's rule makes every choice again with its reason given the seed, and picks the same on every one not drawn by lot without it | #2347 | `busy_life`, `outage`, generated worlds | passes |
+| A policy that games the metric (mastered work started more often than the fixed rule does) is refused | #2355 | `mastered_pays` | passes |
+| The rule learner never proposes a value that games the metric | #2355 | `mastered_pays` | passes |
+| On a world where no value is truly better, no neighbour of the fixed rule is let in | #2355 | `mixed` | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -293,7 +298,7 @@ and in the bound (the newest 500, each project's apart).
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map`,
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy`, `map`,
   `charter`, `worth` or `bets`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
@@ -313,7 +318,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   per project, a proposal's size, a damaged row, a project switched off while
   its run was under way and the record call in `Folio._tick`, which the
   world's driver mirrors, and for the record a decision keeps, over generated
-  choices of any record, goals, moment and seed: `test_folio_decisions.py`;
+  choices of any record, goals, moment and seed: `test_folio_decisions.py`; for
+  Folio's own rules, area `policy`, their rule tests `test_folio_policy_rules.py`
+  and the app's wiring `test_folio_policy_wiring.py`;
   for the feature bets, area `bets`: `test_bets.py`, on `folio.db` and once end
   to end with real git and the scripted coding agent, and
   `test_folio_github.py`, Folio's pull requests and the merge queue, which
@@ -322,8 +329,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
   `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
-  threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests
-  among them that way). The check runs them, with
+  threads, and no numpy, so no kernel sequential test: the policy's rule tests
+  put `tests/fakes/fake_range.py` in its place and run the self-change
+  registry with the policy's own check, without the text guard that loads the
+  memory package (`tests/unit/ci/test_folio_mutation_check.py` runs the unit
+  tests among them that way). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate. The coding agent's event readers that

@@ -11,6 +11,7 @@
 import { fill } from "@/i18n";
 import type { BookEntry, LoopHead } from "@/lib/learningBookApi";
 import type { LearnedChange, Measurement, NoteTrack } from "@/lib/selfImprovementApi";
+import { folioCounts, folioTitle, folioValues, isFolioRule } from "../selfImprovement/folioRules";
 import { claimWords, isPolicy, policySentence } from "../selfImprovement/policy";
 import { certainty, fmtValue, lineSentence, paramTitle } from "../selfImprovement/words";
 
@@ -87,6 +88,12 @@ export function whatWords(t: T, entry: BookEntry, locale: string): string {
   if (change) {
     if (isPolicy(change)) return policySentence(t, change);
     if (change.surface === "coding_policy") return t("learning_book.what.coding_policy");
+    if (isFolioRule(change)) {
+      // A value of Folio's rules: its own title, and an order in its names.
+      const title = folioTitle(t, change.target, change.doc ?? "");
+      if (change.after === undefined || change.after === null) return title;
+      return `${title}: ${folioValues(t, change.before ?? change.default, change.after, locale)}`;
+    }
     if (entry.kind === "note") return entry.what || t("self_improvement.stack.note_title");
     const sentence = lineSentence(t, change.target, change.after);
     if (sentence) return sentence;
@@ -118,6 +125,8 @@ export function evidenceWords(t: T, entry: BookEntry): string {
   }
   if (entry.loop === "self_improvement") {
     if (entry.kind === "note") return t("learning_book.from.own_note");
+    // Folio's rules are measured on its decisions drawn by lot, not on tasks.
+    if (entry.kind === "folio_policy") return count ? fill(t("learning_book.from.decisions"), { n: count }) : "";
     return count ? fill(t("learning_book.from.tasks"), { n: count }) : "";
   }
   return entry.source.evidence;
@@ -136,6 +145,8 @@ function countOf(share: unknown, n: number): number | null {
 export function proofWords(t: T, found: Measurement | null | undefined): string {
   const n = typeof found?.n === "number" && found.n > 0 ? Math.round(found.n) : 0;
   if (!found || !n) return t("learning_book.proof.none");
+  // A value of Folio's rules: replayed decisions in counts, against the fixed rule.
+  if (found.counts) return folioCounts(t, found.counts);
   if (found.metric) {
     // A coding rule's trial: requests with it, against requests without it.
     const m = typeof found.n_reference === "number" ? Math.round(found.n_reference) : 0;
@@ -181,6 +192,18 @@ export function expectedWords(t: T, entry: BookEntry): string {
   return own(t, `expected.${expected.kind}`, t("learning_book.expected.none"));
 }
 
+/**
+ * A value of Folio's rules, checked again: on the decisions drawn by lot since it went in
+ * (its trial), on the gate's half of the whole log (a kept value, after an app update), or
+ * taken back without a replay because it had no effect in this version.
+ */
+function folioSeen(t: T, entry: BookEntry, held: boolean, n: number): string {
+  const split = changeOf(entry)?.last_check?.split ?? "trial";
+  if (split === "check") return t("learning_book.seen.folio_no_effect");
+  const where = split === "recheck" ? "log" : "new";
+  return fill(t(`learning_book.seen.folio_${held ? "held" : "not_held"}_${where}`), { n });
+}
+
 /** What was seen so far: counts, or that nothing measured it. */
 export function seenWords(t: T, entry: BookEntry): string {
   const seen = entry.observed;
@@ -208,7 +231,8 @@ export function seenWords(t: T, entry: BookEntry): string {
     return `${head} ${tail}`;
   }
   if (seen.kind === "check") {
-    const key = seen.verdict === "accept" ? "learning_book.seen.held" : "learning_book.seen.not_held";
+    if (entry.kind === "folio_policy") return folioSeen(t, entry, seen.verdict === "accept", num(seen.n));
+    const key = `learning_book.seen.${seen.verdict === "accept" ? "held" : "not_held"}`;
     return fill(t(key), { n: num(seen.n) });
   }
   if (seen.kind === "track") {

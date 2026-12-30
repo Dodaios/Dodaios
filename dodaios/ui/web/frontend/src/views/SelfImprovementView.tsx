@@ -45,6 +45,8 @@ import { relativeTime } from "./selfBuild/shared";
 import { AdvantageCurve } from "./selfImprovement/AdvantageCurve";
 import { ChangeDetail } from "./selfImprovement/ChangeDetail";
 import { DailyUseSection } from "./selfImprovement/DailyUse";
+import { FOLIO_RULES_ID, FolioRulesDetail, FolioRulesSection, showsFolioRules } from "./selfImprovement/FolioRules";
+import { folioProof, folioTitle, folioValues, isFolioRule } from "./selfImprovement/folioRules";
 import { LockButton, LockMark, LockedRow, type LockHandle } from "./selfImprovement/LockControl";
 import { NightsSection } from "./selfImprovement/Nights";
 import { claimWords, isPolicy, policyProof, policySentence } from "./selfImprovement/policy";
@@ -96,11 +98,22 @@ function nightDidSomething(night: Night): boolean {
 export function isEmpty(data: SelfImprovementOverview): boolean {
   return (
     data.domains.every((d) => d.tasks_total === 0 && !d.measured) &&
-    data.stack.length === 0 &&
-    data.candidates.length === 0 &&
+    ownChanges(data, data.stack).length === 0 &&
+    ownChanges(data, data.candidates).length === 0 &&
     data.resting.length === 0 &&
     (data.locks?.length ?? 0) === 0
   );
+}
+
+/**
+ * The changes the page lists in its own sections. Folio's values have a section of their
+ * own, which opens the same case file: they are listed there only, never again here, also
+ * while Folio is not running. While Folio's rules could not be read at all (no
+ * `folio_policy`), its values are listed here like any other, never hidden.
+ */
+export function ownChanges(data: SelfImprovementOverview, changes: LearnedChange[]): LearnedChange[] {
+  if (!data.folio_policy) return changes;
+  return changes.filter((change) => !isFolioRule(change));
 }
 
 /** The loss "as good" may hide: `NOT_WORSE` of the gate (dodaios/rsi/gate/rules.py). */
@@ -126,6 +139,13 @@ export function SelfImprovementView() {
     [data, selectedId],
   );
   const inStack = Boolean(selected && data?.stack.some((c) => c.id === selected.id));
+  // Folio's values are listed in their own section; the rest where they always were.
+  const stackShown = data ? ownChanges(data, data.stack) : [];
+  const candidatesShown = data ? ownChanges(data, data.candidates) : [];
+  const folioRules = data?.folio_policy ?? null;
+  const rests = selected && folioRules ? (folioRules.changes.find((c) => c.id === selected.id)?.rests ?? null) : null;
+  // A value of Folio's rules in effect: "every value is as it was shipped" would be untrue.
+  const folioInEffect = Boolean(folioRules?.changes.some((c) => c.state === "trial" || c.state === "live"));
 
   const takeBack = (change: LearnedChange) => {
     setError(null);
@@ -227,6 +247,15 @@ export function SelfImprovementView() {
                 <EmptyCard />
                 {/* Daily use comes from the chat record, not from the benchmark, so it can exist already. */}
                 <DailyUseSection daily={data.daily_use} locale={locale} />
+                {showsFolioRules(data.folio_policy) && (
+                  <FolioRulesSection
+                    rules={data.folio_policy}
+                    locale={locale}
+                    now={data.now_ms}
+                    selectedId={selectedId}
+                    onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
+                  />
+                )}
                 {/* A round that tried to build tasks says what came of it, even before anything exists. */}
                 {data.nights.some(nightDidSomething) && <NightsSection nights={data.nights} locale={locale} />}
               </>
@@ -243,14 +272,14 @@ export function SelfImprovementView() {
 
                 <DailyUseSection daily={data.daily_use} locale={locale} />
 
-                <Section id="si-stack" title={t("self_improvement.stack.title")} count={data.stack.length || undefined}>
-                  {data.stack.length ? (
+                <Section id="si-stack" title={t("self_improvement.stack.title")} count={stackShown.length || undefined}>
+                  {stackShown.length ? (
                     <>
                       <p className="mb-2.5 px-1 text-sm leading-relaxed text-muted-foreground" data-testid="si-stack-kinds">
-                        {t("self_improvement.stack.kinds")}
+                        {t(stackShown.some(isFolioRule) ? "self_improvement.stack.kinds_folio" : "self_improvement.stack.kinds")}
                       </p>
                       <ul className={LIST}>
-                        {data.stack.map((change) => (
+                        {stackShown.map((change) => (
                           <ChangeRow
                             key={change.id}
                             change={change}
@@ -265,7 +294,9 @@ export function SelfImprovementView() {
                       </ul>
                     </>
                   ) : (
-                    <p className="px-1 text-sm text-muted-foreground" data-testid="si-stack-none">{t("self_improvement.stack.none")}</p>
+                    <p className="px-1 text-sm text-muted-foreground" data-testid="si-stack-none">
+                      {t(folioInEffect ? "self_improvement.stack.folio_only" : "self_improvement.stack.none")}
+                    </p>
                   )}
                 </Section>
 
@@ -290,10 +321,21 @@ export function SelfImprovementView() {
 
                 <NightsSection nights={data.nights} locale={locale} />
 
-                {data.candidates.length > 0 && (
-                  <Section id="si-candidates" title={t("self_improvement.candidates.title")} count={data.candidates.length}>
+                {/* Folio's own rules: the learned values against the fixed rule, in counts. */}
+                {showsFolioRules(data.folio_policy) && (
+                  <FolioRulesSection
+                    rules={data.folio_policy}
+                    locale={locale}
+                    now={data.now_ms}
+                    selectedId={selectedId}
+                    onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
+                  />
+                )}
+
+                {candidatesShown.length > 0 && (
+                  <Section id="si-candidates" title={t("self_improvement.candidates.title")} count={candidatesShown.length}>
                     <ul className={LIST}>
-                      {data.candidates.map((change) => (
+                      {candidatesShown.map((change) => (
                         <ChangeRow
                           key={change.id}
                           change={change}
@@ -324,11 +366,17 @@ export function SelfImprovementView() {
         )}
       </div>
 
+      {selectedId === FOLIO_RULES_ID && folioRules && data && (
+        <DetailSheet onClose={() => setSelectedId(null)} testId="si-sheet">
+          <FolioRulesDetail rules={folioRules} locale={locale} now={data.now_ms} onClose={() => setSelectedId(null)} />
+        </DetailSheet>
+      )}
       {selected && (
         <DetailSheet onClose={() => setSelectedId(null)} testId="si-sheet">
           <ChangeDetail
             key={selected.id}
             change={selected}
+            rests={rests}
             locale={locale}
             busy={busyId === selected.id}
             onUndo={inStack ? () => takeBack(selected) : undefined}
@@ -549,13 +597,14 @@ function Figure({
 
 // ------------------------------------------------------------------ rows
 
-/** A how-to note the assistant wrote for itself, rather than a tuned value. */
 /** What a change is called in plain words (a setting's title, or the sentence of a coding policy). */
 function changeName(t: (key: string) => string, change: LearnedChange): string {
   if (isPolicy(change)) return policySentence(t, change);
+  if (isFolioRule(change)) return folioTitle(t, change.target, change.doc);
   return lineSentence(t, change.target, change.after) || paramTitle(t, change.target, change.doc);
 }
 
+/** A how-to note the assistant wrote for itself, rather than a tuned value. */
 function isNote(change: LearnedChange): boolean {
   return change.surface === NOTE_SURFACE;
 }
@@ -601,10 +650,15 @@ function ChangeRow({
   // A line beside the lead's messages that was switched reads as one sentence, not a value.
   const sentence = note ? "" : lineSentence(t, change.target, change.after);
   const before = change.before ?? change.default;
+  // A value of Folio's rules is listed here only while its own section could not be read:
+  // an order in its names, measured on decisions drawn by lot, in counts.
+  const folio = isFolioRule(change);
   const values =
     note || policy || sentence
       ? ""
-      : fill(t("self_improvement.stack.values"), { before: fmtValue(before, locale), after: fmtValue(change.after, locale) });
+      : folio
+        ? folioValues(t, before, change.after, locale)
+        : fill(t("self_improvement.stack.values"), { before: fmtValue(before, locale), after: fmtValue(change.after, locale) });
   const when = relativeTime(change.since_ms, locale);
   // Two lines: where the change stands, then what proved it. The proof is the
   // line a person reads for, so it never shares its width with anything else.
@@ -612,7 +666,7 @@ function ChangeRow({
     ? [fill(t(policy ? "self_improvement.policy.on_trial" : "self_improvement.candidates.row"), { when })]
     : [wordFor(t, "state_word", change.state), fill(t("self_improvement.stack.since"), { when })];
   if (!candidate && change.last_check && change.last_check.verdict === "accept") {
-    standing.push(fill(t("self_improvement.stack.held"), { n: change.last_check.n }));
+    standing.push(fill(t(folio ? "self_improvement.folio.held" : "self_improvement.stack.held"), { n: change.last_check.n }));
   }
   // A note it wrote for itself has no measurement: it says so instead of a proof.
   // A policy on trial says what it has to show; one in effect, what showed it.
@@ -624,7 +678,9 @@ function ChangeRow({
       ? ""
       : note
         ? [t("self_improvement.stack.not_measured"), trackPhrase(t, change.track, locale)].filter(Boolean).join(" · ")
-        : effectWords(t, change.admitted, locale);
+        : folio
+          ? folioProof(t, change.admitted)
+          : effectWords(t, change.admitted, locale);
   return (
     <Row
       testId="si-change-row"
@@ -649,7 +705,7 @@ function ChangeRow({
           </span>
         ) : (
           <>
-            {paramTitle(t, change.target, change.doc)}
+            {folio ? folioTitle(t, change.target, change.doc) : paramTitle(t, change.target, change.doc)}
             <span className="ml-2 tabular-nums text-muted-foreground">{values}</span>
           </>
         )
