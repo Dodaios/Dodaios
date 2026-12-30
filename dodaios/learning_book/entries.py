@@ -22,6 +22,7 @@ the person's language, as the loops' own pages do.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -60,6 +61,17 @@ class LoopRead:
     #: The loop's own one button as a request, or ``None`` where the loop has none.
     control: dict[str, Any] | None = None
     entries: list[dict[str, Any]] = field(default_factory=list)
+    #: What this loop keeps about an entry another loop lists, by that entry's id.
+    #: A note the assistant wrote for itself lives in the memory, and the
+    #: self-change registry keeps an entry for it (``rsi.adopt``): the book lists
+    #: the note once, as the memory's, with what only the registry has
+    #: (:func:`lend`).
+    lends: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Reads this loop's entries by the ids it knows them by (``source.ref``),
+    #: wherever they lie in time: the book asks for an entry another loop lends
+    #: to that this read did not reach, so what that loop keeps is never
+    #: dropped by this loop's read window. ``None`` where a loop cannot.
+    lookup: Callable[[list[str]], list[dict[str, Any]]] | None = None
 
 
 def as_int(value: Any) -> int:
@@ -128,3 +140,24 @@ def entry(
         "actions": {"take_back": take_back, "lock": lock},
         "facts": facts or {},
     }
+
+
+def lend(row: dict[str, Any], lent: dict[str, Any]) -> None:
+    """Give an entry what another loop keeps about it (:attr:`LoopRead.lends`).
+
+    ``take_back``: the other loop's route to take it back, offered while the
+    entry is in effect. ``observed``: what that loop saw of it, when it counted
+    something. ``ended_by``: who took it back there; the entry, ended in its own
+    loop, then reads as taken back by them. Its own loop's record of when it
+    ended stands.
+    """
+    ended = row["state"] in ENDED
+    if lent.get("take_back") and not ended:
+        row["actions"] = {**row["actions"], "take_back": lent["take_back"]}
+    observed = lent.get("observed")
+    if isinstance(observed, dict) and observed.get("measured"):
+        row["observed"] = observed
+    if lent.get("ended_by") and ended:
+        row["state"] = TAKEN_BACK
+        row["ended_by"] = lent["ended_by"]
+        row["ended_ms"] = row["ended_ms"] or lent.get("ended_ms") or None

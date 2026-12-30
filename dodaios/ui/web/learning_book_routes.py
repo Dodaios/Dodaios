@@ -14,6 +14,7 @@ loops' own routes: an entry names the route, the page calls it.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
@@ -127,16 +128,19 @@ def _vault_row(memory: Any, now: str, ended_at: str) -> dict[str, Any]:
         "ended_at": None if current else ended_at or memory.expired_at or memory.valid_to,
         "evidence": _quote(memory.source.get("evidence")),
         "via": str(memory.source.get("via") or ""),
+        # A lesson or a how-to the assistant keeps for itself (``memory.vault.lessons``).
+        "note": str(memory.source.get("note") or ""),
     }
 
 
-def _vault_memories(vault: Any) -> list[dict[str, Any]]:
-    """The vault's learned memories that its newest audit rows name, each version once.
+def _vault_rows(
+    vault: Any, ids: list[str], ended_at: dict[str, str], *, limit: int | None = None
+) -> list[dict[str, Any]]:
+    """The learned memories of ``ids`` in that order, ``limit`` at most.
 
     Copies the vault imported from another store were not learned and are left
     out, as on the profile.
     """
-    ids, ended_at = _audited(vault)
     now = vault.now()
     out: list[dict[str, Any]] = []
     for memory_id in ids:
@@ -144,9 +148,33 @@ def _vault_memories(vault: Any) -> list[dict[str, Any]]:
         if memory is None or memory.origin == "imported":
             continue  # forgotten since, or copied in from another store
         out.append(_vault_row(memory, now, ended_at.get(memory_id, "")))
-        if len(out) >= _MEMORY_ROWS:
+        if limit is not None and len(out) >= limit:
             break
     return out
+
+
+def _vault_memories(vault: Any) -> list[dict[str, Any]]:
+    """The learned memories the vault's newest audit rows name, :data:`_MEMORY_ROWS` at most."""
+    ids, ended_at = _audited(vault)
+    return _vault_rows(vault, ids, ended_at, limit=_MEMORY_ROWS)
+
+
+def _how_tos(vault: Any, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every how-to the vault holds in effect that ``listed`` does not hold yet.
+
+    A how-to rides in prompts for months, long after newer memories pushed it out
+    of the audit window, so the memory lists all it holds current, read in one
+    query of the current procedural memories.
+    """
+    from dodaios.memory.vault import lessons
+
+    known = {row["id"] for row in listed}
+    now = vault.now()
+    return [
+        _vault_row(memory, now, "")
+        for memory in lessons.current_notes(vault, lessons.HOW_TO)
+        if memory.id not in known and memory.origin != "imported"
+    ]
 
 
 def _memory(request: Request) -> Reader | None:
@@ -160,16 +188,25 @@ def _memory(request: Request) -> Reader | None:
     if folder is None and vault is None:
         return None  # neither the notebooks nor the vault exist in this session
 
+    def by_id(ids: list[str]) -> list[dict[str, Any]]:
+        # A note the registry took back, older than the audit window. Without its audit
+        # row it is dated by the end the vault gave it: when it was taken back or replaced.
+        return loops.vault_memories(_vault_rows(vault, ids, {}))
+
     def read() -> LoopRead:
-        return loops.memory(
+        memories = [] if vault is None else _vault_memories(vault)
+        found = loops.memory(
             {
                 "running": notebook_module.active() is not None,
                 # The Memory page's "Pause learning": a review then writes nothing.
                 "paused": None if vault is None else vault.learning_paused_until() is not None,
-                "memories": [] if vault is None else _vault_memories(vault),
+                "memories": memories + ([] if vault is None else _how_tos(vault, memories)),
                 "ledger": _ledger_changes(folder),
             }
         )
+        if vault is not None:
+            found.lookup = by_id
+        return found
 
     return read
 
@@ -345,9 +382,13 @@ def _book_cache_key(
             log.debug("learning book: self_build status sig unavailable: %s", exc)
             sb_paused = None
     si = getattr(request.app.state, "self_improvement", None)
-    si_store = getattr(getattr(getattr(si, "night", None), "registry", None), "store", None)
+    si_night = getattr(si, "night", None)
+    si_store = getattr(getattr(si_night, "registry", None), "store", None)
+    # Self-improvement keeps the person's stop in ``bench.db`` (``Night.pause``), not in
+    # the registry; the app writes it through this one connection, which keeps no path.
+    si_bench = getattr(getattr(si_night, "bench", None), "_db", None)
     si_locks: tuple[Any, ...] = ()
-    si_reg = getattr(getattr(si, "night", None), "registry", None)
+    si_reg = getattr(si_night, "registry", None)
     if si_reg is not None and callable(getattr(si_reg, "lock_snapshot", None)):
         try:
             si_locks = tuple(sorted(si_reg.lock_snapshot().items()))
@@ -371,11 +412,12 @@ def _book_cache_key(
         sb_paused,
         id(si),
         _sqlite_store_sig(si_store, "_conn", "_path"),
+        _sqlite_store_sig(si_bench, "conn", ""),
         getattr(si, "halted", None),
         si_locks,
         id(folio),
+        # Lessons, checks, projects and both switches all live in ``folio.db``.
         _sqlite_store_sig(folio_store, "_conn", "_path"),
-        id(getattr(folio_store, "lessons", None)),
     )
 
 
@@ -401,9 +443,11 @@ async def get_book(
             loop=loop,
         )
 
-    return await _BOOK_SWR.get_or_compute_async(
+    answer = await _BOOK_SWR.get_or_compute_async(
         cache_key,
         _compute,
         stale_after_s=_BOOK_STALE_S,
         hard_expire_s=_BOOK_EXPIRE_S,
     )
+    # A cached answer is the same book; its rows' times are read against this request's clock.
+    return {**answer, "now_ms": int(time.time() * 1000)}
