@@ -6,7 +6,8 @@ table ``docs/folio-rules/<area>.md`` gives it one row: ``| rule | what it says |
 mutant |``. A test is ``<path>::<function>``; a mutant is a name registered in
 ``scripts/ci/folio_mutation_check.py`` that one of the row's test files judges, or
 ``none: <reason>`` for code the check cannot plant (outside the Folio package). This reads
-files and imports the mutation check only, so it runs with the gates job's light tools.
+files and imports the mutation check only, so it runs with the light tools of the
+check's own CI job.
 """
 
 from __future__ import annotations

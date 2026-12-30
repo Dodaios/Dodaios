@@ -119,6 +119,13 @@ only failed so far, it moves to what you connect next, and **Retry** works.
 If you skip setup, the empty chat says **Connect an AI to start chatting** and
 its button opens the **API Keys** page.
 
+## Your First Coding Task
+
+After setup, the empty start page offers **Try your first coding task** until
+you have a project. Select **Open the sample**: a small sample project opens
+with one failing test, your coding agent and a task that is already written.
+Select **Send** to start it. Nothing is sent before that.
+
 ## Optional First Conversation on Chats
 
 The first time you open the **Chats** view after a fresh setup, your assistant
