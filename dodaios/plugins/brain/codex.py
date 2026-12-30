@@ -469,6 +469,10 @@ class CodexBrain:
             return render_structured_prompt(req)
         return _build_cli_prompt(req)
 
+    def _turn_limit_s(self, req: BrainRequest) -> float:
+        """How long a subscription turn may run: the request's own time, else the cap."""
+        return getattr(req, "timeout_s", None) or self._cli_timeout_s
+
     def _app_server_thread_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for ``client.text_thread_start`` matching this turn's shape."""
         kwargs: dict[str, Any] = {}
@@ -508,7 +512,7 @@ class CodexBrain:
             emitted = ""
             authoritative = ""
             finished = False
-            limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
+            limit = self._turn_limit_s(req)
             started_at = time.monotonic()
             try:
                 turn_result = await client.turn_start(thread_id, prompt)
@@ -638,7 +642,7 @@ class CodexBrain:
             len(prompt),
         )
 
-        limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
+        limit = self._turn_limit_s(req)
         t0 = time.monotonic()
         # POSIX: give the CLI its own process group so a timeout can reap the
         # WHOLE tree. The npm launcher execs a real `codex` child; killing only
