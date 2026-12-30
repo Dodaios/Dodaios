@@ -720,6 +720,43 @@ async def test_after_a_refused_merge_the_entry_says_why_the_run_ended(
     assert entry["note"] == says, "why it ended, as Folio knows it; a merge ends a refusal"
 
 
+async def test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note(
+    world: World, tmp_path: Path
+) -> None:
+    """What :func:`test_after_a_refused_merge_the_entry_says_why_the_run_ended` drives through
+    a coding run and the fake GitHub, read straight from the store: no coding agent, so the
+    folio-mutants gate judges by it in its light environment, where the coding threads'
+    store (aiosqlite) is not installed. Every run here had its merge refused
+    (``merge_refused``, as ``review`` writes it). Waiting, or closed without a note of
+    Folio's, it says the refusal; rejected or failed, Folio's own note; merged, nothing:
+    its entry says what the merge changed."""
+    key = await ready(world, tmp_path, mode=3)
+    store = world.store
+    work = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Add mul", prompt="p")
+    )
+    assert work is not None
+    refusal = "At least 1 approving review is required"
+    says: dict[str, str] = {}
+    for state, note, said in [
+        ("review", "", refusal),
+        ("closed", "", refusal),
+        ("closed", "rejected", "rejected"),
+        ("failed", GONE, GONE),
+        ("merged", "", ""),
+    ]:
+        run = store.save_run(
+            store.open_run(work, 3),
+            state=state,
+            note=note,
+            merge_refused=refusal,
+            summary="Adds mul with a test.",
+        )
+        says[run.id] = said
+    page = await world.folio.overview()
+    assert {run["id"]: run["note"] for run in page["runs"] if run["id"] in says} == says
+
+
 # ------------------------------------------------------------------ a source rests
 
 

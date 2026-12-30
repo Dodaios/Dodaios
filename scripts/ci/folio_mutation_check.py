@@ -86,7 +86,9 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
-_REFUSED = "test_after_a_refused_merge_the_entry_says_why_the_run_ended"
+#: A refused merge, then each way the run ended, without a coding run: the gate's light
+#: environment cannot drive one (#2347).
+_REFUSED = "test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note"
 #: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
 _DECISIONS = "tests/unit/folio/test_folio_decisions.py"
 #: A rule that draws the logged lot again is judged without the seed (#2347).
