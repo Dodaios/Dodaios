@@ -159,6 +159,11 @@ const title = (row: HTMLElement) => {
 };
 const titles = (list: HTMLElement) => rows(list).map(title);
 const meta = (row: HTMLElement) => within(row).getByTestId("folio-charter-line-meta").textContent;
+/** The glyph a row's state icon draws, by lucide's own class for it (for example `circle-plus`). */
+const glyph = (row: HTMLElement) => {
+  const names = within(row).getByTestId("folio-charter-line-icon").querySelector("svg")?.getAttribute("class")?.split(/\s+/) ?? [];
+  return names.find((name) => name.startsWith("lucide-"))?.slice("lucide-".length) ?? "";
+};
 
 async function openLine(list: HTMLElement, at: number): Promise<HTMLElement> {
   fireEvent.click(rows(list)[at]);
@@ -296,6 +301,33 @@ describe("the page reads as one list", () => {
       "What it deliberately is not",
     ]);
     expect(rawKeys()).toEqual([]);
+  });
+
+  it("gives every state of a line its own icon", async () => {
+    const page = await openCharter();
+    expect(rows(section(page, "limits")).map(glyph)).toEqual(["circle-dashed", "circle-dashed"]);
+    cleanup();
+
+    const base = charterOf("amendment");
+    charter = {
+      ...base,
+      sections: {
+        ...base.sections,
+        limits: [
+          { ...drafted("l1", "Nothing may need a server we run.", "It runs without servers of our own."), by: "person", change: "changed" },
+          { ...drafted("l3", "No account is needed.", "It needs no account."), change: "new" },
+          drafted("l4", "Not a spreadsheet.", "Proj is not a spreadsheet."),
+        ],
+      },
+      removed: { ...base.removed, limits: [drafted("l2", "Every feature works on three operating systems.", "It works on Windows, macOS and Linux.")] },
+    };
+    const amendment = await openCharter();
+    expect(Object.fromEntries(rows(section(amendment, "limits")).map((row) => [title(row), [row.dataset.change, glyph(row)]]))).toEqual({
+      "Nothing may need a server we run.": ["changed", "circle-dot"],
+      "No account is needed.": ["new", "circle-plus"],
+      "Not a spreadsheet.": ["", "circle-check"],
+      "Every feature works on three operating systems.": ["removed", "circle-minus"],
+    });
   });
 
   it("puts the newest line first and a line without a time last", async () => {
@@ -667,6 +699,46 @@ describe("the field at the top", () => {
     });
   });
 
+  it("adds to the list it picked and sends every other list as it stands", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(sent("/charter")).toHaveLength(1));
+    expect(sent("/charter")[0].body!.sections).toEqual({
+      audience: [{ id: "a1", text: "Field engineers who work offline." }],
+      jobs: [],
+      principles: [],
+      limits: [
+        { id: "l1", text: "No change may need a server of our own." },
+        { id: "l2", text: "Every feature works on three operating systems." },
+        { id: "", text: "No telemetry." },
+      ],
+      not: [],
+    });
+  });
+
+  it("stops saying a line was added once the person writes the next one or picks another list", async () => {
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    const add = async (text: string) => {
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect((await within(page).findByTestId("folio-charter-added")).textContent).toBe(
+        "Added to Hard limits. It waits for your confirmation.",
+      );
+    };
+    await add("No telemetry.");
+    fireEvent.change(field, { target: { value: "N" } });
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+
+    await add("No ads.");
+    fireEvent.click(within(page).getByTestId("folio-charter-add-list"));
+    fireEvent.click(await screen.findByRole("option", { name: "Jobs it takes off people" }));
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("jobs");
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+  });
+
   it("says a line added to a confirmed charter waits for the person's confirmation", async () => {
     charter = charterOf("confirmed");
     const page = await openCharter();
@@ -769,6 +841,17 @@ describe("the decision", () => {
     const again = await leaveAndOpenAgain(page);
     expect(within(again).getByTestId("folio-charter-action-error").textContent).toBe(CHANGED);
     expect(within(again).queryByTestId("folio-charter-add-error")).toBeNull();
+  });
+});
+
+describe("a refused discard", () => {
+  it("is said at the head, beside the buttons, and not beside the field", async () => {
+    failing = { "/charter/discard": [409, "charter_changed"] };
+    const page = await openCharter();
+    fireEvent.click(within(page).getByTestId("folio-charter-discard"));
+    expect((await within(page).findByTestId("folio-charter-action-error")).textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
+    expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("draft");
   });
 });
 

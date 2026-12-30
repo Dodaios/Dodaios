@@ -279,8 +279,11 @@ reason in the pull request).
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories, and so do
   the charter's rules (area `charter`, judged by `test_charter.py`): its
-  times and stamps, its limits, the files a draft reads, which lines a later
-  draft brings back, and what makes a change wait. The charter page's own test
+  times and stamps (a dropped version's too, and a table an earlier version
+  wrote), its limits by the numbers `folio.md` gives (the page's copy of two
+  of them included), the files a draft reads, which lines a later draft brings
+  back, what makes a change wait, and that a change tells the window. The
+  charter page's own test
   (`Charter.test.tsx`) renders answers `test_charter.py` records from the real
   backend into `tests/unit/folio/charter_pages.json`, so what the page reads
   from `drafted_ms` and `changed_ms` is checked against what the backend

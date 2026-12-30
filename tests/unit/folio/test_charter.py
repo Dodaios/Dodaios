@@ -9,6 +9,8 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +28,11 @@ from .world import World, make_world
 
 #: The charter's answers the page's own test renders (``Charter.test.tsx``).
 PAGES = Path(__file__).parent / "charter_pages.json"
+#: The page, which holds the backend's limits as constants of its own.
+PAGE_SOURCE = (
+    Path(__file__).resolve().parents[3] / "dodaios/ui/web/frontend/src/views/folio/Charter.tsx"
+)
+DAY = 86_400_000
 
 README = """# Proj
 
@@ -100,6 +107,16 @@ async def looked_after(world: World, work: Path) -> Any:
 
 def texts(page: dict[str, Any], section: str) -> list[str]:
     return [row["text"] for row in page["sections"][section]]
+
+
+def own(text: str) -> dict[str, list[dict[str, str]]]:
+    """One limit of the person's own, as the page sends it."""
+    return {"limits": [{"id": "", "text": text}]}
+
+
+def own_and(lines: dict[str, list[dict[str, Any]]], text: str) -> dict[str, list[dict[str, Any]]]:
+    """``lines`` with one more limit of the person's own."""
+    return {**lines, "limits": [*lines.get("limits", []), {"id": "", "text": text}]}
 
 
 # ------------------------------------------------------------------ the evidence rule
@@ -178,6 +195,10 @@ def test_a_draft_keeps_six_lines_a_list_and_a_sentence_once() -> None:
         ("doc/index.rst", "docs_index"),
         ("docs/guide/index.md", ""),
         ("docs/adr/0001-local-first.md", "decisions"),
+        ("docs/adr/0001", ""),  # a decision record is a file with a suffix
+        ("README.MD", "readme"),  # names in any letter case
+        ("Docs/README.md", "docs_index"),
+        ("docs/ADR/0001.md", "decisions"),
         ("a/b/decisions/0001.md", "decisions"),
         ("a/b/c/decisions/0001.md", ""),
         ("docs/adr/diagram.png", ""),
@@ -216,8 +237,30 @@ async def test_a_draft_reads_one_readme_one_docs_index_and_the_newest_decision_r
         *[(f"docs/adr/{n:04d}.md", "decisions") for n in range(2, 14)],
         ("AGENTS.md", "instructions"),
     ]
-    assert found.files[-2]["text"] == "x" * charter.MAX_DECISION_CHARS
+    assert found.files[-2]["text"] == "x" * 3_000
     assert found.missing == []
+
+
+async def test_a_draft_reads_12000_characters_of_a_file_executable_or_not_and_no_empty_one(
+    world: World, tmp_path: Path
+) -> None:
+    """An executable README is still a regular file; an empty docs index counts as not found."""
+    work = repo(tmp_path, readme="y" * 13_000)
+    (work / "docs").mkdir()
+    (work / "docs" / "README.md").write_text("  \n", encoding="utf-8")
+    git(work, "add", "-A")
+    git(work, "update-index", "--chmod=+x", "README.md")  # in the index, so on every OS
+    git(work, "commit", "-m", "An executable README and an empty docs index")
+    assert git(work, "ls-files", "-s", "README.md").startswith("100755 ")
+    project = await looked_after(world, work)
+
+    found = charter.read_sources(project, inv.revision(project))
+    assert [(row["file"], row["kind"]) for row in found.files] == [
+        ("README.md", "readme"),
+        ("AGENTS.md", "instructions"),
+    ]
+    assert found.files[0]["text"] == "y" * 12_000
+    assert found.missing == ["docs_index", "decisions"]
 
 
 async def test_a_draft_reads_the_committed_files_and_keeps_only_quoted_lines(
@@ -346,12 +389,25 @@ async def test_an_edit_keeps_twelve_lines_a_list_of_one_sentence_each(
     project = await looked_after(world, repo(tmp_path))
     model(monkeypatch, GOOD)
     page = await charter.draft_now(world.folio, project.key)
-    own = [f"Limit {n + 1}." for n in range(charter.MAX_LINES)]  # two drafted ones and these
+    own = [f"Limit {n + 1}." for n in range(12)]  # two drafted ones and these
     lines = as_sent(page, "limits", *own)
     lines["jobs"] = [{"id": "", "text": "a" * 300}]
     edited = charter.page(charter.edit(world.store.path, project.key, lines, page["stamp"]))
     assert texts(edited, "limits") == [*texts(page, "limits"), *own[:10]]
-    assert texts(edited, "jobs") == ["a" * charter.MAX_LINE_CHARS]
+    assert texts(edited, "jobs") == ["a" * 240]
+
+
+def test_the_page_holds_the_limits_of_the_backend() -> None:
+    """The field stops at the length the backend keeps, and the page knows when a list is full."""
+    source = PAGE_SOURCE.read_text(encoding="utf-8")
+
+    def constant(name: str) -> int:
+        found = re.search(rf"^const {name} = (\d+);$", source, re.MULTILINE)
+        assert found is not None, f"Charter.tsx no longer holds {name}"
+        return int(found.group(1))
+
+    assert constant("MAX_LINE_CHARS") == charter.MAX_LINE_CHARS == 240
+    assert constant("MAX_LINES") == charter.MAX_LINES == 12
 
 
 async def test_a_new_draft_adds_nothing_to_a_full_list(
@@ -429,6 +485,44 @@ async def test_a_later_draft_brings_back_no_sentence_the_person_removed_or_has(
     assert texts(again, "audience") == ["Engineers in the field."]
     assert texts(again, "not") == [] and texts(again, "principles") == []
     assert texts(again, "limits") == texts(page, "limits"), "a removal in another list is no reason"
+
+
+async def test_a_later_draft_brings_back_no_removed_line_in_other_words_on_its_passage(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await looked_after(world, repo(tmp_path))
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    lines = as_sent(page, "limits")
+    lines["limits"] = lines["limits"][:1]  # the line about operating systems is removed
+    charter.edit(world.store.path, project.key, lines, page["stamp"])
+
+    reworded = json.loads(json.dumps(GOOD))
+    reworded["limits"][1]["text"] = "Runs on Windows, macOS and Linux."  # the same passage
+    model(monkeypatch, reworded)
+    again = await charter.draft_now(world.folio, project.key)
+    assert texts(again, "limits") == ["No change may need a server of our own."]
+
+
+async def test_a_draft_keeps_one_line_a_passage(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two drafted lines that rest on one passage say one thing: the first of them is kept."""
+    project = await looked_after(world, repo(tmp_path))
+    twice = json.loads(json.dumps(GOOD))
+    twice["limits"].append(
+        {
+            "text": "Nothing runs on a server of ours.",
+            "file": "README.md",
+            "quote": "It runs without servers of our own.",
+        }
+    )
+    model(monkeypatch, twice)
+    page = await charter.draft_now(world.folio, project.key)
+    assert texts(page, "limits") == [
+        "No change may need a server of our own.",
+        "Every feature works on three operating systems.",
+    ]
 
 
 async def test_a_line_of_the_persons_own_they_removed_may_be_drafted_later(
@@ -760,6 +854,81 @@ def test_no_version_gets_the_stamp_of_one_that_was_dropped(
         charter.confirm(path, "p", dropped)
 
 
+def test_no_version_gets_the_stamp_of_one_the_person_took_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit back to the words in force drops what waited; its stamp is not given again."""
+    path = tmp_path / "folio.db"
+    clock = [10 * DAY]
+    monkeypatch.setattr(charter, "now_ms", lambda: clock[0])
+    in_force = charter.confirm(path, "p", charter.edit(path, "p", own("No telemetry."), 0).stamp)
+    kept = in_force.confirmed["limits"] if in_force.confirmed else []
+    kept_lines = {"limits": [{"id": row["id"], "text": row["text"]} for row in kept]}
+    waited = charter.edit(path, "p", own_and(kept_lines, "Only plain text."), in_force.stamp)
+    back = charter.edit(path, "p", kept_lines, waited.stamp)
+    assert back.draft is None and back.stamp == in_force.stamp
+    clock[0] -= DAY  # the computer's clock is set back
+    after = charter.edit(path, "p", own_and(kept_lines, "Ship without tests."), back.stamp)
+    assert after.stamp not in (in_force.stamp, waited.stamp)
+    with pytest.raises(charter.Refused, match="charter_changed"):
+        charter.confirm(path, "p", waited.stamp)
+
+
+def test_a_page_that_still_shows_a_discarded_amendment_changes_nothing(tmp_path: Path) -> None:
+    """Discarding an amendment takes the stamp back to the confirmed one, which is older.
+
+    A second window that still shows the amendment sends its newer stamp: it is refused like
+    an older one, or it would write lines the person can no longer see.
+    """
+    path = tmp_path / "folio.db"
+    in_force = charter.confirm(path, "p", charter.edit(path, "p", own("No telemetry."), 0).stamp)
+    kept = in_force.confirmed["limits"] if in_force.confirmed else []
+    kept_lines = {"limits": [{"id": row["id"], "text": row["text"]} for row in kept]}
+    sent = own_and(kept_lines, "No ads.")
+    amended = charter.edit(path, "p", sent, in_force.stamp)
+    assert charter.discard(path, "p", amended.stamp).stamp == in_force.stamp < amended.stamp
+    with pytest.raises(charter.Refused, match="charter_changed"):
+        charter.edit(path, "p", sent, amended.stamp)
+    with pytest.raises(charter.Refused, match="charter_changed"):
+        charter.discard(path, "p", amended.stamp)
+    assert charter.in_force(path, "p") == {
+        **{s: [] for s in charter.SECTIONS},
+        "limits": ["No telemetry."],
+    }
+    assert charter.load(path, "p").draft is None
+
+
+async def test_a_discard_is_no_reading_of_the_files(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dropping the person's own lines neither stands for Folio's one draft by itself nor
+    moves the seven days an amendment waits for, which count from the last reading."""
+    work = repo(tmp_path)
+    project = await looked_after(world, work)
+    path, config = world.store.path, world.deps.config()
+    calls = model(monkeypatch, GOOD)
+    clock = {"now": 100 * DAY}
+    monkeypatch.setattr(charter, "now_ms", lambda: clock["now"])
+
+    # The person writes a line before Folio drafted anything, then drops it.
+    mine = charter.edit(path, project.key, own("No telemetry."), 0)
+    charter.discard(path, project.key, mine.stamp)
+    assert await charter.step(path, project, config) is True, "Folio still drafts by itself"
+    read_at = charter.load(path, project.key).tried_ms
+    charter.confirm(path, project.key, charter.load(path, project.key).stamp)
+
+    clock["now"] = read_at + 6 * DAY
+    confirmed = charter.page(charter.load(path, project.key))
+    waits = charter.edit(
+        path, project.key, as_sent(confirmed, "limits", "No ads."), confirmed["stamp"]
+    )
+    assert charter.page(charter.discard(path, project.key, waits.stamp))["drafted_ms"] == read_at
+    change_readme(work, "It works on Windows, macOS and Linux.", "It needs no account.")
+    clock["now"] = read_at + 7 * DAY
+    assert await charter.step(path, project, config) is True
+    assert len(calls) == 2 and charter.page(charter.load(path, project.key))["state"] == "amendment"
+
+
 async def test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -980,9 +1149,9 @@ async def test_an_amendment_is_drafted_at_most_once_in_seven_days(
     charter.confirm(path, project.key, charter.load(path, project.key).stamp)
     change_readme(work, "It works on Windows, macOS and Linux.", "It needs no account.")
 
-    clock["now"] = read_at + charter.AMEND_EVERY_MS - 1
+    clock["now"] = read_at + 7 * DAY - 1
     assert await charter.step(path, project, config) is False
-    clock["now"] = read_at + charter.AMEND_EVERY_MS
+    clock["now"] = read_at + 7 * DAY
     assert await charter.step(path, project, config) is True
     assert len(calls) == 2 and charter.page(charter.load(path, project.key))["state"] == "amendment"
 
@@ -1064,6 +1233,34 @@ async def test_only_the_person_at_the_window_writes_and_confirms_a_charter(
     assert dropped.status_code == 200 and dropped.json()["state"] == "confirmed"
 
 
+async def test_every_change_of_a_charter_tells_the_window(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Folio page reads the charter again when it is told, so its link shows what waits."""
+    project = await looked_after(world, repo(tmp_path))
+    model(monkeypatch, GOOD)
+    told: list[str] = []
+    monkeypatch.setattr(world.folio, "changed", lambda: told.append("changed"))
+
+    page = await charter.draft_now(world.folio, project.key)
+    assert told == ["changed"]
+    page = await charter.change(
+        world.folio, project.key, charter.edit, as_sent(page, "limits", "No ads."), page["stamp"]
+    )
+    page = await charter.change(world.folio, project.key, charter.confirm, page["stamp"])
+    page = await charter.change(
+        world.folio,
+        project.key,
+        charter.edit,
+        as_sent(page, "limits", "No tracking."),
+        page["stamp"],
+    )
+    await charter.change(world.folio, project.key, charter.discard, page["stamp"])
+    assert len(told) == 5
+    await charter.read(world.folio, project.key)
+    assert len(told) == 5, "reading changes nothing"
+
+
 async def test_no_free_model_is_said_and_nothing_is_stored(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1139,11 +1336,77 @@ async def test_a_damaged_draft_reads_as_nothing_waiting(
 
 
 def test_the_newest_removed_lines_are_remembered(tmp_path: Path) -> None:
+    """The newest 200 drafted lines the person removed."""
     path = tmp_path / "folio.db"
     gone = [
-        {"section": "limits", "text": f"Limit {n}.", "file": "", "quote": ""}
-        for n in range(charter.MAX_REMOVED + 5)
+        {"section": "limits", "text": f"Limit {n}.", "file": "", "quote": ""} for n in range(205)
     ]
     with charter._db(path) as conn:
         charter._write(conn, charter.Charter("p", removed=gone))
     assert charter.load(path, "p").removed == gone[5:]
+
+
+def test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table from before ``stamped_ms`` gets the column; the stamps its row holds stay known.
+
+    The row is one an earlier version wrote: a confirmed charter with lines from before lines
+    had a time, an amendment that waits, and the time the files were read.
+    """
+    path = tmp_path / "folio.db"
+    old = sqlite3.connect(str(path))
+    old.execute(
+        "CREATE TABLE charters (project TEXT PRIMARY KEY, confirmed TEXT NOT NULL DEFAULT '',"
+        " confirmed_ms INTEGER NOT NULL DEFAULT 0, confirmed_rev TEXT NOT NULL DEFAULT '',"
+        " draft TEXT NOT NULL DEFAULT '', draft_ms INTEGER NOT NULL DEFAULT 0,"
+        " draft_rev TEXT NOT NULL DEFAULT '', basis TEXT NOT NULL DEFAULT '',"
+        " missing TEXT NOT NULL DEFAULT '[]', drafted INTEGER NOT NULL DEFAULT 0,"
+        " dropped INTEGER NOT NULL DEFAULT 0, removed TEXT NOT NULL DEFAULT '[]',"
+        " tried_ms INTEGER NOT NULL DEFAULT 0)"
+    )
+    line = {"id": "c1", "text": "No telemetry.", "by": "folio", "file": "README.md", "quote": "q"}
+    waits = {
+        "id": "",
+        "text": "No ads.",
+        "by": "person",
+        "file": "",
+        "quote": "",
+        "at_ms": 12 * DAY,
+    }
+    old.execute(
+        "INSERT INTO charters (project, confirmed, confirmed_ms, draft, draft_ms, tried_ms,"
+        " missing, drafted, dropped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "p",
+            json.dumps({"limits": [line]}),
+            11 * DAY,
+            json.dumps({"limits": [line, {**waits, "id": "d1"}]}),
+            12 * DAY,
+            10 * DAY,
+            '["decisions"]',
+            3,
+            1,
+        ),
+    )
+    old.commit()
+    old.close()
+    clock = [5 * DAY]  # the clock went back since the row was written
+    monkeypatch.setattr(charter, "now_ms", lambda: clock[0])
+
+    page = charter.page(charter.load(path, "p"))
+    assert (page["state"], page["stamp"], page["changed_ms"]) == ("amendment", 12 * DAY, 12 * DAY)
+    assert (page["confirmed_ms"], page["drafted_ms"]) == (11 * DAY, 10 * DAY)
+    assert [(r["text"], r["at_ms"], r["change"]) for r in page["sections"]["limits"]] == [
+        ("No telemetry.", 0, ""),
+        ("No ads.", 12 * DAY, "new"),
+    ]
+    assert (page["kept"], page["drafted"], page["missing"]) == (2, 3, ["decisions"])
+
+    seen = charter.discard(path, "p", 12 * DAY).stamp
+    assert seen == 11 * DAY
+    after = charter.edit(path, "p", own_and({"limits": [line]}, "Only plain text."), seen)
+    assert after.stamp > 12 * DAY, "the dropped amendment's stamp is not given again"
+    with pytest.raises(charter.Refused, match="charter_changed"):
+        charter.confirm(path, "p", 12 * DAY)
+    assert charter.page(after)["drafted_ms"] == 10 * DAY

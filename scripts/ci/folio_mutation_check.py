@@ -90,6 +90,14 @@ _LEARNING = "tests/unit/folio/test_folio_learning.py"
 _CHARTER = "tests/unit/folio/test_charter.py"
 #: Where a charter draft stores what it merged; the draft's own lines got its time just before.
 _DRAFT_STORES = "            merged = merge(charter, fresh, found.files)\n"
+#: The newest stamp a charter's versions had, without the clock (``Charter.next_stamp``).
+_STAMPED = "max(charter.confirmed_ms, charter.draft_ms, charter.tried_ms, charter.stamped_ms)"
+#: Where a discard starts once the stamp it was sent matches.
+_DISCARD_STARTS = (
+    '    """Drop what waits. A confirmed charter stays in force as it was."""\n'
+    "    with _db(path) as conn:\n"
+    "        charter = _current(conn, project, seen)\n"
+)
 
 
 @dataclass(frozen=True)
@@ -1102,8 +1110,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "edit-time-is-the-stamp",
         "charter",
         "charter.py",
-        "when = max(now_ms(), charter.stamp + 1)",
-        "when = charter.stamp + 1",
+        "when = charter.next_stamp",
+        f"when = 1 + {_STAMPED}",
         (f"{_CHARTER}::test_a_charter_takes_its_times_from_the_clock",),
         "a line the person wrote or reworded carries the time the edit was made",
     ),
@@ -1111,8 +1119,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "confirm-time-is-the-stamp",
         "charter",
         "charter.py",
-        "charter.confirmed_ms = max(now_ms(), charter.stamp + 1)",
-        "charter.confirmed_ms = charter.stamp + 1",
+        "charter.confirmed_ms = charter.next_stamp",
+        f"charter.confirmed_ms = 1 + {_STAMPED}",
         (f"{_CHARTER}::test_a_charter_takes_its_times_from_the_clock",),
         "the page says when the charter was confirmed",
     ),
@@ -1120,7 +1128,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "draft-stamp-may-repeat",
         "charter",
         "charter.py",
-        "            stamp = max(now_ms(), charter.stamp + 1)\n",
+        "            stamp = charter.next_stamp\n",
         "            stamp = now_ms()\n",
         (f"{_CHARTER}::test_a_page_acts_only_on_what_it_read_also_when_the_clock_stands_still",),
         "every version gets a stamp of its own, later than the one before",
@@ -1129,7 +1137,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "edit-stamp-may-repeat",
         "charter",
         "charter.py",
-        "when = max(now_ms(), charter.stamp + 1)",
+        "when = charter.next_stamp",
         "when = now_ms()",
         (f"{_CHARTER}::test_a_page_acts_only_on_what_it_read_also_when_the_clock_stands_still",),
         "every version gets a stamp of its own, later than the one before",
@@ -1138,7 +1146,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "confirm-stamp-may-repeat",
         "charter",
         "charter.py",
-        "charter.confirmed_ms = max(now_ms(), charter.stamp + 1)",
+        "charter.confirmed_ms = charter.next_stamp",
         "charter.confirmed_ms = now_ms()",
         (f"{_CHARTER}::test_a_page_acts_only_on_what_it_read_also_when_the_clock_stands_still",),
         "every version gets a stamp of its own, later than the one before",
@@ -1384,6 +1392,223 @@ MUTANTS: tuple[Mutant, ...] = (
         "",
         (f"{_CHARTER}::test_a_draft_knows_its_four_kinds_of_file_by_their_place",),
         "only text files are read",
+    ),
+    Mutant(
+        "dropped-stamp-forgotten",
+        "charter",
+        "charter.py",
+        "stamped_ms=max(int(row[13]), confirmed_ms, draft_ms, tried_ms),",
+        "stamped_ms=max(int(row[13]), confirmed_ms, tried_ms),",
+        (
+            f"{_CHARTER}::test_no_version_gets_the_stamp_of_one_that_was_dropped",
+            f"{_CHARTER}::test_no_version_gets_the_stamp_of_one_the_person_took_back",
+        ),
+        "no version gets the stamp of one that was dropped (discarded or edited back)",
+    ),
+    Mutant(
+        "dropped-stamps-not-kept",
+        "charter",
+        "charter.py",
+        "            charter.stamped_ms,\n        ),\n",
+        "            0,\n        ),\n",
+        (
+            f"{_CHARTER}::test_no_version_gets_the_stamp_of_one_that_was_dropped",
+            f"{_CHARTER}::test_no_version_gets_the_stamp_of_one_the_person_took_back",
+        ),
+        "no version gets the stamp of one that was dropped, also in a later call",
+    ),
+    Mutant(
+        "next-stamp-ignores-dropped",
+        "charter",
+        "charter.py",
+        "self.tried_ms, self.stamped_ms)",
+        "self.tried_ms)",
+        (f"{_CHARTER}::test_no_version_gets_the_stamp_of_one_that_was_dropped",),
+        "no version gets the stamp of one that was dropped",
+    ),
+    Mutant(
+        "old-table-not-migrated",
+        "charter",
+        "charter.py",
+        '                conn.execute(f"ALTER TABLE charters ADD COLUMN {name} {declared}")\n',
+        "                pass\n",
+        (
+            f"{_CHARTER}::test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps",
+        ),
+        "a charter an earlier version wrote reads as it was",
+    ),
+    Mutant(
+        "discard-is-a-reading",
+        "charter",
+        "charter.py",
+        _DISCARD_STARTS,
+        _DISCARD_STARTS + "        charter.tried_ms = max(charter.tried_ms, charter.draft_ms)\n",
+        (
+            f"{_CHARTER}::test_the_page_says_when_the_files_were_last_read",
+            f"{_CHARTER}::test_a_discard_is_no_reading_of_the_files",
+        ),
+        "a discard leaves drafted_ms as it is, and the seven days count from the last reading",
+    ),
+    Mutant(
+        "a-later-stamp-passes",
+        "charter",
+        "charter.py",
+        "if seen != charter.stamp:",
+        "if seen < charter.stamp:",
+        (f"{_CHARTER}::test_a_page_that_still_shows_a_discarded_amendment_changes_nothing",),
+        "a charter that moved since is not touched, also when it moved back",
+    ),
+    Mutant(
+        "removed-line-reworded-back",
+        "charter",
+        "charter.py",
+        "passages = {_passage(_line(row)) for row in gone} - {None}",
+        "passages = set()",
+        (
+            f"{_CHARTER}::test_a_later_draft_brings_back_no_removed_line_in_other_words_on_its_passage",
+        ),
+        "a later draft does not bring back a removed line in other words on its passage",
+    ),
+    Mutant(
+        "two-lines-on-one-passage",
+        "charter",
+        "charter.py",
+        "            passages.add(_passage(row))\n    return out\n",
+        "    return out\n",
+        (f"{_CHARTER}::test_a_draft_keeps_one_line_a_passage",),
+        "a draft keeps one line a passage",
+    ),
+    Mutant(
+        "decision-without-a-suffix",
+        "charter",
+        "charter.py",
+        "if len(folders) <= 3 and folders[-1] in _DECISION_DIRS and suffix:",
+        "if len(folders) <= 3 and folders[-1] in _DECISION_DIRS:",
+        (f"{_CHARTER}::test_a_draft_knows_its_four_kinds_of_file_by_their_place",),
+        "a decision record is a text file in a folder adr, adrs or decisions",
+    ),
+    Mutant(
+        "suffix-letter-case-counts",
+        "charter",
+        "charter.py",
+        "pure.suffix.casefold()",
+        "pure.suffix",
+        (f"{_CHARTER}::test_a_draft_knows_its_four_kinds_of_file_by_their_place",),
+        "the four kinds of file are known by their names in any letter case",
+    ),
+    Mutant(
+        "folder-letter-case-counts",
+        "charter",
+        "charter.py",
+        "folders = [part.casefold() for part in parts[:-1]]",
+        "folders = list(parts[:-1])",
+        (f"{_CHARTER}::test_a_draft_knows_its_four_kinds_of_file_by_their_place",),
+        "the four kinds of file are known by their names in any letter case",
+    ),
+    Mutant(
+        "executable-file-skipped",
+        "charter",
+        "charter.py",
+        'fields[0] not in ("100644", "100755")',
+        'fields[0] not in ("100644",)',
+        (
+            f"{_CHARTER}::test_a_draft_reads_12000_characters_of_a_file_executable_or_not_and_no_empty_one",
+        ),
+        "regular tracked files are read, executable or not",
+    ),
+    Mutant(
+        "empty-file-found",
+        "charter",
+        "charter.py",
+        "            if not text:\n                continue\n            files.append",
+        "            files.append",
+        (
+            f"{_CHARTER}::test_a_draft_reads_12000_characters_of_a_file_executable_or_not_and_no_empty_one",
+        ),
+        "an empty file counts as not found",
+    ),
+    Mutant(
+        "every-file-cut-at-3000",
+        "charter",
+        "charter.py",
+        'limit = MAX_DECISION_CHARS if kind == "decisions" else MAX_FILE_CHARS',
+        "limit = MAX_DECISION_CHARS",
+        (
+            f"{_CHARTER}::test_a_draft_reads_12000_characters_of_a_file_executable_or_not_and_no_empty_one",
+        ),
+        "12,000 characters read per file",
+    ),
+    Mutant(
+        "file-cut-at-6000",
+        "charter",
+        "charter.py",
+        "MAX_FILE_CHARS: Final[int] = 12_000",
+        "MAX_FILE_CHARS: Final[int] = 6_000",
+        (
+            f"{_CHARTER}::test_a_draft_reads_12000_characters_of_a_file_executable_or_not_and_no_empty_one",
+        ),
+        "12,000 characters read per file",
+    ),
+    Mutant(
+        "decision-cut-at-2000",
+        "charter",
+        "charter.py",
+        "MAX_DECISION_CHARS: Final[int] = 3_000",
+        "MAX_DECISION_CHARS: Final[int] = 2_000",
+        (
+            f"{_CHARTER}::test_a_draft_reads_one_readme_one_docs_index_and_the_newest_decision_records",
+        ),
+        "3,000 characters per decision record",
+    ),
+    Mutant(
+        "line-cut-at-200",
+        "charter",
+        "charter.py",
+        "MAX_LINE_CHARS: Final[int] = 240",
+        "MAX_LINE_CHARS: Final[int] = 200",
+        (
+            f"{_CHARTER}::test_an_edit_keeps_twelve_lines_a_list_of_one_sentence_each",
+            f"{_CHARTER}::test_the_page_holds_the_limits_of_the_backend",
+        ),
+        "240 characters per line",
+    ),
+    Mutant(
+        "amendment-every-six-days",
+        "charter",
+        "charter.py",
+        "AMEND_EVERY_MS: Final[int] = 7 * 86_400_000",
+        "AMEND_EVERY_MS: Final[int] = 6 * 86_400_000",
+        (f"{_CHARTER}::test_an_amendment_is_drafted_at_most_once_in_seven_days",),
+        "an amendment at most once in 7 days per project",
+    ),
+    Mutant(
+        "fewer-removed-remembered",
+        "charter",
+        "charter.py",
+        "MAX_REMOVED: Final[int] = 200",
+        "MAX_REMOVED: Final[int] = 100",
+        (f"{_CHARTER}::test_the_newest_removed_lines_are_remembered",),
+        "the newest 200 drafted lines the person removed are remembered",
+    ),
+    Mutant(
+        "draft-tells-no-window",
+        "charter",
+        "charter.py",
+        "    charter = await draft(folio.store.path, project, folio.deps.config())\n"
+        "    folio.changed()\n",
+        "    charter = await draft(folio.store.path, project, folio.deps.config())\n",
+        (f"{_CHARTER}::test_every_change_of_a_charter_tells_the_window",),
+        "every change of a charter tells the window",
+    ),
+    Mutant(
+        "change-tells-no-window",
+        "charter",
+        "charter.py",
+        "    charter = await asyncio.to_thread(action, folio.store.path, project.key, *args)\n"
+        "    folio.changed()\n",
+        "    charter = await asyncio.to_thread(action, folio.store.path, project.key, *args)\n",
+        (f"{_CHARTER}::test_every_change_of_a_charter_tells_the_window",),
+        "every change of a charter tells the window",
     ),
 )
 
