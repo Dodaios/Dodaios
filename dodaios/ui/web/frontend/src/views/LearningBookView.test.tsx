@@ -987,6 +987,20 @@ describe("LearningBookView numbers", () => {
     expectNoRawKeys();
   });
 
+  it("words the first learned value of a setting from its shipped value, as the backend sends it", async () => {
+    const counts = { decisions: 24, learned: { agree: 12, clean: 9 }, fixed: { agree: 10, clean: 6 }, mastered: { learned: 0, fixed: 0, of: 26 }, need: 20, too_few: false };
+    const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.1, low: 0.02, high: 0.2, cost_diff: 0, domain: "folio", split: "gate", counts };
+    // The overview sends `before: null` for a value learned on top of nothing.
+    const change = { id: "f4", surface: "folio_policy", target: "cell.mastered_span", state: "trial", before: null, after: 4, default: 5, doc: "" };
+    const first = { ...changeEntry("f4", change, admitted), kind: "folio_policy" };
+    installFetch(book({ changed: { entries: [first], total: 1, next_before_ms: null } }));
+    show();
+    await rows();
+    const detail = await openDetail(first.id);
+    expect(detail.getByTestId("lb-detail-what").textContent).toBe("Last runs a kind of work is judged mastered over: 5 → 4");
+    expectNoRawKeys();
+  });
+
   it("says what a recheck of a value of Folio's rules was measured on, and a take-back without a replay", async () => {
     const counts = { decisions: 48, learned: { agree: 20, clean: 30 }, fixed: { agree: 20, clean: 12 }, mastered: { learned: 0, fixed: 0, of: 48 }, need: 0, too_few: false };
     const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.1, low: 0.02, high: 0.2, cost_diff: 0, domain: "folio", split: "gate", counts };

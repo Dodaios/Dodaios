@@ -102,7 +102,8 @@
       "note_title": "Eine Notiz an sich selbst",
       "note_gone": "Diese Notiz ist nicht mehr im Gedächtnis.",
       "not_measured": "noch nicht gemessen",
-      "folio_only": "Sonst noch nichts: Was Folio für seine eigenen Regeln gelernt hat, steht unter „Folios eigene Regeln“."
+      "folio_only": "Sonst noch nichts: Was Folio für seine eigenen Regeln gelernt hat, steht unter „Folios eigene Regeln“.",
+      "kinds_folio": "Vier Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, Notizen, die er sich selbst geschrieben hat, die in Kraft, aber noch nicht gemessen sind, und Werte von Folios eigenen Regeln, belegt an seinen ausgelosten Entscheidungen, hier aufgeführt, solange ihr eigener Abschnitt nicht gelesen werden kann."
     },
     "locks": {
       "title": "Von dir gesperrt",
@@ -358,7 +359,7 @@
     },
     "folio": {
       "title": "Folios eigene Regeln",
-      "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt, gelernt aus Folios Entscheidungsprotokoll. Sie kommt nur hinein, wenn sie auf ausgelosten Entscheidungen besser abschneidet als die feste Regel und als die Regeln ohne sie. Jede Runde beurteilt sie erneut, und sie wird zurückgenommen, sobald sie deutlich schlechter abschneidet als eine von beiden.",
+      "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt, gelernt aus Folios Entscheidungsprotokoll. Auf ausgelosten Entscheidungen kommt sie nur hinein, wenn sie besser abschneidet als die feste Regel und als die geltenden Regeln, und nach ihrer Probe bleibt sie nur, wenn sie weiterhin besser abschneidet als die feste Regel und als die Regeln ohne sie. Ist sie geblieben, beurteilt jede Runde sie erneut danach, was sie beiträgt: Sie wird zurückgenommen, wenn die Regeln ohne sie deutlich besser abschneiden oder wenn der Gewinn, für den sie hereingelassen wurde, verschwunden ist.",
       "measure_title": "Die geltenden Regeln gegen die feste Regel",
       "fixed_in_effect": "Folio arbeitet nach der festen Regel: kein gelernter Wert ist in Kraft.",
       "counts": "unverändert zusammengeführt in {learned} von {n} ausgelosten Entscheidungen, die feste Regel in {fixed} von {n}",
@@ -430,8 +431,16 @@
         "unreadable": "Der gespeicherte Wert lässt sich nicht lesen.",
         "outside": "Diese Version erlaubt {low} bis {high}.",
         "order": "Diese Version ordnet andere Namen.",
-        "beside": "Sie kann nicht neben diesen Werten stehen: {others}."
-      }
+        "beside": "Sie kann nicht neben diesen Werten stehen: {others}.",
+        "step": "Diese Version erlaubt {low} bis {high}, in Schritten von {step}.",
+        "number": "Diese Version erwartet hier eine Zahl.",
+        "whole": "Diese Version erwartet hier eine ganze Zahl."
+      },
+      "counts_without": "unverändert zusammengeführt in {learned} von {n} ausgelosten Entscheidungen, ohne sie in {fixed} von {n}",
+      "range_better_without": "besser als ohne sie",
+      "range_worse_without": "schlechter als ohne sie",
+      "guard_without": "Hätte in {learned} von {of} ausgelosten Entscheidungen Arbeit gestartet, die die feste Regel als gemeistert zählt, ohne sie in {fixed} von {of}.",
+      "held": "auf {n} ausgelosten Entscheidungen erneut bestätigt"
     }
   }
 }

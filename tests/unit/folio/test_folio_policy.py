@@ -24,7 +24,7 @@ from dodaios.folio.store import FolioStore
 from dodaios.rsi import sequential
 from dodaios.self_change import OWNER, Draft, SelfChangeRegistry, State, Surface
 from dodaios.self_change import surfaces as kernel
-from tests.unit.folio.policy_log import DAY, GAMED, SCOUT_FIRST, Log
+from tests.unit.folio.policy_log import DAY, GAMED, SCOUT_FIRST, Log, offer
 
 
 @pytest.fixture
@@ -148,9 +148,41 @@ def test_the_kernels_test_decides_a_candidate_on_the_gates_half() -> None:
     assert str(found.verdict) == "undecided" and found.low < 0 < found.high
 
 
+def test_the_range_is_read_at_the_kernels_level() -> None:
+    assert policy.LEVEL == sequential.ALPHA
+
+
+def test_the_kernels_test_decides_beside_a_decision_drawn_among_many() -> None:
+    """With the real sequential test, as #2422's replay counts: one decision drawn among 30
+    leaves 80 drawn among two deciding, at the gate and at a kept value's check; and a draw
+    among ten weighs five times one among two, so the candidate that merges as built only
+    where there were two is turned down (300 of 1000 against the fixed rule's 700)."""
+    for pays in (True, False):
+        log = Log()
+        log.sources_pays(40, pays=pays)
+        pool = [offer("i", source="issue"), offer("s")]
+        log.add([*pool, *(offer(f"e{n}", place=1) for n in range(28))], "e0", "failed")
+        found = (policy.judge if pays else policy.recheck)(
+            policy.Policy.of(SCOUT_FIRST), log.decisions
+        )
+        assert str(found.verdict) == ("accept" if pays else "reject"), found.reason
+    log = Log()
+    ten = [offer("i2", source="issue"), offer("s2")] + [offer(f"e{n}", place=1) for n in range(8)]
+    for _ in range(150):
+        log.add([offer("i", source="issue"), offer("s")], "s", "clean")
+        log.add([offer("i", source="issue"), offer("s")], "i", "failed")
+    for _ in range(70):
+        for picked in ("i2", "s2", *(f"e{n}" for n in range(8))):
+            log.add(ten, picked, "clean" if picked == "i2" else "failed")
+    found = policy.judge(policy.Policy.of(SCOUT_FIRST), log.decisions)
+    assert str(found.verdict) == "reject" and found.high < 0, found.reason
+
+
 def test_a_range_that_came_apart_says_nothing_is_certain(monkeypatch: pytest.MonkeyPatch) -> None:
     apart = sequential.Interval(mean=0.2, low=0.4, high=0.1, n=12)
-    monkeypatch.setattr(sequential, "interval_of", lambda _differences: apart)
+    monkeypatch.setattr(
+        sequential, "interval_of", lambda _differences, alpha=sequential.ALPHA: apart
+    )
     assert policy._range([1.0, 0.0]) == (0.2, -1.0, 1.0)  # noqa: SLF001 - what the gate reads
 
 

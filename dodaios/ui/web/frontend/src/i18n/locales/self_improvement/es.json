@@ -102,7 +102,8 @@
       "note_title": "Una nota que se escribió a sí mismo",
       "note_gone": "Esta nota ya no está en la memoria.",
       "not_measured": "aún sin medir",
-      "folio_only": "Nada más por ahora: lo que Folio aprendió para sus propias reglas aparece en «Las reglas propias de Folio»."
+      "folio_only": "Nada más por ahora: lo que Folio aprendió para sus propias reglas aparece en «Las reglas propias de Folio».",
+      "kinds_folio": "Cuatro tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, notas que se escribió a sí mismo, que están en vigor pero aún no se han medido, y valores de las propias reglas de Folio, demostrados en sus decisiones echadas a suertes, que se listan aquí mientras su propia sección no se puede leer."
     },
     "locks": {
       "title": "Bloqueado por ti",
@@ -358,7 +359,7 @@
     },
     "folio": {
       "title": "Las reglas propias de Folio",
-      "about": "Una de las reglas con las que Folio elige su siguiente trabajo, aprendida del registro de decisiones de Folio. Solo entra si lo hace mejor que la regla fija y que las reglas sin ella en decisiones echadas a suertes. Cada ronda la juzga de nuevo, y se retira en cuanto lo hace claramente peor que cualquiera de las dos.",
+      "about": "Una de las reglas con las que Folio elige su siguiente trabajo, aprendida del registro de decisiones de Folio. En decisiones echadas a suertes, solo entra si lo hace mejor que la regla fija y que las reglas en vigor, y tras su prueba solo se queda si sigue haciéndolo mejor que la regla fija y que las reglas sin ella. Una vez que se queda, cada ronda la juzga de nuevo por lo que aporta: se retira cuando las reglas sin ella lo hacen claramente mejor, o cuando la ganancia por la que se aceptó ha desaparecido.",
       "measure_title": "Las reglas en vigor frente a la regla fija",
       "fixed_in_effect": "Folio funciona con la regla fija: no hay ningún valor aprendido en vigor.",
       "counts": "fusionado tal como se construyó en {learned} de {n} decisiones echadas a suertes, la regla fija en {fixed} de {n}",
@@ -430,8 +431,16 @@
         "unreadable": "El valor guardado no se puede leer.",
         "outside": "Esta versión admite de {low} a {high}.",
         "order": "Esta versión ordena otros nombres.",
-        "beside": "No puede estar junto a estos valores: {others}."
-      }
+        "beside": "No puede estar junto a estos valores: {others}.",
+        "step": "Esta versión admite de {low} a {high}, en pasos de {step}.",
+        "number": "Esta versión espera aquí un número.",
+        "whole": "Esta versión espera aquí un número entero."
+      },
+      "counts_without": "fusionado tal como se construyó en {learned} de {n} decisiones echadas a suertes, sin ella en {fixed} de {n}",
+      "range_better_without": "mejor que sin ella",
+      "range_worse_without": "peor que sin ella",
+      "guard_without": "Habría empezado trabajo que la regla fija cuenta como dominado en {learned} de {of} decisiones echadas a suertes, sin ella en {fixed} de {of}.",
+      "held": "confirmado de nuevo en {n} decisiones echadas a suertes"
     }
   }
 }

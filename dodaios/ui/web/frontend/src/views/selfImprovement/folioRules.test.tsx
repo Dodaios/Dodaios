@@ -384,13 +384,21 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(screen.queryByTestId("shelf-si-folio")).toBeNull();
     cleanup();
 
-    installFetch(overview([learned()], null));
+    // Folio's rules could not be read at all (no section): its value in effect is listed
+    // under "In effect" like any other, in its own words, never hidden behind "as shipped".
+    installFetch(overview([learned({ state: "live", last_check: { ...ADMITTED, step: "settle", split: "recheck", n: 40 } })], null));
     renderView();
-    // An older backend without the section: a value of Folio's rules is never listed under
-    // "In effect", where it would read as a fourth kind of change.
-    await screen.findByTestId("si-empty");
-    expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
-    expect(screen.queryByTestId("si-stack-kinds")).toBeNull();
+    const [row] = await screen.findAllByTestId("si-change-row");
+    expect(screen.queryByTestId("si-empty")).toBeNull();
+    expect(row.dataset.surface).toBe("folio_policy");
+    expect(row.textContent).toContain("Last runs a kind of work is judged mastered over");
+    expect(row.textContent).toContain("5 → 4");
+    expect(row.textContent).toContain("held again on 40 decisions drawn by lot");
+    expect(row.textContent).toContain("merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24");
+    expect(row.textContent).not.toMatch(/tasks|points/);
+    expect(screen.getByTestId("si-stack-kinds").textContent).toContain("values of Folio's own rules");
+    expect(screen.queryByTestId("si-stack-none")).toBeNull();
+    expect(screen.queryByTestId("shelf-si-folio")).toBeNull();
   });
 
   it("while Folio is not running lists its values in their own section only, and says nothing measures them", async () => {
@@ -486,5 +494,150 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(folioValue(t, ["learning", "due"], "en")).toBe("still being learned, then due again");
     expect(folioValue(t, ["unknown"], "en")).toBe("unknown");
     expect(folioValue(t, 4, "en")).toBe("4");
+  });
+
+  it("with only a value of Folio's rules on trial, In effect never says every value is as shipped", async () => {
+    const page = overview([learned()], rules());
+    page.domains = [{ ...page.domains[0], tasks: { practice: 4, select: 4, guard: 2, sealed: 0 }, tasks_total: 10 }];
+    installFetch(page);
+    renderView();
+    await screen.findByTestId("shelf-si-folio");
+    expect(screen.getByTestId("si-stack-none").textContent).toBe(
+      "Nothing else yet: what Folio learned for its own rules is listed under Folio's own rules.",
+    );
+  });
+
+  it("a value's case file says what a value of Folio's rules is, what its last check replayed, and against what", async () => {
+    const check: Measurement = {
+      ...ADMITTED,
+      step: "settle",
+      split: "recheck",
+      n: 40,
+      low: -0.04,
+      high: 0.3,
+      counts: counts({ decisions: 40, against: "without", learned: { agree: 20, clean: 18 }, fixed: { agree: 20, clean: 14 } }),
+    };
+    installFetch(overview([learned({ state: "live", last_check: check })], rules({ changes: [{ ...rules().changes[0], state: "live" }] })));
+    renderView();
+    fireEvent.click(await screen.findByTestId("si-folio-change"));
+    const detail = await screen.findByTestId("si-change-detail");
+    expect(detail.textContent).toContain("One of the rules Folio picks its next work by");
+    expect(detail.textContent).toContain("every round judges it again by what it adds");
+    expect(within(detail).getByTestId("si-detail-folio-checked").textContent).toBe(
+      "merged as built in 18 of 40 decisions drawn by lot, without it in 14 of 40, not certain yet",
+    );
+    expect(detail.textContent).toContain("Replayed on 40 decisions drawn by lot from the half the learner never sees, across the whole log");
+    cleanup();
+
+    const trial: Measurement = { ...ADMITTED, step: "settle", split: "trial", n: 30, counts: counts({ decisions: 30 }) };
+    installFetch(overview([learned({ state: "live", last_check: trial })], rules({ changes: [{ ...rules().changes[0], state: "live" }] })));
+    renderView();
+    fireEvent.click(await screen.findByTestId("si-folio-change"));
+    const kept = await screen.findByTestId("si-change-detail");
+    expect(kept.textContent).toContain("Replayed on 30 decisions drawn by lot since it went in");
+    expect(within(kept).getByTestId("si-detail-folio-checked").textContent).toContain("the fixed rule in 6 of 30, better than the fixed rule");
+  });
+
+  it("words a check against the rules without the value, and the guardrail against them", async () => {
+    const { folioCertainty, folioCounts, folioGuard } = await import("@/views/selfImprovement/folioRules");
+    const t = (key: string) =>
+      ({
+        "self_improvement.folio.counts": "{learned} of {n}, the fixed rule {fixed}",
+        "self_improvement.folio.counts_without": "{learned} of {n}, without it {fixed}",
+        "self_improvement.folio.range_worse": "worse than the fixed rule",
+        "self_improvement.folio.range_worse_without": "worse than without it",
+        "self_improvement.folio.range_unclear": "not certain yet",
+        "self_improvement.folio.guard": "guard fixed {learned} {fixed} {of}",
+        "self_improvement.folio.guard_without": "guard without {learned} {fixed} {of}",
+      })[key] ?? key;
+    const without = counts({ against: "without", mastered: { learned: 3, fixed: 1, of: 26 } });
+    expect(folioCounts(t, without)).toBe("9 of 24, without it 6");
+    expect(folioCertainty(t, without, -0.3, -0.1)).toBe("worse than without it");
+    expect(folioCertainty(t, without, -0.3, 0.1)).toBe("not certain yet");
+    expect(folioGuard(t, without)).toBe("guard without 3 1 26");
+    const fixed = counts({ mastered: { learned: 3, fixed: 1, of: 26 } });
+    expect([folioCounts(t, fixed), folioCertainty(t, fixed, -0.3, -0.1), folioGuard(t, fixed)]).toEqual([
+      "9 of 24, the fixed rule 6",
+      "worse than the fixed rule",
+      "guard fixed 3 1 26",
+    ]);
+  });
+
+  it("a locked value's row shows the lock mark", async () => {
+    installFetch(overview([learned({ locked: true })], rules({ changes: [{ ...rules().changes[0], locked: true }] })));
+    renderView();
+    const [row] = await screen.findAllByTestId("si-folio-change");
+    expect(within(row).queryByTestId("si-locked-mark")).not.toBeNull();
+    cleanup();
+    installFetch(overview([learned()], rules()));
+    renderView();
+    const [open] = await screen.findAllByTestId("si-folio-change");
+    expect(within(open).queryByTestId("si-locked-mark")).toBeNull();
+  });
+
+  it("six values make seven rows with the rules' own: the sixth value is behind View all", async () => {
+    const six = Array.from({ length: 6 }, (_, n) => ({
+      id: `v${n}`,
+      target: "cell.mastered_span",
+      state: "proposed",
+      before: null,
+      after: 4,
+      default: 5,
+      since_ms: NOW - (n + 1) * DAY,
+      locked: false,
+    }));
+    installFetch(overview([], rules({ changes: six })));
+    renderView();
+    await screen.findByTestId("si-folio-measure");
+    expect(screen.getAllByTestId("si-folio-change")).toHaveLength(5);
+    fireEvent.click(screen.getByTestId("si-folio-view-all"));
+    expect(screen.getAllByTestId("si-folio-change")).toHaveLength(6);
+    cleanup();
+    installFetch(overview([], rules({ changes: six.slice(0, 5) })));
+    renderView();
+    await screen.findByTestId("si-folio-measure");
+    expect(screen.getAllByTestId("si-folio-change")).toHaveLength(5);
+    expect(screen.queryByTestId("si-folio-view-all")).toBeNull();
+  });
+
+  it("rules that start mastered work as often as the fixed rule are not marked as gaming", async () => {
+    installFetch(
+      overview(
+        [learned()],
+        rules({}, { ...counts({ decisions: 44, mastered: { learned: 3, fixed: 3, of: 44 } }), low: -0.1, high: 0.2, certain: false, learned_differs: true }),
+      ),
+    );
+    renderView();
+    const measure = await screen.findByTestId("si-folio-measure");
+    expect(measure.dataset.state).toBe("unclear");
+    expect(within(measure).getByTestId("si-folio-measure-meta").textContent).not.toContain("mastered");
+  });
+
+  it("says why a value off its steps, not a number or not a whole number rests, in the page's own words", async () => {
+    const step = { code: "step", fields: { low: 0.5, high: 2, step: 0.25 } };
+    installFetch(
+      overview(
+        [learned({ state: "live", target: "choice.doubt", before: 1, after: 1.1, default: 1 })],
+        rules({
+          changes: [{ id: "f1", target: "choice.doubt", state: "live", before: 1, after: 1.1, default: 1, since_ms: NOW - 2 * DAY, locked: false, rests: step }],
+          resting: [
+            { name: "choice.doubt", value: 1.1, status: "dormant", why: "moves in steps", ...step },
+            { name: "choice.wait_weight", value: "much", status: "dormant", why: "a number", code: "number", fields: { low: 0.25, high: 2, step: 0.25 } },
+            { name: "choice.try_first", value: 2.5, status: "dormant", why: "a whole number", code: "whole", fields: { low: 2, high: 5, step: 1 } },
+          ],
+        }),
+      ),
+    );
+    renderView();
+    fireEvent.click(await screen.findByTestId("si-folio-change"));
+    expect((await screen.findByTestId("si-detail-folio-rests")).textContent).toBe("This version allows 0.5 to 2, in steps of 0.25.");
+    fireEvent.click(within(screen.getByTestId("si-change-detail")).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByTestId("si-folio-measure"));
+    const entries = (await screen.findAllByTestId("si-folio-resting-entry")).map((e) => e.textContent);
+    expect(entries).toEqual([
+      "Weight few runs give work still being learnedThis version allows 0.5 to 2, in steps of 0.25.",
+      "Weight work still being learned gains for every such waitThis version holds a number here.",
+      "Runs every kind of work is tried before any is preferredThis version holds a whole number here.",
+    ]);
   });
 });

@@ -512,7 +512,8 @@
       },
       "standing": {
         "losing": "Losing ground: it was mastered before one of its last five runs, and is not now.",
-        "resting": "Resting: {name} starts none of this work by itself for now."
+        "resting": "Resting: {name} starts none of this work by itself for now.",
+        "losing_at": "Losing ground: it was mastered before one of its last {n} runs, and is not now."
       },
       "last_one": "Its last run",
       "last": "Its last {n} runs, the newest first"

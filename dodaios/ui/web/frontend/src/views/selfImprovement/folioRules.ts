@@ -48,20 +48,29 @@ export function folioValues(t: T, before: unknown, after: unknown, locale: strin
   return fill(t("self_improvement.stack.values"), { before: folioValue(t, before, locale), after: folioValue(t, after, locale) });
 }
 
-/** The counts in one sentence: "merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24". */
+/** Was the reference the rules in effect without the value (a kept value's check), not the fixed rule? */
+function againstWithout(counts: FolioCounts | undefined): boolean {
+  return counts?.against === "without";
+}
+
+/**
+ * The counts in one sentence: "merged as built in 9 of 24 decisions drawn by lot, the fixed
+ * rule in 6 of 24", or "..., without it in 6 of 24" for a kept value's check.
+ */
 export function folioCounts(t: T, counts: FolioCounts): string {
   if (counts.too_few) return fill(t("self_improvement.folio.too_few"), { n: counts.decisions, need: counts.need });
-  return fill(t("self_improvement.folio.counts"), {
+  return fill(t(againstWithout(counts) ? "self_improvement.folio.counts_without" : "self_improvement.folio.counts"), {
     learned: counts.learned.clean,
     fixed: counts.fixed.clean,
     n: counts.decisions,
   });
 }
 
-/** Where the range lies, in words; "" while too few decisions say anything. */
+/** Where the range lies, in words, against the reference the counts name; "" while too few decisions say anything. */
 export function folioCertainty(t: T, counts: FolioCounts, low: number | null | undefined, high: number | null | undefined): string {
   if (counts.too_few) return "";
-  return t(`self_improvement.folio.range_${certainty(low, high)}`);
+  const where = certainty(low, high);
+  return t(`self_improvement.folio.range_${where}${where !== "unclear" && againstWithout(counts) ? "_without" : ""}`);
 }
 
 /** A change's measurement in one line: the counts and where the range lies. */
@@ -84,7 +93,7 @@ export function guardFell(counts: FolioCounts | undefined): boolean {
  */
 export function folioGuard(t: T, counts: FolioCounts | undefined): string {
   if (!counts || !guardFell(counts)) return "";
-  return fill(t("self_improvement.folio.guard"), {
+  return fill(t(againstWithout(counts) ? "self_improvement.folio.guard_without" : "self_improvement.folio.guard"), {
     learned: counts.mastered.learned,
     fixed: counts.mastered.fixed,
     of: counts.mastered.of,
@@ -101,13 +110,14 @@ export function folioMeasuredOn(t: T, found: Measurement, when: string): string 
 export function folioRest(t: T, rest: FolioRest | null | undefined, locale: string): string {
   if (!rest) return "";
   const { fields } = rest;
-  if (rest.code === "outside") {
-    return fill(t("self_improvement.folio.rest.outside"), { low: fmtValue(fields.low, locale), high: fmtValue(fields.high, locale) });
+  if (rest.code === "outside" || rest.code === "step") {
+    const range = { low: fmtValue(fields.low, locale), high: fmtValue(fields.high, locale), step: fmtValue(fields.step, locale) };
+    return fill(t(`self_improvement.folio.rest.${rest.code}`), range);
   }
   if (rest.code === "beside") {
     const others = (fields.together ?? []).map((other) => `${folioTitle(t, other.name)} (${folioValue(t, other.value, locale)})`);
     return fill(t("self_improvement.folio.rest.beside"), { others: others.join("; ") });
   }
-  const known = ["unknown", "unreadable", "order"].includes(rest.code) ? rest.code : "unknown";
+  const known = ["unknown", "unreadable", "order", "number", "whole"].includes(rest.code) ? rest.code : "unknown";
   return t(`self_improvement.folio.rest.${known}`);
 }

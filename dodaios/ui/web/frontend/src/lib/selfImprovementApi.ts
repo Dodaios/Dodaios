@@ -59,6 +59,11 @@ export interface FolioCounts {
   /** Decisions drawn by lot whose run has a known end. */
   decisions: number;
   /**
+   * What `fixed` counts: the fixed rule (`fixed`, also when absent) or the rules in effect
+   * without the value judged (`without`: a kept value's check, judged by what it adds).
+   */
+  against?: "fixed" | "without" | string;
+  /**
    * `agree`: how often the rule would have started the run the lot started; `clean`: of
    * the `decisions`, how many its own picks would have merged as built (each run weighted).
    */
@@ -75,11 +80,12 @@ export interface FolioCounts {
 /**
  * Why a value of Folio's rules has no effect in this version (`Entry` in
  * dodaios/folio/policy.py), for the page to word in its own language: `unknown` (no such
- * setting), `unreadable`, `outside` (`low`, `high`, `step`), `order` (other names), or
- * `beside` (it cannot stand beside the settings in `together`, each with its value).
+ * setting), `unreadable`, `number` (not a number), `whole` (not a whole number), `outside`
+ * (outside `low` to `high`), `step` (within them, off its `step`), `order` (other names),
+ * or `beside` (it cannot stand beside the settings in `together`, each with its value).
  */
 export interface FolioRest {
-  code: "unknown" | "unreadable" | "outside" | "order" | "beside" | string;
+  code: "unknown" | "unreadable" | "number" | "whole" | "outside" | "step" | "order" | "beside" | string;
   fields: {
     low?: number;
     high?: number;

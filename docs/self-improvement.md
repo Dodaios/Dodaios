@@ -1144,11 +1144,14 @@ itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
 rule learner proposes one changed value a round through this registry (surface
 `folio_policy`, author `folio-learner`), and its own gate decides on Folio's
 decision log, not on the benchmark: the night's gate leaves these candidates
-alone. A value is judged by what it adds, against the fixed rule and against the
-rules in effect without it, on decisions drawn by lot weighted as the decision
-log's replay weighs them: let in only when it is certainly ahead of both, kept on
-trial the same way, and judged again every round once kept, which takes it back as
-soon as the rules with it do clearly worse than either. Once a value of them
+alone. On decisions drawn by lot, weighted as the decision log's replay weighs
+them, a value is let in only when it is certainly ahead of the fixed rule and of
+the rules in effect, and kept after its trial only when it is ahead of the fixed
+rule and of the rules without it. Once kept it is judged every round by what it
+adds, as this page's own gate keeps a change (`keep_verdict`): taken back when the
+rules without it do clearly better, or when the gain it was let in for is gone
+(worse on the half no learner sees, no better on the learner's own half); a check
+that holds is recorded. Once a value of them
 waits, is in effect or rests, the page shows a section "Folio's own rules": the
 rules in effect against the fixed rule as counts, as the last learning round
 measured them ("x of n decisions drawn by lot", "not certain yet" while the range
@@ -1159,8 +1162,10 @@ Folio's values are listed there only, never under "In effect". The gate, the
 guardrail and the limits are in `policy.py`, a core path; the log, the record,
 the lot (`choice.py`) and what a clean merge is (`capability.py`) are evidence
 paths. Taking a value back also takes back, with the reason, any learned value
-that could only stand beside it (`resting()` of the handler, read by the
-registry after every take-back). The details: [folio.md](folio.md), "Folio
+that then has no effect (`cascade()` of the handler, read by the registry after
+every take-back), and the rules a value is judged against are exactly what taking
+it back leaves. While the rules cannot be read at all, the page lists their values
+under "In effect" like any other. The details: [folio.md](folio.md), "Folio
 changes its own rules".
 
 ## Locks

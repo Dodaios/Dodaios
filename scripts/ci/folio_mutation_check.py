@@ -1661,10 +1661,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "recheck-against-the-fixed-rule",
         "policy",
         "policy.py",
-        "recheck(in_effect, log_, without=without, app=app)",
-        "recheck(in_effect, log_, without=FIXED, app=app)",
-        (f"{_RULES}::test_a_kept_value_that_hurts_is_taken_back_not_the_older_one",),
-        "a kept value is judged with and without itself",
+        "    added = _tally(gate, picked, _picks(without, gate))\n",
+        "    added = _tally(gate, picked, _picks(FIXED, gate))\n",
+        (
+            f"{_RULES}::test_a_kept_value_is_judged_by_what_it_adds_not_against_the_fixed_rule",
+            f"{_RULES}::test_a_kept_value_that_hurts_is_taken_back_not_the_older_one",
+        ),
+        "a kept value is judged by what it adds: with it against without it",
     ),
     Mutant(
         "update-not-rechecked",
@@ -1888,8 +1891,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "counts-shown-past-the-decisions",
         "policy",
         "policy.py",
-        "        most = max(self.decisions, self.rule_stands, self.reference_stands, 1)\n",
-        "        most = max(self.decisions, 1)\n",
+        "        return max(self.decisions, self.rule_stands, self.reference_stands, 1)\n",
+        "        return max(self.decisions, 1)\n",
         (f"{_RULES}::test_the_counts_shown_never_say_more_than_the_decisions_drawn",),
         'the counts shown are "x of n": never more than the decisions drawn by lot',
     ),
@@ -1956,37 +1959,48 @@ MUTANTS: tuple[Mutant, ...] = (
         "    if change.state is State.LIVE or updated:\n",
         "    if updated:\n",
         (
-            f"{_RULES}::test_a_kept_value_is_taken_back_once_the_rules_with_it_are_clearly_behind_the_fixed_rule",
+            f"{_RULES}::test_a_kept_value_that_holds_is_recorded_every_round",
             f"{_RULES}::test_a_kept_value_is_judged_on_the_gates_half_only",
         ),
-        "every round judges each kept value again and takes it back when it does clearly worse",
+        "every round judges each kept value again, on the gate's half of the whole log",
     ),
     Mutant(
         "recheck-guard-off",
         "policy",
         "policy.py",
-        '    if fixed.guard_fell:\n        return found("reject", _mastered(fixed, "with it',
-        '    if False:\n        return found("reject", _mastered(fixed, "with it',
+        (
+            "    if added.guard_fell:\n"
+            "        return found(\n"
+            '            "reject",\n'
+            '            f"with it the rules would start'
+        ),
+        (
+            "    if False:\n"
+            "        return found(\n"
+            '            "reject",\n'
+            '            f"with it the rules would start'
+        ),
         (f"{_RULES}::test_a_kept_value_that_falls_foul_of_the_guardrail_is_taken_back",),
-        "a kept value with which the rules fall foul of the guardrail is taken back",
+        (
+            "a kept value with which the rules start mastered work more often than"
+            " without it is taken back"
+        ),
     ),
     Mutant(
-        "recheck-ignores-the-fixed-rule",
+        "recheck-ignores-the-rules-without-it",
         "policy",
         "policy.py",
-        '    if ranged[2] < 0.0:\n        return found("reject", f"with it clearly behind',
-        '    if False:\n        return found("reject", f"with it clearly behind',
-        (
-            f"{_RULES}::test_a_value_clearly_behind_the_fixed_rule_goes_though_not_behind_the_rules_without_it",
-        ),
-        "the rules in effect are never left clearly behind the fixed rule",
+        '    if ranged[2] < 0.0:\n        return found("reject", f"clearly behind {rules}',
+        '    if False:\n        return found("reject", f"clearly behind {rules}',
+        (f"{_RULES}::test_a_kept_value_is_taken_back_once_the_rules_without_it_are_clearly_ahead",),
+        "a kept value is taken back when the rules without it do clearly better",
     ),
     Mutant(
         "recheck-reads-the-practice-half",
         "policy",
         "policy.py",
-        '    seen = _seen(_half(decisions, "gate"))\n    fixed, alone,',
-        "    seen = _seen(decisions)\n    fixed, alone,",
+        '    gate = _seen(_half(decisions, "gate"))\n    picked = _picks(candidate, gate)\n',
+        "    gate = _seen(decisions)\n    picked = _picks(candidate, gate)\n",
         (f"{_RULES}::test_a_kept_value_is_judged_on_the_gates_half_only",),
         "a kept value is judged on the gate's half of the log, never the learner's",
     ),
@@ -1994,19 +2008,19 @@ MUTANTS: tuple[Mutant, ...] = (
         "update-keeps-a-trial",
         "policy",
         "policy.py",
-        "if rejected or (updated and change.state is State.LIVE):",
-        "if rejected or updated:",
+        "        if rejected or change.state is State.LIVE:\n",
+        "        if rejected or updated:\n",
         (f"{_RULES}::test_an_app_update_never_keeps_a_value_on_trial",),
         "the check after an app update only takes back: only its trial keeps a value on trial",
     ),
     Mutant(
-        "update-check-not-recorded",
+        "kept-check-not-recorded",
         "policy",
         "policy.py",
-        "if rejected or (updated and change.state is State.LIVE):",
-        "if rejected:",
-        (f"{_RULES}::test_a_kept_value_that_holds_is_recorded_after_an_app_update_only",),
-        "after an app update the check of a kept value is recorded even when it holds",
+        '            moved = _settle(registry, change, found, "recheck")\n',
+        '            moved = _settle(registry, change, found, "recheck") if rejected else None\n',
+        (f"{_RULES}::test_a_kept_value_that_holds_is_recorded_every_round",),
+        "a kept value's check that holds is recorded every round",
     ),
     Mutant(
         "dormant-kept-value-stays",
@@ -2137,6 +2151,324 @@ MUTANTS: tuple[Mutant, ...] = (
         "        except PolicyError:  # outside today's limits\n            pass\n",
         (f"{_RULES}::test_the_store_rests_what_does_not_fit_and_survives_a_damaged_file",),
         "a stored value outside today's limits rests, and the page says so",
+    ),
+    # #2355's third round: the measure in two parts, the night's keep rule, the rules
+    # without a value as a take-back leaves them, and the rules no mutant guarded before.
+    Mutant(
+        "shipped-value-moved",
+        "policy",
+        "record.py",
+        'REST_AFTER: Final[int] = policy.default("rest.after")\n',
+        'REST_AFTER: Final[int] = policy.default("rest.after") + 1\n',
+        (f"{_RULES}::test_the_shipped_values_are_the_constants_the_rules_read",),
+        "with nothing learned the rules read the values they shipped with",
+    ),
+    Mutant(
+        "values-table-limit-moved",
+        "policy",
+        "policy.py",
+        '        "choice.flat_after",\n        10,\n        6,\n        20,\n',
+        '        "choice.flat_after",\n        10,\n        6,\n        19,\n',
+        (f"{_RULES}::test_the_table_of_values_is_the_policys",),
+        "each value ships with, moves within and is judged as the table of folio.md says",
+    ),
+    Mutant(
+        "replay-window-short",
+        "policy",
+        "decisions.py",
+        "            newest=outcomes[:WINDOW],\n",
+        "            newest=outcomes[: WINDOW - 1],\n",
+        (f"{_RULES}::test_a_replay_within_the_limits_chooses_as_the_full_record_would",),
+        "within the limits a replay chooses as the whole record would",
+    ),
+    Mutant(
+        "flat-gain-past-the-span",
+        "policy",
+        "policy.py",
+        '    if values["choice.flat_gain"] > values["cell.progress_span"]:\n',
+        "    if False:\n",
+        (f"{_RULES}::test_limits_between_values_keep_a_band_honest",),
+        "flat work is asked for no more change than its progress compares",
+    ),
+    Mutant(
+        "goal-opens-past-its-look",
+        "policy",
+        "policy.py",
+        "    if opened > look:\n",
+        "    if False:\n",
+        (f"{_RULES}::test_limits_between_values_keep_a_band_honest",),
+        "a goal opens only on what it looked at",
+    ),
+    Mutant(
+        "nudges-target-at-the-bar",
+        "policy",
+        "policy.py",
+        '    if not values["goal.nudges_target"] < values["goal.nudges_open_above"]:\n',
+        '    if not values["goal.nudges_target"] <= values["goal.nudges_open_above"]:\n',
+        (f"{_RULES}::test_limits_between_values_keep_a_band_honest",),
+        "the target of follow-up orders is below the bar that opened the goal",
+    ),
+    Mutant(
+        "range-one-part-for-all",
+        "policy",
+        "policy.py",
+        "    cut = sorted(weights)[math.ceil(COMMON * len(weights)) - 1]\n",
+        "    cut = max(weights)\n",
+        (f"{_RULES}::test_one_decision_drawn_among_many_proposals_leaves_the_rest_deciding",),
+        "a decision drawn among many proposals is read apart, so the rest still decide",
+    ),
+    Mutant(
+        "range-level-not-shared",
+        "policy",
+        "policy.py",
+        "LEVEL * share)",
+        "LEVEL)",
+        (f"{_RULES}::test_each_part_of_a_range_is_read_at_its_share_of_the_level",),
+        "each part of a range is read at its share of the level",
+    ),
+    Mutant(
+        "gate-too-few-before-clearly-behind",
+        "policy",
+        "policy.py",
+        '    if fixed.guard_fell:\n        return found("reject", _mastered(fixed))\n',
+        (
+            "    if fixed.decisions < MIN_DECISIONS:\n"
+            '        return found("undecided", "too few", too_few=True)\n'
+            "    if fixed.guard_fell:\n"
+            '        return found("reject", _mastered(fixed))\n'
+        ),
+        (
+            f"{_RULES}::test_the_gate_turns_down_on_fewer_than_twenty_decisions_what_is_clearly_worse",
+        ),
+        "the gate turns down what is clearly worse or games the metric on any number of decisions",
+    ),
+    Mutant(
+        "wait-declines-what-is-shown-better",
+        "policy",
+        "policy.py",
+        '        if str(evidence.verdict) == "undecided" and now - change.created_ms >= WAIT_MS:\n',
+        '        if str(evidence.verdict) != "reject" and now - change.created_ms >= WAIT_MS:\n',
+        (f"{_RULES}::test_a_candidate_shown_better_on_the_first_round_after_thirty_days_goes_in",),
+        "only a candidate not shown better in 30 days is turned down",
+    ),
+    Mutant(
+        "misfit-candidate-waits",
+        "policy",
+        "policy.py",
+        (
+            "        if candidate is None:\n"
+            '            evidence = refused("it does not fit the policy in effect"'
+        ),
+        '        if False:\n            evidence = refused("it does not fit the policy in effect"',
+        (
+            f"{_RULES}::test_a_candidate_that_no_longer_fits_the_rules_in_effect_is_declined_at_once",
+        ),
+        "a candidate that no longer fits the policy in effect is turned down at once",
+    ),
+    Mutant(
+        "round-measures-other-surfaces",
+        "policy",
+        "policy.py",
+        (
+            "    for change in registry.candidates():\n"
+            "        if change.surface is not _surface():\n"
+            "            continue\n"
+        ),
+        "    for change in registry.candidates():\n",
+        (f"{_RULES}::test_folios_round_measures_and_waits_for_its_own_surface_only",),
+        "Folio's round measures only the candidates of its own surface",
+    ),
+    Mutant(
+        "learner-waits-for-other-surfaces",
+        "policy",
+        "policy.py",
+        (
+            "    waiting = any(c.surface is _surface() and not"
+            " locks.covers(c.surface, c.target) for c in busy)\n"
+        ),
+        "    waiting = any(not locks.covers(c.surface, c.target) for c in busy)\n",
+        (f"{_RULES}::test_folios_round_measures_and_waits_for_its_own_surface_only",),
+        "a candidate of another surface does not keep Folio's learner waiting",
+    ),
+    Mutant(
+        "learner-proposes-beside-a-trial",
+        "policy",
+        "policy.py",
+        "    busy = [*registry.candidates(), *_ours(registry, (State.TRIAL,))]\n",
+        "    busy = [*registry.candidates()]\n",
+        (f"{_RULES}::test_the_learner_proposes_nothing_while_a_value_is_on_trial",),
+        "the learner proposes nothing while a value of its surface is on trial",
+    ),
+    Mutant(
+        "learner-proposes-what-only-equals",
+        "policy",
+        "policy.py",
+        "            if gain <= 0:\n                continue\n",
+        "            if gain < 0:\n                continue\n",
+        (f"{_RULES}::test_the_learner_proposes_only_what_does_better_than_the_rules_in_effect",),
+        "the learner proposes only what did better than the policy in effect",
+    ),
+    Mutant(
+        "skip-what-unreadable-locks-refused",
+        "policy",
+        "policy.py",
+        "            UNREADABLE_REASON,\n",
+        "",
+        (f"{_RULES}::test_a_value_refused_only_while_the_locks_could_not_be_read_is_proposed",),
+        "a value refused only because the locks could not be read is not left out",
+    ),
+    Mutant(
+        "trial-reason-unscaled",
+        "policy",
+        "policy.py",
+        "the rules without it in {alone.shown(most)[1]}",
+        "the rules without it in {alone.reference_clean}",
+        (f"{_RULES}::test_a_trial_taken_back_at_its_count_says_each_count_of_its_decisions",),
+        'every count a reason gives is "x of n" on one scale',
+    ),
+    Mutant(
+        "gain-never-gone",
+        "policy",
+        "policy.py",
+        "        if again.decisions >= MIN_DECISIONS and again.mean <= 0.0:\n",
+        "        if False:\n",
+        (f"{_RULES}::test_a_kept_value_whose_gain_is_gone_is_taken_back",),
+        "a kept value whose gain is gone is taken back",
+    ),
+    Mutant(
+        "gain-gone-without-the-practice-half",
+        "policy",
+        "policy.py",
+        "        if again.decisions >= MIN_DECISIONS and again.mean <= 0.0:\n",
+        "        if True:\n",
+        (f"{_RULES}::test_a_kept_value_whose_gain_is_gone_is_taken_back",),
+        "the gain is gone only when the practice half, measured again, shows none either",
+    ),
+    Mutant(
+        "kept-not-clear-recorded-as-held",
+        "policy",
+        "policy.py",
+        '        return found("undecided", f"not clear: {_counts(added, other)}")\n',
+        '        return found("accept", f"not clear: {_counts(added, other)}")\n',
+        (f"{_RULES}::test_a_kept_value_whose_gain_is_gone_is_taken_back",),
+        "a check that is not clear leaves the value as it is and the last record as it was",
+    ),
+    Mutant(
+        "kept-held-on-too-few",
+        "policy",
+        "policy.py",
+        (
+            "    if added.decisions < MIN_DECISIONS:\n"
+            "        return found(\n"
+            '            "undecided",\n'
+        ),
+        '    if False:\n        return found(\n            "undecided",\n',
+        (f"{_RULES}::test_a_kept_value_on_too_few_decisions_is_left_as_it_is",),
+        (
+            "a check on fewer than 20 decisions that does not show it clearly"
+            " behind leaves a kept value as it is"
+        ),
+    ),
+    Mutant(
+        "check-says-against-the-fixed-rule",
+        "policy",
+        "policy.py",
+        '    against = "fixed" if without == FIXED else "without"\n',
+        '    against = "fixed"\n',
+        (f"{_RULES}::test_a_kept_value_is_judged_by_what_it_adds_not_against_the_fixed_rule",),
+        "a kept value's check says it compared with the rules without it",
+    ),
+    Mutant(
+        "take-back-stops-after-one",
+        "policy",
+        "policy.py",
+        "        _put(left, found.target, found.before)\n\n\n_store",
+        "        _put(left, found.target, found.before)\n        return left, taken\n\n\n_store",
+        (
+            f"{_RULES}::test_a_take_back_takes_back_every_value_that_then_has_no_effect_as_the_assistants",
+        ),
+        "after a take-back every learned value that then has no effect is taken back too",
+    ),
+    Mutant(
+        "take-back-forgets-the-one-before",
+        "policy",
+        "policy.py",
+        "        _put(left, found.target, found.before)\n\n\n_store",
+        "        _put(left, found.target, None)\n\n\n_store",
+        (f"{_RULES}::test_the_rules_without_a_value_are_what_taking_it_back_leaves",),
+        "a value taken back with another leaves the value before it on its setting",
+    ),
+    Mutant(
+        "take-back-moves-a-locked-value",
+        "policy",
+        "policy.py",
+        "if why.get(c.target) and left.get(c.target) == c.after and not locked(c.target)",
+        "if why.get(c.target) and left.get(c.target) == c.after",
+        (f"{_RULES}::test_a_value_the_person_locked_stays_resting_when_what_it_stood_beside_goes",),
+        "a value the person locked stays, resting, when what it stood beside goes",
+    ),
+    Mutant(
+        "without-ignores-an-earlier-value",
+        "policy",
+        "policy.py",
+        "    _put(texts, change.target, change.before)\n",
+        "    _put(texts, change.target, None)\n",
+        (f"{_RULES}::test_the_rules_without_a_value_are_what_taking_it_back_leaves",),
+        "the rules without a value hold the earlier learned value of its setting",
+    ),
+    Mutant(
+        "without-leaves-what-rests",
+        "policy",
+        "policy.py",
+        (
+            "    left, _taken = _taken_back(texts, active, lambda t:"
+            " bool(registry.lock_reason(surface, t)))\n"
+        ),
+        "    left = texts\n",
+        (f"{_RULES}::test_the_rules_without_a_value_are_what_taking_it_back_leaves",),
+        (
+            "the rules without a value are what taking it back leaves, values"
+            " taken back with it included"
+        ),
+    ),
+    Mutant(
+        "without-moves-a-locked-value",
+        "policy",
+        "policy.py",
+        "lambda t: bool(registry.lock_reason(surface, t))",
+        "lambda t: False",
+        (f"{_RULES}::test_the_rules_without_a_value_keep_a_value_the_person_locked_resting",),
+        "the rules without a value keep a value the person locked, resting",
+    ),
+    Mutant(
+        "page-measures-the-whole-log",
+        "policy",
+        "policy.py",
+        (
+            '    tally = compare(in_effect, FIXED, _half(log_, "gate")) if'
+            " in_effect != FIXED else Tally()\n"
+        ),
+        "    tally = compare(in_effect, FIXED, log_) if in_effect != FIXED else Tally()\n",
+        (f"{_RULES}::test_the_pages_first_row_counts_the_gates_half_only",),
+        "the page's first row counts the gate's half only",
+    ),
+    Mutant(
+        "page-says-running-without-folio",
+        "policy",
+        "policy.py",
+        '        "running": store is not None,\n',
+        '        "running": True,\n',
+        (f"{_RULES}::test_the_page_shows_the_values_while_folio_is_not_running",),
+        "the page says when Folio is not running and measures nothing then",
+    ),
+    Mutant(
+        "rest-off-step-said-outside",
+        "policy",
+        "policy.py",
+        '                code="step",\n',
+        '                code="outside",\n',
+        (f"{_RULES}::test_why_a_value_rests_is_said_for_a_page_to_word",),
+        "a value off its steps rests with its own reason, not as outside the limits",
     ),
     Mutant(
         "round-every-hour",

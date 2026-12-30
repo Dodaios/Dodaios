@@ -154,8 +154,10 @@ class LockSnapshot:
 class Handler(Protocol):
     """Reads and writes the live text of one surface. ``None`` means "does not exist".
 
-    A handler may also offer ``resting() -> dict[str, str]``: the targets whose stored text
-    has no effect, with why; after a take-back the registry takes back what rests then.
+    A handler may also offer ``cascade(active, locked) -> list[tuple[Change, str]]``: after
+    a take-back, the changes of ``active`` (its surface's, in effect) whose stored text has
+    no effect beside the others then, in the order to take them back, each with why;
+    ``locked(target)`` says whether the person locked one. The registry takes them back.
     """
 
     def read(self, target: str) -> str | None: ...
@@ -657,31 +659,23 @@ class SelfChangeRegistry:
             return done
 
     def _revert_resting(self, surface: Surface) -> list[Change]:
-        """After a take-back: a learned change still in effect whose value its handler now
-        says has no effect (``resting()``, as a value of Folio's rules that could only stand
-        beside the one taken back) is taken back too, the newest first, with the handler's
-        reason, so nothing is called in effect that has none. A locked one stays. A handler
-        without ``resting`` has nothing that rests."""
-        handler = self._handlers.get(surface)
-        resting = getattr(handler, "resting", None)
+        """After a take-back: every learned change still in effect whose value its handler now
+        says has no effect (``cascade``, as a value of Folio's rules that could only stand
+        beside the one taken back) is taken back too, in the handler's order, with its
+        reason, so nothing is called in effect that has none. The take-back is the
+        assistant's, not the person's. A locked one stays. A handler without ``cascade`` has
+        nothing that rests."""
+        cascade = getattr(self._handlers.get(surface), "cascade", None)
+        if cascade is None:
+            return []
+        active = [
+            c
+            for c in self.store.list(states=tuple(ACTIVE_STATES), limit=500)
+            if c.surface is surface
+        ]
         done: list[Change] = []
-        while handler is not None and resting is not None:
-            why = resting()
-            active = self.store.list(states=tuple(ACTIVE_STATES), limit=500)
-            found = next(
-                (
-                    c
-                    for c in sorted(active, key=lambda c: -c.seq)
-                    if c.surface is surface
-                    and why.get(c.target)
-                    and handler.read(c.target) == c.after
-                    and not self.lock_reason(surface, c.target)
-                ),
-                None,
-            )
-            if found is None:
-                return done
-            note = f"no effect once another value was taken back: {why[found.target]}"[:500]
+        for found, why in cascade(active, lambda target: bool(self.lock_reason(surface, target))):
+            note = f"no effect once another value was taken back: {why}"[:500]
             moved = self._revert_one(found, GATE)
             self.store.set_note(moved.id, note)
             done.append(moved)

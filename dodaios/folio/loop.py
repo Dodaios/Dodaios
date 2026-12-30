@@ -298,7 +298,8 @@ class Folio:
 
     def _learn_rules(self, stamp: int) -> bool:
         """Blocking: the learning round of Folio's rules, when one is due. True when a value
-        moved (let in, taken back, kept or proposed)."""
+        moved (let in, taken back, kept or proposed) or a kept value's check was recorded,
+        which the page shows."""
         if self._policy_round is None:
             return False
         try:

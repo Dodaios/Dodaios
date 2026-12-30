@@ -80,8 +80,10 @@ started instead and how the build ended. They hold no titles or prompts. About
 once a day your assistant may try one changed number or order of how it
 chooses against them: the change goes in only when, on the builds drawn by lot,
 it would have started more builds that merged unchanged than the way it
-shipped with and than the way it chooses now. It is checked again every day,
-and taken back as soon as it does clearly worse than either. Such a change is
+shipped with and than the way it chooses now. It is kept after a trial only when
+it still does better, and then checked again every day by what it adds: it is
+taken back when choosing without it does clearly better, or when the gain it was
+let in for is gone. Such a change is
 listed in [Self-Improvement](self-improvement), where you can take it back or
 lock it.
 

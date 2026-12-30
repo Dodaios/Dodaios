@@ -60,8 +60,9 @@ decisions drawn by lot, the fixed rule in 6 of 24"); the differences in points
 and the shares stay on the Self-improvement page, one click away. What was seen
 after a value of Folio's rules went in says what it was measured on: "Held on
 16 new decisions drawn by lot" (its trial), "Held again on 48 decisions drawn by
-lot from the half the learner never sees, across the whole log" (a check after an
-app update), or "Taken back: it had no effect in this version".
+lot from the half the learner never sees, across the whole log" (a kept value's
+check, every round, against the rules without it), or "Taken back: it had no
+effect in this version".
 
 ## Two tracks, never mixed
 

@@ -102,7 +102,8 @@
       "note_title": "A note it wrote for itself",
       "note_gone": "This note is gone from the memory.",
       "not_measured": "not measured yet",
-      "folio_only": "Nothing else yet: what Folio learned for its own rules is listed under Folio's own rules."
+      "folio_only": "Nothing else yet: what Folio learned for its own rules is listed under Folio's own rules.",
+      "kinds_folio": "Four kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, notes it wrote for itself, which are in effect but not measured yet, and values of Folio's own rules, proved on its decisions drawn by lot, listed here while their own section cannot be read."
     },
     "locks": {
       "title": "Locked by you",
@@ -358,7 +359,7 @@
     },
     "folio": {
       "title": "Folio's own rules",
-      "about": "One of the rules Folio picks its next work by, learned from Folio's decision log. It goes in only when it does better than the fixed rule and than the rules without it, on decisions drawn by lot. Every round judges it again, and it is taken back as soon as it does clearly worse than either.",
+      "about": "One of the rules Folio picks its next work by, learned from Folio's decision log. On decisions drawn by lot, it goes in only when it does better than the fixed rule and than the rules in effect, and is kept after its trial only when it still does better than the fixed rule and than the rules without it. Once kept, every round judges it again by what it adds: it is taken back when the rules without it do clearly better, or when the gain it was let in for is gone.",
       "measure_title": "The rules in effect against the fixed rule",
       "fixed_in_effect": "Folio runs on the fixed rule: no learned value is in effect.",
       "counts": "merged as built in {learned} of {n} decisions drawn by lot, the fixed rule in {fixed} of {n}",
@@ -430,8 +431,16 @@
         "unreadable": "The stored value cannot be read.",
         "outside": "This version allows {low} to {high}.",
         "order": "This version orders other names.",
-        "beside": "It cannot stand beside these values: {others}."
-      }
+        "beside": "It cannot stand beside these values: {others}.",
+        "step": "This version allows {low} to {high}, in steps of {step}.",
+        "number": "This version holds a number here.",
+        "whole": "This version holds a whole number here."
+      },
+      "counts_without": "merged as built in {learned} of {n} decisions drawn by lot, without it in {fixed} of {n}",
+      "range_better_without": "better than without it",
+      "range_worse_without": "worse than without it",
+      "guard_without": "Would start work the fixed rule counts as mastered in {learned} of {of} decisions drawn by lot, without it in {fixed} of {of}.",
+      "held": "held again on {n} decisions drawn by lot"
     }
   }
 }

@@ -1311,6 +1311,14 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(screen.getByTestId("folio-pane").textContent).not.toContain("it was mastered before");
   });
 
+  it("says losing ground over the span the rules in effect read, not the shipped five", async () => {
+    Object.assign(state.record[0].cells[0], { standing: "losing", mastered_at: { clean: 3, of: 4 } });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const said = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-state");
+    expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last 4 runs, and is not now.");
+  });
+
   it("a project without a settled run has no such rows, and its section is not shown", async () => {
     renderView();
     await screen.findByTestId("folio-project");

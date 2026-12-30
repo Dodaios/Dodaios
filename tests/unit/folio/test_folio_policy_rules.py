@@ -32,7 +32,7 @@ from dodaios.folio.decisions import Offered
 from dodaios.folio.store import FolioStore, Proposal
 from dodaios.self_change import OWNER, Draft, SelfChangeRegistry, State, Surface
 from dodaios.self_change.gate import Gate, folio_policy_valid
-from dodaios.self_change.registry import LOCKED_REASON, STOPPED_REASON
+from dodaios.self_change.registry import LOCKED_REASON, STOPPED_REASON, UNREADABLE_REASON
 from tests.fakes.fake_range import FakeRange
 from tests.unit.folio.policy_log import (
     DAY,
@@ -214,6 +214,43 @@ def test_every_value_has_limits_and_the_shipped_one_keeps_them() -> None:
         policy.Policy.of({"no.such": 1})
 
 
+def _table() -> dict[str, tuple[str, str, str]]:
+    """The table of values in docs/folio.md: each name with what it ships with, its limits
+    and whether the log judges it, as the table words them (a row of names split up)."""
+    text = (Path(__file__).resolve().parents[3] / "docs" / "folio.md").read_text(encoding="utf-8")
+    head = "| Value | Ships with | Limits | Judged on the log |"
+    rows = text.split(head, 1)[1].split("\n\n", 1)[0].splitlines()[2:]
+    found: dict[str, tuple[str, str, str]] = {}
+    for row in rows:
+        value, ships, limits, judged = (cell.strip() for cell in row.strip("|").split(" | "))
+        names = [part.split("`")[1] for part in value.split(":")[0].split(", ")]
+        if len(names) == 1:
+            found[names[0]] = (ships, limits, judged)
+            continue
+        for name, one, bounds in zip(names, ships.split(", "), limits.split(", "), strict=True):
+            found[name] = (one, bounds.replace("–", " to "), judged)
+    return found
+
+
+def test_the_table_of_values_is_the_policys() -> None:
+    """docs/folio.md lists every value with what it ships with, its limits and whether the
+    log judges it: the table and the policy say the same of each."""
+    table = _table()
+    assert sorted(table) == sorted(setting.name for setting in policy.SETTINGS)
+    for setting in policy.SETTINGS:
+        ships, limits, judged = table[setting.name]
+        assert judged == ("yes" if setting.replayed else "no"), setting.name
+        if setting.is_order:
+            assert limits == "any order", setting.name
+            assert [word.split()[0] for word in ships.split(", ")] == list(setting.default)
+            continue
+        low, high = (float(bound) for bound in limits.split(",")[0].split(" to "))
+        assert (float(ships), low, high) == (setting.default, setting.low, setting.high), (
+            setting.name
+        )
+        assert ("in quarters" in limits) == (setting.step == 0.25), setting.name
+
+
 def test_every_kind_of_work_is_tried_twice_at_least() -> None:
     """The progress divides by half the runs, which one run leaves at none."""
     assert policy.INDEX["choice.try_first"].low >= 2
@@ -284,7 +321,12 @@ def test_limits_between_values_keep_a_band_honest() -> None:
         policy.Policy.of({"goal.source_target": 2, "goal.source_span": 4})
     with pytest.raises(policy.PolicyError, match="cannot show"):
         policy.Policy.of({"choice.flat_gain": 3, "cell.progress_span": 2})
+    with pytest.raises(policy.PolicyError, match="opens at 5 of 4"):
+        policy.Policy.of({"goal.source_open_at": 5, "goal.source_target": 0})
+    with pytest.raises(policy.PolicyError, match="lower median"):
+        policy.Policy.of({"goal.nudges_target": 2})
     assert policy.Policy.of({"cell.mastered_span": 4, "cell.mastered_clean": 3})
+    assert policy.Policy.of({"choice.flat_gain": 2, "cell.progress_span": 2})
 
 
 def test_the_gate_check_refuses_what_it_cannot_measure_or_carries_more() -> None:
@@ -352,33 +394,77 @@ def test_a_set_that_breaks_a_limit_keeps_the_most_that_fit(tmp_path: Path) -> No
     assert resting.fields == {"together": [{"name": "cell.mastered_clean", "value": 4}]}
 
 
-def test_the_rules_without_a_value_keep_the_others_that_still_fit() -> None:
-    """What a value adds is judged against the rules as a take-back would leave them: a span
-    that could only stand beside it rests, the rest stay."""
-    rules = policy.Policy.of({"cell.mastered_clean": 3, "cell.mastered_span": 3, **SCOUT_FIRST})
-    without = policy._without(rules, "cell.mastered_clean", None)  # noqa: SLF001
-    assert without == policy.Policy.of(SCOUT_FIRST)
-    assert policy._without(rules, "choice.sources", None).changed() == {  # noqa: SLF001
+def test_the_rules_without_a_value_are_what_taking_it_back_leaves(
+    registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """What a value adds is judged against the rules a take-back leaves, as the registry
+    leaves them: taking back a clean count of three also takes back the span of three that
+    could only stand beside it, and the span of four before that is in effect again; a
+    later value of a setting is judged against the earlier one, not the shipped value."""
+    clean = kept(registry, rules, "cell.mastered_clean", 3)
+    kept(registry, rules, "cell.mastered_span", 4)
+    three = kept(registry, rules, "cell.mastered_span", 3)
+    kept(registry, rules, "choice.doubt", 1.25)
+    more = kept(registry, rules, "choice.doubt", 1.5)
+
+    def without(change_id: str) -> dict[str, Any]:
+        found = registry.store.get(change_id)
+        assert found is not None
+        return policy._without(registry, found).changed()  # noqa: SLF001
+
+    assert without(more) == {
         "cell.mastered_clean": 3,
         "cell.mastered_span": 3,
+        "choice.doubt": 1.25,
     }
+    left = without(clean)
+    assert left == {"cell.mastered_span": 4, "choice.doubt": 1.5}
+    registry.rollback(clean, OWNER)
+    assert policy.current().changed() == left, "the registry leaves what the check judged against"
+    assert state_of(registry, three) is State.REVERTED
+
+
+def test_the_rules_without_a_value_keep_a_value_the_person_locked_resting(
+    registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """As the registry leaves it: a span of three the person locked stays, resting, when the
+    clean count it stood beside is taken back, so the span of four before it is not in
+    effect again: the shipped five is."""
+    clean = kept(registry, rules, "cell.mastered_clean", 3)
+    kept(registry, rules, "cell.mastered_span", 4)
+    kept(registry, rules, "cell.mastered_span", 3)
+    assert registry.lock(Surface.FOLIO_POLICY, "cell.mastered_span") is True
+    found = registry.store.get(clean)
+    assert found is not None
+    left = policy._without(registry, found).changed()  # noqa: SLF001
+    assert left == {}
+    registry.rollback(clean, OWNER)
+    assert policy.current().changed() == left
 
 
 def test_why_a_value_rests_is_said_for_a_page_to_word(tmp_path: Path) -> None:
+    """Outside the limits, off the steps within them, not a number, not a whole number, not
+    an order of the names, no such setting, unreadable: each its own code."""
     path = tmp_path / policy.FILE_NAME
     texts = {
         "cell.mastered_span": json.dumps({"base": 5, "value": 11}),
+        "choice.doubt": json.dumps({"base": 1.0, "value": 1.1}),
+        "choice.wait_weight": json.dumps({"base": 0.5, "value": "much"}),
+        "choice.try_first": json.dumps({"base": 2, "value": 2.5}),
         "choice.sources": json.dumps({"base": [], "value": ["scout", "forum"]}),
         "no.such": json.dumps({"base": 1, "value": 2}),
-        "choice.doubt": "{not json",
+        "rest.days": "{not json",
     }
     path.write_text(json.dumps(texts), encoding="utf-8")
     found = {e.name: (e.code, dict(e.fields)) for e in policy.PolicyStore(path).entries()}
     assert found == {
         "cell.mastered_span": ("outside", {"low": 3, "high": 5, "step": 1}),
+        "choice.doubt": ("step", {"low": 0.5, "high": 2.0, "step": 0.25}),
+        "choice.wait_weight": ("number", {"low": 0.25, "high": 2.0, "step": 0.25}),
+        "choice.try_first": ("whole", {"low": 2, "high": 5, "step": 1}),
         "choice.sources": ("order", {}),
         "no.such": ("unknown", {}),
-        "choice.doubt": ("unreadable", {}),
+        "rest.days": ("unreadable", {}),
     }
 
 
@@ -428,6 +514,21 @@ def test_too_few_decisions_drawn_by_lot_say_so() -> None:
     )
     trial = policy.hold(policy.Policy.of(SCOUT_FIRST), log.decisions).public()["counts"]
     assert (trial["too_few"], trial["need"]) == (False, 0)
+
+
+def test_the_gate_turns_down_on_fewer_than_twenty_decisions_what_is_clearly_worse() -> None:
+    """Too few waits only when nothing else decides: clearly behind, or falling foul of the
+    guardrail, turns a candidate down on any number of decisions."""
+    log = Log()
+    log.mastered_pays(5)
+    found = policy.judge(policy.Policy.of(GAMED), log.decisions)
+    assert found.tally.decisions < policy.MIN_DECISIONS
+    assert str(found.verdict) == "reject" and "counts as mastered" in found.reason
+    log = Log()
+    log.sources_pays(9, pays=False)
+    found = policy.judge(policy.Policy.of(SCOUT_FIRST), log.decisions)
+    assert found.tally.decisions < policy.MIN_DECISIONS
+    assert str(found.verdict) == "reject" and "clearly behind" in found.reason
 
 
 def test_runs_that_have_not_ended_count_for_nothing() -> None:
@@ -526,6 +627,43 @@ def test_the_gate_weighs_a_draw_by_the_proposals_it_was_drawn_among() -> None:
     assert (found.tally.rule_clean, found.tally.reference_clean) == (300, 700)
     replayed = decisions.replay(lambda d: policy.pick(candidate, d), log.decisions)["lot"]
     assert (replayed["outcomes"]["clean"], replayed["known"]) == (300, 1000)
+
+
+def _wide(log: Log, *, half: str = "gate") -> None:
+    """One decision drawn among 30 proposals, whose lot fell on one no rule starts."""
+    pool = [offer("i", source="issue"), offer("s")] + [offer(f"e{n}", place=1) for n in range(28)]
+    log.add(pool, "e0", "failed", half=half)
+
+
+def test_one_decision_drawn_among_many_proposals_leaves_the_rest_deciding() -> None:
+    """A range divided by one largest weight for all would shrink every other difference
+    towards zero: the decisions drawn among the most proposals, at most one in ten, are read
+    apart, and the rest still decide, at the gate and when a kept value is judged again."""
+    good = Log()
+    good.sources_pays(40)
+    _wide(good)
+    found = policy.judge(policy.Policy.of(SCOUT_FIRST), good.decisions)
+    assert found.accepted, found.reason
+    bad = Log()
+    bad.sources_pays(40, pays=False)
+    _wide(bad)
+    found = policy.recheck(policy.Policy.of(SCOUT_FIRST), bad.decisions)
+    assert str(found.verdict) == "reject" and "clearly behind" in found.reason
+    assert -1.0 <= found.low <= found.high < 0.0
+    assert found.mean == pytest.approx(-80 / 81), "the weighted mean of every difference"
+
+
+def test_each_part_of_a_range_is_read_at_its_share_of_the_level(ranged: FakeRange) -> None:
+    """The common part, divided by its own largest weight (2), at 80 of 81 of the level; the
+    wide one, divided by its own (30), at 1 of 81: wrong together no more often than one."""
+    log = Log()
+    log.sources_pays(40)
+    _wide(log)
+    tally = policy.compare(policy.Policy.of(SCOUT_FIRST), policy.FIXED, log.decisions)
+    policy._interval(tally)  # noqa: SLF001
+    assert [len(given) for given in ranged.given] == [80, 1]
+    assert sorted(set(ranged.given[0])) == [0.0, 1.0] and ranged.given[1] == [0.0]
+    assert ranged.levels == pytest.approx([policy.LEVEL * 80 / 81, policy.LEVEL / 81])
 
 
 def test_the_counts_shown_never_say_more_than_the_decisions_drawn() -> None:
@@ -683,6 +821,49 @@ def test_a_trial_that_adds_nothing_to_the_rules_without_it_is_never_kept() -> No
     )
 
 
+def test_a_trial_taken_back_at_its_count_says_each_count_of_its_decisions() -> None:
+    """30 decisions drawn among ten: the runs a rule agrees with stand for more decisions
+    than were drawn, so every count the reason gives is scaled as the page shows it, never
+    above 30, and the fixed rule is named once when it is the rules without the value."""
+    pool = [offer("i", source="issue"), offer("s")] + [offer(f"e{n}", place=1) for n in range(8)]
+    log = Log()
+    for n in range(6):
+        log.add(pool, "i", "clean" if n < 4 else "failed")
+    for n in range(5):
+        log.add(pool, "s", "clean" if n < 3 else "failed")
+    for n in range(19):
+        log.add(pool, f"e{n % 8}", "failed")
+    found = policy.hold(policy.Policy.of(SCOUT_FIRST), log.decisions)
+    assert str(found.verdict) == "reject"
+    assert found.reason.endswith(
+        "merged as built in 15 of 30 decisions drawn by lot, the fixed rule in 20"
+    )
+    candidate = policy.Policy.of({**SCOUT_FIRST, "choice.doubt": 1.25})
+    found = policy.hold(candidate, log.decisions, without=policy.Policy.of(SCOUT_FIRST))
+    assert str(found.verdict) == "reject"
+    assert found.reason.endswith(
+        "merged as built in 15 of 30 decisions drawn by lot, the fixed rule in 20, "
+        "the rules without it in 15"
+    ), found.reason
+    # The rules without it (team talk first) agree with the lot most often: all three counts
+    # are scaled by what their runs stand for, 80 decisions, never two scales.
+    pool = [offer("i", source="issue"), offer("s"), offer("g", source="signal")]
+    pool += [offer(f"e{n}", place=1) for n in range(7)]
+    log = Log()
+    for picked, clean, times in (("i", 4, 6), ("s", 3, 5), ("g", 2, 8), ("e0", 0, 11)):
+        for n in range(times):
+            log.add(pool, picked, "clean" if n < clean else "failed")
+    signal_first = {"choice.sources": ("signal", "issue", "scout", "idea")}
+    found = policy.hold(
+        policy.Policy.of(SCOUT_FIRST), log.decisions, without=policy.Policy.of(signal_first)
+    )
+    assert str(found.verdict) == "reject", found.reason
+    assert found.reason.endswith(
+        "merged as built in 11 of 30 decisions drawn by lot, the fixed rule in 15, "
+        "the rules without it in 8"
+    ), found.reason
+
+
 def test_a_trial_clearly_worse_than_the_rules_without_it_is_taken_back_at_once() -> None:
     log = Log()
     _with_and_without(log, sources=5, due=8)
@@ -769,13 +950,17 @@ def test_a_kept_value_that_hurts_is_taken_back_not_the_older_one(
     assert state_of(registry, newer) is State.REVERTED
     assert state_of(registry, older) is State.LIVE
     assert policy.current().changed() == SCOUT_FIRST
-    assert [(r["step"], r["outcome"]) for r in report["checked"]] == [("recheck", "reverted")]
+    assert [(r["step"], r["outcome"]) for r in report["checked"]] == [
+        ("recheck", "reverted"),
+        ("recheck", "live"),
+    ]
 
 
-def test_a_kept_value_is_taken_back_once_the_rules_with_it_are_clearly_behind_the_fixed_rule(
+def test_a_kept_value_is_taken_back_once_the_rules_without_it_are_clearly_ahead(
     folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
 ) -> None:
-    """Kept only while it does not do clearly worse: the world turned, every round sees it."""
+    """Kept only while the rules without it do not do clearly better: the world turned,
+    every round sees it."""
     change = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
     log = Log()
     log.sources_pays(10)
@@ -787,20 +972,53 @@ def test_a_kept_value_is_taken_back_once_the_rules_with_it_are_clearly_behind_th
     assert policy.current() == policy.FIXED
 
 
-def test_a_value_clearly_behind_the_fixed_rule_goes_though_not_behind_the_rules_without_it(
+def test_a_kept_value_is_judged_by_what_it_adds_not_against_the_fixed_rule(
     folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
 ) -> None:
-    """The rules in effect are never left clearly behind the fixed rule: the newest goes
-    first, though beside the older value it changes nothing, then the older one."""
+    """As the night keeps a change: with it against without it. The newer value changes no
+    pick beside the older one and stays, though the rules with it are clearly behind the
+    fixed rule; the older one, which the rules without it beat clearly, goes."""
     older = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
     newer = kept(registry, rules, "choice.doubt", 1.25)
     log = Log()
     log.sources_pays(12, pays=False)
     one_round(folio, registry, log)
     assert (state_of(registry, newer), state_of(registry, older)) == (
-        State.REVERTED,
+        State.LIVE,
         State.REVERTED,
     )
+    assert policy.current().changed() == {"choice.doubt": 1.25}
+    (held,) = registry.store.evidence(newer)
+    assert held["evidence"]["counts"]["against"] == "without", "said against the rules without it"
+
+
+def _gain_gone(log: Log, *, practice: int, pays: bool) -> None:
+    """On the gate's half the rules with :data:`SCOUT_FIRST` do a little worse than without
+    it (10 decisions for it, 11 against), not clearly; on the practice half ``practice``
+    pairs for it (``pays``) or against it."""
+    log.sources_pays(10)
+    log.sources_pays(11, pays=False)
+    log.sources_pays(practice, half="practice", pays=pays)
+
+
+def test_a_kept_value_whose_gain_is_gone_is_taken_back(
+    folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """The night's take-back: worse than without it on the gate's half and no better on the
+    practice half, each on at least twenty decisions. Worse but not clearly, while the
+    practice half still shows a gain, or shows too little, it stays as it is, unrecorded."""
+    change = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
+    for practice, pays in ((10, True), (9, False)):
+        log = Log()
+        _gain_gone(log, practice=practice, pays=pays)
+        assert one_round(folio, registry, log)["checked"] == []
+        assert state_of(registry, change) is State.LIVE
+        assert registry.store.evidence(change) == [], "a check that is not clear leaves no record"
+    log = Log()
+    _gain_gone(log, practice=10, pays=False)
+    report = one_round(folio, registry, log)
+    assert state_of(registry, change) is State.REVERTED
+    assert "the gain it was let in for is gone" in report["checked"][0]["reason"]
 
 
 def test_a_kept_value_that_falls_foul_of_the_guardrail_is_taken_back(
@@ -817,8 +1035,8 @@ def test_a_kept_value_that_falls_foul_of_the_guardrail_is_taken_back(
 def test_a_kept_value_is_judged_on_the_gates_half_only(
     folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
 ) -> None:
-    """The practice half is the learner's: what it says neither takes a kept value back nor
-    keeps it."""
+    """The gate's half judges it: the practice half, the learner's, neither takes back a
+    value the gate's half shows ahead nor keeps one it shows clearly behind."""
     change = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
     log = Log()
     log.sources_pays(10)
@@ -832,22 +1050,33 @@ def test_a_kept_value_is_judged_on_the_gates_half_only(
     assert state_of(registry, change) is State.REVERTED
 
 
-def test_a_kept_value_that_holds_is_recorded_after_an_app_update_only(
+def test_a_kept_value_on_too_few_decisions_is_left_as_it_is(
     folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
 ) -> None:
+    """Fewer than twenty decisions on the gate's half that do not show it clearly behind:
+    the check neither keeps it on record nor takes it back."""
+    change = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
+    log = Log()
+    log.sources_pays(9)
+    assert one_round(folio, registry, log)["checked"] == []
+    assert state_of(registry, change) is State.LIVE and registry.store.evidence(change) == []
+
+
+def test_a_kept_value_that_holds_is_recorded_every_round(
+    folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """Every round judges a kept value again, and a check that holds is recorded each time,
+    as the night records its checks: the case file says when it was last checked."""
     change = kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
     log = Log()
     log.sources_pays(10)
-    one_round(folio, registry, log, app="6.1.1")
-    one_round(folio, registry, log, app="6.1.1")
-    assert registry.store.evidence(change) == [], "a check that holds leaves nothing"
-    one_round(folio, registry, log, app="6.2.0")
-    (row,) = registry.store.evidence(change)
-    assert (row["step"], row["verdict"], row["evidence"]["split"]) == (
-        "settle",
-        "accept",
-        "recheck",
-    )
+    one_round(folio, registry, log)
+    one_round(folio, registry, log)
+    rows = registry.store.evidence(change)
+    assert [(r["step"], r["verdict"], r["evidence"]["split"]) for r in rows] == [
+        ("settle", "accept", "recheck"),
+        ("settle", "accept", "recheck"),
+    ]
     assert state_of(registry, change) is State.LIVE
 
 
@@ -934,6 +1163,31 @@ def test_a_value_the_person_locked_stays_resting_when_what_it_stood_beside_goes(
     assert (resting.name, resting.code) == ("cell.mastered_span", "beside")
 
 
+def test_a_take_back_takes_back_every_value_that_then_has_no_effect_as_the_assistants(
+    registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """After the person's take-back, every learned value in effect that has no effect then
+    goes too: the span that could only stand beside the clean count, and a value an older
+    version stored outside today's limits. They are the assistant's take-backs, never the
+    person's, so the Learning Book does not say the person took them back."""
+    clean = kept(registry, rules, "cell.mastered_clean", 3)
+    three = kept(registry, rules, "cell.mastered_span", 3)
+    wider = kept(registry, rules, "choice.doubt", 1.25)
+    stored = json.dumps({"base": 1.0, "value": 2.5}, sort_keys=True, separators=(",", ":"))
+    with registry.store._lock:  # noqa: SLF001 - as an older version with wider limits left it
+        registry.store._db().execute(  # noqa: SLF001
+            "UPDATE changes SET after_text = ? WHERE id = ?", (stored, wider)
+        )
+        registry.store._db().commit()  # noqa: SLF001
+    rules.write("choice.doubt", stored)
+    registry.rollback(clean, OWNER)
+    assert [state_of(registry, c) for c in (clean, three, wider)] == [State.REVERTED] * 3
+    for cascaded in (three, wider):
+        moves = [m for m in registry.store.history(cascaded) if m.get("dst") == "reverted"]
+        assert moves and moves[-1]["actor"] != OWNER, moves
+    assert policy.current() == policy.FIXED
+
+
 # ------------------------------------------------------------------ the learner
 
 
@@ -1011,6 +1265,72 @@ def test_the_learner_proposes_only_what_does_better_than_the_fixed_rule_too(
     for _ in range(10):  # the fixed rule starts c, which merges more often still
         log.due("c", "clean", half="practice")
     assert one_round(folio, registry, log)["proposed"] is None
+
+
+def test_the_learner_proposes_only_what_does_better_than_the_rules_in_effect(
+    folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """With the scout first in effect, practice decisions where it pays leave no neighbour
+    better than the rules in effect (some only as good, others ahead of the fixed rule): the
+    learner proposes nothing, and the one place a candidate has stays free."""
+    kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
+    log = Log()
+    log.sources_pays(10, half="practice")
+    assert one_round(folio, registry, log)["proposed"] is None
+
+
+def test_the_learner_proposes_nothing_while_a_value_is_on_trial(
+    folio: FolioStore, registry: SelfChangeRegistry
+) -> None:
+    """One value at a time: while one is on trial, practice decisions that favour another
+    leave it unproposed."""
+    log = Log()
+    log.sources_pays(10)
+    trial = admit(folio, registry, log, "choice.sources", SCOUT_FIRST["choice.sources"])
+    for _ in range(12):
+        log.due("b", "clean", half="practice")
+        log.due("c", "failed", half="practice")
+    report = one_round(folio, registry, log)
+    assert state_of(registry, trial) is State.TRIAL
+    assert report["proposed"] is None, report["proposed"]
+
+
+class _Values:
+    """A handler of another surface (a parameter), as the night's store would be."""
+
+    def __init__(self) -> None:
+        self.texts: dict[str, str] = {}
+
+    def read(self, target: str) -> str | None:
+        return self.texts.get(target)
+
+    def write(self, target: str, text: str | None) -> None:
+        if text is None:
+            self.texts.pop(target, None)
+        else:
+            self.texts[target] = text
+
+
+def test_folios_round_measures_and_waits_for_its_own_surface_only(
+    folio: FolioStore, registry: SelfChangeRegistry
+) -> None:
+    """A parameter of the assistant that waits for the night's gate: Folio's round neither
+    measures it nor declines it, and it does not keep Folio's learner from proposing."""
+    from dodaios.self_change.gate import PASS, CheckResult
+
+    registry.register_handler(Surface.PARAMETER, _Values())
+    registry.gate.register(Surface.PARAMETER, lambda _d, _g: CheckResult("parameter", PASS, "ok"))
+    other = registry.propose(
+        Draft(Surface.PARAMETER, "night.budget_share", "0.3", author="tuner", reason="t")
+    )
+    assert (other.state, other.waits) == (State.PROPOSED, "measurement"), other.note
+    log = Log()
+    log.sources_pays(10, half="practice")
+    report = one_round(folio, registry, log)
+    found = registry.store.get(other.id)
+    assert found is not None and found.state is State.PROPOSED, (found.state, found.note)
+    assert report["decided"] == []
+    assert report["proposed"] is not None and report["proposed"]["target"] == "choice.sources"
 
 
 def test_a_value_only_the_persons_lock_refused_is_proposed_once_it_is_unlocked(
@@ -1118,6 +1438,32 @@ def test_evidence_measured_against_a_policy_no_longer_in_effect_lets_nothing_in(
     assert policy.current() == policy.FIXED
 
 
+def test_a_candidate_shown_better_on_the_first_round_after_thirty_days_goes_in(
+    folio: FolioStore, registry: SelfChangeRegistry
+) -> None:
+    """Only a candidate the log could not decide in 30 days is declined: one shown better on
+    the first round after them (the app was off) goes on trial."""
+    change = propose(registry, "choice.sources", SCOUT_FIRST["choice.sources"])
+    log = Log()
+    log.sources_pays(10)
+    one_round(folio, registry, log, now=wall() + policy.WAIT_MS + DAY)
+    assert state_of(registry, change.id) is State.TRIAL
+
+
+def test_a_candidate_that_no_longer_fits_the_rules_in_effect_is_declined_at_once(
+    folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """A span of three proposed beside a clean count of three: once the clean count is taken
+    back, it cannot stand beside the shipped four, and the next round declines it."""
+    clean = kept(registry, rules, "cell.mastered_clean", 3)
+    span = propose(registry, "cell.mastered_span", 3)
+    assert state_of(registry, span.id) is State.PROPOSED
+    registry.rollback(clean, OWNER)
+    report = one_round(folio, registry, Log())
+    assert state_of(registry, span.id) is State.BLOCKED
+    assert report["decided"][0]["reason"] == "it does not fit the policy in effect"
+
+
 # ------------------------------------------------------------------ what the learner skips
 
 
@@ -1202,6 +1548,19 @@ def test_a_value_the_stop_refused_is_proposed_once_the_stop_is_lifted(
     assert proposed is not None and proposed["target"] == "choice.sources"
 
 
+def test_a_value_refused_only_while_the_locks_could_not_be_read_is_proposed(
+    folio: FolioStore, registry: SelfChangeRegistry
+) -> None:
+    """Refused only because the person's locks could not be read, never by the gate: the
+    learner does not leave it out."""
+    change = propose(registry, "choice.sources", SCOUT_FIRST["choice.sources"])
+    registry.store.move(change.id, State.BLOCKED, actor="lock", note=UNREADABLE_REASON)
+    log = Log()
+    _favours_sources(log)
+    proposed = one_round(folio, registry, log)["proposed"]
+    assert proposed is not None and proposed["target"] == "choice.sources"
+
+
 # ------------------------------------------------------------------ what the page reads
 
 
@@ -1222,6 +1581,20 @@ def test_the_page_reads_what_the_round_measured_and_never_replays(
     assert policy.overview(folio, registry)["learned_differs"] is False
     learned(rules, LEARNING_FIRST)
     assert policy.overview(folio, registry)["measure"] is None, "not the rules it measured"
+
+
+def test_the_pages_first_row_counts_the_gates_half_only(
+    folio: FolioStore, registry: SelfChangeRegistry, rules: policy.PolicyStore
+) -> None:
+    """The rules in effect against the fixed rule on the gate's half: the practice half, the
+    learner's, is not counted there."""
+    kept(registry, rules, "choice.sources", SCOUT_FIRST["choice.sources"])
+    log = Log()
+    log.sources_pays(10)
+    log.sources_pays(10, half="practice", pays=False)
+    one_round(folio, registry, log)
+    measure = policy.overview(folio, registry)["measure"]
+    assert (measure["decisions"], measure["certain"]) == (20, True) and measure["low"] > 0
 
 
 def test_the_page_lists_the_values_the_newest_first_and_one_that_rests_as_resting(
