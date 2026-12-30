@@ -1353,8 +1353,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "area-of-the-first-file",
         "judge",
         "builder.py",
-        '"area": checks.area(changed)}',
-        '"area": checks.area(changed[:1])}',
+        "checks.area(changed)),",
+        "checks.area(changed[:1])),",
         (
             f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
             "_that_holds_them",
@@ -1404,9 +1404,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-of-a-passed-version-kept",
         "judge",
         "builder.py",
-        '    proved = [*proofs.get(judged, {}).get("proved", []), *checks.proved(said, detail)]\n',
-        '    proved = [*next(reversed(proofs.values()), {}).get("proved", []),'
-        " *checks.proved(said, detail)]\n",
+        '    earlier = proofs.get(commit, {}).get("proved", [])\n',
+        '    earlier = next(reversed(proofs.values()), {}).get("proved", [])\n',
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "only the version that was merged counts: a check an earlier version passed, which the"
         " judge passed and the critic, the person or CI sent back, stays a candidate",
@@ -1415,8 +1414,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "folder-of-a-passed-version-kept",
         "judge",
         "builder.py",
-        '"area": checks.area(changed)}',
-        '"area": next(iter(proofs.values()), {}).get("area", checks.area(changed))}',
+        '"area": area}',
+        '"area": next(iter(proofs.values()), {}).get("area", area)}',
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "a check becomes active for the folder that merged change lived in, not the folder of"
         " an earlier version",
@@ -1437,8 +1436,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge-proves-only-the-first-check",
         "judge",
         "builder.py",
-        "*checks.proved(said, detail)]",
-        "*checks.proved(said, detail)[:1]]",
+        "checks.proved(said, detail), ",
+        "checks.proved(said, detail)[:1], ",
         (f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",),
         "when a change it passed is merged, the check becomes active: every check it passed",
     ),
@@ -1578,8 +1577,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-held-by-the-first-version-that-passed",
         "judge",
         "builder.py",
-        "    proofs[judged] = {",
-        "    proofs[next(iter(proofs), judged)] = {",
+        "    proofs[commit] = {",
+        "    proofs[next(iter(proofs), commit)] = {",
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "what the judge passed belongs to the commit it judged: a merge of a later version that"
         " passed again keeps what that version passed",
@@ -1598,8 +1597,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-of-a-commit-judged-again-replaced",
         "judge",
         "builder.py",
-        '*proofs.get(judged, {}).get("proved", []), ',
-        "",
+        '    earlier = proofs.get(commit, {}).get("proved", [])\n',
+        "    earlier: list[str] = []\n",
         (f"{_RUNS}::{_LATER}",),
         "a merge keeps every check the judge passed on the commit it merged, in any of its"
         " judgements",

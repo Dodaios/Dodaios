@@ -366,7 +366,7 @@ def test_the_tests_the_gate_runs_load():
     loaded = {{
         name: module.__file__.endswith("__init__.py")
         for name, module in list(sys.modules.items())
-        if name.partition(".")[0] in {{"conftest", "dodaios", "scripts", "tests"}}
+        if name.partition(".")[0] in {tops!r}
         and getattr(module, "__file__", None)
     }}
     with open({out!r}, "w", encoding="utf-8") as stream:
@@ -394,16 +394,18 @@ def test_every_module_the_gate_loads_is_watched(tmp_path: Path) -> None:
     assert "conftest" in names and "tests.unit.folio.test_folio_runs" in names
     out = tmp_path / "loaded.json"
     probe = tmp_path / "test_loads.py"
-    probe.write_text(LOADS.format(names=names, out=str(out)), encoding="utf-8")
+    tops = {"conftest", check.PACKAGE.partition(".")[0], "scripts", "tests"}
+    probe.write_text(LOADS.format(names=names, tops=tops, out=str(out)), encoding="utf-8")
     unseen = check.unseen_file(check.gate_distributions(), tmp_path)
     outcome = check.run_tests(None, [str(probe)], unseen)
     assert outcome.code == 0, outcome.tail
     loaded = json.loads(out.read_text(encoding="utf-8"))
+    assert {"tests.unit.folio.world", f"{check.PACKAGE}.store"} <= set(loaded)
+    assert "learning_book_routes" in {name.rpartition(".")[2] for name in loaded}
     paths = sorted(
         name.replace(".", "/") + ("/__init__.py" if package else ".py")
         for name, package in loaded.items()
     )
-    assert {"tests/unit/folio/world.py", "dodaios/ui/web/learning_book_routes.py"} <= set(paths)
     unwatched = [path for path in paths if path not in check.watched(paths)]
     assert unwatched == [], "add these to WATCHED in scripts/ci/folio_mutation_check.py"
 

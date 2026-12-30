@@ -496,19 +496,13 @@ async def _check(
         _note(deps, run, "judge", deps.say("journal.judge_failed", detail=first_line))
         return detail + "\n\nFix this, run the checks again and end with the summary."
     tested = checks.tested(list(getattr(brief, "test_commands", []) or []), detail)
-    # Per commit the judge passed: its checks, and the folder they guard from then on. A
-    # merge keeps what its own commit passed (review.settle), so a later version that never
-    # reaches the pull request takes nothing from the one that did.
-    proofs = dict(run.data.get("proofs") or {})
-    proved = [*proofs.get(judged, {}).get("proved", []), *checks.proved(said, detail)]
-    proofs[judged] = {"proved": list(dict.fromkeys(proved)), "area": checks.area(changed)}
     store.save_run(
         run,
         judged=judged,  # the one commit that is pushed or merged (publish)
         tested=judged if tested else "",  # and the one that merges without CI (review._green)
         tests=detail[:2_000],
         changed=changed[:60],
-        proofs=proofs,
+        proofs=_proven(run, judged, checks.proved(said, detail), checks.area(changed)),
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
@@ -530,6 +524,17 @@ async def _check(
     key = "journal.critic_pass" if verdict.get("verdict") == "pass" else "journal.critic_none"
     _note(deps, run, "critic", deps.say(key))
     return ""
+
+
+def _proven(run: Run, commit: str, proved: list[str], area: str) -> dict[str, Any]:
+    """The run's ``proofs`` with what the judge passed on ``commit``: per commit it passed,
+    its checks and the folder they guard from then on. A merge keeps what its own commit
+    passed (review.settle), so a later version that never reaches the pull request takes
+    nothing from the one that did; a commit judged again keeps what it passed both times."""
+    proofs = dict(run.data.get("proofs") or {})
+    earlier = proofs.get(commit, {}).get("proved", [])
+    proofs[commit] = {"proved": list(dict.fromkeys([*earlier, *proved])), "area": area}
+    return proofs
 
 
 def _pulls_in(text: str, repo: str) -> list[int]:
