@@ -29,8 +29,8 @@ applies in, leaving out the run it came from:
 * *with it*: the runs whose first prompt held it;
 * *without it*: the runs whose first prompt was written down without it, and an
   earlier version's runs that started before it existed. An earlier version kept
-  no record of what a prompt held; its runs are those that started before the
-  file was first counted (``meta`` ``lessons_counted_at``).
+  no record of what a prompt held; its runs are those this version did not open
+  (``runs.keeps_record`` 0: from before the upgrade, or after a downgrade).
 
 On neither side: a run of this version that ended before its prompt was sent
 (its worktree could not be made, its proposal was gone, no coding CLI started),
@@ -41,7 +41,11 @@ The counts are kept as runs end (``FolioStore._add_end``: ``cell_ends`` per cell
 ``lesson_ends`` per lesson and cell, ``run_ends`` per run in the order runs were
 opened), over every run however old, so reading them costs the cells a lesson
 applies in and what changed, never the history, and no count rests on the newest
-runs and proposals the overview lists.
+runs and proposals the overview lists. Only two writers change what they count: a
+run saved (``FolioStore.save_run``, the count taken back and added anew in its
+transaction), and the opening of a file this version did not count through (a
+file from before, or one an earlier version wrote since), which reads an earlier
+version's runs anew and counts every run again, in one transaction.
 
 **Judged at fixed looks** (:func:`review`). Look 1 takes the first 8 runs whose
 first prompt held the lesson, in the order they were opened (``lesson_runs``, by
@@ -58,8 +62,11 @@ before it ended, or one that ended before its prompt was sent, counts on neither
 side, so a lesson that turns runs that would be stopped into failures reads
 worse than it is, and one that turns failures into stops reads better. A run
 still open :data:`WAIT_MS` after it was opened no longer holds the look back: it
-counts as merged as built when it held the lesson and as not merged when it did
-not (or its prompt was not sent yet), and such a look never reads "better". A
+counts as merged as built when its first prompt held the lesson; as not merged
+when it was written down without it, or its prompt was not sent yet; and an
+earlier version's run, which kept no record, as not merged when it started before
+the lesson and on neither side when it started after. Such a look never reads
+"better". A
 side needs 8 runs that ended: a look short of them is spent. So whatever such a
 run turns out to be (merged, corrected, closed, failed, stopped, or failed before
 its prompt), the look archives a lesson only if the look on how it really ended
@@ -344,20 +351,20 @@ def _opened(run: Run) -> tuple[int, str]:
     return run.started_ms, run.id
 
 
-def _open_side(lesson: Lesson, run: Run, counted_at: int) -> int | None:
+def _open_side(lesson: Lesson, run: Run) -> int | None:
     """Where a run still open :data:`WAIT_MS` after it opened counts for ``lesson``: 0 with
     it (its first prompt held it), 2 without it (its first prompt was written down without
-    it, its prompt was not sent yet, or it is an earlier version's run, one with no record
-    that started before the file was first counted, ``counted_at``, and before the lesson),
-    ``None`` on neither side (the run it came from, an earlier version's run that started
-    after it). Counted merged as built with it and not merged without it, the lesson would
-    most like each of them."""
+    it; or it is a run of this version whose prompt was not sent yet; or it is an earlier
+    version's run, which kept no record, that started before the lesson was written), ``None``
+    on neither side (the run it came from; an earlier version's run that started after it).
+    Counted merged as built with it and not merged without it, the lesson would most like
+    each of them."""
     held = lessons_held(run.data)
     if run.id == lesson.run:
         return None
     if held is not None:
         return 0 if lesson.id in held else 2
-    return 2 if run.started_ms >= counted_at or run.started_ms < lesson.ts_ms else None
+    return 2 if run.keeps_record or run.started_ms < lesson.ts_ms else None
 
 
 def _look(found: LookCounts, now: int) -> tuple[Worth, int, bool] | None:
@@ -366,8 +373,8 @@ def _look(found: LookCounts, now: int) -> tuple[Worth, int, bool] | None:
     ended runs are too few on a side; ``None`` while it waits. Its runs without it are those
     of the cells it applies in opened before the last of its runs. It waits until each of
     these runs has ended or been stopped, or been open :data:`WAIT_MS`. A run open that long
-    counts as the lesson would most like it: merged as built with it, not merged without it,
-    and a run whose prompt was not sent yet as not merged without it. A side whose ended runs
+    counts as the lesson would most like it, on the side :func:`_open_side` gives it: merged
+    as built with it, not merged without it. A side whose ended runs
     are fewer than :data:`MIN_RUNS` spends the look, so such a run never archives a lesson
     the runs' real ends would keep, unless its first prompt, sent after those two weeks,
     holds the lesson and so changes which runs the look takes."""
@@ -393,7 +400,7 @@ def _look(found: LookCounts, now: int) -> tuple[Worth, int, bool] | None:
         ]
     imputed_with = imputed_without = 0
     for run in before:
-        side = _open_side(lesson, run, found.counted_at)
+        side = _open_side(lesson, run)
         if side == 0:
             counted[run.cell][0] += 1  # merged as built with it
             counted[run.cell][1] += 1

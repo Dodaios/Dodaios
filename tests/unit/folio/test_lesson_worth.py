@@ -25,8 +25,10 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from dodaios.folio import capability, goals, lesson_worth, record
+from dodaios.folio import capability, goals, lesson_worth, record, supervisor
 from dodaios.folio import investigate as inv
 from dodaios.folio import store as store_mod
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
@@ -78,13 +80,13 @@ def _ended(store: FolioStore, proposal: Proposal, *, clean: bool, held: list[int
 
 
 def _counted_again(store: FolioStore) -> FolioStore:
-    """``store``'s file opened as one this version counts for the first time: its runs so
-    far are an earlier version's (those with no record of their prompts count by the rule
-    for them)."""
+    """``store``'s file opened as one from before runs kept ``keeps_record``, which this
+    version counts for the first time: its runs so far are an earlier version's (those with
+    no record of their prompts count by the rule for them)."""
     path = store.path
     store.close()
     db = sqlite3.connect(path)
-    db.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%'")
+    db.execute("ALTER TABLE runs DROP COLUMN keeps_record")
     db.commit()
     db.close()
     return FolioStore(path)
@@ -324,13 +326,13 @@ async def test_the_idea_step_is_never_given_an_archived_lesson(
 # ------------------------------------------------------------------ worth
 
 
-def _definition(lesson: Lesson, runs: list[Run], counted_at: int) -> Worth:
+def _definition(lesson: Lesson, runs: list[Run]) -> Worth:
     """The rule of ``docs/folio.md``, read off the runs one by one: the oracle the counts Folio
     keeps as runs end are held to. In each cell the lesson applies in, leaving out the run it
     came from: with it, the settled runs whose first prompt held it; without it, those whose
-    first prompt was written down without it, and an earlier version's runs (no record,
-    started before the file was first counted, ``counted_at``) that started before it. A run
-    of this version with no record ended before its prompt was sent: on neither side."""
+    first prompt was written down without it, and an earlier version's runs (no record, and
+    no ``keeps_record``) that started before it. A run this version opened with no record
+    ended before its prompt was sent: on neither side."""
     cells = set(lesson.applies_in)
     counted: dict[str, list[int]] = {}
     for run in runs:
@@ -338,7 +340,7 @@ def _definition(lesson: Lesson, runs: list[Run], counted_at: int) -> Worth:
             continue
         if cells and run.cell not in cells:
             continue
-        side = _where(lesson, run, counted_at)
+        side = _where(lesson, run)
         if side is None:
             continue
         cell = counted.setdefault(run.cell, [0, 0, 0, 0])
@@ -360,16 +362,16 @@ def _opened_with(lesson: Lesson, runs: list[Run]) -> list[Run]:
     return sorted(held, key=lambda run: (run.started_ms, run.id))
 
 
-def _where(lesson: Lesson, run: Run, counted_at: int) -> int | None:
+def _where(lesson: Lesson, run: Run) -> int | None:
     """The side ``run`` counts on for ``lesson`` once ended: 0 with it, 2 without, ``None``."""
     held = run.data.get("lessons")
     if isinstance(held, list):
         return 0 if lesson.id in held else 2
-    return 2 if run.started_ms < min(lesson.ts_ms, counted_at) else None
+    return 2 if not run.keeps_record and run.started_ms < lesson.ts_ms else None
 
 
 def _look_definition(
-    lesson: Lesson, runs: list[Run], size: int, cells: set[str], now: int, counted_at: int
+    lesson: Lesson, runs: list[Run], size: int, cells: set[str], now: int
 ) -> tuple[Worth, int, bool] | None:
     """A look at the first ``size`` runs opened with ``lesson``, read off the runs: with it,
     those of them that ended; without it, the runs of ``cells`` opened before the last of
@@ -395,13 +397,13 @@ def _look_definition(
     for run in runs:
         if run.cell not in cells or (run.started_ms, run.id) > last or run.id == lesson.run:
             continue
-        side = 0 if run.id in ids else _where(lesson, run, counted_at)
+        side = 0 if run.id in ids else _where(lesson, run)
         if run.state in record.SETTLED and side is not None:
             counted[run.cell][side + 1] += 1
             counted[run.cell][side] += record.outcome(run) == "clean"
             ended[side // 2] += 1
         elif run.state in store_mod.RUN_UNDER_WAY:
-            if not isinstance(run.data.get("lessons"), list) and run.started_ms >= counted_at:
+            if not isinstance(run.data.get("lessons"), list) and run.keeps_record:
                 side = 2  # its prompt not sent yet
             if side is not None:
                 counted[run.cell][side + 1] += 1
@@ -479,9 +481,7 @@ def test_worth_counts_runs_with_it_and_without_it(
     store.save_run(corrected, state="merged", corrected=True)  # merged, not as built
 
     want = Worth(1, 3, 3, 4, cells=((ISSUE_FIX, 1, 3, 3, 4),))
-    assert (
-        _counts(store, lesson) == want == _definition(lesson, _all_runs(store), store._counted_at)
-    )
+    assert _counts(store, lesson) == want == _definition(lesson, _all_runs(store))
     # Opened with it: the runs its prompts were sent to, settled or not, its own run left out.
     assert store.lesson_rows("p", limit=1)[0].opened == 5
     order = _order(store, lesson)
@@ -544,7 +544,7 @@ def _history(store: FolioStore, rng: random.Random, steps: int, *, check: bool =
             ran = _all_runs(store)
             now = store_mod.now_ms()
             for lesson in store.lesson_rows("p", limit=None):
-                assert _counts(store, lesson) == _definition(lesson, ran, store._counted_at), (
+                assert _counts(store, lesson) == _definition(lesson, ran), (
                     step,
                     lesson,
                 )
@@ -555,7 +555,7 @@ def _history(store: FolioStore, rng: random.Random, steps: int, *, check: bool =
                 for size in (MIN_RUNS, 2 * MIN_RUNS):
                     for at in (now, now + lesson_worth.WAIT_MS):
                         if lesson.opened >= size:
-                            want = _look_definition(lesson, ran, size, cells, at, store._counted_at)
+                            want = _look_definition(lesson, ran, size, cells, at)
                             assert _taken(store, lesson, size, at) == want, (step, lesson, size)
 
 
@@ -1051,7 +1051,7 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
         for p in store.proposals(project="p", limit=record.PROPOSALS_READ)
     }
     capped = [run for run in runs if cells.get(run.proposal) == ISSUE_FIX]
-    assert _definition(lesson, capped, store._counted_at).too_few
+    assert _definition(lesson, capped).too_few
 
     more = record.RUNS_READ + 1 if past == "its own runs" else 0
     counts = {
@@ -1461,15 +1461,17 @@ def test_a_run_counts_for_the_lessons_of_its_first_prompt_only(
     assert (_row(store, added).uses, _row(store, added).opened, _order(store, added)) == (1, 0, [])
     assert _counts(store, first) == Worth(1, 1, 0, 0, cells=((ISSUE_FIX, 1, 1, 0, 0),))
     assert _counts(store, added) == Worth(0, 0, 1, 1, cells=((ISSUE_FIX, 0, 0, 1, 1),))
-    assert _counts(store, added) == _definition(added, _all_runs(store), store._counted_at)
+    assert _counts(store, added) == _definition(added, _all_runs(store))
 
 
 def test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Opened again after a downgrade, the file has runs an earlier version ended without
-    counting them: the newest run written is newer than the newest counted, so the file is
-    counted again, in the same transaction. Opened again with nothing new, it is not."""
+    """Opened again after a downgrade, the file has runs an earlier version wrote without
+    counting them: the count of writes to ``runs`` (kept by triggers, whatever version
+    writes) has moved past the one the counts were kept through, so the file is counted
+    again, in the same transaction, whatever its clock said. Opened again with nothing new,
+    it is not. An earlier version's runs are read anew, this version's never."""
     store = _store(tmp_path)
     _ticking(monkeypatch)
     lesson = _lesson(store, "Parser rewrite: start from scratch")
@@ -1477,32 +1479,48 @@ def test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_aga
     store.offered(waiting, [lesson.id])
     store.save_run(waiting, state="review")
     _shown(store, _proposal(store), clean=True, held=[])
-    path, counted_at = store.path, store._counted_at
+    path = store.path
     store.close()
-    recounts: list[int] = []
+    recounts: list[str] = []
     real = FolioStore._count_ends
 
-    def counted(self: FolioStore, newest: int) -> None:
-        recounts.append(newest)
-        real(self, newest)
+    def counted(self: FolioStore) -> None:
+        recounts.append(str(self.path))
+        real(self)
 
     monkeypatch.setattr(FolioStore, "_count_ends", counted)
     FolioStore(path).close()
     assert recounts == [], "nothing new: not counted again"
-    old = sqlite3.connect(path)  # an earlier version ends the run, and keeps no counts
-    old.execute(
-        "UPDATE runs SET state = 'failed', updated_ms = ? WHERE id = ?",
-        (store_mod.now_ms(), waiting.id),
+    old = sqlite3.connect(path)  # an earlier version, its clock behind, keeps no counts:
+    old.execute(  # it ends this version's run, with the note of a crash
+        "UPDATE runs SET state = 'failed', note = ?, updated_ms = 0 WHERE id = ?",
+        (_STANDSTILL, waiting.id),
     )
     old.commit()
     old.close()
     again = FolioStore(path)
-    assert len(recounts) == 1 and again._counted_at == counted_at
+    assert len(recounts) == 1
+    assert again.run(waiting.id).state == "failed", "only its own runs read anew"  # type: ignore[union-attr]
     assert _counts(again, lesson) == Worth(0, 1, 1, 1, cells=((ISSUE_FIX, 0, 1, 1, 1),))
-    assert _counts(again, lesson) == _definition(lesson, _all_runs(again), counted_at)
+    assert _counts(again, lesson) == _definition(lesson, _all_runs(again))
+    again.close()
+    old = sqlite3.connect(path)  # then it runs ones of its own: one fails as a crash, one merges
+    for name, state, note in (("crashed", "failed", _STANDSTILL), ("merged", "merged", "")):
+        old.execute(
+            "INSERT INTO runs (id, proposal, project, state, note, started_ms, updated_ms, cell)"
+            " SELECT ?, proposal, project, ?, ?, 0, 0, cell FROM runs WHERE id = ?",
+            (name, state, note, waiting.id),
+        )
+    old.commit()
+    old.close()
+    again = FolioStore(path)
+    assert len(recounts) == 2
+    assert again.run("crashed").state == "stopped", "an earlier version's crash"  # type: ignore[union-attr]
+    assert _counts(again, lesson) == Worth(0, 1, 2, 2, cells=((ISSUE_FIX, 0, 1, 2, 2),))
+    assert _counts(again, lesson) == _definition(lesson, _all_runs(again))
     again.close()
     FolioStore(path).close()
-    assert len(recounts) == 1
+    assert len(recounts) == 2
 
 
 def test_a_run_that_started_as_its_lesson_was_written_counts_the_same_kept_and_counted_again(
@@ -1525,14 +1543,14 @@ def test_a_run_that_started_as_its_lesson_was_written_counts_the_same_kept_and_c
     assert tied.started_ms == lesson.ts_ms
     clock[0] += 5
     again = _counted_again(store)
-    assert again._counted_at > tied.started_ms, "both are an earlier version's runs"
+    assert not any(run.keeps_record for run in _all_runs(again)), "an earlier version's runs"
     for run in (before, tied):
         now = again.run(run.id)
         assert now is not None
         again.save_run(now, state="failed")
     kept = _counts(again, lesson)
     assert kept == Worth(0, 0, 0, 1, cells=((ISSUE_FIX, 0, 0, 0, 1),))
-    assert kept == _definition(lesson, _all_runs(again), again._counted_at)
+    assert kept == _definition(lesson, _all_runs(again))
     assert _counts(_counted_again(again), lesson) == kept
 
 
@@ -1929,6 +1947,7 @@ def _forget_the_counts(path: Path) -> None:
     for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
         old.execute(f"DROP TABLE {table}")
     old.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%'")
+    old.execute("ALTER TABLE runs DROP COLUMN keeps_record")
     old.execute("UPDATE lessons SET opened = 0")
     old.commit()
     old.close()
@@ -1952,14 +1971,14 @@ def test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say(
         now, looked = store_mod.now_ms(), 0
         WAIT = lesson_worth.WAIT_MS  # noqa: N806 - the constant, for short
         for lesson in lessons:
-            assert _counts(again, lesson) == _definition(lesson, history, again._counted_at), lesson
+            assert _counts(again, lesson) == _definition(lesson, history), lesson
             assert _order(again, lesson) == [run.id for run in _opened_with(lesson, history)]
             assert lesson.opened == len(_opened_with(lesson, history))
             # Its looks too, on an earlier version's runs: those with no record count by it.
             cells = set(lesson.applies_in) or set(again.cell_ends("p"))
             for size, at in itertools.product((MIN_RUNS, 2 * MIN_RUNS), (now, now + WAIT)):
                 if lesson.opened >= size:
-                    want = _look_definition(lesson, history, size, cells, at, again._counted_at)
+                    want = _look_definition(lesson, history, size, cells, at)
                     assert _taken(again, lesson, size, at) == want, (lesson, size)
                     looked += want is not None
         assert looked >= 3
@@ -2025,7 +2044,7 @@ def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path
         assert again.cell_ends("p") == {"scout/docs/1": (1, 1, 0, 0)}
         history = _all_runs(again)
         for lesson in again.lesson_rows("p", limit=None):
-            assert _counts(again, lesson) == _definition(lesson, history, again._counted_at)
+            assert _counts(again, lesson) == _definition(lesson, history)
         again.close()
     # The run still under way ends later: counted for both as it ends.
     again = FolioStore(path)
@@ -2054,7 +2073,12 @@ def _old_file(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     old = sqlite3.connect(path)
     for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
         old.execute(f"DROP TABLE {table}")
-    old.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%'")
+    old.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%' OR key = 'runs_written'")
+    for name in ("runs_written_by_insert", "runs_written_by_update"):
+        old.execute(f"DROP TRIGGER {name}")
+    for name in ("lessons_run", "lessons_written"):
+        old.execute(f"DROP INDEX {name}")
+    old.execute("ALTER TABLE runs DROP COLUMN keeps_record")
     old.execute("ALTER TABLE runs DROP COLUMN cell")
     old.execute("ALTER TABLE lessons RENAME TO lessons_now")
     old.execute(
@@ -2121,6 +2145,7 @@ class _BrokenOff:
     [
         "ALTER TABLE runs ADD COLUMN cell",
         "UPDATE runs SET cell",
+        "ALTER TABLE runs ADD COLUMN keeps_record",
         "ALTER TABLE lessons ADD COLUMN",
         "UPDATE lessons SET cell",
         "UPDATE runs SET state = 'declined'",
@@ -2158,7 +2183,8 @@ def test_a_migration_broken_off_anywhere_is_done_whole_on_the_next_open(
     assert "cell" not in {row[1] for row in db.execute("PRAGMA table_info(runs)")}
     assert "opened" not in {row[1] for row in db.execute("PRAGMA table_info(lessons)")}
     assert db.execute("SELECT COUNT(*) FROM cell_ends").fetchone() == (0,)
-    assert db.execute("SELECT 1 FROM meta WHERE key = 'lessons_counted_at'").fetchone() is None
+    assert db.execute("SELECT 1 FROM meta WHERE key = 'lessons_counted_through'").fetchone() is None
+    assert "keeps_record" not in {row[1] for row in db.execute("PRAGMA table_info(runs)")}
     db.close()
 
     reopened = FolioStore(broken)
@@ -2168,6 +2194,366 @@ def test_a_migration_broken_off_anywhere_is_done_whole_on_the_next_open(
     history = _all_runs(again)
     assert sum(bool(run.cell) for run in history) > 50
     for lesson in again.lesson_rows("p", limit=None):
-        assert _counts(again, lesson) == _definition(lesson, history, again._counted_at), lesson
+        assert _counts(again, lesson) == _definition(lesson, history), lesson
         assert _order(again, lesson) == [run.id for run in _opened_with(lesson, history)]
     again.close()
+
+
+# ------------------------------------------------------------------ the counts follow the table
+
+#: The note this version's supervisor writes when a standstill's last turn ended in an error of
+#: the coding CLI but not all of them did: a failure, not a crash (``supervisor._spent``).
+_STANDSTILL = (
+    f"no progress after {supervisor.MAX_STALE} follow-up orders: "
+    f"{supervisor.TURN_ERROR}connection reset"
+)
+
+
+def _kept_tables(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
+    """The counts a file keeps, rows of nothing but zeros left out (a count taken back)."""
+    queries = {
+        "cell_ends": "SELECT * FROM cell_ends ORDER BY project, cell",
+        "lesson_ends": "SELECT * FROM lesson_ends ORDER BY lesson, cell",
+        "run_ends": "SELECT * FROM run_ends ORDER BY project, started_ms, run",
+        "lesson_runs": "SELECT * FROM lesson_runs ORDER BY lesson, started_ms, run",
+        "opened": "SELECT id, opened FROM lessons ORDER BY id",
+    }
+    found = {}
+    for name, query in queries.items():
+        rows = conn.execute(query).fetchall()
+        found[name] = [
+            row
+            for row in rows
+            if name in ("run_ends", "lesson_runs", "opened")
+            or any(v for v in row if isinstance(v, int) and not isinstance(v, bool))
+        ]
+    return found
+
+
+def _recounted(store: FolioStore, tmp_path: Path) -> dict[str, list[tuple[Any, ...]]]:
+    """The counts a recount of the table ``store`` holds now gives: a copy of the file whose
+    mark of kept counts is taken away, opened by this version."""
+    copy = tmp_path / f"recount-{len(list(tmp_path.glob('recount-*')))}.db"
+    conn = sqlite3.connect(copy)
+    store._conn.backup(conn)
+    conn.execute("DELETE FROM meta WHERE key = 'lessons_counted_through'")
+    conn.commit()
+    conn.close()
+    again = FolioStore(copy)
+    counted = _kept_tables(again._conn)
+    again.close()
+    return counted
+
+
+def test_a_failure_this_version_saved_with_a_crash_like_note_stays_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The verifier's case: a standstill whose last turn ended in an error of the coding CLI
+    fails with a note an earlier version wrote for a crash. Reading it as a crash, each open
+    made it stopped behind the kept counts, and a look archived a lesson on 1 of 8 against 9
+    of 12 where its own runs said too few. This version's failure stays a failure; only an
+    earlier version's runs are read anew, once, as the file is counted."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    for n in range(12):
+        _shown(store, _proposal(store), clean=n < 9, held=[])
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    crashed = []
+    for n in range(MIN_RUNS):
+        run = store.open_run(_proposal(store), 2)
+        store.offered(run, [lesson.id])
+        if n < 3:
+            crashed.append(store.save_run(run, state="failed", note=_STANDSTILL).id)
+        else:
+            store.save_run(run, state="merged" if n == 3 else "failed")
+    before = _kept_tables(store._conn)
+    path = store.path
+    store.close()
+    again = FolioStore(path)  # the app starts again
+    assert {again.run(run).state for run in crashed} == {"failed"}  # type: ignore[union-attr]
+    assert _kept_tables(again._conn) == before == _recounted(again, tmp_path)
+    assert _review(again) is True
+    worth = _row(again, lesson).worth
+    assert (worth["verdict"], worth["with"]) == ("worse", {"clean": 1, "of": 8})
+
+
+@pytest.mark.parametrize("skew", [10**9, -(10**9)])
+def test_which_runs_are_an_earlier_versions_needs_no_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skew: int
+) -> None:
+    """Whether a run is this version's is written on it as it opens (``keeps_record``), not
+    read off a clock: a clock ahead or behind when the file is first counted changes
+    nothing. A run that failed before its prompt stays on neither side."""
+    real = store_mod.now_ms
+    monkeypatch.setattr(store_mod, "now_ms", lambda: real() + skew)
+    store = _store(tmp_path)  # first counted with the clock off
+    monkeypatch.setattr(store_mod, "now_ms", real)
+    _ticking(monkeypatch)
+    _before_prompt(store, _proposal(store))
+    _shown(store, _proposal(store), clean=True, held=[])
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    assert _counts(store, lesson) == Worth(0, 0, 1, 1, cells=((ISSUE_FIX, 0, 0, 1, 1),))
+    assert _kept_tables(store._conn) == _recounted(store, tmp_path)
+
+
+#: The ends a run of the property below comes to, as ``save_run`` writes them.
+_ENDS: dict[str, dict[str, Any]] = {
+    "merged": {"state": "merged"},
+    "corrected": {"state": "merged", "corrected": True},
+    "failed": {"state": "failed"},
+    "standstill": {"state": "failed", "note": _STANDSTILL},
+    "closed": {"state": "closed"},
+    "declined": {"state": "declined"},
+    "stopped": {"state": "stopped"},
+    "review": {"state": "review"},
+}
+_STEP = st.one_of(
+    st.tuples(st.just("lesson"), st.integers(0, 1)),
+    st.tuples(
+        st.just("run"), st.integers(0, 1), st.sampled_from(["none", "without", "with", "both"])
+    ),
+    st.tuples(st.just("end"), st.integers(0, 9), st.sampled_from(sorted(_ENDS))),
+    st.tuples(st.just("reopen")),
+    st.tuples(st.just("recount")),
+    st.tuples(
+        st.just("earlier"),
+        st.sampled_from(["merges", "fails", "crashes", "ends"]),
+        st.integers(0, 9),
+    ),
+)
+
+
+def _earlier_version_writes(path: Path, what: str, which: int) -> None:
+    """An earlier version (a downgrade) writes ``runs`` with its clock behind and keeps no
+    counts: it opens a run of its own that merges, fails, or fails as a crash, or it ends a
+    run that was under way, as a crash."""
+    old = sqlite3.connect(path)
+    if what == "ends":
+        open_ = old.execute(
+            "SELECT id FROM runs WHERE state IN ('building', 'review') ORDER BY id"
+        ).fetchall()
+        if open_:
+            old.execute(
+                "UPDATE runs SET state = 'failed', note = ?, updated_ms = 1 WHERE id = ?",
+                (_STANDSTILL, open_[which % len(open_)][0]),
+            )
+    else:
+        state, note = {"merges": ("merged", ""), "fails": ("failed", "")}.get(
+            what, ("failed", _STANDSTILL)
+        )
+        old.execute(
+            "INSERT INTO runs (id, proposal, project, state, note, started_ms, updated_ms, cell)"
+            " SELECT ?, id, project, ?, ?, 1, 1, ? FROM proposals LIMIT 1",
+            (f"old{which}-{store_mod.new_id()}", state, note, ISSUE_FIX),
+        )
+    old.commit()
+    old.close()
+
+
+@settings(max_examples=60, derandomize=True, database=None, deadline=None)
+@given(from_main=st.booleans(), steps=st.lists(_STEP, min_size=4, max_size=22), seed=st.integers())
+def test_the_kept_counts_are_a_recount_of_the_table_after_every_step(
+    tmp_path_factory: pytest.TempPathFactory, from_main: bool, steps: list[Any], seed: int
+) -> None:
+    """Whatever this version, an earlier one and the restarts between them do, the counts
+    kept as runs end are those a recount of the table gives, after every step: runs of every
+    end (the supervisor's standstill note too), the app opening the file again, a recount,
+    an earlier version writing runs after the first count, and a file origin/main wrote."""
+    tmp_path = tmp_path_factory.mktemp("steps")
+    clock = itertools.count(store_mod.now_ms())
+    real = store_mod.now_ms
+    store_mod.now_ms = lambda: next(clock)
+    try:
+        store = FolioStore(tmp_path / "folio.db")
+        cells = [ISSUE_FIX, SCOUT_TEST]
+        rng = random.Random(seed)  # noqa: S311 - a fixed history, not a secret
+        if from_main:
+            for n in range(6):
+                _shown(store, _proposal(store), clean=n % 2 == 0, held=[])
+            _lesson(store, "Parser rewrite: an old note")
+            path = store.path
+            store.close()
+            _old_file_from(path)
+            store = FolioStore(path)
+        opened: list[str] = []
+        for step in steps:
+            kind = step[0]
+            if kind == "lesson":
+                store.add_lesson("p", f"Parser note {rng.random()}", cell=cells[step[1]])
+            elif kind == "run":
+                source, kind_of = cells[step[1]].split("/")[:2]
+                run = store.open_run(_proposal(store, source, kind_of), 2)
+                lessons = [lesson.id for lesson in store.lesson_rows("p", limit=None)]
+                if step[2] != "none" and lessons:
+                    held = {"without": [], "with": lessons[:1], "both": lessons}[step[2]]
+                    store.offered(run, held)
+                opened.append(run.id)
+            elif kind == "end" and opened:
+                ending = store.run(opened[step[1] % len(opened)])
+                if ending is not None and ending.state in store_mod.RUN_UNDER_WAY:
+                    store.save_run(ending, **_ENDS[step[2]])
+            elif kind in ("reopen", "recount", "earlier"):
+                path = store.path
+                store.close()
+                if kind == "recount":
+                    db = sqlite3.connect(path)
+                    db.execute("DELETE FROM meta WHERE key = 'lessons_counted_through'")
+                    db.commit()
+                    db.close()
+                elif kind == "earlier":
+                    _earlier_version_writes(path, step[1], step[2])
+                store = FolioStore(path)
+            assert _kept_tables(store._conn) == _recounted(store, tmp_path), step
+        store.close()
+    finally:
+        store_mod.now_ms = real
+
+
+def _old_file_from(path: Path) -> None:
+    """Make ``path`` a file as origin/main's store writes it: no counts, no marks."""
+    old = sqlite3.connect(path)
+    have = {str(row[1]) for row in old.execute("PRAGMA table_info(runs)")}
+    for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+        old.execute(f"DROP TABLE IF EXISTS {table}")
+    old.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%' OR key = 'runs_written'")
+    for name in ("runs_written_by_insert", "runs_written_by_update"):
+        old.execute(f"DROP TRIGGER IF EXISTS {name}")
+    for column in ("keeps_record", "cell"):
+        if column in have:
+            old.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+    old.execute("ALTER TABLE lessons RENAME TO lessons_now")
+    old.execute(
+        "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"
+        " run TEXT NOT NULL DEFAULT '', ts_ms INTEGER NOT NULL, text TEXT NOT NULL,"
+        " kind TEXT NOT NULL DEFAULT 'warning', finding TEXT NOT NULL DEFAULT '')"
+    )
+    old.execute(
+        "INSERT INTO lessons SELECT id, project, run, ts_ms, text, kind, finding FROM lessons_now"
+    )
+    old.execute("DROP TABLE lessons_now")
+    old.commit()
+    old.close()
+
+
+class _Statements:
+    """A connection that writes down every statement it runs."""
+
+    def __init__(self, conn: sqlite3.Connection, ran: list[str]) -> None:
+        self._conn, self._ran = conn, ran
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        self._ran.append(sql)
+        return self._conn.execute(sql, *args)
+
+    def executemany(self, sql: str, rows: Any) -> sqlite3.Cursor:
+        self._ran.append(sql)
+        return self._conn.executemany(sql, rows)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+def test_opening_a_file_this_version_counted_writes_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What an earlier version wrote down is read anew once, as the file is counted, not on
+    every start: opened again with nothing new, no run is rewritten and nothing is counted."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    _shown(store, _proposal(store), clean=False, held=[lesson.id])
+    store.save_run(store.open_run(_proposal(store), 2), state="failed", note=_STANDSTILL)
+    path = store.path
+    store.close()
+    ran: list[str] = []
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        store_mod.sqlite3, "connect", lambda *args, **kw: _Statements(connect(*args, **kw), ran)
+    )
+    FolioStore(path).close()
+    writes = [sql for sql in ran if re.match(r"\s*(UPDATE runs|DELETE FROM|INSERT INTO)", sql)]
+    assert ran and writes == [], writes
+
+
+def test_an_earlier_versions_run_keeps_no_record_of_a_prompt_this_version_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run an earlier version opened and this one carries on (its chat was lost) wrote its
+    first prompt down nowhere: a prompt this version sends is a use of what it holds, and the
+    run stays an earlier version's, counted without a lesson written after it started."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    carried = store.open_run(_proposal(store), 2)
+    store = _counted_again(store)  # an earlier version's run, under way at the upgrade
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    run = store.run(carried.id)
+    assert run is not None and not run.keeps_record
+    store.offered(run, [lesson.id])
+    ended = store.save_run(run, state="merged")
+    assert "lessons" not in ended.data and _order(store, lesson) == []
+    assert (_row(store, lesson).uses, _row(store, lesson).opened) == (1, 0)
+    without = Worth(0, 0, 1, 1, cells=((ISSUE_FIX, 0, 0, 1, 1),))
+    assert _counts(store, lesson) == without == _definition(lesson, _all_runs(store))
+
+
+def test_a_lesson_written_as_an_earlier_versions_run_started_counts_it_on_neither_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``add_lesson`` takes the runs from before it at once: an earlier version's runs that
+    ended count without it, but one that started in its millisecond, or after it on a clock
+    behind, does not, as when the file is counted again."""
+    clock = [store_mod.now_ms()]
+    monkeypatch.setattr(store_mod, "now_ms", lambda: clock[0])
+    store = _store(tmp_path)
+    proposal = _proposal(store)
+    runs = []
+    for _ in range(3):
+        clock[0] += 10
+        runs.append(store.open_run(proposal, 2))
+    store = _counted_again(store)
+    for run in runs:
+        ended = store.run(run.id)
+        assert ended is not None
+        store.save_run(ended, state="failed")
+    clock[0] = runs[1].started_ms  # the clock is behind: the second started as it is written
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    kept = _counts(store, lesson)
+    assert kept == Worth(0, 0, 0, 1, cells=((ISSUE_FIX, 0, 0, 0, 1),))
+    assert kept == _definition(lesson, _all_runs(store)) == _counts(_counted_again(store), lesson)
+
+
+def test_a_look_counts_an_earlier_versions_run_of_its_lessons_millisecond_on_neither_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look's runs can open before their lesson is written (its prompt is sent after). An
+    earlier version's run that started in the lesson's millisecond is opened after the last
+    of them, and is on neither side: not taken back from the runs without it."""
+    clock = [store_mod.now_ms()]
+    monkeypatch.setattr(store_mod, "now_ms", lambda: clock[0])
+    store = _store(tmp_path)
+    for n in range(10):
+        clock[0] += 10
+        _shown(store, _proposal(store), clean=n < 5, held=[])
+    looked = []
+    for _ in range(MIN_RUNS):
+        clock[0] += 10
+        looked.append(store.open_run(_proposal(store), 2))
+    clock[0] += 10
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    for n, run in enumerate(looked):
+        store.offered(run, [lesson.id])
+        store.save_run(run, state="merged" if n < 1 else "failed")
+    path = store.path
+    store.close()
+    old = sqlite3.connect(path)  # an earlier version's run, opened in the lesson's millisecond
+    old.execute(
+        "INSERT INTO runs (id, proposal, project, state, started_ms, updated_ms, cell)"
+        " SELECT 'tied', proposal, project, 'failed', ?, ?, cell FROM runs LIMIT 1",
+        (lesson.ts_ms, lesson.ts_ms + 1),
+    )
+    old.commit()
+    old.close()
+    store = FolioStore(path)
+    assert _review(store) is True
+    worth = _row(store, lesson).worth
+    assert (worth["with"], worth["without"]) == ({"clean": 1, "of": 8}, {"clean": 5, "of": 10})

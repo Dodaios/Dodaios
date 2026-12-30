@@ -58,10 +58,10 @@ CREATE TABLE IF NOT EXISTS runs (
     note       TEXT NOT NULL DEFAULT '',
     started_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL,
-    cell       TEXT NOT NULL DEFAULT ''
+    cell       TEXT NOT NULL DEFAULT '',
+    keeps_record INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
-CREATE INDEX IF NOT EXISTS runs_updated ON runs(updated_ms);
 CREATE TABLE IF NOT EXISTS journal (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     run   TEXT NOT NULL,
@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS lessons (
     opened  INTEGER NOT NULL DEFAULT 0,
     due     INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS lessons_run ON lessons(run);
+CREATE INDEX IF NOT EXISTS lessons_written ON lessons(project, ts_ms);
 CREATE TABLE IF NOT EXISTS lesson_runs (
     lesson     INTEGER NOT NULL,
     started_ms INTEGER NOT NULL,
@@ -185,6 +187,13 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+INSERT OR IGNORE INTO meta (key, value) VALUES ('runs_written', '0');
+CREATE TRIGGER IF NOT EXISTS runs_written_by_insert AFTER INSERT ON runs BEGIN
+    UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'runs_written';
+END;
+CREATE TRIGGER IF NOT EXISTS runs_written_by_update AFTER UPDATE ON runs BEGIN
+    UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'runs_written';
+END;
 """
 FTS: Final[str] = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS lessons_fts USING fts5(text, project UNINDEXED)"
@@ -271,6 +280,11 @@ class Run:
     #: that files a run reads it from here: the lessons it is offered and counted for, the
     #: record of its kind of work, the choice, and its level (``record.py``, ``capability.py``).
     cell: str = ""
+    #: Opened by this version (``FolioStore.open_run`` writes it, never changed after), which
+    #: writes down what a run's first prompt held (``data["lessons"]``). A run of an earlier
+    #: version, before or after a downgrade, has it unset (``runs.keeps_record`` 0): with no
+    #: record, it is that version's, not one that ended before its prompt was sent.
+    keeps_record: bool = True
 
 
 @dataclass(slots=True)
@@ -357,9 +371,7 @@ class LookCounts:
     (:meth:`FolioStore.look_counts`): the lesson; where the last of its runs opened; per cell
     (runs, merged as built) of those of them that ended and of the ended runs opened after
     the last of them that count without it; its counts and its project's as runs ended
-    (``lesson_ends``, ``cell_ends``); the runs of its project still under way; and when the
-    file was first counted (a run with no record that started before then is an earlier
-    version's, :meth:`FolioStore._end`)."""
+    (``lesson_ends``, ``cell_ends``); and the runs of its project still under way."""
 
     lesson: Lesson
     last: tuple[int, str]
@@ -368,7 +380,6 @@ class LookCounts:
     kept: dict[str, tuple[int, int, int, int, int, int]]
     ends: dict[str, tuple[int, int, int, int]]
     under_way: list[Run]
-    counted_at: int
 
 
 def lessons_held(data: dict[str, Any]) -> frozenset[int] | None:

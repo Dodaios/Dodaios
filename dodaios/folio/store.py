@@ -115,7 +115,8 @@ _PROPOSAL_COLS: Final[str] = (
     " level, evidence, state, sealed, note, run, dedupe, created_ms, updated_ms"
 )
 _RUN_COLS: Final[str] = (
-    "id, proposal, project, mode, state, stage, data, note, started_ms, updated_ms, cell"
+    "id, proposal, project, mode, state, stage, data, note, started_ms, updated_ms, cell,"
+    " keeps_record"
 )
 _PROJECT_COLS: Final[str] = (
     "key, folder, name, repo, choice, mode, active, activity, blocked, has_tests, gone,"
@@ -125,6 +126,9 @@ _PROJECT_COLS: Final[str] = (
 _OLD_DECLINED: Final[str] = "the coding agent changed nothing: "
 #: How a run whose coding CLI kept failing was written down before such runs were held.
 _OLD_CRASHED: Final[str] = "no progress after % follow-up orders: the turn ended with an error: %"
+#: The failed runs an earlier version wrote down with the note bound in (``note LIKE ?``),
+#: the only runs an adoption reads anew: never one this version opened (``keeps_record``).
+_EARLIER: Final[str] = "keeps_record = 0 AND state = 'failed' AND note LIKE ?"
 _REST_COLS: Final[str] = "project, source, since_ms, until_ms, declined, discarded, last"
 _GOAL_COLS: Final[str] = (
     "id, project, kind, subject, metric, target, span, unit, baseline, after_ms, state,"
@@ -150,11 +154,10 @@ BEGIN SELECT RAISE(ABORT, 'a goal keeps what it asked for'); END""",
 BEFORE UPDATE ON goals WHEN OLD.state <> 'open'
 BEGIN SELECT RAISE(ABORT, 'a goal that ended stays as it ended'); END""",
 )
-#: The ``meta`` keys of the lessons' counts (``_count_ends``), written with them: when the
-#: file was first counted (a run with no record of its prompts that started before then is an
-#: earlier version's), and the newest ``runs.updated_ms`` whose write was counted (a newer one
-#: was written by an earlier version, after a downgrade, so the file is counted again).
-_COUNTED: Final[str] = "lessons_counted_at"
+#: The ``meta`` key of the lessons' counts (``_count_ends``): the count of writes to ``runs``
+#: (``meta`` ``runs_written``, kept by triggers for every version that writes the file) the
+#: counts were kept through. Another count means another version wrote runs since (a
+#: downgrade), and the file is counted again.
 _COUNTED_THROUGH: Final[str] = "lessons_counted_through"
 
 
@@ -214,20 +217,18 @@ class FolioStore:
         try:
             self._add_run_cells()
             self._add_lesson_columns()
-            self._adopt_declined()
-            self._adopt_crashed()
+            marked = self._add_run_mark()
             self._adopt_goal_bets()
-            counted = self._conn.execute(
-                "SELECT value FROM meta WHERE key = ?", (_COUNTED,)
-            ).fetchone()
-            self._counted_at = int(counted[0]) if counted else now_ms()
-            through = self._conn.execute(
-                "SELECT (SELECT MAX(updated_ms) FROM runs),"
-                " (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?)",
+            written, through = self._conn.execute(
+                "SELECT (SELECT value FROM meta WHERE key = 'runs_written'),"
+                " (SELECT value FROM meta WHERE key = ?)",
                 (_COUNTED_THROUGH,),
             ).fetchone()
-            if counted is None or (through[0] or 0) > (through[1] or 0):
-                self._count_ends(int(through[0] or 0))
+            if marked or written != through:
+                # What an earlier version wrote down is read anew, then everything is counted.
+                self._adopt_declined()
+                self._adopt_crashed()
+                self._count_ends()
             self._conn.commit()
         except BaseException:  # broad-except: whatever broke it off, keep nothing of it
             self._conn.rollback()
@@ -255,11 +256,20 @@ class FolioStore:
                 " WHERE runs.id = lessons.run), '') WHERE run != ''"
             )
 
-    def _count_ends(self, newest: int) -> None:
+    def _add_run_mark(self) -> bool:
+        """A file from before runs kept ``keeps_record`` gets the column, 0 for every run: they
+        are an earlier version's. True when it was added: this version never counted the file."""
+        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(runs)")}
+        if "keeps_record" in have:
+            return False
+        self._conn.execute("ALTER TABLE runs ADD COLUMN keeps_record INTEGER NOT NULL DEFAULT 0")
+        return True
+
+    def _count_ends(self) -> None:
         """A file from before lessons were counted as runs end gets the counts from its runs
-        (``old_counts.py``), by the rule :meth:`_add_end` and :meth:`_opened_with` keep: once,
-        and again when an earlier version wrote runs since (``newest``, the newest
-        ``runs.updated_ms``, is past :data:`_COUNTED_THROUGH`)."""
+        (``old_counts.py``), by the rule :meth:`_end`, :meth:`_add_end` and
+        :meth:`_opened_with` keep: once, and again when another version wrote runs since
+        (:data:`_COUNTED_THROUGH`)."""
         for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
             self._conn.execute(f"DELETE FROM {table}")  # noqa: S608 - one of four fixed names
         lessons = [
@@ -303,56 +313,63 @@ class FolioStore:
             "UPDATE lessons SET opened = (SELECT COUNT(*) FROM lesson_runs"
             " WHERE lesson_runs.lesson = lessons.id)"
         )
-        self._conn.executemany(
-            "INSERT INTO meta (key, value) VALUES (?, ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [(_COUNTED, str(self._counted_at)), (_COUNTED_THROUGH, str(newest))],
-        )
+        self._counted_through()
 
-    def _counted_through(self, updated_ms: int) -> None:
-        """A run was written at ``updated_ms`` and its counts with it (:data:`_COUNTED_THROUGH`)."""
+    def _counted_through(self) -> None:
+        """The runs were written and their counts with them (:data:`_COUNTED_THROUGH`), in the
+        same transaction."""
         self._conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE"
-            " SET value = excluded.value"
-            " WHERE CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER)",
-            (_COUNTED_THROUGH, str(updated_ms)),
+            "INSERT INTO meta (key, value) SELECT ?, value FROM meta WHERE key = 'runs_written'"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (_COUNTED_THROUGH,),
         )
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
         failed, with a note that began with :data:`_OLD_DECLINED`. Those are declined runs:
-        read them as such, so they stop counting against the project's level."""
-        rest_of_note = len(_OLD_DECLINED) + 1
-        for table in ("runs", "proposals"):
-            self._conn.execute(
-                f"UPDATE {table} SET state = 'declined', note = substr(note, ?)"  # noqa: S608 - one of two fixed names
-                " WHERE state = 'failed' AND note LIKE ?",
-                (rest_of_note, _OLD_DECLINED + "%"),
-            )
+        read them as such, so they stop counting against the project's level. Only an earlier
+        version's runs (:data:`_EARLIER`), and their proposals: a run this version saved
+        failed stays failed. Only before the file is counted (:meth:`_migrate`)."""
+        rest_of_note, note = len(_OLD_DECLINED) + 1, _OLD_DECLINED + "%"
+        # Their proposals first: they are found by their runs, which still read failed.
+        self._conn.execute(
+            "UPDATE proposals SET state = 'declined', note = substr(note, ?)"  # noqa: S608 - fixed clause
+            " WHERE state = 'failed' AND note LIKE ?"
+            f" AND id IN (SELECT proposal FROM runs WHERE {_EARLIER})",
+            (rest_of_note, note, note),
+        )
+        self._conn.execute(
+            f"UPDATE runs SET state = 'declined', note = substr(note, ?) WHERE {_EARLIER}",  # noqa: S608 - fixed clause
+            (rest_of_note, note),
+        )
 
     def _adopt_crashed(self) -> None:
         """Before such runs were held, a run whose coding CLI failed on every turn of a
         standstill was written down as failed (:data:`_OLD_CRASHED`). The agent never got to
         work: the run is read as stopped, its proposal is offered again, and the lesson it
-        left, which was about the CLI and not about the work, is dropped."""
+        left, which was about the CLI and not about the work, is dropped. Only an earlier
+        version's runs (:data:`_EARLIER`): this version still writes that note for a standstill
+        whose last turn alone crashed (``supervisor.py``), a failure that stays one. Only
+        before the file is counted (:meth:`_migrate`)."""
+        # The lessons and proposals first: they are found by their runs, which still read failed.
         if self._fts:
             self._conn.execute(
-                "DELETE FROM lessons_fts WHERE rowid IN (SELECT id FROM lessons WHERE run IN"
-                " (SELECT id FROM runs WHERE state = 'failed' AND note LIKE ?))",
+                "DELETE FROM lessons_fts WHERE rowid IN (SELECT id FROM lessons"  # noqa: S608 - fixed clause
+                f" WHERE run IN (SELECT id FROM runs WHERE {_EARLIER}))",
                 (_OLD_CRASHED,),
             )
         self._conn.execute(
-            "DELETE FROM lessons WHERE run IN"
-            " (SELECT id FROM runs WHERE state = 'failed' AND note LIKE ?)",
+            f"DELETE FROM lessons WHERE run IN (SELECT id FROM runs WHERE {_EARLIER})",  # noqa: S608 - fixed clause
             (_OLD_CRASHED,),
         )
         self._conn.execute(
-            "UPDATE proposals SET state = CASE WHEN sealed THEN 'queued' ELSE 'proposed' END"
-            " WHERE state = 'failed' AND note LIKE ?",
-            (_OLD_CRASHED,),
+            "UPDATE proposals SET state = CASE WHEN sealed THEN 'queued' ELSE 'proposed' END"  # noqa: S608 - fixed clause
+            " WHERE state = 'failed' AND note LIKE ?"
+            f" AND id IN (SELECT proposal FROM runs WHERE {_EARLIER})",
+            (_OLD_CRASHED, _OLD_CRASHED),
         )
         self._conn.execute(
-            "UPDATE runs SET state = 'stopped' WHERE state = 'failed' AND note LIKE ?",
+            f"UPDATE runs SET state = 'stopped' WHERE {_EARLIER}",  # noqa: S608 - fixed clause
             (_OLD_CRASHED,),
         )
 
@@ -749,6 +766,7 @@ class FolioStore:
             started_ms=int(row[8]),
             updated_ms=int(row[9]),
             cell=str(row[10]),
+            keeps_record=bool(row[11]),
         )
 
     def open_run(self, proposal: Proposal, mode: int) -> Run:
@@ -764,7 +782,7 @@ class FolioStore:
         )
         with self._lock:
             self._conn.execute(
-                f"INSERT INTO runs ({_RUN_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+                f"INSERT INTO runs ({_RUN_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
                 (
                     run.id,
                     run.proposal,
@@ -777,9 +795,10 @@ class FolioStore:
                     stamp,
                     stamp,
                     run.cell,
+                    1,
                 ),
             )
-            self._counted_through(stamp)
+            self._counted_through()
             self._conn.commit()
         return run
 
@@ -850,7 +869,7 @@ class FolioStore:
             )
             if was is not None:
                 self._count_end(run, str(was[0]), str(was[1]), str(was[2]))
-            self._counted_through(run.updated_ms)
+            self._counted_through()
             self._conn.commit()
         return run
 
@@ -859,13 +878,13 @@ class FolioStore:
         lessons its first prompt held (``None``: an earlier version's run, which wrote none
         down). ``None`` while it has not ended (``record.SETTLED``), for a run without a cell,
         and for a run of this version that ended before its prompt was sent (no record, and
-        opened after the file was first counted): like a stopped run, it counts for no lesson."""
+        ``keeps_record``): like a stopped run, it counts for no lesson."""
         from . import record  # record reads this module, so it is imported when it is used
 
         if not run.cell or run.state not in record.SETTLED:
             return None
         held = lessons_held(run.data)
-        if held is None and run.started_ms >= self._counted_at:
+        if held is None and run.keeps_record:
             return None
         return record.outcome(run) == "clean", held
 
@@ -1231,17 +1250,23 @@ class FolioStore:
         with self._lock:
             if cell is None:
                 cell = self._cell_of_run(run)
+            written = now_ms()
             cursor = self._conn.execute(
                 "INSERT INTO lessons (project, run, ts_ms, text, kind, finding, cell)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (project, run, now_ms(), text, kind, " ".join(finding.split())[:200], cell),
+                (project, run, written, text, kind, " ".join(finding.split())[:200], cell),
             )
             lesson = int(cursor.lastrowid or 0)
-            # An earlier version's runs that ended count without it: they all started before.
+            # An earlier version's runs that ended count without it, but for one that did not
+            # start before it was written (its millisecond, or a clock behind).
             self._conn.execute(
                 "INSERT INTO lesson_ends (lesson, cell, bare_runs, bare_clean)"
-                " SELECT ?, cell, bare, bare_clean FROM cell_ends WHERE project = ? AND bare != 0",
-                (lesson, project),
+                " SELECT ?, cell, bare - COALESCE(late, 0), bare_clean - COALESCE(late_clean, 0)"
+                " FROM cell_ends LEFT JOIN (SELECT cell, COUNT(*) AS late,"
+                " SUM(clean) AS late_clean FROM run_ends WHERE project = ? AND recorded = 0"
+                " AND started_ms >= ? GROUP BY cell) USING (cell)"
+                " WHERE project = ? AND bare > COALESCE(late, 0)",
+                (lesson, project, written, project),
             )
             # The run it came from, when it ended already, is left out of its counts.
             taught = self.run(run) if run else None
@@ -1435,15 +1460,20 @@ class FolioStore:
     def offered(self, run: Run, lessons: Sequence[int]) -> None:
         """The prompt sent to the coding agent of ``run`` held ``lessons``: the use count of
         each rises by one and each keeps the run's cell among those it was shown in
-        (``shown_in``). The run's first prompt also fixes which lessons it counts for
-        (``data["lessons"]``, also when it held none, and ``lesson_runs``): a later prompt
-        that starts its coding agent again (its chat was lost) counts as a use, not as a run
-        with the lessons it adds. Called only once the prompt was sent, so a count rises only
-        for a lesson that was really in a prompt."""
+        (``shown_in``). The first prompt of a run this version opened also fixes which lessons
+        it counts for (``data["lessons"]``, also when it held none, and ``lesson_runs``): a
+        later prompt that starts its coding agent again (its chat was lost) counts as a use,
+        not as a run with the lessons it adds, and so does every prompt to an earlier
+        version's run, whose first prompt was written down nowhere. Called only once the
+        prompt was sent, so a count rises only for a lesson that was really in a prompt."""
         with self._lock:
-            row = self._conn.execute("SELECT data FROM runs WHERE id = ?", (run.id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT data, keeps_record FROM runs WHERE id = ?", (run.id,)
+            ).fetchone()
             first = lessons_held(_loads(row[0] if row else "", {}))
-            held = sorted({*map(int, lessons)} if first is None else first)
+            # An earlier version's run wrote its first prompt down nowhere: it keeps no record.
+            fresh = first is None and bool(row and row[1])
+            held = {*map(int, lessons)} if fresh else first
             cell = self._cell_of_run(run.id)
             for lesson in lessons:
                 self._conn.execute("UPDATE lessons SET uses = uses + 1 WHERE id = ?", (lesson,))
@@ -1455,9 +1485,12 @@ class FolioStore:
                         "UPDATE lessons SET shown_in = ? WHERE id = ?",
                         (json.dumps(sorted({*_loads(row[0], []), cell})), lesson),
                     )
-                if first is None:
+                if fresh:
                     self._opened_with(lesson, run.id)
-            self.save_run(run, lessons=held)
+            if held is None:
+                self.save_run(run)
+            else:
+                self.save_run(run, lessons=sorted(held))
 
     def _opened_with(self, lesson: int, run: str) -> None:
         """The first prompt of ``run`` to hold ``lesson`` was sent: the run takes its place in
@@ -1526,7 +1559,6 @@ class FolioStore:
                 self.lesson_ends([found.id]).get(found.id, {}),
                 self.cell_ends(found.project),
                 self.runs_under_way(found.project),
-                self._counted_at,
             )
 
     def kept_counts(

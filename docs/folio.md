@@ -347,11 +347,16 @@ the idea was right.
 An archived lesson still settles its finding: archiving takes a lesson out of
 the prompts, it does not say the finding was wrong.
 
-**Runs from earlier versions.** When the file opens, a run an earlier version
-wrote down as failed because the agent changed nothing is read as declined.
-One written down as failed because the coding CLI kept failing is read as
-stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
+**Runs from earlier versions.** As a file this version has not counted opens (a
+file from before, or one an earlier version wrote since), a run an earlier
+version wrote down as failed because the agent changed nothing is read as
+declined. One written down as failed because the coding CLI kept failing is
+read as stopped: its proposal is offered again and its lesson is dropped
+(`store.py`, `_adopt_declined` and `_adopt_crashed`). Only an earlier version's
+runs (`runs.keeps_record` 0), and only then, before the counts: this version
+still writes that note for a standstill whose last turn alone ended in an error
+of the coding CLI, a failure it keeps as one. (`origin/main` reads such
+failures of its own as stopped on every open; that is left to main.) Lessons written before there were two
 kinds are warnings; nothing is derived for runs that ended before. A run
 written before runs kept their kind of work takes it from its proposal (one
 whose proposal is gone has none). A lesson written before lessons had a kind of
@@ -598,19 +603,24 @@ in, even when its proposal's kind or level changes later.
 out the run it came from: *with it* are the runs whose first prompt held it;
 *without it* are the runs whose first prompt Folio wrote down without it, and an
 earlier version's runs that started before it existed. An earlier version kept
-no record of what a prompt held; its runs are those that started before the
-file was first counted (`meta` `lessons_counted_at`). On neither side: a run of
+no record of what a prompt held; its runs are those this version did not open
+(`runs.keeps_record`, written 1 by `open_run` and left 0 by every other version,
+so no clock decides it). On neither side: a run of
 this version that ended before its prompt was sent (its worktree could not be
 made, its proposal was gone, no coding CLI started), as a stopped run, and an
 earlier version's run that started after the lesson. A lesson written in the
 millisecond a run started counts as written first. A later prompt to a run
 that starts its coding agent again (its chat was lost) counts as a use of the
-lessons it holds, not as a run with them. Each side reads "x of n merged as
+lessons it holds, not as a run with them, and so does every prompt this version
+sends to an earlier version's run. Each side reads "x of n merged as
 built", in all and cell by cell. The
 counts are kept as runs end (`cell_ends`, `lesson_ends`, and `run_ends`, one
 narrow row per ended run in the order runs were opened): `FolioStore.save_run`
-counts a run when it reaches an end, or no longer when it leaves one, and a new
-lesson takes the runs from before it at once. Reading them costs the cells a
+counts a run when it reaches an end, or no longer when it leaves one, in the
+same transaction, and a new lesson takes the runs from before it at once. Nothing
+else changes a run this version counted: what an earlier version wrote down is
+read anew (below, "Runs from earlier versions") only as a file is counted.
+Reading them costs the cells a
 lesson applies in and what changed, never the history: every run however old
 counts, not the newest 400 runs and 800 proposals one reading of the record
 takes in (`record.RUNS_READ`, `record.PROPOSALS_READ`). The page reads no run; a
@@ -622,10 +632,13 @@ running in a worker thread while the event loop ends runs, is in all of what
 they read or in none. A file from before is counted when it opens, by the same
 rule, in one transaction: broken off at any point, nothing of it is kept, and
 the next open counts it whole. It is counted again when an earlier version
-wrote runs since (a downgrade, then this version again): the newest
-`runs.updated_ms` is then past the newest this version counted
-(`lessons_counted_through`). Runs that earlier version ran after the file was
-first counted kept no record and count on neither side.
+wrote runs since (a downgrade, then this version again): triggers in the file
+count every write to `runs` (`meta` `runs_written`), whatever version writes,
+and the count is past the one the counts were kept through
+(`lessons_counted_through`), whatever the clocks said. Runs that earlier version
+ran are an earlier version's runs: an ended one counts without a lesson written
+after it started, and one still open two weeks after it opened counts at a look
+as a failure without such a lesson, as the lesson would most like it.
 
 **Judged at fixed looks.** Look 1 takes the first 8 runs whose first prompt held
 the lesson, in the order they were opened (`lesson_runs`, by `started_ms`, then
@@ -640,8 +653,11 @@ ended, or one that ended before its prompt was sent, counts on neither side. So
 a lesson that turns runs that would be stopped into failures reads worse than
 it is, and one that turns failures into stops reads better. A run still open
 two weeks after it was opened (`WAIT_MS`) no longer holds the look back: it
-counts as merged as built when it held the lesson and as not merged when it did
-not, or when its prompt was not sent yet. A side needs 8 runs that ended, or
+counts as merged as built when its first prompt held the lesson; as not merged
+when that prompt was written down without it, or was not sent yet; and an
+earlier version's run, which kept no record, as not merged when it started
+before the lesson and on neither side when it started after. A side needs 8
+runs that ended, or
 the look is spent. So whatever such a run turns out to be (merged, corrected,
 closed, failed, stopped, or failed before its prompt), the look archives a
 lesson only if the look on how it really ended would, but for a run whose
