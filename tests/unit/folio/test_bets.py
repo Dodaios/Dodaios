@@ -482,6 +482,28 @@ def test_a_removal_not_started_yet_is_withdrawn(store: FolioStore) -> None:
     assert work_of(store, bet, "removal").state == "superseded"
 
 
+def test_a_step_whose_work_was_queued_before_is_refused(store: FolioStore) -> None:
+    """A piece of work is queued once: a step that finds its proposal there already writes
+    nothing and is refused (``bet_work_settled``)."""
+    bet = opened(store)
+    queued = store.add_proposal(
+        Proposal(
+            id="",
+            project=PROJECT,
+            source=bets.SOURCE,
+            kind="prototype",
+            title="t",
+            prompt="p",
+            dedupe=f"bet:{bet.id}:prototype:1",
+        )
+    )
+    assert queued is not None
+    with pytest.raises(bets.Refused, match="bet_work_settled"):
+        bets.go_prototype(store, bet.id, say=say, in_force=None)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "case" and "prototype" not in held.data
+
+
 def test_a_removal_running_is_stopped_or_rejected_by_the_person(store: FolioStore) -> None:
     bet, _trial = in_trial(store, opened(store))
     bets.review(store, project_of(), say=say, stamp=int(bet.data["trial"]["deadline_ms"]))

@@ -2865,6 +2865,25 @@ MUTANTS: tuple[Mutant, ...] = (
         "the services a go allowed are a list of names",
     ),
     # Round 4: a bet's cells, a git that cannot read, a pull request GitHub no longer knows.
+    # Rules the rule map (docs/folio-rules/bets.md) found without a mutant.
+    Mutant(
+        "bet-work-queued-twice",
+        "bets",
+        "bets.py",
+        '        raise Refused("bet_work_settled")\n',
+        "        return proposal\n",
+        (f"{_BETS}::test_a_step_whose_work_was_queued_before_is_refused",),
+        "a step whose work was queued before is refused (bet_work_settled)",
+    ),
+    Mutant(
+        "bet-undo-of-a-running-removal",
+        "bets",
+        "bets.py",
+        '                raise Refused("bet_removal_running")\n',
+        "                pass\n",
+        (f"{_BETS}::test_a_removal_running_is_stopped_or_rejected_by_the_person",),
+        "a removal in review is the person's to reject; an undo is refused meanwhile",
+    ),
     Mutant(
         "bet-armed-prototype-left-armed",
         "bets",
