@@ -1010,8 +1010,20 @@ describe("the backend's own answers", () => {
     expect(rawKeys()).toEqual([]);
   });
 
+  it("stops both fields at the longest line the backend keeps, 240 characters", async () => {
+    // The person sent a line of 308 characters; the backend kept what its answer holds.
+    charter = answered("shortened");
+    const kept = charter.sections.jobs.map((line) => line.text.length);
+    expect(kept).toEqual([240]);
+    const page = await openCharter();
+    expect((within(page).getByTestId("folio-charter-add-text") as HTMLTextAreaElement).maxLength).toBe(240);
+    const detail = await openLine(section(page, "jobs"), 0);
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    expect((within(detail).getByTestId("folio-charter-edit-text") as HTMLInputElement).maxLength).toBe(240);
+  });
+
   it("holds every step test_charter.py records", () => {
-    expect(recorded.map((s) => s.step)).toEqual(["drafted", "edited", "confirmed", "amended", "discarded", "redrafted"]);
+    expect(recorded.map((s) => s.step)).toEqual(["drafted", "edited", "confirmed", "amended", "discarded", "redrafted", "shortened"]);
   });
 });
 

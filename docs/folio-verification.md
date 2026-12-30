@@ -280,15 +280,15 @@ reason in the pull request).
   (area `map`), judged by its own tests on real git repositories, and so do
   the charter's rules (area `charter`, judged by `test_charter.py`): its
   times and stamps (a dropped version's too, and a table an earlier version
-  wrote), its limits by the numbers `folio.md` gives (the page's copy of two
-  of them included), the files a draft reads, which lines a later draft brings
-  back, what makes a change wait, and that a change tells the window. The
-  charter page's own test
-  (`Charter.test.tsx`) renders answers `test_charter.py` records from the real
-  backend into `tests/unit/folio/charter_pages.json`, so what the page reads
-  from `drafted_ms` and `changed_ms` is checked against what the backend
-  returns; after changing an answer on purpose, rerun `test_charter.py` with
-  `UPDATE_CHARTER_PAGES=1`, then the page's test.
+  wrote), its limits by the numbers `folio.md` gives, the files a draft reads,
+  which lines a later draft brings back, what makes a change wait, and that a
+  change tells the window. The charter page's own test (`Charter.test.tsx`)
+  renders answers `test_charter.py` records from the real backend into
+  `tests/unit/folio/charter_pages.json`, so what the page reads from
+  `drafted_ms` and `changed_ms`, and the length at which its fields stop, are
+  checked against what the backend returns; after changing an answer on
+  purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
+  page's test.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What Folio's rule does (#2346)

@@ -1568,7 +1568,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "MAX_LINE_CHARS: Final[int] = 200",
         (
             f"{_CHARTER}::test_an_edit_keeps_twelve_lines_a_list_of_one_sentence_each",
-            f"{_CHARTER}::test_the_page_holds_the_limits_of_the_backend",
+            f"{_CHARTER}::test_the_page_is_tested_with_the_answers_recorded_here",
         ),
         "240 characters per line",
     ),

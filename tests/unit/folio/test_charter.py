@@ -9,7 +9,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -28,10 +27,6 @@ from .world import World, make_world
 
 #: The charter's answers the page's own test renders (``Charter.test.tsx``).
 PAGES = Path(__file__).parent / "charter_pages.json"
-#: The page, which holds the backend's limits as constants of its own.
-PAGE_SOURCE = (
-    Path(__file__).resolve().parents[3] / "dodaios/ui/web/frontend/src/views/folio/Charter.tsx"
-)
 DAY = 86_400_000
 
 README = """# Proj
@@ -397,19 +392,6 @@ async def test_an_edit_keeps_twelve_lines_a_list_of_one_sentence_each(
     assert texts(edited, "jobs") == ["a" * 240]
 
 
-def test_the_page_holds_the_limits_of_the_backend() -> None:
-    """The field stops at the length the backend keeps, and the page knows when a list is full."""
-    source = PAGE_SOURCE.read_text(encoding="utf-8")
-
-    def constant(name: str) -> int:
-        found = re.search(rf"^const {name} = (\d+);$", source, re.MULTILINE)
-        assert found is not None, f"Charter.tsx no longer holds {name}"
-        return int(found.group(1))
-
-    assert constant("MAX_LINE_CHARS") == charter.MAX_LINE_CHARS == 240
-    assert constant("MAX_LINES") == charter.MAX_LINES == 12
-
-
 async def test_a_new_draft_adds_nothing_to_a_full_list(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -654,7 +636,10 @@ async def test_the_page_is_tested_with_the_answers_recorded_here(
         encoding="utf-8",
     )
     git(work, "commit", "-am", "Drop the platform promise")
-    answered("redrafted", await charter.draft_now(world.folio, project.key))
+    page = answered("redrafted", await charter.draft_now(world.folio, project.key))
+    # A line longer than the backend keeps: the page's fields stop where the answer cuts it.
+    too_long = as_sent(page, "jobs", "Every line is one sentence. " * 11)
+    answered("shortened", charter.page(charter.edit(path, project.key, too_long, page["stamp"])))
 
     # What differs from one run to the next: the project's key and the commits' ids.
     revisions = list(dict.fromkeys(s["page"]["revision"] for s in steps))
