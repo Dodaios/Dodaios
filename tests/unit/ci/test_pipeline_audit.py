@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -1877,6 +1878,24 @@ def test_the_rerere_cache_is_saved_before_pull_request_code_runs():
     assert restore < merge < save < pr_code
     assert steps[restore]["with"]["path"] == steps[save]["with"]["path"] == ".git/rr-cache"
     assert not [action for action in uses[pr_code:] if action.startswith("actions/cache")]
+
+
+def test_the_conflict_resolver_takes_no_settings_from_the_branch_it_works_on():
+    """It starts in a branch's checkout and holds an API key.
+
+    `--restricted` ignores settings files in that checkout, removes the tools
+    that run commands and keeps the file tools inside it; the other flags leave
+    out its tool servers and every tool but Read and Edit.
+    """
+    steps = _merge_train_job("integrate")
+    resolver = next(
+        step for step in steps if step.get("name", "").startswith("Optional AI conflict resolver")
+    )
+    assert list(resolver["env"]) == ["ANTHROPIC_API_KEY"]
+    assert re.findall(r"--resolver-cmd (.+)", resolver["run"]) == ['"$cmd"']
+    assert re.findall(r"cmd='(.+)'", resolver["run"]) == [
+        "claude -p --restricted --strict-mcp-config --tools Read,Edit --permission-mode acceptEdits"
+    ]
 
 
 @pytest.mark.parametrize(
