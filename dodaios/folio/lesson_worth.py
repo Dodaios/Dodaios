@@ -76,7 +76,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from .store import LESSON_ACTIVE, FolioStore, Lesson
 
@@ -102,6 +102,8 @@ ARCHIVED_LISTED: Final[int] = 20
 
 #: One cell's counts: ``(clean_with, runs_with, clean_without, runs_without)``.
 Counts = tuple[int, int, int, int]
+#: A chance, in floating point or as a count of ways.
+_N = TypeVar("_N", int, float)
 
 
 def look_at(runs_with: int) -> int:
@@ -184,6 +186,16 @@ def _log_choose(a: int, b: int) -> float:
     return math.lgamma(a + 1) - math.lgamma(b + 1) - math.lgamma(a - b + 1)
 
 
+def _convolved(sums: list[_N], one: list[_N], size: int) -> list[_N]:
+    """The chances of each sum so far and of one more cell's count, added up: the first
+    ``size`` sums, those not yet above the observed one."""
+    out = [sums[0] * 0] * min(size, min(len(sums), size) + len(one) - 1)
+    for i, a in enumerate(sums[:size]):
+        for j, b in enumerate(one[: len(out) - i]):
+            out[i + j] += a * b
+    return out
+
+
 @lru_cache(maxsize=4096)
 def _lower_tail(cells: tuple[Counts, ...]) -> float:
     """Were each cell's clean runs spread over its runs with the lesson and without it by
@@ -192,11 +204,9 @@ def _lower_tail(cells: tuple[Counts, ...]) -> float:
     test, one-sided); over several, it is the sum of each cell's count, worked out exactly
     (the exact form of the Mantel-Haenszel test). Runs are only ever compared with runs of
     their own cell, so where a lesson was shown cannot stand in for what it did."""
-    import numpy as np  # here, not at import: only a verdict needs it
-
     observed = sum(x for x, _, _, _ in cells)
     # The chance of each sum of the cells so far, counted from the least that sum can be.
-    sums, least = np.ones(1), 0
+    sums, least = [1.0], 0
     for x, n, y, m in cells:
         clean = x + y
         low, high = max(0, clean - m), min(n, clean)
@@ -204,21 +214,19 @@ def _lower_tail(cells: tuple[Counts, ...]) -> float:
         # A sum already above the observed one stays above it: those are dropped.
         size = observed - least + 1
         whole = _log_choose(n + m, n)
-        one = np.array(
-            [
-                math.exp(_log_choose(clean, k) + _log_choose(n + m - clean, n - k) - whole)
-                for k in range(low, min(high, low + size - 1) + 1)
-            ]
-        )
-        sums = np.convolve(sums[:size], one)[:size]
-    return float(sums.sum())
+        one = [
+            math.exp(_log_choose(clean, k) + _log_choose(n + m - clean, n - k) - whole)
+            for k in range(low, min(high, low + size - 1) + 1)
+        ]
+        sums = _convolved(sums, one, size)
+    return float(sum(sums))
 
 
 def _exact_lower_tail(cells: tuple[Counts, ...]) -> Fraction:
     """:func:`_lower_tail` in whole numbers: of all the ways each cell's clean runs can fall
     on its two sides, the share in which the runs with the lesson hold as few or fewer."""
     observed = sum(x for x, _, _, _ in cells)
-    sums, least, ways = [1], 0, 1
+    ways, least, all_ways = [1], 0, 1
     for x, n, y, m in cells:
         clean = x + y
         low, high = max(0, clean - m), min(n, clean)
@@ -228,12 +236,8 @@ def _exact_lower_tail(cells: tuple[Counts, ...]) -> Fraction:
             math.comb(clean, k) * math.comb(n + m - clean, n - k)
             for k in range(low, min(high, low + size - 1) + 1)
         ]
-        summed = [0] * min(size, min(len(sums), size) + len(one) - 1)
-        for i, a in enumerate(sums[:size]):
-            for j, b in enumerate(one[: len(summed) - i]):
-                summed[i + j] += a * b
-        sums, ways = summed, ways * math.comb(n + m, n)
-    return Fraction(sum(sums), ways)
+        ways, all_ways = _convolved(ways, one, size), all_ways * math.comb(n + m, n)
+    return Fraction(sum(ways), all_ways)
 
 
 def _rarer(cells: tuple[Counts, ...], against: Fraction) -> bool:

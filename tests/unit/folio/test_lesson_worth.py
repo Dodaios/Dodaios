@@ -1001,10 +1001,11 @@ async def test_get_api_folio_files_a_run_in_the_cell_it_was_started_in(
 
 
 async def test_the_record_names_a_run_whose_proposal_is_older_than_the_proposals_it_reads(
-    world: World, tmp_path: Path
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key = await _project(world, tmp_path)
     (proposal,) = world.store.proposals(project=key)
+    _ticking(monkeypatch)  # every later proposal is newer than it
     run = world.store.save_run(world.store.open_run(proposal, 2), state="merged")
     for n in range(record.PROPOSALS_READ):  # the scouts propose far more than is run
         world.store.add_proposal(
