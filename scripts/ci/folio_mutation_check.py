@@ -2294,6 +2294,49 @@ MUTANTS: tuple[Mutant, ...] = (
         "the stretch around a window starts at the last run that got through before its first",
     ),
     Mutant(
+        "stretch-starts-at-the-first",
+        "autopsy",
+        "autopsy.py",
+        "    start = min(first - 1, goal.after_ms)\n",
+        "    start = min(first, goal.after_ms)\n",
+        (
+            f"{_AUTOPSY}::test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time",
+        ),
+        "the stretch read holds every run of the millisecond the window's first run ended in",
+    ),
+    Mutant(
+        "stretch-read-to-the-end",
+        "autopsy",
+        "autopsy.py",
+        "        until_ms=through[0].updated_ms if through else None,\n",
+        "        until_ms=None,\n",
+        (
+            f"{_AUTOPSY}::test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it",
+        ),
+        "the stretch read stops at the first run that got through after the window",
+    ),
+    Mutant(
+        "stretch-read-from-the-goal",
+        "autopsy",
+        "autopsy.py",
+        "        after_ms=since[0].updated_ms - 1 if since else start,\n",
+        "        after_ms=start,\n",
+        (
+            f"{_AUTOPSY}::test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it",
+        ),
+        "the stretch read starts at the last run that got through before the window",
+    ),
+    Mutant(
+        "last-runs-read-stopped",
+        "autopsy",
+        "capability.py",
+        "            project, states=COUNTED, level=step, until_ms=until_ms, limit=WINDOW\n",
+        '            project, states=COUNTED | {"stopped"}, level=step, until_ms=until_ms,'
+        " limit=WINDOW\n",
+        (f"{_LEARNING}::test_declined_runs_count_in_neither_direction_of_the_level",),
+        "a stopped run counts in neither direction of the level, also in folio.db's read",
+    ),
+    Mutant(
         "research-seats-not-told",
         "autopsy",
         "loop.py",

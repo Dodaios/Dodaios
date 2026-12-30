@@ -722,8 +722,9 @@ after a poor record. A level goal does when its window falls far below its
 baseline. With 5 runs before it, a project below a level has at best 3
 clean of them, and at that rate a window of 0 clean of 5 turns up once in 98
 windows (reviewed), 1 of 5 once in 11 (chance). With only 3 before it, at best
-2 of 3, the highest rate a baseline below a level can have: then 1 of 5 turns
-up once in 22 (11 in 243) and is reviewed too. A source goal (4 proposals, at most 2
+2 of 3, the highest rate of a baseline below a level that is compared at all (one
+of 1 or 2 runs is too few and always chance): then 1 of 5 turns up once in 22
+(11 in 243) and is reviewed too. A source goal (4 proposals, at most 2
 of 4 not declined before it) and a nudges goal (5 runs, at most 2 of 5 with at
 most 1 follow-up order before it) never do: even their worst window turns up
 once in 16 and once in 13 at their baseline's rate. With so few runs that is
@@ -737,10 +738,14 @@ Every decision about Folio's own work is read from `folio.db` itself, never
 from a page of it. A page is read only for what the overview shows: its
 *History* (the newest 120 runs and 300 proposals), the counts of each source
 (the project's 800 newest proposals, `record.PROPOSALS_READ`), a project's
-counts of proposals by state (its 400 newest), the newest 40 lessons and a
-project's goals (of its newest 60, the open ones and the newest settled, 12 in
-all, `goals.page`; an open goal's progress is read from `folio.db`). Research
-reads its own pages for the prompt it writes (60 proposals, 12 lessons). Which
+counts of proposals by state (its 400 newest), the newest 40 lessons, the
+newest 50 investigations of each project, an unfinished run's newest 80
+journal lines, and a project's goals (of its newest 60, the open ones and the
+newest settled, 12 in all, `goals.page`; an open goal's progress is read from
+`folio.db`). Research reads its own pages for the prompts it writes: the newest
+60 proposals, which also tell whether a round may be skipped, 40 for the
+question that decides an investigation, the newest 50 investigations and 12
+lessons. Which
 run starts next reads every proposal waiting in its project (by state, over
 an index), the project's level, the rests, and for each kind of work among
 the waiting proposals its counts and its newest 10 runs (`record.cells`); it

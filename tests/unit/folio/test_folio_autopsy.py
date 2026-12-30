@@ -611,16 +611,23 @@ def test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_fa
     }
 
 
+@pytest.mark.parametrize(
+    ("merge", "at", "cause"),
+    [("m", 40, None), ("z", 30, None), ("a", 30, "surroundings")],
+    ids=["after-it", "same-millisecond-after-it", "same-millisecond-before-it"],
+)
 def test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time(
-    tmp_path: Path,
+    tmp_path: Path, merge: str, at: int, cause: str | None
 ) -> None:
     """A source goal opened at 50. The run of its window's first proposal failed at 30,
-    before the goal opened, and a merge got through at 40. After the goal opened a coding
-    CLI kept failing at 60, the window's second run failed at 61, a merge got through at 70,
-    and the other two failed at 80 and 81. The stretch read starts from the last run that got
-    through before the window's first run, not at the goal: the run at 30 is in the stretch
-    the merge at 40 ended, never in the one broken at 60. Only 1 of 4 is in a broken
-    stretch, so the counts name nothing and the reviewer is asked."""
+    before the goal opened, and a merge got through: at 40, or at 30 after it by id, or at
+    30 before it by id. After the goal opened a coding CLI kept failing at 60, the window's
+    second run failed at 61, a merge got through at 70, and the other two failed at 80 and
+    81. The stretch read starts at the window's first run, every run of its millisecond
+    read in id order. A merge after the run at 30 ends that run's stretch: only 1 of 4 is
+    in a broken stretch, the counts name nothing and the reviewer is asked. A merge before
+    it by id ends the stretch before it, so the run at 30 is in the one broken at 60: 2 of
+    4, the surroundings."""
     store = FolioStore(tmp_path / "f.db")
     before = [_scout(f"b{n}", "merged", 10 + n) for n in range(4)]
     goal = store.open_goal(
@@ -643,7 +650,7 @@ def test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_ti
     held.proposal = "q"
     runs = [
         _run("r0", "failed", 30, note=FAILED[0]),
-        ended("m", "q", "merged", 40),
+        ended(merge, "q", "merged", at),
         held,
         _run("r1", "failed", 61, note=FAILED[1]),
         ended("m2", "q", "merged", 70),
@@ -651,7 +658,11 @@ def test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_ti
         _run("r3", "failed", 81, note=FAILED[3]),
     ]
     found = _diagnose(store, goal, runs, [*before, *window, proposal("q", source="issue")])
-    assert found is None, "1 of 4 in a broken stretch: for the reviewer"
+    if cause is None:
+        assert found is None, "1 of 4 in a broken stretch: for the reviewer"
+    else:
+        assert found is not None
+        assert (found.cause, found.counts) == (cause, {"hit": {"value": 2, "of": 4}})
 
 
 def _scout(ident: str, state: str, at: int, run: str = "") -> Proposal:
@@ -816,13 +827,17 @@ async def test_a_wrong_goal_rests_that_kind_of_goal(tmp_path: Path) -> None:
 async def test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal(tmp_path: Path, cause: str) -> None:
     """Only a wrong goal rests its kind. After any other cause, the reviewer's (a wrong plan,
     the coding agent's execution), the counts' (the surroundings, chance) or none (not
-    examined), nothing rests and a level-1 goal is open at once: asked for again, or the
-    execution's follow-up."""
+    examined), nothing rests, and a level-1 goal is asked for again: one new goal, the only
+    one open. After an execution its follow-up is first given up, so the goal asked for is
+    not the follow-up."""
     store = FolioStore(tmp_path / "f.db")
     if cause in ("wrong_plan", "execution", "not_examined"):
         _, runs, proposals = _far_behind(store)
         reviewer = Reviewer(None if cause == "not_examined" else _answer(cause))
-        missed, _ = await _autopsy(store, runs, proposals, reviewer)
+        missed, follow = await _autopsy(store, runs, proposals, reviewer)
+        assert (follow is not None) is (cause == "execution")
+        if follow is not None:
+            store.settle_goal(follow, "given_up", {}, NOW, reason={"code": "test"})
     else:
         before = _before("cc" if cause == "chance" else "c" * 10)
         _goal(store, before)
@@ -831,10 +846,13 @@ async def test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal(tmp_path: Path, ca
         runs, proposals = [*before, *held, *_failed()], [proposal("p")]
         reviewed(store, runs, proposals, NOW)
         (missed,) = store.goals("k", states=("missed",))
+        follow = None
     assert missed.reason["cause"] == cause and "until_ms" not in missed.reason
     assert autopsy.resting(store, "k", NOW) == set()
     reviewed(store, runs, proposals, NOW + 1)
-    assert ("level", "1") in {(g.kind, g.subject) for g in store.goals("k", states=("open",))}
+    (again,) = store.goals("k", states=("open",))
+    assert (again.kind, again.subject, again.trigger["kind"]) == ("level", "1", "below_top_level")
+    assert again.id not in (missed.id, follow.id if follow is not None else "")
 
 
 def test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds(tmp_path: Path) -> None:
@@ -1705,46 +1723,145 @@ def test_a_review_that_ends_one_goal_says_so_while_another_waits(tmp_path: Path)
     assert [goal.id for goal, _, _ in waiting] == [waits.id]
 
 
+#: A run held on a broken coding CLI and a run that got through, ending in the same
+#: millisecond as a boundary of the read of the runs around a level-1 goal's window of 5
+#: failures: ``(merged, merged_at, held, held_at, window_at, spread, earlier merge)``, the
+#: window at ``window_at`` (one millisecond each with ``spread``, else all in it). In each
+#: pair the two id orders: the merge before the held run, or after it.
+_TIES: dict[str, tuple[str, int, str, int, int, bool, tuple[str, int] | None]] = {
+    # The first run that got through after the goal opened: the held run after it by id
+    # breaks the window's stretch; before it by id, the merge starts a clean one.
+    "since": ("a", 60, "z", 60, 100, True, None),
+    "since-reversed": ("z", 60, "a", 60, 100, True, None),
+    # The window's first millisecond: a merge after the window's runs by id ends nothing
+    # before them; before them, it ends the stretch the run held at 70 broke.
+    "first": ("x", 100, "h", 70, 100, False, ("a", 60)),
+    "first-reversed": ("a1", 100, "h", 70, 100, False, ("a0", 60)),
+    # The window's last millisecond: a merge before the window's runs by id leaves them in
+    # the stretch the run held at 110 breaks; after them, it ends their stretch first.
+    "through": ("a", 104, "z", 110, 104, False, None),
+    "through-reversed": ("x", 104, "z", 110, 104, False, None),
+    # The first run that got through after the window: a held run before it by id is still
+    # in the window's stretch; after it, in the next one.
+    "until": ("z", 110, "a", 110, 100, True, None),
+    "until-reversed": ("a", 110, "z", 110, 100, True, None),
+}
+
+
 def _tied(at: str) -> list[Run]:
-    """Runs of a level-1 goal opened at 50 (10 of 10 clean before it) and of level 2 around
-    its window of 5 failures, ending in the same millisecond as a boundary of the read of
-    the runs around the window: the first run that got through after the goal opened, the
-    window's first run, its last, or the first run that got through after it (``until``:
-    a held run "a" and a merge "z" both at 110, read up to that merge, the held run too)."""
-    level_two = {
-        "since": ("a", "z", 60),
-        "first": ("x", "h", 70),
-        "through": ("a", "z", 110),
-        "until": ("z", "a", 110),
-    }
-    merged, held, held_at = level_two[at]
-    starts = {"since": 100, "first": 100, "through": 104, "until": 100}[at]
-    spread = at in ("since", "until")
+    """Runs of a level-1 goal opened at 50 (10 of 10 clean before it) and around its window,
+    as :data:`_TIES` gives them."""
+    merged, merged_at, held, held_at, window_at, spread, earlier = _TIES[at]
     window = [
-        _run(f"w{n}", "failed", starts + n if spread else starts, note=FAILED[n]) for n in range(5)
+        _run(f"w{n}", "failed", window_at + n if spread else window_at, note=FAILED[n])
+        for n in range(5)
     ]
-    merged_at = {"since": 60, "first": 100, "through": 104, "until": 110}[at]
     kept = _run(held, "stopped", held_at, note=f"{CLI_KEPT_FAILING}exit code 1")
-    runs = [*_before("c" * 10), ended(merged, "q", "merged", merged_at), kept, *window]
-    if at == "first":
-        runs.append(ended("a", "q", "merged", 60))
     kept.proposal = "q"
+    runs = [*_before("c" * 10), ended(merged, "q", "merged", merged_at), kept, *window]
+    if earlier is not None:
+        runs.append(ended(earlier[0], "q", "merged", earlier[1]))
     return runs
 
 
-@pytest.mark.parametrize("at", ["since", "first", "through", "until"])
+@pytest.mark.parametrize("at", list(_TIES))
 def test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary(
     tmp_path: Path, at: str
 ) -> None:
     """A run held on a broken coding CLI and a run that got through end in the same
     millisecond as a boundary of the stretch around the window (``autopsy.around``): they
-    are read in the order they ended, by id among those of one millisecond, so the broken
-    stretch holds all five failures of the window: the surroundings explain the miss."""
+    are read in the order they ended, by id among those of one millisecond. In one id order
+    the broken stretch holds all five failures of the window, the surroundings; in the
+    other, the window is in a clean stretch, and the counts name nothing."""
     store = FolioStore(tmp_path / "f.db")
     goal = _goal(store, _before("c" * 10))
     found = _diagnose(store, goal, _tied(at), [proposal("p"), proposal("q", level=2)])
-    assert found is not None
-    assert (found.cause, found.counts) == ("surroundings", {"hit": {"value": 5, "of": 5}})
+    if at.endswith("-reversed"):
+        assert found is None
+    else:
+        assert found is not None
+        assert (found.cause, found.counts) == ("surroundings", {"hit": {"value": 5, "of": 5}})
+
+
+def _source_goal(store: FolioStore) -> Goal:
+    """A goal for the proposals of the scouts (4 of 4 merged before it), opened at 50."""
+    return store.open_goal(
+        Goal(
+            id="",
+            project="k",
+            kind="source",
+            subject="scout",
+            metric="bad_proposals",
+            target=1,
+            span=4,
+            unit="proposals",
+            baseline={"counted": 4, "value": 0},
+            after_ms=OPENED,
+            opened_ms=OPENED,
+        )
+    )
+
+
+def _read_around(store: FolioStore, case: str) -> tuple[list[str], list[str]]:
+    """``(what autopsy.around reads, what it must read)`` for one of the read-bound cases."""
+    other = proposal("q", level=2)
+    if case == "source-run-before-the-goal":
+        goal = _source_goal(store)
+        before = [_scout(f"b{n}", "merged", 10 + n) for n in range(4)]
+        window = [_scout(f"s{n}", "declined", 100 + n, run=f"r{n}") for n in range(4)]
+        runs = [
+            _run("x28", "failed", 28),
+            ended("g29", "q", "merged", 29),
+            _run("r0", "failed", 30, note=FAILED[0]),
+            ended("z", "q", "merged", 30),
+            _run("r1", "failed", 61, note=FAILED[1]),
+            _run("r2", "failed", 80, note=FAILED[2]),
+            _run("r3", "failed", 81, note=FAILED[3]),
+        ]
+        keep(store, runs, [*before, *window, other])
+        wanted = ["r0", "r1", "r2", "r3", "z"]
+    else:
+        goal = _goal(store, _before("c" * 10))
+        window_runs = [_run(f"w{n}", "failed", 100 + n, note=FAILED[n]) for n in range(5)]
+        if case == "level":
+            # Runs that end or break a stretch at each end and a millisecond off it.
+            runs = [
+                ended("s0", "q", "merged", 60),
+                _run("mid", "failed", 80),
+                _run("e", "failed", 98),
+                ended("s", "q", "merged", 99),
+                ended("t0", "q", "merged", 105),
+                _run("late0", "stopped", 106),
+                _run("after", "failed", 107),
+                ended("t", "q", "merged", 110),
+                _run("late", "stopped", 111),
+                _run("late2", "failed", 130),
+            ]
+            wanted = ["s", "t0", "w0", "w1", "w2", "w3", "w4"]
+        else:  # nothing got through between the goal and the window
+            runs = [ended("g50", "q", "merged", OPENED), ended("t", "q", "merged", 110)]
+            wanted = ["t", "w0", "w1", "w2", "w3", "w4"]
+        for run in runs:
+            run.proposal = "q"
+        keep(store, [*_before("c" * 10), *window_runs, *runs], [proposal("p"), other])
+    read = autopsy.around(store, goal, goals._ran(store, goal, goals.window(store, goal)))
+    return sorted(run.id for run in read), wanted
+
+
+@pytest.mark.parametrize(
+    "case", ["level", "level-nothing-since-the-goal", "source-run-before-the-goal"]
+)
+def test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it(
+    tmp_path: Path, case: str
+) -> None:
+    """``autopsy.around`` reads the window's runs and, of the runs that end or break a
+    stretch, exactly those from the last that got through before the window's first run up
+    to the first that got through after its last (from the goal on, when nothing got
+    through in between; from the window's first run, every run of its millisecond, when
+    that run ended before the goal): none from before or after, also those a millisecond
+    off either end. What it reads stays bounded by the window."""
+    read, wanted = _read_around(FolioStore(tmp_path / "f.db"), case)
+    assert read == wanted
 
 
 def test_a_project_rises_past_level_3_on_its_level_3_runs(tmp_path: Path) -> None:
@@ -3006,7 +3123,8 @@ def test_the_app_tells_its_reviewer_the_seats_the_person_is_busy_on(
     found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, builders=frozenset({BUILT_ON}))
     asyncio.run(autopsy.examine(found, folio.deps.examine))
     assert asked == [{"busy-seat"}]
-    assert folio._research.occupied_seats() == {"busy-seat"}, "and research, as before"
+    seats = folio._research.occupied_seats
+    assert seats is not None and seats() == {"busy-seat"}, "and research, as before"
 
 
 def test_the_answer_the_reviewer_is_asked_for_is_the_one_python_reads() -> None:

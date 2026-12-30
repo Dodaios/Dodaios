@@ -91,6 +91,7 @@ def test_every_crash_the_docs_name_is_seen_as_not_planted(name: str) -> None:
         ('__all__ = ["missing"]\n', "F822"),
         ("x = 1\n\n\ndef f():\n    print(x)\n    x = 2\n", "F823"),
     ],
+    ids=["F821", "F822", "F823"],
 )
 def test_every_undefined_name_rule_the_docs_name_keeps_a_mutant_from_running(
     code: str, rule: str, tmp_path: Path
