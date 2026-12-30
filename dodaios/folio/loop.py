@@ -35,6 +35,7 @@ from loguru import logger
 
 from . import (
     activity,
+    bet_steps,
     bets,
     builder,
     capabilities,
@@ -779,6 +780,7 @@ class Folio:
             run = store.run(run_id)
             if run is not None:
                 self._follow_up(run, order)
+        await bet_steps.watch(deps)  # a prototype a step stopped, until its end is seen
         for run in store.runs(states=("building",), limit=20):
             if run.id not in self._runs:
                 self._launch(run)  # an app restart interrupted it: carry on

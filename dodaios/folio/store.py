@@ -1002,14 +1002,14 @@ class FolioStore:
             self._conn.commit()
         return True
 
-    def stop_run_in(self, run: Run, states: Collection[str], *, note: str) -> bool:
-        """End ``run`` as stopped while it is still in one of ``states``, and its work as
-        superseded, on the transaction its caller holds: nothing is committed here, so the
-        caller's own rows and this stop are stored together or not at all (``bets.py`` moves
-        a bet and stops its prototype's run in one transaction). False when the run moved
-        on; the caller then writes nothing either."""
+    def stop_run_in(self, run: Run, states: Collection[str], *, note: str, **data: Any) -> bool:
+        """End ``run`` as stopped while it is still in one of ``states``, with ``data`` on it,
+        and its work as superseded, on the transaction its caller holds: nothing is committed
+        here, so the caller's own rows and this stop are stored together or not at all
+        (``bets.py`` moves a bet and stops its prototype's run in one transaction). False when
+        the run moved on; the caller then writes nothing either."""
         with self._lock:
-            if not self._put_run_in(run, states, "stopped", "done", note, {}):
+            if not self._put_run_in(run, states, "stopped", "done", note, data):
                 return False
             self._conn.execute(
                 "UPDATE proposals SET state = 'superseded', updated_ms = ? WHERE id = ?",
@@ -1042,16 +1042,18 @@ class FolioStore:
         )
         return True
 
-    def runs_of(self, *, source: str, kind: str) -> list[Run]:
-        """Every run of the work of one ``source`` and ``kind``, in any state, newest first
-        (``bets.py``: the runs of every feature bet's prototype, a run stopped for another
-        one included)."""
+    def runs_of(self, *, source: str, kind: str, states: Collection[str] = ()) -> list[Run]:
+        """Every run of the work of one ``source`` and ``kind``, in any state (or in one of
+        ``states``), newest first (``bets.py``: the runs of every feature bet's prototype, a
+        run stopped for another one included)."""
+        wanted = list(states)
+        among = f" AND state IN ({', '.join('?' for _ in wanted)})" if wanted else ""
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT {_RUN_COLS} FROM runs WHERE proposal IN"  # noqa: S608 - fixed column list
-                " (SELECT id FROM proposals WHERE source = ? AND kind = ?)"
+                f"SELECT {_RUN_COLS} FROM runs WHERE proposal IN"  # noqa: S608 - fixed columns, bound values
+                f" (SELECT id FROM proposals WHERE source = ? AND kind = ?){among}"
                 " ORDER BY started_ms DESC",
-                (source, kind),
+                (source, kind, *wanted),
             ).fetchall()
         return [self._run(r) for r in rows]
 

@@ -797,8 +797,9 @@ per decision record).
 A new capability reaches a project as a bet with a stated end, never as an
 open-ended feature. `bets.py` keeps the bets and their rules on `folio.db`;
 `bet_steps.py` is the side of a step that waits on something else: the routes,
-the look at GitHub or git before a step, and the close of a prototype's pull
-request, thread and worktree. A bet passes four stages, and the person decides at the
+the look at GitHub or git before a step, the close of a prototype's pull
+request, thread and worktree, and each pass's look at a prototype a step
+stopped until its end is seen. A bet passes four stages, and the person decides at the
 first two:
 
 ```
@@ -908,8 +909,8 @@ were none: its detail answers and a merge goes through, and a prototype merged
 that way is one merged anyway. Put into the merge queue on github.com, a
 prototype's pull request shows "In merge queue" with "Remove from queue" in
 the tab, never "Never merged" (it may merge at its turn), and Folio's next
-look, in review or while it is built, takes it out of the queue
-("Took the pull request out of the merge queue: ..." in its history). A
+look, in review, while it is built or after a step stopped it, takes it out of
+the queue ("Took the pull request out of the merge queue: ..." in its history). A
 prototype merged anyway, on github.com or by git outside Folio, is no
 prototype to try: its change is in the product without a switch. The go
 before the trial refuses it (`bet_prototype_merged`), the next pass ends the
@@ -937,13 +938,21 @@ back over it (it writes a run only while the run is in review), so it does not
 settle it as closed, delete its branch or send it a follow-up; one that
 started a follow-up before the step finds it building, and the step is
 refused (`bet_prototype_not_ready`, `bet_prototype_running`). Then its pull
-request is closed and its worktree removed, and its branch stays. Found merged
-at that close (merged in the instant between the look and the close), the bet
-ends `prototype_merged` all the same: one that went to its trial on it has its
-trial's work withdrawn while it has not started (else the trial goes on, and
-it is logged), and one shelved says `prototype_merged` instead of `shelved`,
-the only change `folio.db` lets an ended bet make. Its history says, in the
-person's language, that the prototype stays on its branch. A shelved prototype keeps its branch
+request is closed, its coding thread stopped and its worktree removed, and its
+branch stays. The run is marked `watched` in the step's own transaction, and
+each pass looks at it once until its end is seen, then never again: on GitHub
+until its pull request is seen closed and not merged (while it is open, every
+pass takes it out of the merge queue and closes it again, so a close GitHub
+refused, or one the app stopped before, is tried again); on this computer until
+its branch is gone and the head it had is not on the base branch (git is asked
+after the step's commit, so a merge in the step's own instant is seen). A merge
+seen first, at the close or by a later pass, ends the bet `prototype_merged`
+all the same: one that went to its trial on it has its trial's work withdrawn
+while it has not started, and one shelved says `prototype_merged` instead of
+`shelved`, the only change `folio.db` lets an ended bet make; a bet past that
+point (its trial started, or it ended another way) stays as it is, and that is
+logged. Its history says, in the person's language, that the prototype stays
+on its branch. A shelved prototype keeps its branch
 name and what it established; the next prototypes of the project (and only
 of that project, the 3 newest) are told what it established, and its branch
 while git still finds it there or as fetched from GitHub (asked before the

@@ -1722,7 +1722,13 @@ def test_only_cases_count_against_the_three_that_wait(store: FolioStore) -> None
 
 def test_each_decision_belongs_to_its_stage(store: FolioStore) -> None:
     bet = opened(store)
+    with pytest.raises(bets.Refused, match="bet_not_a_prototype"):
+        bets.go_trial(store, bet.id, say=say)
+    with pytest.raises(bets.Refused, match="bet_not_a_prototype"):
+        bets.shelve(store, bet.id, say=say)
     bets.go_prototype(store, bet.id, say=say, in_force=None)
+    with pytest.raises(bets.Refused, match="bet_not_a_case"):
+        bets.go_prototype(store, bet.id, say=say, in_force=None)
     with pytest.raises(bets.Refused, match="bet_not_a_case"):
         bets.drop(store, bet.id)
     with pytest.raises(bets.Refused, match="bet_not_a_trial"):
@@ -2044,6 +2050,75 @@ def test_a_prototype_merged_anyway_is_no_prototype_to_try(
     assert bets.go_prototype(store, second.id, say=say, in_force=None).stage == "prototype"
     prompt = work_of(store, second, "prototype").prompt
     assert "(it was merged: its change is on the default branch)" in prompt
+
+
+def test_a_prototype_merged_before_any_pass_saw_it_keeps_its_branch_and_what_it_found(
+    store: FolioStore,
+) -> None:
+    bet = opened(store)
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    proposal = work_of(store, bet, "prototype")
+    end_work(store, proposal, "merged", branch="dodaios/p", summary="Exports  one week.")
+    assert bets.review(store, project_of(), say=say)
+    ended = bets.get(store, bet.id)
+    assert ended is not None and ended.result == {
+        "code": "prototype_merged",
+        "branch": "dodaios/p",
+        "established": "Exports one week.",
+    }
+
+
+#: Every code an ended bet can carry (docs/folio.md, "The codes").
+END_CODES = (
+    "dropped",
+    "unreadable",
+    "shelved",
+    "prototype_failed",
+    "prototype_declined",
+    "prototype_closed",
+    "prototype_discarded",
+    "prototype_merged",
+    "trial_stopped",
+    "trial_not_built",
+    "used",
+    "unused",
+    "ended",
+    "removal_withdrawn",
+    "removal_refused",
+    "restored",
+)
+
+
+@pytest.mark.parametrize("stage", ["kept", "removed", "dropped", "shelved"])
+def test_folio_db_lets_only_a_shelved_prototype_say_afterwards_it_was_merged(
+    store: FolioStore, stage: str
+) -> None:
+    """The one change ``folio.db`` lets an ended bet make is a shelved prototype's
+    ``shelved`` becoming ``prototype_merged``: from no other end and no other code."""
+    title, sound, measure = bets.check_case(case()["title"], case())
+    conn, _lock = store.database()
+    merged = json.dumps({"code": "prototype_merged", "branch": "", "established": ""})
+    for code in END_CODES:
+        bet = bets.Bet(
+            id=bets.new_id(),
+            project=PROJECT,
+            title=title,
+            case=sound,
+            measure=measure,
+            stage=stage,
+            removal={"prompt": "Remove it."},
+            result={"code": code},
+            created_ms=1,
+            updated_ms=1,
+        )
+        bets._insert(store, bet)
+        update = ("UPDATE bets SET result = ? WHERE id = ?", (merged, bet.id))
+        if (stage, code) == ("shelved", "shelved"):
+            conn.execute(*update)
+        else:
+            with pytest.raises(sqlite3.IntegrityError, match="stays as it ended"):
+                conn.execute(*update)
+    conn.commit()
 
 
 def test_a_merged_prototype_the_person_shelves_ends_as_merged(store: FolioStore) -> None:
@@ -2745,10 +2820,10 @@ def test_a_stop_that_does_not_hold_moves_no_bet(store: FolioStore) -> None:
     real = store.stop_run_in
     conn, _lock = store.database()
 
-    def moved_on(target: Run, states: Any, *, note: str) -> bool:
+    def moved_on(target: Run, states: Any, *, note: str, **data: Any) -> bool:
         # A follow-up took it back meanwhile (on the same transaction: nothing commits).
         conn.execute("UPDATE runs SET state = 'building' WHERE id = ?", (target.id,))
-        return real(target, states, note=note)
+        return real(target, states, note=note, **data)
 
     store.stop_run_in = moved_on  # type: ignore[method-assign]
     with pytest.raises(bets.Moved):
@@ -2787,6 +2862,252 @@ async def test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged
     if step == "trial":
         assert work_of(store, bets.get(store, bet.id) or bet, "trial").state == "superseded"
     assert (store.run(run.id) or run).state == "stopped"
+
+
+# ------------------------------------------------------------------ until a prototype's end is seen
+
+
+def gets_of(host: Any, monkeypatch: pytest.MonkeyPatch, number: int, fail: int = 0) -> list[int]:
+    """Count GitHub's answers about pull request ``number``; the ``fail``-th one fails."""
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    real, asked = host.get, []
+
+    def get(repo: str, wanted: int) -> Any:
+        if wanted == number:
+            asked.append(wanted)
+            if len(asked) == fail:
+                raise GitHubError("GitHub could not be reached.", code="unreachable")
+        return real(repo, wanted)
+
+    monkeypatch.setattr(host, "get", get)
+    return asked
+
+
+def watching(store: FolioStore, run: Run) -> bool:
+    return (store.run(run.id) or run).data.get("watched") is True
+
+
+@pytest.mark.parametrize("step", ["trial", "shelve"])
+@pytest.mark.parametrize("queued", [False, True])
+async def test_a_close_that_failed_is_tried_again_until_the_end_is_seen(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, queued: bool
+) -> None:
+    """GitHub answered the step's look and not its close: the next pass takes the pull
+    request out of the merge queue and closes it, the one after sees it closed, and then no
+    pass asks about it again. The prototype's thread is stopped all the same."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)  # a pass, and nothing started
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    host.set(pull.number, queued=queued)  # the person may have put it in the merge queue
+    asked = gets_of(host, monkeypatch, pull.number, fail=2)
+    await bet_steps.decide(world.folio, bet.id, step)
+    assert "s-proto" in world.thread.stopped, "its coding thread is stopped"
+    assert (host.pulls[pull.number].state, host.pulls[pull.number].queued) == ("OPEN", queued)
+    assert watching(store, run)
+    await world.folio.tick()
+    assert (host.pulls[pull.number].state, host.pulls[pull.number].queued) == ("CLOSED", False)
+    assert (("dequeue", pull.number) in host.calls) is queued
+    assert ("merge", pull.number) not in host.calls and watching(store, run)
+    await world.folio.tick()
+    assert not watching(store, run), "seen closed: its end is seen"
+    seen = len(asked)
+    await world.folio.tick()
+    assert len(asked) == seen, "nothing once its end was seen"
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == ("trial" if step == "trial" else "shelved")
+    assert held.result.get("code", "") != "prototype_merged"
+
+
+async def test_a_step_whose_close_never_ran_is_closed_by_the_next_pass(
+    world: World, tmp_path: Path
+) -> None:
+    """The app stopped between the step's commit and the close: the run was marked with
+    the step, so the next pass closes its pull request."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    bets.go_trial(store, bet.id, say=say)  # and no close: the app stopped here
+    assert host.pulls[pull.number].state == "OPEN" and watching(store, run)
+    await world.folio.tick()
+    assert host.pulls[pull.number].state == "CLOSED"
+    await world.folio.tick()
+    assert not watching(store, run)
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "trial"
+    assert work_of(store, held, "trial").state == "queued"
+
+
+@pytest.mark.parametrize("step", ["trial", "shelve"])
+async def test_a_prototype_merged_after_the_step_ends_its_bet_merged(
+    world: World, tmp_path: Path, step: str
+) -> None:
+    """GitHub merged the prototype after the step and before any pass closed it (its turn
+    in the merge queue, or a click on github.com): the bet ends ``prototype_merged``, with
+    its branch and what it established, its trial's work withdrawn while not started."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    if step == "trial":
+        bets.go_trial(store, bet.id, say=say)
+    else:
+        bets.shelve(store, bet.id, say=say)
+    host.set(pull.number, state="MERGED")
+    await world.folio.tick()
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "shelved"
+    assert held.result["code"] == "prototype_merged"
+    assert held.result["branch"] == "dodaios/proto-week"
+    if step == "trial":
+        assert work_of(store, held, "trial").state == "superseded"
+    assert not watching(store, run) and ("close", pull.number) not in host.calls
+    assert (store.run(run.id) or run).state == "stopped", "it counts for nothing"
+
+
+async def test_a_merge_seen_later_ends_that_prototypes_bet_only(
+    world: World, tmp_path: Path
+) -> None:
+    """A shelved prototype's pull request GitHub merges while the next bet is in its trial:
+    the shelved bet says ``prototype_merged``, the next bet and its trial go on."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    first, _run, pull = await github_prototype(world, key)
+    bets.shelve(store, first.id, say=say)  # its close never ran
+    second = bets.open_case(store, key, "Month export", case(switch="month_x"))
+    bets.go_prototype(store, second.id, say=say, in_force=None)
+    end_work(store, work_of(store, second, "prototype"), "review", branch="dodaios/p2")
+    bets.go_trial(store, second.id, say=say)
+    host.set(pull.number, state="MERGED")
+    await world.folio.tick()
+    merged = bets.get(store, first.id)
+    assert merged is not None and merged.result["code"] == "prototype_merged"
+    going = bets.get(store, second.id)
+    assert going is not None and going.stage == "trial"
+    assert work_of(store, going, "trial").state == "queued"
+
+
+@pytest.mark.parametrize("past", ["started", "ended"])
+async def test_a_merge_seen_after_the_bet_moved_on_rewrites_nothing(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, past: str
+) -> None:
+    """Its trial started, or the person ended it: the merge is seen and logged, the bet
+    stays as it is, and the prototype is not looked at again."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    asked = gets_of(host, monkeypatch, pull.number)
+    bets.go_trial(store, bet.id, say=say)
+    trial = work_of(store, bet, "trial")
+    if past == "started":
+        building = store.open_run(trial, 2)
+        store.update_proposal(trial.id, state="running", run=building.id)
+    else:
+        bets.end_trial(store, bet.id, say=say)
+    before = bets.get(store, bet.id)
+    host.set(pull.number, state="MERGED")
+    await world.folio.tick()
+    await world.folio.tick()
+    held = bets.get(store, bet.id)
+    assert held is not None and before is not None
+    assert (held.stage, held.result) == (before.stage, before.result)
+    expected = "running" if past == "started" else "superseded"
+    assert (store.proposal(trial.id) or trial).state == expected
+    assert not watching(store, run) and len(asked) == 1, "seen once, then not again"
+
+
+def test_a_merge_seen_on_a_bet_that_cannot_be_read_writes_nothing(store: FolioStore) -> None:
+    bet = opened(store)
+    run = ready_prototype(store, bet)
+    bets.shelve(store, bet.id, say=say)
+    conn, _lock = store.database()
+    held = conn.execute("SELECT data FROM bets WHERE id = ?", (bet.id,)).fetchone()[0]
+    damaged = json.dumps({**json.loads(held), "decisions": 3})
+    conn.execute("DROP TRIGGER IF EXISTS bets_keep_their_end")  # damage, not a write
+    conn.execute("UPDATE bets SET data = ? WHERE id = ?", (damaged, bet.id))
+    conn.commit()
+    before = conn.execute("SELECT * FROM bets WHERE id = ?", (bet.id,)).fetchone()
+    bets._merged_at_close(store, store.run(run.id) or run, say)
+    assert conn.execute("SELECT * FROM bets WHERE id = ?", (bet.id,)).fetchone() == before
+
+
+def local_prototype(world: World, key: str) -> tuple[bets.Bet, Run, Path]:
+    """A prototype of a project not on GitHub, in review on its own branch."""
+    store = world.store
+    project = store.project(key)
+    assert project is not None
+    folder = Path(project.folder)
+    base_sha = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "-b", "dodaios/proto-week")
+    (folder / "week.py").write_text("WEEK = 7\n", encoding="utf-8")
+    git(folder, "add", "week.py")
+    git(folder, "commit", "-m", "prototype")
+    head = git(folder, "rev-parse", "HEAD")
+    git(folder, "checkout", "main")
+    bet = bets.open_case(store, key, "Week export", case())
+    bets.go_prototype(store, bet.id, say=say, in_force=None)
+    run = end_work(
+        store,
+        work_of(store, bet, "prototype"),
+        "review",
+        host="local",
+        folder=str(folder),
+        branch="dodaios/proto-week",
+        base="main",
+        base_sha=base_sha,
+        head=head,
+    )
+    bets.review(store, project, say=say)
+    return bets.get(store, bet.id) or bet, run, folder
+
+
+async def test_a_local_prototype_merged_by_git_during_the_step_ends_its_bet_merged(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Merged by hand between the step's look and its write: the close looks after the
+    step's commit and sees it."""
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, folder = local_prototype(world, key)
+    real = bet_steps._in_force
+
+    def in_force(folio: Folio, project: str) -> dict[str, list[str]] | None:
+        git(folder, "merge", "--ff-only", "dodaios/proto-week")  # in that instant
+        return real(folio, project)
+
+    monkeypatch.setattr(bet_steps, "_in_force", in_force)
+    shown = await bet_steps.decide(world.folio, bet.id, "trial")
+    assert (shown["stage"], shown["result"]["code"]) == ("shelved", "prototype_merged")
+    assert work_of(store, bets.get(store, bet.id) or bet, "trial").state == "superseded"
+    assert not watching(store, run)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+async def test_a_local_prototype_is_watched_until_its_branch_is_gone(
+    world: World, tmp_path: Path, merged: bool
+) -> None:
+    """Its branch stays, and every pass asks git about it; merged into the default branch
+    and then deleted, the bet says ``prototype_merged``; deleted unmerged, its end is
+    seen and the bet stays shelved."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store = world.store
+    bet, run, folder = local_prototype(world, key)
+    shown = await bet_steps.decide(world.folio, bet.id, "shelve")
+    assert shown["result"]["code"] == "shelved" and watching(store, run)
+    await world.folio.tick()
+    assert watching(store, run), "its branch is there: it is asked about again"
+    if merged:
+        git(folder, "merge", "--ff-only", "dodaios/proto-week")
+    git(folder, "branch", "-D", "dodaios/proto-week")
+    await world.folio.tick()
+    held = bets.get(store, bet.id)
+    assert held is not None and not watching(store, run)
+    assert held.result["code"] == ("prototype_merged" if merged else "shelved")
 
 
 def test_folio_db_lets_a_shelved_prototype_say_only_that_it_was_merged(

@@ -28,7 +28,8 @@ by measured use (docs/folio.md, "Feature bets")::
   request tab: :func:`prototype_pull`), and the way to see it is its pull
   request or local branch. One merged anyway is no prototype to try: the bet
   ends ``prototype_merged``. When the person moves on, its run ends as stopped
-  (it counts for nothing) and its branch stays; a prototype not
+  (it counts for nothing) and its branch stays, and each pass looks at it until its
+  end is seen (:func:`watched`); a prototype not
   taken further keeps its branch name and what it established in this table,
   and a later prototype is told about it (naming its branch only while git
   still finds it: a rejected, failed or closed run's branch is deleted).
@@ -234,7 +235,7 @@ BEGIN SELECT RAISE(ABORT, 'a bet that ended stays as it ended'); END;
 #: Columns added to the table after a ``folio.db`` may have created it: ``CREATE TABLE IF NOT
 #: EXISTS`` keeps an older table as it was, so :func:`_db` adds what it lacks. Its guard of an
 #: ended bet is made anew on every first open: one exception, a shelved prototype found
-#: merged as its pull request was closed (``bet_steps.close_prototype``), says so afterwards.
+#: merged after the step that stopped it (``_merged_at_close``), says so afterwards.
 _ADDED: Final[tuple[tuple[str, str], ...]] = (("version", "INTEGER NOT NULL DEFAULT 0"),)
 _COLS: Final[str] = (
     "id, project, opportunity, title, case_json, measure, new_place, stage, removal, data,"
@@ -733,10 +734,11 @@ def _end(
 def _stopping(store: FolioStore, run: Run, note: str) -> Callable[[Any], None]:
     """The stop of a prototype's run that waits in review, as part of the transaction that
     moves its bet: the run cannot leave review meanwhile (the store's lock is held since it
-    was read), and if it did, neither is written (:class:`Moved`)."""
+    was read), and if it did, neither is written (:class:`Moved`). From then on each pass
+    looks at it until its end is seen (``watched``, ``bet_steps.watch``)."""
 
     def stop(_conn: Any) -> None:
-        if not store.stop_run_in(run, ("review",), note=note):
+        if not store.stop_run_in(run, ("review",), note=note, watched=True):
             raise Moved("bet_moved")
 
     return stop
@@ -1807,31 +1809,53 @@ def never_merged(store: FolioStore, repo: str, number: int, branch: str = "") ->
         return False
 
 
+def watched(store: FolioStore) -> list[Run]:
+    """Blocking: the prototypes' runs a step stopped whose end is not seen yet (``watched``):
+    each pass looks at every one of them once (``bet_steps.watch``), and at none once its end
+    was seen."""
+    stopped = store.runs_of(source=SOURCE, kind=KINDS["prototype"], states=("stopped",))
+    return [run for run in stopped if run.data.get("watched") is True]
+
+
 def _merged_at_close(store: FolioStore, run: Run, say: Say, stamp: int = 0) -> None:
-    """Blocking. A prototype's pull request was found merged as Folio closed it: its bet
-    ends ``prototype_merged``. One that went to its trial on it has its trial's work
-    withdrawn, while that has not started (else the trial goes on, and is logged); one
-    shelved says ``prototype_merged`` instead of ``shelved``."""
+    """Blocking. A prototype's run a step stopped was found merged before its end was seen
+    closed (at its close, or by a later pass): its bet ends ``prototype_merged``. One that
+    went to its trial on it has its trial's work withdrawn, while that has not started; one
+    shelved says ``prototype_merged`` instead of ``shelved``, the one change ``folio.db``
+    lets an ended bet make. A bet past that point (its trial started, or ended otherwise)
+    stays as it is, and that is logged."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
-        for bet in bets(store, run.project, stages=("trial", "shelved")):
-            if (bet.data.get("prototype") or {}).get("proposal") != run.proposal:
-                continue
-            result = _shelved_with(bet, "prototype_merged")
-            if bet.stage == "shelved":
-                if bet.result.get("code") == "shelved":
-                    bet.result = result
-                    _save(store, bet, stamp)
-                return
+        bet = next(
+            (
+                one
+                for one in bets(store, run.project)
+                if (one.data.get("prototype") or {}).get("proposal") == run.proposal
+            ),
+            None,
+        )
+        if bet is None or bet.unreadable:
+            logger.warning("folio: prototype run {} merged; its bet cannot be read", run.id)
+            return
+        result = _shelved_with(bet, "prototype_merged")
+        if bet.stage == "shelved" and bet.result.get("code") == "shelved":
+            bet.result = result
+            _save(store, bet, stamp)
+            return
+        if bet.stage == "trial":
             trial_work = str((bet.data.get("trial") or {}).get("proposal") or "")
             proposal, trial = _work_run(store, trial_work)
-            if trial is not None or proposal is None or proposal.state != "queued":
-                logger.warning("folio: bet {}: its prototype merged as its trial began", bet.id)
+            if trial is None and proposal is not None and proposal.state == "queued":
+                store.update_proposal(proposal.id, state="superseded", note=say("bet.shelved_note"))
+                _end(store, bet, "shelved", result, stamp)
                 return
-            store.update_proposal(proposal.id, state="superseded", note=say("bet.shelved_note"))
-            _end(store, bet, "shelved", result, stamp)
-            return
+        logger.warning(
+            "folio: bet {}: its prototype merged after the step; it stays {} {}",
+            bet.id,
+            bet.stage,
+            bet.result.get("code", ""),
+        )
 
 
 # ------------------------------------------------------------------ shares

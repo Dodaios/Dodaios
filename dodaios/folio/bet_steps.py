@@ -5,7 +5,8 @@ beyond ``folio.db`` (docs/folio.md, "Feature bets").
 alone. This module is the asynchronous side: every read and write of ``folio.db`` goes off
 the event loop; before a step moves a bet, the run it acts on is asked about once more
 (GitHub's pull request, or git), so the step is taken on what is true now; and when a
-prototype ends, its pull request, coding thread and worktree are closed, its branch kept.
+prototype ends, its pull request, coding thread and worktree are closed, its branch kept,
+and each pass looks at it until its end is seen (:func:`watch`).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from .bets import (
     shares_json,
     shelve,
     to_json,
+    watched,
 )
 from .context import Deps
 from .store import Project, Run, now_ms
@@ -51,24 +53,60 @@ if TYPE_CHECKING:
 # ------------------------------------------------------------------ a prototype that ends
 
 
-async def _close_pull(deps: Deps, data: Mapping[str, Any]) -> str:
-    """Close a prototype's pull request on GitHub; its branch stays. The state GitHub had
-    it in (``MERGED`` when it was merged meanwhile), ``""`` when there is none to close or
-    GitHub did not answer."""
-    if data.get("host") != "github" or not isinstance(data.get("pr"), dict):
-        return ""
-    host = deps.host()
-    number = int(data["pr"].get("number") or 0)
-    if host is None or not number:
-        return ""
-    try:
-        pull = await asyncio.to_thread(host.get, str(data.get("repo") or ""), number)
-        if pull.state == "OPEN":
-            await asyncio.to_thread(host.close, pull)
-    except Exception:  # noqa: BLE001  # broad-except: GitHub not answering; the person can close it there
-        logger.opt(exception=True).info("folio: prototype pull request {} kept", number)
-        return ""
-    return str(pull.state)
+def _merged_locally(run: Run) -> bool | None:
+    """Blocking: has git merged a prototype's branch into its base on this computer? ``None``
+    while the branch is there and not merged (it is looked at again); once the branch is
+    gone, whether the head it had is on the base branch."""
+    state, _tip = review._local(run)
+    if state in ("merged", "open"):
+        return state == "merged" or None
+    data = run.data
+    head, base, folder = (str(data.get(k) or "") for k in ("head", "base", "folder"))
+    if not head or not base or not folder or head == str(data.get("base_sha") or ""):
+        return False
+    return gitcmd.git(["merge-base", "--is-ancestor", head, f"refs/heads/{base}"], folder).ok
+
+
+async def _see_end(deps: Deps, run: Run) -> None:
+    """One look at a prototype's run a step stopped, until its end is seen. On GitHub its
+    pull request: while it is open it is taken out of the merge queue and closed again (its
+    branch stays), and its end is seen at the next look; on this computer its branch: gone,
+    or merged by git. A merge seen first ends its bet ``prototype_merged``
+    (``bets._merged_at_close``). Raises when GitHub or git cannot say: it is looked at
+    again on the next pass."""
+    store, data = deps.store, run.data
+    if data.get("host") == "github" and isinstance(data.get("pr"), dict):
+        host = deps.host()
+        if host is None:
+            return  # GitHub is not connected: looked at once it is
+        number = int(data["pr"].get("number") or 0)
+        merged = False
+        if number:
+            pull = await asyncio.to_thread(host.get, str(data.get("repo") or ""), number)
+            if pull.state == "OPEN":
+                pull = await review._dequeue_prototype(deps, run, host, pull)
+                await asyncio.to_thread(host.close, pull)
+                return
+            merged = pull.state == "MERGED"
+    else:
+        found = await asyncio.to_thread(_merged_locally, run)
+        if found is None:
+            return
+        merged = found
+    if merged:
+        await asyncio.to_thread(_merged_at_close, store, run, deps.say)
+    await asyncio.to_thread(store.save_run_in, run, ("stopped",), watched=False)
+
+
+async def watch(deps: Deps) -> None:
+    """Each pass: one look at every prototype's run a step stopped whose end is not seen yet
+    (:func:`_see_end`), and none once it was. One that cannot be looked at now waits for
+    the next pass; the others go on."""
+    for run in await asyncio.to_thread(watched, deps.store):
+        try:
+            await _see_end(deps, run)
+        except Exception:  # noqa: BLE001  # broad-except: GitHub or git not answering: the next pass looks again
+            logger.opt(exception=True).info("folio: stopped prototype {} not seen now", run.id)
 
 
 async def close_prototype(deps: Deps, run: Run | None) -> None:
@@ -78,10 +116,11 @@ async def close_prototype(deps: Deps, run: Run | None) -> None:
     ``bets.shelve``); a run still in review is stopped here first, and only while it is.
     Stopped, it counts neither for the level nor in the record, and a pass that read it in
     review before writes nothing back (it no longer settles it as closed, which would
-    delete its branch). Then its pull request is closed and its worktree removed; the
-    branch stays on this computer and on GitHub, so a later trial or bet can build on it.
-    Found merged at that close (merged in the instant between the step's look and the
-    close), the bet ends ``prototype_merged`` (``bets._merged_at_close``).
+    delete its branch). Then its pull request is closed (:func:`_see_end`), its thread
+    stopped and its worktree removed; the branch stays on this computer and on GitHub, so a
+    later trial or bet can build on it. Until its end is seen, each pass looks at it again
+    (:func:`watch`): a close that failed is tried again, and a merge seen first, here or
+    later, ends the bet ``prototype_merged``.
     """
     if run is None or run.state not in ("review", "stopped"):
         return
@@ -91,15 +130,17 @@ async def close_prototype(deps: Deps, run: Run | None) -> None:
     def stop() -> bool:
         if run.state == "stopped":  # the person's step stopped it with its bet
             return True
-        return store.save_run_in(run, ("review",), state="stopped", stage="done", note=kept) and (
-            store.update_proposal(run.proposal, state="superseded") is not None
-        )
+        return store.save_run_in(
+            run, ("review",), state="stopped", stage="done", note=kept, watched=True
+        ) and (store.update_proposal(run.proposal, state="superseded") is not None)
 
     if not await asyncio.to_thread(stop):
         return  # a pass settled it meanwhile: it ended as that pass found it
     data = dict(run.data)
-    if await _close_pull(deps, data) == "MERGED":
-        await asyncio.to_thread(_merged_at_close, store, run, deps.say)
+    try:
+        await _see_end(deps, run)
+    except Exception:  # noqa: BLE001  # broad-except: GitHub or git not answering: the next pass looks again
+        logger.opt(exception=True).info("folio: prototype {} is closed by a later pass", run.id)
     session_id = str(data.get("session_id") or "")
     if session_id:
         try:

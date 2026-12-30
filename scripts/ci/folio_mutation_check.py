@@ -1515,11 +1515,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "bets",
         "bet_steps.py",
         "    if not await asyncio.to_thread(stop):\n        return  # a pass settled it m"
-        "eanwhile: it ended as that pass found it\n    data = dict(run.data)\n    if awai"
-        't _close_pull(deps, data) == "MERGED":\n',
-        "    found = await _close_pull(deps, dict(run.data))\n    if not await asyncio.to"
-        '_thread(stop):\n        return\n    data = dict(run.data)\n    if found == "MERG'
-        'ED":\n',
+        "eanwhile: it ended as that pass found it\n    data = dict(run.data)\n    try:\n "
+        "       await _see_end(deps, run)\n",
+        "    try:\n        await _see_end(deps, run)\n    finally:\n        pass\n    if no"
+        "t await asyncio.to_thread(stop):\n        return\n    data = dict(run.data)\n    tr"
+        "y:\n        pass\n",
         (
             f"{_BETS}::test_a_prototype_kept_on_github_has_its_pull_request_closed_once_its"
             "_run_stopped",
@@ -2377,10 +2377,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-go-writes-over-a-settled-run",
         "bets",
         "bet_steps.py",
-        '        return store.save_run_in(run, ("review",), state="stopped", stage="done"'
-        ", note=kept) and (\n",
+        "        return store.save_run_in(\n"
+        '            run, ("review",), state="stopped", stage="done", note=kept, watched=True\n'
+        "        ) and (",
         '        return store.save_run(run, state="stopped", stage="done", note=kept) is '
-        "not None and (\n",
+        "not None and (",
         (f"{_BETS}::test_a_prototype_a_pass_settled_first_is_left_as_it_ended",),
         "a prototype a pass settled first is left as it ended",
     ),
@@ -2656,9 +2657,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-stop-that-did-not-hold-moves-the-bet",
         "bets",
         "bets.py",
-        '        if not store.stop_run_in(run, ("review",), note=note):\n            rais'
-        'e Moved("bet_moved")\n',
-        '        store.stop_run_in(run, ("review",), note=note)\n',
+        '        if not store.stop_run_in(run, ("review",), note=note, watched=True):\n'
+        '            raise Moved("bet_moved")\n',
+        '        store.stop_run_in(run, ("review",), note=note, watched=True)\n',
         (f"{_BETS}::test_a_stop_that_does_not_hold_moves_no_bet",),
         "a stop that does not hold leaves the bet as it was",
     ),
@@ -2666,9 +2667,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-step-stops-a-run-that-left-review",
         "bets",
         "store.py",
-        '            if not self._put_run_in(run, states, "stopped", "done", note, {}):\n',
+        '            if not self._put_run_in(run, states, "stopped", "done", note, data):\n',
         '            if not self._put_run_in(run, ("review", "building"), "stopped", "don'
-        'e", note, {}):\n',
+        'e", note, data):\n',
         (f"{_BETS}::test_a_stop_that_does_not_hold_moves_no_bet",),
         "a step stops a prototype's run only while it waits in review",
     ),
@@ -2676,28 +2677,37 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-merge-at-the-close-ignored",
         "bets",
         "bet_steps.py",
-        '    if await _close_pull(deps, data) == "MERGED":\n',
-        '    if await _close_pull(deps, data) == "NEVER":\n',
-        (f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",),
-        "a pull request found merged at its close ends the bet prototype_merged",
+        '            merged = pull.state == "MERGED"\n',
+        '            merged = pull.state == "NEVER"\n',
+        (
+            f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",
+            f"{_BETS}::test_a_prototype_merged_after_the_step_ends_its_bet_merged",
+        ),
+        "a pull request found merged before its end was seen ends the bet prototype_merged",
     ),
     Mutant(
         "bet-merged-trial-work-kept",
         "bets",
         "bets.py",
-        '            store.update_proposal(proposal.id, state="superseded", note=say("bet'
-        '.shelved_note"))\n            _end(store, bet, "shelved", result, stamp)\n',
-        '            _end(store, bet, "shelved", result, stamp)\n',
-        (f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",),
+        '                store.update_proposal(proposal.id, state="superseded", note=say("bet'
+        '.shelved_note"))\n                _end(store, bet, "shelved", result, stamp)\n',
+        '                _end(store, bet, "shelved", result, stamp)\n',
+        (
+            f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",
+            f"{_BETS}::test_a_prototype_merged_after_the_step_ends_its_bet_merged",
+        ),
         "a trial whose prototype merged at its close has its work withdrawn",
     ),
     Mutant(
         "bet-shelved-merge-unsaid",
         "bets",
         "bets.py",
-        '                if bet.result.get("code") == "shelved":\n',
-        "                if False:\n",
-        (f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",),
+        '        if bet.stage == "shelved" and bet.result.get("code") == "shelved":\n',
+        "        if False:\n",
+        (
+            f"{_BETS}::test_a_prototype_merged_as_its_pull_request_closes_ends_its_bet_merged",
+            f"{_BETS}::test_a_prototype_merged_after_the_step_ends_its_bet_merged",
+        ),
         "a shelved prototype found merged at its close says prototype_merged",
     ),
     Mutant(
@@ -3057,7 +3067,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-data-ended-without-its-day",
         "bets",
         "bets.py",
-        '        if measured.get("code") == "ended" and "day" not in measured:  # ended on its day\n',
+        '        if measured.get("code") == "ended" and "day" not in measured:  # ended on its day'
+        "\n",
         "        if False:\n",
         (
             f"{_BETS}::test_one_bet_that_cannot_be_read_never_stops_the_pass",
@@ -3105,7 +3116,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bets.py",
         "                    \"UPDATE bets SET stage = 'dropped', result = ?, ended_ms = ?,\"\n",
         "                    \"UPDATE bets SET stage = 'dropped', data = '{}', result = ?,\"\n"
-        "                    \" ended_ms = ?,\"\n",
+        '                    " ended_ms = ?,"\n',
         (f"{_BETS}::test_one_bet_that_cannot_be_read_never_stops_the_pass",),
         "a damaged bet is dropped with its cells as they were",
     ),
@@ -3221,6 +3232,174 @@ MUTANTS: tuple[Mutant, ...] = (
         "        store.save_run(run, ci=True)\n",
         (f"{_BETS}::test_a_look_that_read_the_prototype_before_its_trial_writes_nothing_over_it",),
         "a look's CI mark writes nothing over a run that moved on",
+    ),
+    Mutant(
+        "bet-stopped-prototype-unwatched",
+        "bets",
+        "bets.py",
+        '        if not store.stop_run_in(run, ("review",), note=note, watched=True):\n',
+        '        if not store.stop_run_in(run, ("review",), note=note):\n',
+        (
+            f"{_BETS}::test_a_step_whose_close_never_ran_is_closed_by_the_next_pass",
+            f"{_BETS}::test_a_prototype_merged_after_the_step_ends_its_bet_merged",
+        ),
+        "a prototype's run a step stopped is watched from that step on",
+    ),
+    Mutant(
+        "bet-stopped-prototype-not-watched",
+        "bets",
+        "loop.py",
+        "        await bet_steps.watch(deps)  # a prototype a step stopped, until its end is seen"
+        "\n",
+        "",
+        (
+            f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",
+            f"{_BETS}::test_a_step_whose_close_never_ran_is_closed_by_the_next_pass",
+        ),
+        "each pass looks at a prototype a step stopped until its end is seen",
+    ),
+    Mutant(
+        "bet-close-seen-before-it-is",
+        "bets",
+        "bet_steps.py",
+        "                await asyncio.to_thread(host.close, pull)\n                return\n",
+        "                await asyncio.to_thread(host.close, pull)\n",
+        (f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",),
+        "a pull request closed again is seen closed at the next look, not taken for closed",
+    ),
+    Mutant(
+        "bet-prototype-watched-forever",
+        "bets",
+        "bet_steps.py",
+        '    await asyncio.to_thread(store.save_run_in, run, ("stopped",), watched=False)\n',
+        "",
+        (
+            f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",
+            f"{_BETS}::test_a_local_prototype_is_watched_until_its_branch_is_gone",
+        ),
+        "nothing is asked about a prototype once its end was seen",
+    ),
+    Mutant(
+        "bet-closed-again-left-queued",
+        "bets",
+        "bet_steps.py",
+        "                pull = await review._dequeue_prototype(deps, run, host, pull)\n",
+        "",
+        (f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",),
+        "a stopped prototype's open pull request is taken out of the merge queue",
+    ),
+    Mutant(
+        "bet-local-merge-after-the-step-unseen",
+        "bets",
+        "bet_steps.py",
+        '        return state == "merged" or None\n',
+        "        return None\n",
+        (f"{_BETS}::test_a_local_prototype_merged_by_git_during_the_step_ends_its_bet_merged",),
+        "a local prototype merged by git before its end was seen ends its bet merged",
+    ),
+    Mutant(
+        "bet-local-gone-branch-merge-unseen",
+        "bets",
+        "bet_steps.py",
+        '    return gitcmd.git(["merge-base", "--is-ancestor", head, f"refs/heads/{base}"], folder'
+        ").ok\n",
+        "    return False\n",
+        (f"{_BETS}::test_a_local_prototype_is_watched_until_its_branch_is_gone",),
+        "a local prototype's branch gone after a merge: its head on the base says merged",
+    ),
+    Mutant(
+        "bet-local-gone-branch-watched",
+        "bets",
+        "bet_steps.py",
+        '    if state in ("merged", "open"):\n',
+        "    if True:\n",
+        (f"{_BETS}::test_a_local_prototype_is_watched_until_its_branch_is_gone",),
+        "a local prototype whose branch is gone unmerged is seen closed",
+    ),
+    Mutant(
+        "bet-merge-later-ends-another-bet",
+        "bets",
+        "bets.py",
+        '                if (one.data.get("prototype") or {}).get("proposal") == run.proposal\n',
+        "                if True\n",
+        (f"{_BETS}::test_a_merge_seen_later_ends_that_prototypes_bet_only",),
+        "a merge seen after the step ends that prototype's bet only",
+    ),
+    Mutant(
+        "bet-merge-withdraws-a-started-trial",
+        "bets",
+        "bets.py",
+        '            if trial is None and proposal is not None and proposal.state == "queued":\n',
+        "            if proposal is not None:\n",
+        (f"{_BETS}::test_a_merge_seen_after_the_bet_moved_on_rewrites_nothing",),
+        "a trial that started goes on when its prototype is seen merged, and that is logged",
+    ),
+    Mutant(
+        "bet-merge-rewrites-another-end",
+        "bets",
+        "bets.py",
+        '        if bet.stage == "shelved" and bet.result.get("code") == "shelved":\n',
+        '        if bet.stage == "shelved":\n',
+        (f"{_BETS}::test_a_merge_seen_after_the_bet_moved_on_rewrites_nothing",),
+        "a bet that ended otherwise is not rewritten by a merge seen later",
+    ),
+    Mutant(
+        "bet-merge-writes-a-damaged-bet",
+        "bets",
+        "bets.py",
+        "        if bet is None or bet.unreadable:\n",
+        "        if bet is None:\n",
+        (f"{_BETS}::test_a_merge_seen_on_a_bet_that_cannot_be_read_writes_nothing",),
+        "a merge seen later writes nothing over a bet that cannot be read",
+    ),
+    Mutant(
+        "bet-end-guard-any-old-code",
+        "bets",
+        "bets.py",
+        "        THEN json_extract(OLD.result, '$.code') = 'shelved'\n",
+        "        THEN 1\n",
+        (f"{_BETS}::test_folio_db_lets_only_a_shelved_prototype_say_afterwards_it_was_merged",),
+        "only a shelved prototype's code shelved may become prototype_merged",
+    ),
+    Mutant(
+        "bet-end-guard-any-end",
+        "bets",
+        "bets.py",
+        "    AND NOT (OLD.stage = 'shelved' AND NEW.stage = 'shelved' AND CASE\n",
+        "    AND NOT (OLD.stage IN ('shelved', 'kept') AND NEW.stage = OLD.stage AND CASE\n",
+        (f"{_BETS}::test_folio_db_lets_only_a_shelved_prototype_say_afterwards_it_was_merged",),
+        "the one change folio.db lets an ended bet make is for a shelved bet only",
+    ),
+    Mutant(
+        "bet-merged-prototype-unnoted",
+        "bets",
+        "bets.py",
+        '        _note_prototype(bet, run)\n        _end(store, bet, "shelved", _shelved_with(bet,'
+        ' "prototype_merged"), stamp)\n',
+        '        _end(store, bet, "shelved", _shelved_with(bet, "prototype_merged"), stamp)\n',
+        (
+            f"{_BETS}::test_a_prototype_merged_before_any_pass_saw_it_keeps_its_branch_and_what_it_found",
+        ),
+        "prototype_merged keeps its branch and what it established",
+    ),
+    Mutant(
+        "bet-trial-go-at-any-stage",
+        "bets",
+        "bets.py",
+        '        if bet.stage != "prototype":\n            raise Refused("bet_not_a_prototype")\n '
+        "       _charter_check(bet.case, in_force, passed=True, lang=lang)\n        prototype = ",
+        "        _charter_check(bet.case, in_force, passed=True, lang=lang)\n        prototype = ",
+        (f"{_BETS}::test_each_decision_belongs_to_its_stage",),
+        "the go before the trial belongs to the prototype (bet_not_a_prototype)",
+    ),
+    Mutant(
+        "bet-prototype-thread-kept",
+        "bets",
+        "bet_steps.py",
+        "            await deps.thread.stop(session_id)\n",
+        "            pass\n",
+        (f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",),
+        "a prototype's coding thread is stopped when the person moves on",
     ),
     Mutant(
         "bet-git-warning-concludes-nothing",
