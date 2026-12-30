@@ -61,10 +61,10 @@ def _sweep_blobs_sync(
     """
     stats = _zero_stats()
     for entry in blobs_dir.iterdir():
-        if not entry.is_file():
-            continue  # blobs/ is flat; ignore stray subdirectories
-        stats["scanned"] += 1
         try:
+            if not entry.is_file():
+                continue  # blobs/ is flat; ignore stray subdirectories
+            stats["scanned"] += 1
             st = entry.stat()
         except OSError as exc:
             logger.warning("sweep_old_blobs: stat failed for %s: %s", entry, exc)

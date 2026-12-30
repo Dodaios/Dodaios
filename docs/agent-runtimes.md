@@ -13,6 +13,13 @@ version strings.
 answering `session/request_permission` from the chat's approval card. History
 replayed during `session/load` is swallowed because the chat already shows it.
 
+The chat's stance decides on a permission request: Bypass allows every one
+without a card, an organisation's own rules included, Ask shows the card, Plan
+refuses. Only a call that would send a key is refused in Bypass. After "Always
+allow" on the card the agent hears "always", except for a connected tool that does
+more than read: that answer is kept here for the turn, so a payment or a first
+message to somebody still asks.
+
 For a thread it sets the access mode and the model before the prompt
 (`session/set_mode`, `session/set_config_option`), and it also passes on
 sub-agents (`subagent_started`, `subagent_finished`), the agent's to-do list and

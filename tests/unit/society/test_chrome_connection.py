@@ -2,11 +2,14 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from dodaios.society.browser.bridge import execute_live
 from dodaios.society.browser.chrome import ChromeConnections
 from dodaios.society.browser.extension_session import ChromeSession
+from tests.unit.society.test_browser_commit_gate import _answer_cards, rt  # noqa: F401
 
 
 class FakeSocket:
@@ -243,6 +246,186 @@ async def test_model_action_requires_gate_apply_and_carries_fresh_identity(tmp_p
     await session.close()
 
 
+@pytest.mark.parametrize(
+    ("step", "url"),
+    [
+        ({"navigate": {"url": "https://mail.example.com/"}}, "https://example.com/"),
+        ({"click": {"index": 1}}, "https://example.com/"),
+        ({"wait": {}}, "https://mail.example.com/inbox"),
+    ],
+)
+async def test_an_agents_exact_limit_holds_in_the_persons_chrome(tmp_path, step, url):
+    """The extension opens every subdomain of the profile's sites; this agent has one host."""
+
+    class Page(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            if op == "observe":
+                link = {"index": 1, "tag": "a", "href": "https://mail.example.com/"}
+                result.update(url=url, elements=[link])
+            return result
+
+    connection, prompts = Page(), []
+    session = await ChromeSession(
+        "agent", "profile", connection, ["example.com"], tmp_path, ["example.com"]
+    ).initialize()
+
+    async def llm(payload):
+        prompts.append(payload)
+        return {"ok": True, "text": json.dumps({"action": step})}
+
+    async def action(payload):
+        return await payload["apply"]()
+
+    session.rpc = {"llm": llm, "action": action}
+    result = await session.command("run", {"task": "Read the mail", "max_steps": 2})
+    assert not result["ok"] and "allowed sites" in result["error"]
+    assert "action" not in [op for op, _ in connection.operations]
+    assert ("mail.example.com/inbox" not in json.dumps(prompts))
+    await session.close()
+
+
+@pytest.mark.parametrize(
+    "element",
+    [
+        {"tag": "button", "label": "Buy now"},
+        {"tag": "button", "label": "Send money"},
+        # A button drawn as a link: the page reports the resolved address.
+        {"tag": "a", "label": "Buy now", "href": "https://example.com/#"},
+        {"tag": "a", "label": "Delete account", "href": "https://example.com/"},
+    ],
+)
+@pytest.mark.parametrize("mode", ["default", "bypass"])
+async def test_a_committing_click_in_the_persons_chrome_asks_outside_bypass(
+    rt, tmp_path, mode, element  # noqa: F811
+):
+    class Shop(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            if op == "observe":
+                result["elements"] = [{"index": 1, **element}]
+            return result
+
+    agent = await rt.roster.get(rt.lead_id)
+    if mode == "bypass":
+        agent, _ = await rt.roster.create(name="Nala", provider="openai", approval_mode="bypass")
+    connection, cards = Shop(), []
+    session = await ChromeSession(
+        agent.agent_id, "profile", connection, ["example.com"], tmp_path
+    ).initialize()
+
+    async def ensure(_agent):
+        return session
+
+    class Brain:
+        async def complete(self, _request):
+            step = json.dumps({"action": {"click": {"index": 1}}})
+            yield SimpleNamespace(content=step, usage=None)
+
+    rt.browser.live.ensure = ensure
+    rt.browser.live.sessions[agent.agent_id] = session
+    rt.browser.live.model_resolver = lambda _: Brain()
+    person = _answer_cards(rt, approve=False, seen=cards)
+    try:
+        context = SimpleNamespace(trace_id="t", config={})
+        await execute_live(
+            rt, agent, rt.browser, {"task": "Look at the shop", "max_steps": 1}, context
+        )
+    finally:
+        person.cancel()
+    clicked = "action" in [op for op, _ in connection.operations]
+    if mode == "bypass":
+        assert clicked and cards == []
+    else:
+        assert not clicked and len(cards) == 1 and element["label"] in cards[0].summary
+
+
+async def test_what_stands_around_a_control_goes_to_the_gate_and_not_to_the_model(tmp_path):
+    question = {"context": "Pay 4999 EUR to Mallory?", "in_dialog": "1", "buttons": "Go\nNo"}
+
+    class Shop(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            if op == "observe":
+                result["elements"] = [
+                    {"index": 1, "tag": "button", "label": "Go", "box": 0},
+                    {"index": 2, "tag": "a", "label": "x", "href": "http://[domain]/", "box": -1},
+                ]
+                result["boxes"] = [question]
+            return result
+
+    session = await ChromeSession(
+        "agent", "profile", Shop(), ["example.com"], tmp_path, ("example.com",)
+    ).initialize()
+    prompts, targets, clicks = [], [], iter([1, 2])
+
+    async def llm(payload):
+        prompts.append(str(payload["messages"]))
+        return {"ok": True, "text": json.dumps({"action": {"click": {"index": next(clicks)}}})}
+
+    async def action(payload):
+        targets.append(payload["target"])
+        return await payload["apply"]()
+
+    session.rpc = {"llm": llm, "action": action}
+    await session.command("run", {"task": "Pay", "max_steps": 2})
+    assert question.items() <= targets[0].items()
+    assert (targets[1]["label"], targets[1]["context"]) == ("x", "")
+    assert "Mallory" not in "".join(prompts)
+    await session.close()
+
+
+async def test_an_answer_that_took_a_while_carries_what_the_person_was_asked_about(
+    tmp_path, monkeypatch
+):
+    """The extension compares it with the control before it clicks (``page.mjs``)."""
+    from dodaios.society.browser import extension_session
+
+    monkeypatch.setattr(extension_session, "_ANSWER_WAIT_S", 0.05)
+
+    class Shop(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            if op == "observe":
+                result["elements"] = [{"index": 1, "tag": "button", "label": "Pay 5 EUR"}]
+            return result
+
+    connection = Shop()
+    session = await ChromeSession(
+        "agent", "profile", connection, ["example.com"], tmp_path
+    ).initialize()
+    waits = iter([0.1, 0])
+
+    async def llm(_payload):
+        return {"ok": True, "text": '{"action":{"click":{"index":1}}}'}
+
+    async def action(payload):
+        await asyncio.sleep(next(waits))
+        return await payload["apply"]()
+
+    session.rpc = {"llm": llm, "action": action}
+    await session.command("run", {"task": "Pay", "max_steps": 2})
+    asked, quick = [args for op, args in connection.operations if op == "action"]
+    assert asked["expected_label"] == "Pay 5 EUR"
+    assert asked["waited_s"] > extension_session._ANSWER_WAIT_S  # a coarse clock may say 0.094
+    assert "expected_label" not in quick
+    await session.close()
+
+
+async def test_changed_credentials_close_the_open_connection():
+    broker, socket = ChromeConnections(), FakeSocket()
+    reader = asyncio.create_task(broker.attach("profile", socket))
+    await asyncio.sleep(0)
+    assert broker.connected("profile")
+
+    async def rotate():
+        return "new"
+
+    assert await broker.change_credentials("profile", rotate) == "new"
+    await reader
+    assert socket.closed and not broker.connected("profile")
+
+
 @pytest.mark.parametrize("blocked", [True, False])
 async def test_login_or_denied_action_cannot_reach_browser(tmp_path, blocked):
     connection = FakeConnection(blocked)
@@ -335,6 +518,64 @@ async def _run_with_answers(tmp_path, texts, max_steps=2):
     applied = [args["action"] for op, args in connection.operations if op == "action"]
     await session.close()
     return result, applied, prompts
+
+
+async def test_a_step_refused_because_its_element_changed_is_decided_anew(tmp_path):
+    """The extension refuses it before anything reaches the page, so the task goes on."""
+
+    class ChangedOnce(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            if op == "action" and [name for name, _ in self.operations].count("action") == 1:
+                return {"ok": False, "changed": True, "error": "The element changed"}
+            return result
+
+    connection = ChangedOnce()
+    session = await ChromeSession(
+        "agent", "profile", connection, ["example.com"], tmp_path
+    ).initialize()
+    click = '{"action": {"click": {"index": 1}}}'
+    replies, prompts = iter([click, click, '{"done": "Followed."}']), []
+
+    async def llm(payload):
+        prompts.append(payload["messages"])
+        return {"ok": True, "text": next(replies)}
+
+    async def action(payload):  # what the action gate makes of the answer (bridge.py)
+        result = await payload["apply"]()
+        return {"ok": not result.get("error"), "error": result.get("error")}
+
+    session.rpc = {"llm": llm, "action": action}
+    result = await session.command("run", {"task": "Follow Kim", "max_steps": 4})
+    await session.close()
+    assert result["ok"] and result["final_result"] == "Followed."
+    told = [any("not carried out" in str(m["content"]) for m in prompt) for prompt in prompts]
+    assert told == [False, True, False]
+
+
+async def test_a_page_that_never_holds_still_ends_the_task_with_the_reason(tmp_path):
+    class AlwaysChanged(FakeConnection):
+        async def request(self, profile_id, op, args):
+            result = await super().request(profile_id, op, args)
+            return {"ok": False, "changed": True} if op == "action" else result
+
+    connection = AlwaysChanged()
+    session = await ChromeSession(
+        "agent", "profile", connection, ["example.com"], tmp_path
+    ).initialize()
+
+    async def llm(_payload):
+        return {"ok": True, "text": '{"action": {"click": {"index": 1}}}'}
+
+    async def action(payload):
+        await payload["apply"]()
+        return {"ok": False}
+
+    session.rpc = {"llm": llm, "action": action}
+    result = await session.command("run", {"task": "Follow Kim"})
+    await session.close()
+    assert not result["ok"] and "kept changing" in result["error"]
+    assert [op for op, _ in connection.operations].count("action") == 3
 
 
 async def test_planner_takes_the_one_json_proposal_out_of_surrounding_prose(tmp_path):

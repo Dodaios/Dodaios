@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -200,7 +201,8 @@ def test_config_round_trip_and_env_switch(tmp_path, monkeypatch) -> None:
     assert load_whatsapp_config(tmp_path / "missing.json").enabled is True
     path.write_text("{broken", encoding="utf-8")
     monkeypatch.delenv("DODAIOS_WHATSAPP_ENABLED")
-    assert load_whatsapp_config(path) == WhatsAppConfig()
+    # The file may name an owner: off, and nobody can claim the seat.
+    assert load_whatsapp_config(path) == WhatsAppConfig(pair_on_first_private_message=False)
 
 
 def test_status_without_a_manager_and_with_one() -> None:
@@ -242,3 +244,21 @@ def test_chat_bridge_routes_only_the_owners_private_chat_into_the_lead() -> None
     )
     assert bridge._lead_service("whatsapp", group) is None
     assert _thread_id_for("whatsapp", private) == "whatsapp:4915@s.whatsapp.net"
+
+
+@pytest.mark.asyncio
+async def test_a_reply_masks_a_key() -> None:
+    key = "sk-" + "proj-CANARY" + "0123456789abcdefghijk"  # made up
+    transport = _FakeTransport()
+    channel = WhatsAppChannel(
+        EventBus(), WhatsAppConfig(enabled=True, owner_jid="o@s.whatsapp.net"), transport
+    )
+    await channel.start()
+    await channel.send_message(
+        ChannelMessage(
+            session_id=uuid4(), kind="text", content=f"key: {key}",
+            metadata={"whatsapp_jid": "o@s.whatsapp.net"},
+        )
+    )
+    await channel.stop()
+    assert transport.sent and key not in str(transport.sent)

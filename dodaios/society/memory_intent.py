@@ -23,8 +23,13 @@ _REFERENCE_ONLY = re.compile(
 
 
 def user_evidence(event: dict[str, Any]) -> str:
-    """Use what the person typed, not attached documents or transport scaffolding."""
+    """Use what the person typed, not attached documents or transport scaffolding.
+
+    ``""`` for a message another agent wrote or the app sent by itself.
+    """
     payload = event.get("payload") or {}
+    if payload.get("author") or payload.get("origin"):
+        return ""
     if isinstance(payload.get("typed"), str):
         return payload["typed"]
     return re.split(r"\n\n\[(?:agent mentions|tools:)", str(payload.get("text") or ""), maxsplit=1)[

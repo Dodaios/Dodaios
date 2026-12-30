@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from dodaios.rsi.budget import CEILING_CALLS
 from dodaios.rsi.gate.alpha import MAX_DECISIONS
 from dodaios.rsi.gate.evidence import Evidence, Verdict
 from dodaios.rsi.params import Index, Param
-from dodaios.self_change import Draft, State, Surface
+from dodaios.self_change import Draft, State, Surface, TargetLocked
 
 from . import fakeworld
 from .fakeworld import BLIND, LIMIT, SCORE
@@ -233,6 +234,53 @@ def test_the_persons_stop_stops_everything_and_survives_a_restart(
     assert again.night.due() and not again.night.run().paused
     assert not again.night.due()  # one night in twenty hours
     again.close()
+
+
+def test_a_stop_pressed_during_a_round_ends_the_learning_and_stays(
+    tmp_path: Path, monkeypatch
+) -> None:
+    box = fakeworld.sandbox(tmp_path, monkeypatch, plant={SCORE: BLIND})
+    before = params.learned().get(SCORE)
+    waiting = box.registry.propose(_draft(LIMIT, 4, "x"))
+    box.night._prepare = lambda: (box.night.pause(True), {})[1]
+    report = box.night.run()
+    assert (report.settled, report.proposed, report.decided) == ([], [], [])
+    assert box.night.paused(), "the round's own last write does not lift it"
+    # A learner that is in the middle of its work gets nothing through either.
+    with pytest.raises(TargetLocked, match="stopped"):
+        box.registry.admit(waiting.id, SimpleNamespace(accepted=True), live="fp")
+    assert box.registry.propose(_draft(LIMIT, 5, "x")).state is State.BLOCKED
+    assert params.learned().get(SCORE) == before
+    box.night.pause(False)
+    assert box.registry.propose(_draft(LIMIT, 5, "x")).state is State.PROPOSED
+    box.close()
+
+
+def test_only_the_person_lifts_the_stop(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dodaios.ui.web import self_improvement_routes
+
+    box = fakeworld.sandbox(tmp_path, monkeypatch)
+    app = FastAPI()
+    app.include_router(self_improvement_routes.router)
+    app.state.self_improvement = nights.NightService(box.night, lambda: True)
+    assistant = {"Authorization": "Bearer k"}  # how its app actions and the CLI call
+    person = {"Sec-Fetch-Site": "same-origin"}
+
+    def asked(paused: bool, headers: dict[str, str]) -> tuple[int, bool]:
+        answer = client.post(
+            "/api/self-improvement/pause", json={"paused": paused}, headers=headers
+        )
+        return answer.status_code, box.night.paused()
+
+    with TestClient(app) as client:
+        client.cookies.clear()  # the suite signs every client in as the window
+        assert asked(True, assistant) == (200, True)
+        assert asked(False, assistant) == (403, True)
+        assert asked(False, person) == (200, False)
+    box.close()
 
 
 def test_after_an_app_update_everything_learned_is_checked_again(quiet_box, monkeypatch) -> None:

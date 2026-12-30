@@ -33,15 +33,24 @@ def wait_for_server(url: str, *, timeout_s: float = 120.0) -> None:
         raise ValueError("Readiness checks with local credentials require a loopback server.")
     from dodaios.core.control_key import get_control_key
     from dodaios.core.http_pool import SyncHttpClientPool
+    from dodaios.core.peer_owner import LOCAL_USER, listener_verdict
 
+    host, port = str(urlsplit(url).hostname), urlsplit(url).port or 80
     deadline = time.monotonic() + timeout_s
     # An explicit transport disables environment proxy discovery in httpx:
     # the loopback control credential must never travel through a proxy.
     pool = SyncHttpClientPool(timeout_s=2.0, transport=httpx.HTTPTransport())
     with pool.client() as client:
         while time.monotonic() < deadline:
+            owner = listener_verdict(host, port)
+            if owner == "other":
+                raise RuntimeError(
+                    f"A program of another account on this computer uses port {port}, which the "
+                    "agent server needs. Close that program and open the app again."
+                )
             try:
-                key = get_control_key()
+                # The key works for every account's programs: it goes to none of them.
+                key = get_control_key() if owner in LOCAL_USER else None
                 response = client.get(
                     url + "/api/agent-server/status",
                     headers={"Authorization": "Bearer " + key} if key else {},

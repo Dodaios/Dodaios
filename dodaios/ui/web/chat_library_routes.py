@@ -33,6 +33,7 @@ gets to make: the row says the folder is unreachable and stays.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.agentic_ide import library, resume_store
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 
 router = APIRouter(prefix="/api/chat-library", tags=["chat-library"])
 
@@ -199,8 +201,28 @@ def list_projects(include_archived: bool = False) -> ProjectsOut:
     )
 
 
-@router.post("/projects", response_model=ProjectOut, summary="Open a folder as a project")
-def open_project(body: OpenProjectIn) -> ProjectOut:
+def _holds_app_data(path: str) -> bool:
+    """Whether a project there puts the app's own records, its audit log too, in reach of
+    the git and file routes. A repository around the data folder is fine (a source
+    checkout): git ignores the data, and ``scm.stash`` checks that it does."""
+    from dodaios.agentic_ide.file_editing import holds_records
+    from dodaios.core import config
+
+    folder = Path(os.path.realpath(os.path.expanduser(path)))
+    around = next((p for p in Path(config.DATA_DIR).resolve().parents if p == folder), None)
+    if around is not None and (around / ".git").exists():
+        return False
+    return holds_records(folder)
+
+
+@router.post(
+    "/projects",
+    response_model=ProjectOut,
+    summary="Open a folder as a project",
+    # A project's folder is open to its coding agents (``agentic_ide/thread_folders.py``).
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+def open_project(body: OpenProjectIn, request: Request) -> ProjectOut:
     """Idempotent by folder: opening the same repo again returns the same project.
 
     Deliberately does NOT check that the folder exists. Registering a project on
@@ -208,6 +230,11 @@ def open_project(body: OpenProjectIn) -> ProjectOut:
     response says so via ``exists`` — refusing here would make the library
     disagree with itself, since a project whose folder vanishes later is kept.
     """
+    if ASSISTANT_CALL_HEADER in request.headers and _holds_app_data(body.path):
+        raise HTTPException(
+            status_code=403,
+            detail="Dodaios keeps its own data in that folder; only the person opens it.",
+        )
     project = library.ensure_project(body.path, name=body.name)
     return _project_out(project)
 

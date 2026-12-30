@@ -13,9 +13,10 @@ from typing import Any
 import pytest
 
 from dodaios.core.bus import EventBus
-from dodaios.core.events import MissionCompleted
+from dodaios.core.events import MissionCompleted, TaskCompleted
+from dodaios.tasks.runner import TaskRunner
 from dodaios.tasks.scheduler import TaskScheduler
-from dodaios.tasks.schema import SpeakAction, TaskSpec, TriggerOnEvent
+from dodaios.tasks.schema import AgentAction, SpeakAction, TaskSpec, TriggerOnEvent
 from dodaios.tasks.store import TaskStore
 
 
@@ -107,3 +108,29 @@ async def test_filter_blocks_non_approved(store: TaskStore) -> None:
     await bus.publish(MissionCompleted(mission_id="m1", status="failed"))
     await asyncio.sleep(0.05)
     assert cap.calls == []
+
+
+async def test_two_when_a_task_completes_rules_do_not_trigger_each_other_forever(
+    store: TaskStore,
+) -> None:
+    bus, runs = EventBus(), []
+
+    class Brain:
+        async def run_task(self, *, prompt: str, **_: Any) -> str:
+            runs.append(prompt)
+            if len(runs) >= 20:
+                scheduler._on_event_index.clear()  # end the runaway loop of a failing run
+            return "ok"
+
+    scheduler = TaskScheduler(store, bus, TaskRunner(store, bus, agent_brain=Brain()))
+    scheduler.bind_bus()
+    for name in "AB":
+        await scheduler.schedule(TaskSpec(
+            title=name, action=AgentAction(prompt=name),
+            trigger=TriggerOnEvent(event_name="TaskCompleted", max_firings=None),
+        ))
+    await bus.publish(TaskCompleted(task_id="another-task"))
+    while pending := tuple(scheduler._runner_tasks):
+        await asyncio.wait_for(asyncio.gather(*pending), timeout=5)
+    # Each runs for the event, and at most once because the other did.
+    assert set(runs) == {"A", "B"} and len(runs) <= 4

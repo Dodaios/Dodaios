@@ -16,7 +16,8 @@ from dodaios.agent_chat.questions import (
     QuestionAnswer,
     QuestionSpec,
 )
-from dodaios.agent_chat.tool_context import note_input
+from dodaios.agent_chat.tool_context import note_input, told_by
+from dodaios.safety.bypass import ASKS_FIRST_KEY
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service import _OpenQuestion
@@ -26,6 +27,11 @@ if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+ONLY_THE_PERSON_ANSWERS = (
+    "The turn that asks this does more without asking than the work you do here, so only the "
+    "person answers it, in the thread. Nothing was sent."
+)
 
 
 class QuestionsMixin(_HostBase):
@@ -197,6 +203,7 @@ class QuestionsMixin(_HostBase):
             raise
         finally:
             answers = self._final_answers(open_q)
+            asks = told_by(open_q.session_id, open_q.turn_id)
             if not open_q.result.done():
                 open_q.result.set_result(answers)
             try:
@@ -208,6 +215,8 @@ class QuestionsMixin(_HostBase):
                             "turn_id": open_q.turn_id,
                             "question_id": question_id,
                             "answers": [a.to_payload() for a in answers],
+                            # Work that asks answered: ``turn_order`` reads it here.
+                            **({ASKS_FIRST_KEY: asks} if asks else {}),
                         },
                     ),
                 )
@@ -254,6 +263,13 @@ class QuestionsMixin(_HostBase):
             return None
         return open_q
 
+    def _answered_by(self, session_id: str) -> str:
+        """The mark an answer given here leaves on the running turn. ``ValueError`` for work that
+        asks where that turn does more unasked (``taken_mid_turn``)."""
+        if (asks := self.taken_mid_turn(session_id)) is None:
+            raise ValueError(ONLY_THE_PERSON_ANSWERS)
+        return asks
+
     def resolve_question(
         self,
         session_id: str,
@@ -270,13 +286,15 @@ class QuestionsMixin(_HostBase):
         ``source`` says who gave it when that is not the person (the assistant
         that handed the agent its work, ``questions.DELEGATOR``). False for an
         unknown, foreign, closed or already answered question. Raises
-        ``ValueError`` for an answer that does not fit the question.
+        ``ValueError`` for an answer that does not fit the question, and for one that only the
+        person gives (:meth:`_answered_by`).
         """
         open_q = self._open_card(session_id, question_id)
         if open_q is None:
             return False
         if not 0 <= index < len(open_q.specs) or open_q.answers[index] is not None:
             return False
+        asks = self._answered_by(session_id)
         open_q.answers[index] = _s.answer_from(
             open_q.specs[index],
             option_index=option_index,
@@ -284,7 +302,7 @@ class QuestionsMixin(_HostBase):
             text=text,
             source=source,
         )
-        note_input(session_id, open_q.turn_id)
+        note_input(session_id, open_q.turn_id, asks)
         open_q.wake.set()
         return True
 
@@ -296,8 +314,8 @@ class QuestionsMixin(_HostBase):
         One entry per question (``{option_index | option_indices | text | skip}``);
         a question already answered keeps its answer. All entries are checked
         before any is stored, so a bad one changes nothing. False for an
-        unknown, foreign or closed card; ``ValueError`` for an answer that does
-        not fit or a list of the wrong length.
+        unknown, foreign or closed card; ``ValueError`` as for :meth:`resolve_question`
+        and for a list of the wrong length.
         """
         open_q = self._open_card(session_id, question_id)
         if open_q is None:
@@ -308,8 +326,9 @@ class QuestionsMixin(_HostBase):
             current if current is not None else _s.answer_json(spec, raw)
             for spec, current, raw in zip(open_q.specs, open_q.answers, answers, strict=True)
         ]
+        asks = self._answered_by(session_id)
         open_q.answers[:] = parsed
-        note_input(session_id, open_q.turn_id)
+        note_input(session_id, open_q.turn_id, asks)
         open_q.wake.set()
         return True
 

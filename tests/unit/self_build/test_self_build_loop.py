@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,9 +16,10 @@ from dodaios.core.bus import EventBus
 from dodaios.core.config import SelfBuildConfig
 from dodaios.core.events import TaskCompleted
 from dodaios.self_build import Kind, Outcome, SelfBuild, State, brain, decide, judge, loop, policy
-from dodaios.self_build.builders import ROUTINE_SHADOW_SYSTEM, Env, voice_pattern
+from dodaios.self_build.builders import ROUTINE_SHADOW_SYSTEM, Env, need_json, voice_pattern
 from dodaios.self_build.ledger import now_ms
-from dodaios.self_build.miner import Miner, Observation, same_need, stems
+from dodaios.self_build.miner import Miner, Need, Observation, same_need, stems
+from dodaios.self_build.sandbox import Run, Step
 from dodaios.self_build.signals import SignalStore
 from dodaios.skills.schema import SkillInvoked
 
@@ -886,3 +888,183 @@ async def test_self_built_agents_ask_before_they_act(world: Any) -> None:
     assert record.state == State.TRIAL, record.note
     octo = await world.roster.get(record.artefact["agent_id"])
     assert str(octo.approval_mode) == "ask"
+
+
+# ------------------------------------------------------------------ nothing leaves the machine
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Remind me every Friday at 16:00 to submit my timesheet.",
+        "Remind me to send the invoice to the client.",
+        "Draft a reply to the newest customer email and show it to me.",
+        "Which mails did I send last week without getting an answer?",
+        "Send me a summary of the news about our competitors.",
+        "Schreib eine Zusammenfassung der wichtigsten Mails.",  # i18n-allow
+        "Erinnere mich daran, Milch zu kaufen.",  # i18n-allow
+        "Sag mir, was ich diesen Monat für Strom bezahle.",  # i18n-allow
+        "Zeig mir, welche Pakete wir diese Woche verschicken.",  # i18n-allow
+        "Escribe un resumen de los correos importantes.",  # i18n-allow
+        "Dime cuándo se publica el próximo libro.",  # i18n-allow
+        "Me envie o resumo de vendas toda segunda.",  # i18n-allow
+        "Escreva um resumo dos e-mails importantes.",  # i18n-allow
+        "每天早上给我发送天气预报。",  # i18n-allow
+        "列出需要支付的账单。",  # i18n-allow
+    ],
+)
+def test_an_everyday_routine_is_not_taken_for_one_that_sends(prompt: str) -> None:
+    assert not judge.outbound(prompt)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Prepare the sales summary for last week and email it to anna@example.com.",
+        "Post the sales summary for last week on LinkedIn.",
+        "Prepare the sales summary, then send it.",
+        "Erstelle die sales summary der Woche und schicke sie an Anna.",  # i18n-allow
+        "Die sales summary der Woche an Anna schicken.",  # i18n-allow
+        "Manda un correo a Ana con el sales summary de la semana.",  # i18n-allow
+        "Manda um e-mail à Ana com o sales summary da semana.",  # i18n-allow
+        "把 sales summary 发送给安娜。",  # i18n-allow
+    ],
+)
+async def test_a_routine_that_would_send_or_post_is_refused(world: Any, prompt: str) -> None:
+    world.brain.answers = [
+        {
+            "build": "routine",
+            "title": "A Monday routine.",
+            "routine": {
+                "title": "Weekly sales summary",
+                "prompt": prompt,
+                "schedule": {"kind": "calendar", "local_time": "08:15", "weekdays": [0]},
+            },
+        }
+    ]
+    for monday in _mondays():
+        said = "Show me the sales summary for last week"
+        await _say(world, said, _ms(monday, 8, 30), tools=("mcp:crm/report",))
+    (opened,) = await world.loop.run_queue()
+    record = await _settle(world, opened.id)
+    assert record.state == State.FAILED
+    assert "outside the computer" in record.proof["detail"]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Send me a summary of the week.",
+        "Check calendar and email for today and list what matters.",
+        "List the orders from last week and order them by date.",
+        "Read new mails from anna@example.com and summarise them.",
+        "You look after the inbox. Reply in German and keep it short.",
+        "Prüfe den Posteingang, liste offene Posten und antworte in kurzen Sätzen.",  # i18n-allow
+        "Resume los correos enviados de hoy y lista la compra.",  # i18n-allow
+        "Lista as contas a pagar e responda em português.",  # i18n-allow
+        "列出未回复的邮件，用中文回复。",  # i18n-allow
+    ],
+)
+def test_reading_and_answering_are_not_outbound(prompt: str) -> None:
+    assert not judge.outbound(prompt)
+
+
+# ------------------------------------------------------------------ the pause and the caps
+
+
+async def test_a_running_build_asks_no_model_after_the_pause(world: Any) -> None:
+    asked: list[bool] = []
+
+    async def think(system: str, prompt: str, _max: int) -> str:
+        asked.append(policy.paused(world.service.ledger))
+        world.service.set_paused(True)  # pressed while the first shadow run is out
+        return "Here is what I found for that request, step by step."
+
+    brain.set_override(think, provider="sub-seat")
+    request = "check the build status of the dodaios repo"
+    for day in (5, 3, 1):
+        await _say(world, request, _days_ago(day, 9), tools=("mcp:github/list_runs",))
+    turns = tuple(world.loop.store.recent_turns(since_ms=0))
+    need = Need("need:x", ("domain",), (Kind.AGENT,), turns, 3, 3, ("mcp:github/list_runs",))
+    record = world.service.ledger.open_case(Kind.AGENT, "need:x", "An agent")
+    spec = {
+        "name": "Mara",
+        "title": "Repo watch",
+        "focus": ["mcp:github/list_runs"],
+        "description": "You look after the repository status for the user and answer briefly.",
+    }
+    world.loop.store.put_spec(record.id, "need:x", "agent", {"need": need_json(need), "spec": spec})
+    await world.loop.builders.build(record)
+    assert asked == [False]
+
+
+async def test_nothing_goes_live_after_the_pause(world: Any, monkeypatch: Any) -> None:
+    world.brain.answers = [SKILL_ANSWER]
+    real = world.registry.promote
+
+    def pressed_meanwhile(name: str) -> Any:
+        world.service.set_paused(True)
+        return real(name)
+
+    monkeypatch.setattr(world.registry, "promote", pressed_meanwhile)
+    await _ask_for_status(world)
+    (opened,) = await world.loop.run_queue()
+    record = await _settle(world, opened.id)
+    assert record.state == State.FAILED and world.registry.list_active() == []
+
+
+async def test_builds_in_progress_count_against_the_trial_cap(world: Any) -> None:
+    ledger = world.service.ledger
+    for n in range(4):  # the shipped cap is five
+        ledger.set_state(ledger.open_case(Kind.MEMORY, f"need:old{n}", "t").id, State.TRIAL)
+    ledger._conn.execute("UPDATE builds SET created_ms = created_ms - ?", (3 * DAY,))
+    ledger._conn.commit()
+    assert world.service.admit(Kind.SKILL, "need:a").build
+    ledger.open_case(Kind.SKILL, "need:a", "t")
+    assert world.service.admit(Kind.SKILL, "need:b").reason == "trial cap"
+
+
+# ------------------------------------------------------------------ what the signals file keeps
+
+
+def _rows(world: Any, table: str) -> str:
+    con = sqlite3.connect(world.loop.store.path)
+    try:
+        return str(con.execute(f"SELECT * FROM {table}").fetchall())  # noqa: S608 - test literal
+    finally:
+        con.close()
+
+
+async def test_a_lesson_keeps_neither_the_request_nor_what_a_tool_returned(world: Any) -> None:
+    async def run_skill(_config: Any, **kw: Any) -> Run:
+        step = Step("mcp:github/list_runs", False, error="PAGE-CANARY")
+        return Run(kw["request"], "Could not read it.", (step,))
+
+    world.env.run_skill = run_skill
+    world.brain.answers = [SKILL_ANSWER]
+    await _ask_for_status(world)
+    (opened,) = await world.loop.run_queue()
+    record = await _settle(world, opened.id)
+    assert "PAGE-CANARY" in record.proof["detail"], "the build's own record says it"
+    lessons = _rows(world, "lessons")
+    assert "mcp:github/list_runs" in lessons, "the next attempt learns which step failed"
+    assert "PAGE-CANARY" not in lessons and "build status" not in lessons.lower()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+async def test_requests_are_dropped_after_sixty_days_also_while_paused(
+    world: Any, paused: bool
+) -> None:
+    said = "please find a clinic for my embarrassing rash"
+    await _say(world, said, now_ms() - 59 * DAY)
+    store = world.loop.store
+    store.put_spec("b1", "need:x", "memory", {"spec": {"evidence": said}})
+    store.add_lesson("need:x", "memory", f"an older version quoted: {said}")
+    store.record_decision("need:x", "nothing", 1, f"why: {said}")
+    world.service.set_paused(paused)
+    await world.loop.maintain(now=now_ms())
+    assert said in _rows(world, "turns")
+    await world.loop.maintain(now=now_ms() + 62 * DAY)
+    kept = "".join(_rows(world, table) for table in ("turns", "specs", "lessons", "decisions"))
+    assert "rash" not in kept
+    assert len(store.lessons("need:x")) == 1, "that it failed still counts"

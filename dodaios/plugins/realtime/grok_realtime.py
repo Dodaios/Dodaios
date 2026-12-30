@@ -256,6 +256,7 @@ class GrokRealtimeSession:
     # request responses for transcribed turns.
     creates_responses_automatically = True
     supports_tool_updates = True
+    reports_speech_start = True
 
     def __init__(self, socket: Any, *, model: str, session_id: str = "") -> None:
         self._socket = socket

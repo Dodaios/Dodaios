@@ -19,7 +19,7 @@ from collections.abc import Coroutine
 from typing import Any
 
 from dodaios.audio.ducking.factory import make_audio_ducker
-from dodaios.core.events import VoiceSessionEnded, VoiceSessionStarted
+from dodaios.core.events import VoiceSessionEnded, VoiceSessionStarted, is_phone_session
 
 log = logging.getLogger("dodaios.audio.ducking")
 
@@ -64,14 +64,18 @@ class AudioDuckController:
         return max(0.0, getattr(self._cfg.ducking, "restore_delay_ms", 400) / 1000.0)
 
     # ---- bus handlers ---------------------------------------------------
-    async def _on_start(self, _ev: Any) -> None:
+    async def _on_start(self, ev: Any) -> None:
         if not self._enabled() or self._closed.is_set():
             return
+        if is_phone_session(getattr(ev, "session_id", "")):
+            return  # not heard on this computer
         self._session_gen += 1
         self._duck_requested = True
         self._schedule(self._mute_locked(self._session_gen, self._never()))
 
-    async def _on_end(self, _ev: Any) -> None:
+    async def _on_end(self, ev: Any) -> None:
+        if is_phone_session(getattr(ev, "session_id", "")):
+            return
         # Keep cleanup owned even when the publisher is cancelled at hangup.
         await asyncio.shield(self._schedule(self._restore_after_delay(self._session_gen)))
 

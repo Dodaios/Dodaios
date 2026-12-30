@@ -641,3 +641,89 @@ def test_windows_self_deleter_writes_batch_and_spawns(
     assert str(target) in body
     assert "rmdir /s /q" in body
     assert spawned and spawned[0][0] == "cmd"
+
+
+# ------------------------------------------------ every kind of saved secret
+
+
+@pytest.fixture
+def saved_store(monkeypatch, tmp_path):
+    """A platform credential store in memory, with the data folder in ``tmp_path``."""
+    import keyring
+
+    from tests.fakes.fake_platform_keyring import FakePlatformKeyring
+
+    monkeypatch.setattr(uninstall.sys, "platform", "linux")
+    monkeypatch.delenv("JARVIS_DATA_DIR", raising=False)
+    monkeypatch.setattr(uninstall.cfg, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(uninstall.cfg, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(uninstall.cfg, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(uninstall.cfg, "_PLATFORM_KEYRING_BACKEND", None)
+    original = keyring.get_keyring()
+    fake = FakePlatformKeyring()
+    keyring.set_keyring(fake)
+    yield fake
+    keyring.set_keyring(original)
+
+
+def _long_plugin_token() -> None:
+    from dodaios.core.plugin_token_store import Tokens, TokenStore
+
+    TokenStore().save("github", Tokens(access="FAKEACCESS" * 150, refresh="FAKEREFRESH" * 60))
+    TokenStore().save("custom-api-x1", Tokens(access="FAKE"))
+
+
+def _routine_credentials() -> None:
+    from dodaios.tasks import source_credentials, webhook_auth
+
+    row = {"id": "r1", "created_at_ns": 123}
+    webhook_auth.connection_token(row)
+    source_credentials.save(row, {"password": "FAKE-mail-password"})
+
+
+def _agent_credential() -> None:
+    uninstall.cfg.set_secret("society_credential.agent1.GITHUB_TOKEN", "FAKE-agent-token")
+
+
+@pytest.mark.parametrize("save", [_long_plugin_token, _routine_credentials, _agent_credential])
+def test_every_kind_of_saved_secret_is_removed(saved_store, save) -> None:
+    uninstall.cfg.set_secret("openai_api_key", "FAKE")
+    save()
+    assert len(saved_store.entries) > 1
+    uninstall._remove_keys(uninstall._keyring_keys_present())
+    assert sorted(saved_store.entries) == []
+
+
+def test_a_secret_is_found_when_the_data_folder_is_not_writable(
+    saved_store, monkeypatch, tmp_path
+) -> None:
+    (tmp_path / "read-only").write_text("", encoding="utf-8")  # no folder fits below a file
+    monkeypatch.setattr(uninstall.cfg, "DATA_DIR", tmp_path / "read-only" / "data")
+    monkeypatch.setattr("dodaios.core.paths.user_data_dir", lambda: tmp_path / "user")
+    _agent_credential()
+    assert saved_store.entries
+    uninstall._remove_keys(uninstall._keyring_keys_present())
+    assert sorted(saved_store.entries) == []
+
+
+def test_secrets_saved_before_names_were_noted_are_found_too(
+    saved_store, monkeypatch, tmp_path
+) -> None:
+    import sqlite3
+
+    from dodaios.core.plugin_token_store import Tokens, TokenStore
+    from dodaios.setup import secret_slot_sources
+    from dodaios.society.credentials import CredentialVault
+
+    monkeypatch.setattr(secret_slot_sources, "_data_root", lambda: tmp_path)
+    CredentialVault(tmp_path / "credentials").store("agent1", "SOME_VALUE", "FAKE-agent-value")
+    with sqlite3.connect(tmp_path / "jarvis.db") as db:
+        db.execute("CREATE TABLE tasks (id TEXT, created_at_ns INTEGER)")
+        db.execute("INSERT INTO tasks VALUES ('r1', 123)")
+    db.close()
+    _routine_credentials()
+    TokenStore().save("github", Tokens(access="FAKEACCESS" * 150, refresh="FAKEREFRESH" * 60))
+    (tmp_path / "saved-secret-names.txt").unlink()
+    assert len(saved_store.entries) > 5
+    uninstall._remove_keys(uninstall._keyring_keys_present())
+    assert sorted(saved_store.entries) == []

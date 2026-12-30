@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LookFrame, READY_TIMEOUT_MS } from "@/components/looks/LookFrame";
 import { setUiLanguage } from "@/i18n";
@@ -73,6 +73,27 @@ describe("LookFrame", () => {
       vi.advanceTimersByTime(READY_TIMEOUT_MS + 10);
     });
     expect(onFail).toHaveBeenCalledOnce();
+  });
+
+  it("gives up a frame that left the look's page and tells it nothing more", () => {
+    const onFail = vi.fn();
+    const { container } = render(<LookFrame look={LOOK} state="listening" onFail={onFail} />);
+    const frame = frameOf(container);
+    const target = frame.contentWindow as Window;
+    const posted = vi.spyOn(target, "postMessage");
+    const ready = () => window.dispatchEvent(new MessageEvent("message", { data: { type: "look:ready" }, source: target }));
+    fireEvent.load(frame);
+    act(() => void ready());
+    act(() => void vi.advanceTimersByTime(100));
+    expect(posted).toHaveBeenCalled();
+    expect(onFail).not.toHaveBeenCalled();
+
+    fireEvent.load(frame); // The look navigated its own frame.
+    posted.mockClear();
+    act(() => void ready());
+    act(() => void vi.advanceTimersByTime(500));
+    expect(onFail).toHaveBeenCalledOnce();
+    expect(posted).not.toHaveBeenCalled();
   });
 
   it("answers ready with init (including locale and settings) and forwards updates", () => {

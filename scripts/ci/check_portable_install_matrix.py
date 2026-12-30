@@ -4,7 +4,8 @@
 This gate models the two installer phases users actually receive:
 
 1. the universal, hash-pinned ``requirements.txt`` base install;
-2. that base plus the advertised ``dodaios[full]`` profile.
+2. that base plus the advertised ``dodaios[full]`` profile at the versions of
+   ``requirements-full.txt``.
 
 For every supported CPython/OS/architecture cell, uv produces a target-specific
 PEP 751 lock. Only packages whose markers are active in that cell are checked.
@@ -35,7 +36,7 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -58,6 +59,7 @@ from scripts.native_crypto_index import is_native_artifact, wheel_links_url  # n
 
 REQUIREMENTS_IN = REPO_ROOT / "requirements.in"
 REQUIREMENTS_TXT = REPO_ROOT / "requirements.txt"
+REQUIREMENTS_FULL_TXT = REPO_ROOT / "requirements-full.txt"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 UV_LOCK = REPO_ROOT / "uv.lock"
 
@@ -80,6 +82,7 @@ class Target:
     platform_machine: str
     platform_system: str
     wheel_arch: str
+    glibc_minor: int = 28
 
 
 TARGETS = (
@@ -458,7 +461,18 @@ def _interpreter_tag_matches(interpreter: str, abi: str, python: str) -> bool:
     return abi == "none" and interpreter in {"py3", f"py{major}", f"py{major}{minor}"}
 
 
-def _manylinux_platform_matches(platform: str, architecture: str) -> bool:
+def _target_of_profile(target: Target, python: str, profile: str) -> Target:
+    """The target itself, or the oldest system that has every wheel of the profile.
+
+    PySide6 for Python 3.14 needs glibc 2.34 on x86-64. uv ignores the upper Python bound
+    of the older releases, pip does not: it would refuse the version uv picks for 2.28.
+    """
+    if profile == "full" and target.key == "linux-x86_64" and python == "3.14":
+        return replace(target, uv_platform="x86_64-manylinux_2_34", glibc_minor=34)
+    return target
+
+
+def _manylinux_platform_matches(platform: str, architecture: str, newest: int = 28) -> bool:
     if not platform.endswith(f"_{architecture}"):
         return False
     legacy_floors = {"manylinux1": 5, "manylinux2010": 12, "manylinux2014": 17}
@@ -466,7 +480,7 @@ def _manylinux_platform_matches(platform: str, architecture: str) -> bool:
         if platform.startswith(f"{prefix}_"):
             return glibc_minor <= 28
     match = re.match(r"manylinux_2_(\d+)_", platform)
-    return match is not None and int(match.group(1)) <= 28
+    return match is not None and int(match.group(1)) <= newest
 
 
 def _platform_tag_matches(platform: str, target: Target) -> bool:
@@ -481,7 +495,7 @@ def _platform_tag_matches(platform: str, target: Target) -> bool:
         )
     # The advertised Linux floor is glibc/manylinux_2_28. musllinux and raw
     # linux wheels are not interchangeable with that target.
-    return _manylinux_platform_matches(platform, target.wheel_arch)
+    return _manylinux_platform_matches(platform, target.wheel_arch, target.glibc_minor)
 
 
 def _wheel_is_compatible(
@@ -699,6 +713,7 @@ def _compile_command(
     sources = [str(REQUIREMENTS_TXT), str(PYPROJECT)]
     extra_flags: list[str] = ["--no-emit-package", "dodaios"]
     if profile == "full":
+        sources[0] = str(REQUIREMENTS_FULL_TXT)
         extra_flags.extend(("--extra", "full"))
     return [
         "uv",
@@ -758,9 +773,9 @@ def _command_failure(phase: str, result: CommandResult) -> str:
     return f"{phase} failed with exit {result.returncode}:\n{tail}"
 
 
-def _check_cell(target: Target, python: str, workspace: Path) -> CellResult:
+def _check_cell(advertised: Target, python: str, workspace: Path) -> CellResult:
     started = time.monotonic()
-    label = f"{target.key}-cp{python.replace('.', '')}"
+    label = f"{advertised.key}-cp{python.replace('.', '')}"
     cell_dir = workspace / label
     cell_dir.mkdir(parents=True, exist_ok=False)
     errors: list[str] = []
@@ -769,6 +784,7 @@ def _check_cell(target: Target, python: str, workspace: Path) -> CellResult:
     install_requirements: dict[str, Path] = {}
     allowed: dict[str, frozenset[str]] = {}
     for profile in ("base", "full"):
+        target = _target_of_profile(advertised, python, profile)
         lock_path = cell_dir / f"pylock.{profile}.toml"
         locks[profile] = lock_path
         result = _run_command(
@@ -806,7 +822,7 @@ def _check_cell(target: Target, python: str, workspace: Path) -> CellResult:
             _install_command(
                 REQUIREMENTS_TXT,
                 cell_dir / "base-install",
-                target,
+                advertised,
                 python,
                 require_hashes=True,
                 allowed_sdists=allowed["base"],
@@ -831,7 +847,7 @@ def _check_cell(target: Target, python: str, workspace: Path) -> CellResult:
         if full_result.returncode:
             errors.append(_command_failure("full-profile dry-run", full_result))
 
-    return CellResult(target, python, time.monotonic() - started, tuple(errors))
+    return CellResult(advertised, python, time.monotonic() - started, tuple(errors))
 
 
 def _verify_uv_version() -> str | None:
@@ -870,11 +886,21 @@ def _requirements_diff(expected: bytes, actual: bytes) -> str:
     return "\n".join(diff[:80]) or "files differ at the byte level"
 
 
-def requirements_compile_command(*extra: str) -> list[str]:
-    """Return the exact ``uv pip compile`` that produces ``requirements.txt``.
+#: What ``requirements-full.txt`` adds to the command of ``requirements.txt``: the [full]
+#: extra at the base pins, so installing the one never changes what the other installed.
+_FULL_PROFILE = (
+    "--extra=full",
+    "--constraint=requirements.txt",
+    "--constraint=packaging/full-constraints.txt",
+)
+LOCKFILES = {"requirements.txt": (), "requirements-full.txt": _FULL_PROFILE}
 
-    Run from the repository root (or a copy holding ``pyproject.toml`` and
-    ``packaging/native-crypto-uv.toml``). ``extra`` takes flags such as
+
+def requirements_compile_command(*extra: str, output: str = "requirements.txt") -> list[str]:
+    """Return the exact ``uv pip compile`` that produces the lockfile ``output``.
+
+    Run from the repository root (or a copy holding ``pyproject.toml``, the base
+    lockfile and ``packaging/``). ``extra`` takes flags such as
     ``--upgrade-package NAME``; the gate itself passes none.
     """
     return [
@@ -886,7 +912,8 @@ def requirements_compile_command(*extra: str) -> list[str]:
         "--emit-find-links",
         "--python-version",
         "3.11",
-        "--output-file=requirements.txt",
+        f"--output-file={output}",
+        *LOCKFILES[output],
         "pyproject.toml",
         "--find-links",
         wheel_links_url(),
@@ -898,26 +925,25 @@ def requirements_compile_command(*extra: str) -> list[str]:
 def _verify_reproducible_requirements() -> str | None:
     with tempfile.TemporaryDirectory(prefix="jarvis-requirements-recompile-") as raw_dir:
         workspace = Path(raw_dir)
-        generated = workspace / "requirements.txt"
         shutil.copyfile(PYPROJECT, workspace / "pyproject.toml")
         (workspace / "packaging").mkdir()
-        shutil.copyfile(
-            REPO_ROOT / "packaging" / "native-crypto-uv.toml",
-            workspace / "packaging" / "native-crypto-uv.toml",
-        )
-        # Seeding the output is load-bearing: without --upgrade, uv reuses these
-        # exact pins and proves a no-upgrade maintenance recompile is stable.
-        shutil.copyfile(REQUIREMENTS_TXT, generated)
-        result = _run_command(requirements_compile_command(), cwd=workspace)
-        if result.returncode:
-            return _command_failure("no-upgrade universal requirements recompile", result)
-        expected = REQUIREMENTS_TXT.read_bytes()
-        actual = generated.read_bytes()
-        if actual != expected:
-            return (
-                "requirements.txt is not a byte-identical no-upgrade universal/hash recompile.\n"
-                + _requirements_diff(expected, actual)
-            )
+        for name in ("native-crypto-uv.toml", "full-constraints.txt"):
+            shutil.copyfile(REPO_ROOT / "packaging" / name, workspace / "packaging" / name)
+        for name in LOCKFILES:
+            committed, generated = REPO_ROOT / name, workspace / name
+            # Seeding the output is load-bearing: without --upgrade, uv reuses these
+            # exact pins and proves a no-upgrade maintenance recompile is stable.
+            shutil.copyfile(committed, generated)
+            result = _run_command(requirements_compile_command(output=name), cwd=workspace)
+            if result.returncode:
+                return _command_failure("no-upgrade universal requirements recompile", result)
+            expected = committed.read_bytes()
+            actual = generated.read_bytes()
+            if actual != expected:
+                return (
+                    f"{name} is not a byte-identical no-upgrade universal/hash recompile.\n"
+                    + _requirements_diff(expected, actual)
+                )
     return None
 
 

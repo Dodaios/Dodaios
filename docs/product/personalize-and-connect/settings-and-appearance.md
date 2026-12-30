@@ -63,7 +63,8 @@ for the complete microphone and wake setup.
 
 Some options run on a default and have no control in Settings. Ask your
 assistant to change one, or use `dodaios config set <path> <value> --yes` in a
-terminal. The assistant asks you to confirm the change.
+terminal. The assistant asks you to confirm the change unless the permission mode
+in use lets it run.
 
 | Option | Path | Default |
 |---|---|---|

@@ -124,8 +124,21 @@ def _discard(folder: Path) -> None:
         shutil.rmtree(folder, onerror=_writable)
 
 
+#: Hosts whose DNS answers nobody else controls: a project there needs no pinned address.
+_KNOWN_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"})
+
+
+def _git_pins_an_address() -> bool:
+    """``http.curloptResolve`` exists since Git 2.37; an older one ignores it silently."""
+    answer = git_ops._run(["version"], Path.home()).stdout
+    found = re.search(r"(\d+)\.(\d+)", answer)
+    return found is not None and (int(found[1]), int(found[2])) >= (2, 37)
+
+
 def _public_remote(url: str) -> tuple[str, str]:
     """Accept public HTTPS only and pin Git to the address we checked."""
+    from dodaios.core.http_guard import is_public_address
+
     invalid = GitError("Use a public HTTPS repository URL.", code="bad_url")
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+/[\w.~/+-]+", url):
         raise invalid
@@ -139,7 +152,7 @@ def _public_remote(url: str) -> tuple[str, str]:
         raise invalid from exc
     for entry in addresses:
         ip = ip_address(entry[4][0])
-        if ip.is_global and not ip.is_multicast:
+        if is_public_address(ip):
             address = f"[{ip}]" if ip.version == 6 else str(ip)
             return parts.path.split("/")[-1].removesuffix(".git"), f"{host}:443:{address}"
     raise invalid
@@ -151,6 +164,12 @@ def start_project(value: str, *, remote: bool) -> Path:
     if remote:
         url = name.rstrip("/")
         name, resolve = _public_remote(url)
+        if resolve.split(":")[0].lower() not in _KNOWN_HOSTS and not _git_pins_an_address():
+            raise GitError(
+                "This Git cannot be held to the checked address of that host. Update Git to "
+                "2.37 or newer, or clone the repository yourself and connect its folder.",
+                code="git_too_old",
+            )
     if (
         not re.fullmatch(r"[\w. +~-]{1,150}", name)
         or name.endswith((".", " "))

@@ -72,6 +72,16 @@ async def _bundle_session(work: Workspace, prompt: str, source: str = "") -> str
     return sid
 
 
+def _cloud_mode(session: Any) -> str:
+    """A thread in Bypass goes on without questions in the cloud; any other asks there, and so
+    does one that work which asks hands over."""
+    from dodaios.agent_chat.service import in_bypass
+    from dodaios.safety.bypass import bypass_counts
+
+    counts = bypass_counts(in_chat=session.session_id)
+    return "full-access" if counts and in_bypass(session) else "auto"
+
+
 class _Submission:
     """The detached cloud session handles its own prompts and approvals in the portal."""
 
@@ -116,7 +126,7 @@ async def _environment_task(
             account_id=account,
             environment_id=environment,
             checkout={"repositoryId": f"github-{numeric}", "ref": work.branch},
-            permission_mode="auto",
+            permission_mode=_cloud_mode(session),
             submit_only=True,
         )
         if not outcome.admitted or not outcome.thread_id:

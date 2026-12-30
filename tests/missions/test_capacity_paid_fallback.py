@@ -934,3 +934,54 @@ def test_no_waits_are_lost_in_the_vocabulary() -> None:
 
     assert set(get_args(CapacityWaitReason)) == set(CAPACITY_WAIT_REASONS)
     assert {"paid_daily_cap_reached", "paid_consent_revoked"} <= set(CAPACITY_WAIT_REASONS)
+
+
+# --- Booking fails closed too ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "damage", ["{not json", '{"entries": [{"ts": 1e12, "usd": NaN, "automatic": true}]}']
+)
+def test_a_booking_does_not_reset_an_unreadable_ledger(tmp_path: Path, damage: str) -> None:
+    path = tmp_path / "ledger.json"
+    now = [time.time()]
+    daily = DailyPaidLedger(path, clock=lambda: now[0])
+    daily.record(8.0, automatic=True, mission_id="m1")
+    path.write_text(damage, encoding="utf-8")
+    daily.record(0.5, automatic=True, mission_id="m2")
+    assert daily.remaining() == 0.0
+    assert daily.try_reserve(0.1) is False
+    now[0] += 25 * 3600  # nothing in the file can count any more
+    assert daily.remaining() == PAID_DAILY_CAP_USD
+
+
+def test_a_booking_that_cannot_be_written_still_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily = DailyPaidLedger(tmp_path / "ledger.json")
+
+    def full(_entries: object) -> None:
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr(daily, "_write", full)
+        daily.record(8.0, automatic=True, mission_id="m1")
+        assert daily.remaining() == pytest.approx(2.0)
+    daily.record(1.0, automatic=True, mission_id="m2")
+    assert DailyPaidLedger(tmp_path / "ledger.json").remaining() == pytest.approx(1.0)
+
+
+async def test_a_usage_block_without_numbers_costs_the_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.claude_quota_state import clear_claude_quota_cooldown
+
+    _subscriptions_spent(monkeypatch)
+    monkeypatch.setattr(_FakeCriticBrain, "usage", {"input_tokens": 0, "output_tokens": 0})
+    ledger = MissionPaidLedger()
+    try:
+        gate = _gate(tmp_path, [RouteDecision("paid", automatic=True)], ledger)
+        await _critic_review(tmp_path, gate)
+    finally:
+        clear_claude_quota_cooldown()
+    assert ledger.spent_usd == pytest.approx(gate.charged_usd) and ledger.spent_usd > 0

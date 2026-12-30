@@ -116,6 +116,8 @@ datas.append((str(PROJECT_ROOT / "dodaios/society/browser/consent_walls.py"), "d
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/model_reply.py"), "dodaios/society/browser"))
 # What a click is about to press, for the approval card before a committing step.
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/commit_target.py"), "dodaios/society/browser"))
+# How a page writes a login value; the worker hides those from the model.
+datas.append((str(PROJECT_ROOT / "dodaios/society/browser/login_forms.py"), "dodaios/society/browser"))
 # The worker cannot start without its request check (public websites only).
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/request_guard.py"), "dodaios/society/browser"))
 # The debugger starts this file with the person's own Python, so it has to be a

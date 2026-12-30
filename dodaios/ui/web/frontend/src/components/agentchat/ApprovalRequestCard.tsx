@@ -59,9 +59,9 @@ function openBrowser(agentId: string, takeover: boolean) {
  * shows the page itself, live and small, so the person sees what is about to
  * be clicked; a click on the picture opens the browser large. Allow runs
  * exactly that step, Deny ends the work, Take over hands the page to the
- * person, who does the step themselves. Money and the person's account ask in
- * every permission mode, Bypass too; the card says so. Once answered it is one
- * line that says how.
+ * person, who does the step themselves. Money and the person's account ask
+ * each time in every permission mode but Bypass, which asks nothing; the card
+ * says so. Once answered it is one line that says how.
  */
 export function ApprovalRequestCard({ item }: { item: NoticeItem }) {
   const t = useT();
@@ -182,7 +182,15 @@ export function ApprovalRequestCard({ item }: { item: NoticeItem }) {
         </button>
       ) : null}
       {label ? null : <span className="text-muted-foreground">{item.text}</span>}
-      {detail ? <span className="text-muted-foreground" data-testid="approval-request-detail">{detail}</span> : null}
+      {detail ? (
+        // A call from a run nobody watched comes with every argument, one per line. A line that
+        // wraps goes on indented, so no value can look like another argument.
+        <span className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words text-muted-foreground" data-testid="approval-request-detail">
+          {detail.split("\n").map((line, index, all) => (
+            <span key={index} className="block pl-4 -indent-4">{index < all.length - 1 ? `${line}\n` : line}</span>
+          ))}
+        </span>
+      ) : null}
       {always ? (
         <span className="text-xs text-muted-foreground" data-testid="approval-request-always-note">
           {t("society.chat.approval_request_always_note")}

@@ -152,7 +152,7 @@ async def test_docs_markdown_and_action_detail(test_app: tuple[FastAPI, EventBus
 
 @pytest.mark.asyncio
 async def test_invoke_curated_and_http_call(
-    test_app: tuple[FastAPI, EventBus], tmp_path: Path
+    test_app: tuple[FastAPI, EventBus], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, bus = test_app
     captured_nav: list[NavigateSidebar] = []
@@ -180,6 +180,7 @@ async def test_invoke_curated_and_http_call(
         # (arbitrary caller-supplied `path` overrides must be refused).
         cfg_file = tmp_path / "jarvis.toml"
         cfg_file.write_text('[ui]\ntheme = "light"\n', encoding="utf-8")
+        monkeypatch.setenv("JARVIS_CONFIG", str(cfg_file))
         rejected = await client.post(
             "/api/v1/invoke",
             json={
@@ -195,26 +196,22 @@ async def test_invoke_curated_and_http_call(
         assert rejected.json()["ok"] is False
         assert rejected.json()["error"]["code"] == "forbidden_param"
 
-        from dodaios.core import config as core_config
-
-        orig_resolve = core_config.resolve_config_path
-        core_config.resolve_config_path = lambda: cfg_file  # type: ignore[assignment]
-        try:
-            r = await client.post(
+        async def patch_theme(value: str) -> dict:
+            answer = await client.post(
                 "/api/v1/invoke",
                 json={
                     "action": "system.config_patch",
-                    "params": {
-                        "table": "ui",
-                        "key": "theme",
-                        "value": "midnight",
-                    },
+                    "params": {"table": "ui", "key": "theme", "value": value},
                 },
             )
-        finally:
-            core_config.resolve_config_path = orig_resolve  # type: ignore[assignment]
-        assert r.json()["ok"] is True
-        assert 'theme = "midnight"' in cfg_file.read_text(encoding="utf-8")
+            return answer.json()
+
+        # A value the schema refuses used to be written and broke the next start.
+        assert (await patch_theme("midnight"))["ok"] is False
+        assert 'theme = "light"' in cfg_file.read_text(encoding="utf-8")
+        patched = await patch_theme("dark")
+        assert patched["ok"] is True and patched["data"]["patched"] is True
+        assert 'theme = "dark"' in cfg_file.read_text(encoding="utf-8")
 
         # ui.navigate & ui.toast publish onto EventBus
         r = await client.post(

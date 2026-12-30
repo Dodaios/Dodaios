@@ -28,6 +28,7 @@ import telegram.error as tg_error
 
 from dodaios.channels.base import ChannelMessage, ChannelSession
 from dodaios.channels.chat_bridge import ChannelChatBridge
+from dodaios.channels.discord import DiscordChannel
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelManager,
@@ -36,7 +37,7 @@ from dodaios.channels.manager import (
 )
 from dodaios.channels.telegram import TelegramChannel
 from dodaios.core.bus import EventBus
-from dodaios.core.config import TelegramConfig
+from dodaios.core.config import DiscordConfig, TelegramConfig
 from dodaios.core.events import Event, MessageSent
 
 FAKE_TOKEN = "987654321:AAFakeTokenForTestsOnly_abcdefghijklmnop"  # noqa: S105 - a fake
@@ -700,3 +701,37 @@ async def test_a_cancelled_telegram_start_leaves_no_poller_behind(
     assert start.cancelled()
     assert built[0].calls == ["initialize", "updater.stop", "stop", "shutdown"]
     assert channel._app is None
+
+
+@pytest.mark.parametrize("allowed", [[111], [111, 222]])
+@pytest.mark.parametrize("name", ["telegram", "discord"])
+async def test_a_channel_that_allows_several_users_says_who_the_owner_is(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, name: str, allowed: list[int]
+) -> None:
+    async def fine(*_a: Any, **_k: Any) -> None: ...
+
+    if name == "telegram":
+        _install_fake_application(monkeypatch)
+        monkeypatch.setattr(_FakeUpdater, "start_polling", fine)
+        config = TelegramConfig(enabled=True, allowed_user_ids=allowed)
+        channel: Any = TelegramChannel(EventBus(), config)
+    else:
+        library = types.SimpleNamespace(
+            Intents=types.SimpleNamespace(default=types.SimpleNamespace),
+            Client=type(
+                "Client",
+                (),
+                {"__init__": lambda *_a, **_k: None, "login": fine, "connect": fine, "close": fine},
+            ),
+            LoginFailure=type("LoginFailure", (Exception,), {}),
+        )
+        monkeypatch.setitem(sys.modules, "discord", library)
+        monkeypatch.setattr("dodaios.channels.discord.get_secret", lambda *_a, **_k: FAKE_TOKEN)
+        config = DiscordConfig(enabled=True, allowed_user_ids=allowed)
+        channel = DiscordChannel(EventBus(), config)
+    with caplog.at_level(logging.INFO, logger=f"dodaios.channels.{name}"):
+        await channel.start()
+        await channel.stop()
+    said = [line for line in caplog.messages if "is the owner" in line]
+    assert len(said) == len(allowed) - 1
+    assert not any(str(user) in line for user in allowed for line in said)

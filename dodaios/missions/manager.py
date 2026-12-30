@@ -19,6 +19,8 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
+from dodaios.safety.bypass import handed_on
+
 from .event_bus import MissionBus
 from .event_store import MissionEventStore
 from .events import (
@@ -147,6 +149,7 @@ class MissionManager:
                 parent_mission_id=parent_mission_id,
                 priority=priority,
                 language=language,
+                **handed_on(),
             ),
         )
         # Header first — otherwise subscribers could see the MissionDispatched

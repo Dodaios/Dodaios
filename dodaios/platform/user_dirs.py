@@ -29,8 +29,11 @@ _PICTURES_ID = (0x33E28130, 0x4E1E, 0x4676, (0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B,
 
 
 def real_local_app_data() -> str | None:
-    """Read Local AppData from the Windows shell even if a launcher overrode the environment."""
-    if os.name != "nt":
+    """Read Local AppData from the Windows shell even if a launcher overrode the environment.
+
+    A preview's override is meant: it keeps the person's browser profiles out of reach.
+    """
+    if os.name != "nt" or os.environ.get("JARVIS_PREVIEW_SLOT"):
         return None
     try:
         # FOLDERID_LocalAppData

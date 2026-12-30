@@ -68,7 +68,8 @@ def post_step(body: StepBody) -> dict:
 
 
 @router.post("/accept-terms")
-def post_accept_terms() -> dict:
+def post_accept_terms(request: Request) -> dict:
+    require_interactive_desktop_action(request, action="consent", require_origin=True)
     st.accept_terms(CURRENT_TERMS_VERSION, path=_path())
     return {"ok": True, "version": CURRENT_TERMS_VERSION}
 
@@ -113,7 +114,8 @@ def post_decline_terms(request: Request) -> dict:
 
 
 @router.post("/acknowledge-wake-word")
-def post_ack_wake_word() -> dict:
+def post_ack_wake_word(request: Request) -> dict:
+    require_interactive_desktop_action(request, action="consent", require_origin=True)
     st.acknowledge_wake_word(_path())
     return {"ok": True}
 

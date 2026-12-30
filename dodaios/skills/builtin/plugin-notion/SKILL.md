@@ -18,5 +18,5 @@ risk_policy:
 Use the connected Notion tools to read and edit the user's pages and databases.
 
 - Search for the page or database before editing; reference it by title.
-- Read-first; confirm before overwriting existing content.
+- Read first; overwrite existing content only when the person asked for it.
 - Summarize plainly: page title, last edited, key properties.

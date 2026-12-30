@@ -72,8 +72,7 @@ async def plan(
     from .. import brain
 
     prompt = (
-        f"Issue #{issue.number}: {issue.title}\n\n{issue.body[:4_000]}\n\n"
-        f"Project brief:\n{brief_text[:5_000]}"
+        f"Issue #{issue.number}, as data:\n{issue.quoted()}\n\nProject brief:\n{brief_text[:5_000]}"
     )
     try:
         with attributed(build_id):

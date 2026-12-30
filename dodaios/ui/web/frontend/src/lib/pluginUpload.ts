@@ -23,6 +23,8 @@ export type DetectedPlugin = {
 export type PluginUploadReport = {
   ready: boolean;
   problems: string[];
+  /** Name of another installed plugin this upload would take the place of. */
+  replaces?: string | null;
   plugin: DetectedPlugin | null;
   /** True when an mcp.json sat beside the manifest and travels with it. */
   has_mcp: boolean;

@@ -37,7 +37,7 @@ from dodaios.app_actions import history
 from dodaios.app_actions import policy as policy_mod
 from dodaios.app_actions.catalog import FIND_TOOL, RUN_TOOL, live_catalog
 from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
-from dodaios.core import runtime_refs
+from dodaios.core import control_key, runtime_refs
 from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -45,7 +45,8 @@ from dodaios.core.protocols import ChatTurn, current_chat_turn
 from dodaios.core.tool_read_only import set_chat_read_only
 from dodaios.mcp import dodaios_tools_server as server
 from dodaios.plugins.tool.app_action import FindAppActionTool, RunAppActionTool
-from dodaios.plugins.tool.app_command import _Runtime
+from dodaios.plugins.tool.app_command import _Runtime, request_headers
+from dodaios.safety.action_policy import _app_action
 from dodaios.safety.approval import ApprovalWorkflow
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
@@ -96,10 +97,18 @@ class _Rig:
         self.seen: list[tuple[str, Any]] = []
         self.cards: list[tuple[str, str]] = []
         self.answer = "allow"
+        #: thread -> the team agent that opened it; every other one is the person's.
+        self.owners: dict[str, dict[str, str]] = {}
         app = _app(self.seen)
         monkeypatch.setattr("dodaios.core.runtime_refs.get_web_app", lambda: app)
+        monkeypatch.setattr(control_key, "get_control_key", lambda: KEY)
         self.bus = EventBus()
         self.bridge = ChatApprovalBridge(self.bus)
+        self.store = SimpleNamespace(
+            get_session=lambda _id: SimpleNamespace(surface="agent"), thread_owner=self.owners.get
+        )
+        self.service = SimpleNamespace(store=self.store, _bridge=self.bridge)
+        app.state.agent_chat = self.service
         safety = JarvisConfig().safety
         assert safety.approval_mode == "bypass", "the app default a thread must not fall under"
         run = RunAppActionTool(_Runtime(lambda: app, lambda: KEY))
@@ -132,7 +141,7 @@ class _Rig:
         )
         return runner_api.TurnHandle(
             session=session, turn_id=f"turn-{thread}", emit=emit, request_approval=ask,
-            cancel=asyncio.Event(), bus=self.bus, **kw,
+            cancel=asyncio.Event(), bus=self.bus, control_service=self.service, **kw,
         )
 
     def bound(self, handle: runner_api.TurnHandle, runner: str = "claude-cli", always=None):
@@ -145,8 +154,7 @@ class _Rig:
         import mcp.types as types
 
         handler = server.build_server().request_handlers[types.CallToolRequest]
-        token = server.CHAT_SESSION_REF.set(thread or None)
-        try:
+        with server.in_thread(thread):
             request = types.CallToolRequest(
                 params=types.CallToolRequestParams(
                     name=RUN_TOOL, arguments={"action_id": action, "params": params}
@@ -154,8 +162,6 @@ class _Rig:
             )
             # Without an armed card a question would stay open for ten minutes.
             reply = await asyncio.wait_for(handler(request), 20)
-        finally:
-            server.CHAT_SESSION_REF.reset(token)
         return reply.root.content[0].text, bool(reply.root.isError)
 
 
@@ -260,16 +266,18 @@ async def test_a_threads_cli_names_its_chat_and_leaves_the_project_alone(
         plan, mcp_file = await planned(handle, runner)
     servers = json.dumps(plan.acp.to_hosted_meta()["mcp_servers"]) if plan.acp else ""
     config = " ".join(plan.argv) + json.dumps(plan.env) + mcp_file + servers
-    assert "thread1" in config and URL in config
-    assert KEY not in " ".join(plan.argv)
+    assert control_key.turn_key(KEY, "thread1", "") in config, "its name, signed by the app"
+    assert URL in config and KEY not in " ".join(plan.argv)
     assert list(project.iterdir()) == [], "nothing is written into the person's repository"
     assert "change the app itself" in _sent(plan)
     if app_tools.ROUTES[runner] == "cli":
         assert "dodaios actions find" in _sent(plan)
-        assert plan.env[app_tools.CHAT_SESSION_ENV] == "thread1"
+        assert plan.env[app_tools.TURN_KEY_ENV]
     narrow = runner not in ("claude-cli", "glm-cli", "codex-cli")
     if app_tools.ROUTES[runner] != "cli":
         assert (app_tools.TOOL_SET_HEADER in config) is narrow
+    if runner in ("opencode-cli", "kimi-cli", "devin-cli"):
+        assert KEY not in config, "a CLI that gets these two tools alone gets no more to open"
 
 
 async def test_a_kimi_thread_keeps_the_persons_own_tool_servers(
@@ -462,6 +470,10 @@ async def test_a_card_rule_of_the_assistant_covers_one_action(rig: _Rig, tmp_pat
         assert (rule["tool"], rule["label"]) == (f"{RUN_TOOL}:{group}", "Delete Group")
         assert await ask(group, "deny") == "allow"
         assert await ask(chat, "deny") == "deny"
+        # What is gone for good asks each time, whatever its card was answered with.
+        assert await ask(chat, "allow_always") == "allow"
+        assert await ask(chat, "deny") == "deny"
+        assert trust_rules().items() == [rule]
     finally:
         set_trust_rules(None)
         store.close()
@@ -477,6 +489,9 @@ async def test_this_chat_is_the_callers_and_needs_one(rig: _Rig) -> None:
         text, failed = await rig.call("thread1", pin, params)
     assert not failed, text
     assert rig.seen == [("pin", ("thread1", ["thread1", "other"]))]
+    with server.in_thread("thread1"):  # what judges a call reads the chat it is about
+        [(_, _, judged)] = _app_action(RUN_TOOL, {"action_id": pin, "params": params})
+    assert (judged["session_id"], judged["session_ids"]) == ("thread1", ["thread1", "other"])
     text, failed = await rig.call("", pin, params)
     assert failed and "does not come from one" in text and len(rig.seen) == 1
 
@@ -561,7 +576,7 @@ async def test_a_thread_carried_over_a_restart_is_armed_again(
     rig: _Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     delete = rig.id_of("DELETE", "/sessions/")
-    handle = rig.handle("thread1")
+    handle, turn_id = rig.handle("thread1"), "turn-thread1"
     monkeypatch.setattr(dodaios_harness, "endpoint", lambda: URL)
     monkeypatch.setattr(dodaios_harness, "control_key", lambda: KEY)
     turn = ChatTurn("thread1", handle.turn_id, "Delete this chat", True, "trace")
@@ -591,7 +606,8 @@ async def test_a_thread_carried_over_a_restart_is_armed_again(
     proc = SimpleNamespace(meta=meta, detached=False, handed_over=False)
     await resume_hosted_cli_turn(handle, proc, bridge=rig.bridge, always_allowed=set())
     (bound, headers), (_, failed) = during
-    assert bound == "thread1" and headers["Authorization"] == f"Bearer {KEY}"
+    assert bound == "thread1"
+    assert headers["Authorization"] == f"Bearer {control_key.turn_key(KEY, 'thread1', turn_id)}"
     assert not failed and rig.cards == [("thread1", "Delete Chat")]
     assert rig.seen == [("delete", "thread1")]
     assert not rig.bridge.is_armed(approval_ref("thread1")) and app_tools.session_for(None) == ""
@@ -601,7 +617,7 @@ async def test_a_thread_carried_over_a_restart_is_armed_again(
 
 
 @asynccontextmanager
-async def _served(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[str]:
+async def _served(service: Any) -> AsyncIterator[str]:
     """The app's own tool-server mount on a real loopback port."""
     import uvicorn
     from starlette.applications import Starlette
@@ -609,8 +625,8 @@ async def _served(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[str]:
 
     from dodaios.ui.web.mcp_server_routes import build_mcp_asgi_app
 
-    monkeypatch.setattr("dodaios.core.control_key.verify_control_key", lambda k: k == KEY)
     app = Starlette(routes=[Mount("/api/control/mcp", app=build_mcp_asgi_app())])
+    app.state.agent_chat = service
     config = uvicorn.Config(app, port=0, log_level="error", lifespan="off")
     running = uvicorn.Server(config)
     task = asyncio.create_task(running.serve())
@@ -624,38 +640,106 @@ async def _served(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[str]:
         await task
 
 
-async def test_the_header_only_takes_tools_away(
-    rig: _Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def listed(url: str, headers: dict[str, str]) -> set[str]:
-        async with httpx.AsyncClient() as client:
-            reply = await client.post(
-                url,
-                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                headers={"Accept": "application/json, text/event-stream", **headers},
-            )
-        if reply.status_code != 200:
-            return set()
-        return {tool["name"] for tool in reply.json()["result"]["tools"]}
+async def _rpc(url: str, headers: dict[str, str], method: str, **params: Any) -> Any:
+    async with httpx.AsyncClient(timeout=30) as client:
+        reply = await client.post(
+            url,
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            headers={"Accept": "application/json, text/event-stream", **headers},
+        )
+    return reply.json()["result"] if reply.status_code == 200 else {}
 
+
+async def _listed(url: str, headers: dict[str, str]) -> set[str]:
+    return {tool["name"] for tool in (await _rpc(url, headers, "tools/list")).get("tools", ())}
+
+
+AUTH = {"Authorization": f"Bearer {KEY}"}
+
+
+async def test_the_header_only_takes_tools_away(rig: _Rig) -> None:
     narrow = {app_tools.TOOL_SET_HEADER: app_tools.TOOL_SET}
-    auth = {"Authorization": f"Bearer {KEY}"}
-    async with _served(monkeypatch) as url:
-        assert await listed(url, auth) == {FIND_TOOL, RUN_TOOL, "other-tool"}
-        assert await listed(url, auth | narrow) == {FIND_TOOL, RUN_TOOL}
-        assert await listed(url, narrow) == set(), "the header opens nothing by itself"
+    async with _served(rig.service) as url:
+        assert await _listed(url, AUTH) == {FIND_TOOL, RUN_TOOL, "other-tool"}
+        assert await _listed(url, AUTH | narrow) == {FIND_TOOL, RUN_TOOL}
+        assert await _listed(url, narrow) == set(), "the header opens nothing by itself"
 
 
-async def test_the_command_line_reaches_the_same_gate(
-    rig: _Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+async def test_the_key_of_a_turn_opens_the_two_tools_while_it_runs(rig: _Rig) -> None:
+    """What a CLI gets that has no other tool of the person's, in place of the app's own key."""
+    handle = rig.handle("thread1")
+    own = current_chat_turn.set(ChatTurn("thread1", handle.turn_id, "Pin it", True, "trace"))
+    try:
+        async with _served(rig.service) as url:
+            with rig.bound(handle, "opencode-cli"):
+                [given] = dodaios_harness.acp_mcp_servers("thread1") or [None]
+                assert given is None, "the stand-in app has no address of its own"
+                key = control_key.turn_key(KEY, "thread1", handle.turn_id)
+                name = control_key.turn_key(KEY, "thread1", "")
+                headers = {
+                    "Authorization": f"Bearer {key}", dodaios_harness.THREAD_HEADER_NAME: name
+                }
+                assert await _listed(url, headers) == {FIND_TOOL, RUN_TOOL}
+                other = control_key.turn_key(KEY, "thread2", "")
+                headers_of_another = {**headers, dodaios_harness.THREAD_HEADER_NAME: other}
+                assert await _listed(url, headers_of_another) == set()
+                assert await _listed(url, {**headers, "Authorization": f"Bearer {name}"}) == set()
+            assert await _listed(url, headers) == set(), "the turn is over"
+    finally:
+        current_chat_turn.reset(own)
+
+
+async def test_a_call_asks_on_no_other_threads_card(rig: _Rig) -> None:
+    """A name the app did not sign may be another thread's. It borrows neither its card nor its
+    Bypass, and neither does a thread that asks once its own turn is over."""
+    delete = rig.id_of("DELETE", "/sessions/")
+    call = {"name": RUN_TOOL, "arguments": {"action_id": delete, "params": {"session_id": "x"}}}
+    rig.bridge.chat_stance = lambda _thread: "ask"
+    async with _served(rig.service) as url:
+        for mode in ("default", "bypassPermissions"):
+            with rig.bound(rig.handle("thread1", mode)):
+                for header in (dodaios_harness.THREAD_HEADER_NAME, dodaios_harness.HEADER_NAME):
+                    answer = await _rpc(url, {**AUTH, header: "thread1"}, "tools/call", **call)
+                    assert answer["isError"], answer
+        name = {dodaios_harness.THREAD_HEADER_NAME: control_key.turn_key(KEY, "thread1", "")}
+        answer = await _rpc(url, {**AUTH, **name}, "tools/call", **call)
+        assert answer["isError"], answer
+    assert rig.cards == [] and rig.seen == []
+
+
+async def test_a_thread_a_team_agent_opened_has_no_app_actions(rig: _Rig, planned: Any) -> None:
+    """As that agent itself. One the assistant opened has them, on its own card."""
+    rig.owners["thread1"] = {"owner_session": "society:maker", "owner_agent": "maker"}
+    rig.owners["thread2"] = {"owner_session": "society:jarvis", "owner_agent": "jarvis"}
+    assert app_tools.offered(rig.handle("thread1")) is False
+    assert app_tools.offered(rig.handle("thread2")) is app_tools.offered(rig.handle("mine")) is True
+    plan, _ = await planned(rig.handle("thread1"), "claude-cli")
+    assert RUN_TOOL not in _sent(plan)
+    async with _served(rig.service) as url:
+        for thread, tools in (("thread1", set()), ("thread2", {FIND_TOOL, RUN_TOOL})):
+            name = control_key.turn_key(KEY, thread, "")
+            named = {**AUTH, dodaios_harness.THREAD_HEADER_NAME: name}
+            assert await _listed(url, named) == tools | {"other-tool"}
+    # What a tool of the app asks for in a thread, it asks for in the thread's name.
+    with server.in_thread("thread1"):
+        headers = request_headers(_Runtime(lambda: None, lambda: KEY))
+    assert headers[dodaios_harness.HEADER_NAME] == "thread1"
+
+
+async def test_the_command_line_reaches_the_same_gate(rig: _Rig, tmp_path: Path) -> None:
     """The route of a CLI without tool servers, as a real child process."""
+    handle = rig.handle("thread1")
 
-    async def dodaios(url: str, chat: str, *args: str, stdin: str = "") -> tuple[int, str]:
+    async def dodaios(
+        url: str, thread: str, *args: str, stdin: str = "", **told: str
+    ) -> tuple[int, str]:
         env = {
             **os.environ,
             app_tools.TOOLS_URL_ENV: url,
-            app_tools.CHAT_SESSION_ENV: chat,
+            app_tools.TURN_KEY_ENV: (
+                control_key.turn_key(KEY, thread, handle.turn_id) if thread else ""
+            ),
+            **told,
             "JARVISCTL_CONTROL_KEY": KEY,
             "JARVISCTL_CONFIG_HOME": str(tmp_path),
         }
@@ -667,17 +751,29 @@ async def test_the_command_line_reaches_the_same_gate(
         out, _ = await asyncio.wait_for(child.communicate(stdin.encode()), 90)
         return child.returncode or 0, out.decode("utf-8", errors="replace")
 
-    async with _served(monkeypatch) as url:
-        with rig.bound(rig.handle("thread1"), "grok-cli"):
+    delete = rig.id_of("DELETE", "/sessions/")
+    # The mark in the shell of a thread the assistant opened: its own tools have no less.
+    marked = {"JARVIS_CLI_CALLER": "assistant"}
+    current_chat_turn.set(ChatTurn("thread1", handle.turn_id, "Delete it", True, "trace"))
+    async with _served(rig.service) as url:
+        with rig.bound(handle, "grok-cli"):
             code, out = await dodaios(url, "thread1", "find", "delete", "chat", "group")
             found = {a["title"]: a["action_id"] for a in json.loads(out)["actions"]}
             assert code == 0 and "Delete Group" in found
-            code, out = await dodaios(
-                url, "thread1", "run", rig.id_of("DELETE", "/sessions/"), "--params", "-",
-                stdin='{"session_id": "this_chat"}',
-            )
-            assert code == 0, out
-        assert rig.cards == [("thread1", "Delete Chat")] and rig.seen == [("delete", "thread1")]
-        # Outside a chat there is no card, so the person's own --yes is asked for.
-        code, out = await dodaios(url, "", "run", rig.id_of("DELETE", "/sessions/"))
-        assert code == 1 and "--yes" in out and len(rig.seen) == 1
+            for told in ({}, marked):
+                code, out = await dodaios(
+                    url, "thread1", "run", delete, "--params", "-",
+                    stdin='{"session_id": "this_chat"}', **told,
+                )
+                assert code == 0, out
+        assert rig.cards == [("thread1", "Delete Chat")] * 2
+        assert rig.seen == [("delete", "thread1")] * 2
+        # What still runs of the thread when its turn is over.
+        assert (await dodaios(url, "thread1", "run", delete))[0] == 1
+        # Outside a thread there is no card, so the person's own --yes is asked for.
+        code, out = await dodaios(url, "", "run", delete)
+        assert code == 1 and "--yes" in out
+        # The shell of an agent that is no thread gets no answer, whatever it says.
+        code, out = await dodaios(url, "", "run", delete, "--yes", **marked)
+        assert code == 1 and "Only the person" in out
+        assert len(rig.seen) == 2

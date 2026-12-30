@@ -804,7 +804,9 @@ async def test_a_pending_voice_confirmation_is_resumed_before_everything_else() 
     rig.mgr._pending_voice_confirm = object.__new__(_PendingVoiceConfirm)
     rig.mgr._resume_voice_confirm = _resume  # type: ignore[method-assign]
 
-    assert await rig.mgr.generate("ja", use_history=True) == "done, it is sent"
+    # Only a caller that can ask for a yes can give one (tests/unit/brain/test_channel_turns.py).
+    reply = await rig.mgr.generate("ja", use_history=True, allow_voice_confirm=True)
+    assert reply == "done, it is sent"
     assert resumed == ["ja"]
     assert rig.get_brain_calls == []
 

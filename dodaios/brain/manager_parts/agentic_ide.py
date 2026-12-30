@@ -21,6 +21,7 @@ from dodaios.brain.manager import (
     _turn_phrase_language,
     log,
 )
+from dodaios.brain.manager_parts.tool_surface import shortcut
 from dodaios.voice.action_phrases import action_phrase
 
 if TYPE_CHECKING:
@@ -87,7 +88,7 @@ class _AgenticIdeMixin(_HostBase):
                 "running Agentic-IDE terminal (more specific evidence)."
             )
             return None
-        tool = self._tools.get("navigate")
+        tool = self._tools.get("navigate") if self._shortcut_allowed(changes=False) else None
         if tool is None or self._tool_executor is None:
             return None
         tid = trace_id or uuid4()
@@ -161,6 +162,7 @@ class _AgenticIdeMixin(_HostBase):
             return unavailable
         return str(result.output or unavailable)
 
+    @shortcut
     async def _run_agentic_ide_fast_path(
         self,
         user_text: str,
@@ -905,6 +907,7 @@ class _AgenticIdeMixin(_HostBase):
             len(names),
         )
 
+    @shortcut
     async def _run_agentic_ide_close_fast_path(
         self,
         user_text: str,
@@ -953,6 +956,7 @@ class _AgenticIdeMixin(_HostBase):
             names=_join_names(names, out_lang),
         )
 
+    @shortcut
     async def _run_agentic_ide_spawn_fast_path(
         self,
         user_text: str,
@@ -1083,7 +1087,7 @@ class _AgenticIdeMixin(_HostBase):
                     for group in request.groups
                     for _ in range(group.count)
                 ]
-                session = await registry.start(recent.path, specs)
+                session = await registry.start(recent.path, specs, by_agent=True)
                 created = list(session.terminals)
                 folder_label = recent.name
             else:
@@ -1101,7 +1105,7 @@ class _AgenticIdeMixin(_HostBase):
                     # instead of all at once.
                     try:
                         opened, _capped = await registry.add_terminals(
-                            group.count, agent=group.agent
+                            group.count, agent=group.agent, by_agent=True
                         )
                     except SessionError as exc:
                         log.info(

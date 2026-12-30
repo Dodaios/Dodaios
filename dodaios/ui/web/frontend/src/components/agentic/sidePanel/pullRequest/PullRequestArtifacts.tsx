@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronRight, CodeXml, ExternalLink, Eye, FileText, LoaderCircle, PackageOpen } from "lucide-react";
+import { stillPage } from "@/lib/stillPage";
 import { cn } from "@/lib/utils";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { Markdown } from "@/views/codeReview/Markdown";
@@ -21,7 +22,7 @@ function HtmlArtifact({ artifact }: { artifact: Artifact & { html: string } }) {
         options={[{ value: "source", label: t("artifact_source") }, { value: "preview", label: t("artifact_preview") }]} />
     </div>
     {mode === "preview"
-      ? <iframe title={artifact.name} sandbox="" srcDoc={artifact.html} referrerPolicy="no-referrer" className="h-96 w-full bg-white" />
+      ? <iframe title={artifact.name} sandbox="" srcDoc={stillPage(artifact.html)} referrerPolicy="no-referrer" className="h-96 w-full bg-white" />
       : <pre className="max-h-96 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">{artifact.html}</pre>}
   </div>;
 }

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1012,3 +1013,51 @@ def test_a_guardian_that_did_acknowledge_keeps_the_original_diagnosis(
     )
 
     assert explained is original
+
+
+@pytest.mark.parametrize("auth_file_locked", [False, True])
+def test_logout_never_logs_or_returns_the_words_of_the_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog, auth_file_locked: bool
+) -> None:
+    """Codex quotes the config line it cannot read, a token in it included."""
+    home = tmp_path / "home"
+    home.mkdir()
+    auth = home / "auth.json"
+    auth.mkdir() if auth_file_locked else auth.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    said = 'Error loading configuration: invalid type: string "CRM_TOKEN=CANARY", expected a map'
+    monkeypatch.setattr(
+        codex_auth_module.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr=said),
+    )
+    service = CodexAuthService()
+    monkeypatch.setattr(service, "_resolve_binary", lambda: "codex")
+    with caplog.at_level("DEBUG"):
+        ok, error = service.logout_blocking()
+    assert ok is not auth_file_locked
+    assert "CANARY" not in caplog.text and "CANARY" not in str(error)
+    assert "exit code 1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("module", "service"),
+    [
+        ("codex_auth", "CodexAuthService"),
+        ("claude_auth", "ClaudeAuthService"),
+        ("grok_build_auth", "GrokBuildAuthService"),
+    ],
+)
+def test_the_error_of_a_failed_version_probe_is_no_version(
+    monkeypatch: pytest.MonkeyPatch, module: str, service: str
+) -> None:
+    import importlib
+
+    auth = importlib.import_module(f"dodaios.{module}")
+    monkeypatch.setattr(auth, "_VERSION_CACHE", {})
+    monkeypatch.setattr(
+        auth.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr="api_key CANARY refused"),
+    )
+    assert getattr(auth, service)()._probe_version("some-cli") is None

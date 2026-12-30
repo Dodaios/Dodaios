@@ -359,3 +359,28 @@ def test_default_call_config_returns_none_when_twilio_disabled(monkeypatch) -> N
     )
 
     assert call_contact_mod._default_call_config() is None
+
+
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+@pytest.mark.parametrize(
+    "surface", [{}, {"voice_confirm": True}, {"approval_surface": "unattended"}]
+)
+async def test_every_call_waits_for_the_person_outside_bypass(surface, mode) -> None:
+    """Also to a known contact: one yes is no yes to the next call."""
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+    from dodaios.trust.recipients import known_recipients
+
+    place_call = _RecordingPlaceCall()
+    contact = _FakeContact(name="Christoph", phones=["+4915112345678"])
+    tool = _tool(store=_FakeStore([contact]), place_call=place_call)
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)),
+        ApprovalWorkflow(bus, timeout_s=0.2), default_timeout_s=0.2,
+    )
+    for made in (1, 2):
+        await executor.execute(tool, {"name": "Christoph"}, config_snapshot=surface)
+        assert len(place_call.calls) == (made if mode == "bypass" else 0)
+        known_recipients().remember(["Christoph"])

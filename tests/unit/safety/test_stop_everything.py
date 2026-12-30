@@ -17,7 +17,7 @@ from dodaios.safety.stop_everything import (
     resume_everything,
     stop_everything,
 )
-from dodaios.safety.stop_hold import stop_holds
+from dodaios.safety.stop_hold import StopHolds, stop_holds
 from dodaios.tasks.runner import TaskRunner
 from dodaios.tasks.scheduler import TaskScheduler, TaskStateConflict
 from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerAfterDelay, TriggerEvery
@@ -233,3 +233,11 @@ async def test_one_written_confirmation_in_the_owners_language() -> None:
     assert again.already_held and "already stopped" in again.message("en")
     assert "not stopped" not in (await resume_everything()).message("en")
     assert "nothing to resume" in (await resume_everything()).message("en")
+
+
+async def test_a_stop_that_could_not_be_saved_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "safety").write_text("a file where the folder belongs", encoding="utf-8")
+    holds = StopHolds(tmp_path / "safety" / "stop_holds.json")
+    assert (await stop_everything(holds=holds)).errors
+    resumed = await resume_everything(holds=holds)
+    assert resumed.was_held and resumed.errors, "it still holds, whatever the button says"

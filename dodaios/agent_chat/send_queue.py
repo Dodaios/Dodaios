@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from dodaios.agent_chat import thread_clear
+from dodaios.safety.bypass import ASKS_FIRST_KEY, as_ordered, handed_on
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,9 @@ class _Queued:
     #: the visible queue text. A person's edit invalidates that preparation.
     delivery_text: str = ""
     author: dict[str, str] | None = None
+    #: Whether whoever queued it asks first (``safety.bypass``): the drain loop runs in the
+    #: context of whoever queued first.
+    order: dict[str, Any] = field(default_factory=handed_on)
 
     def receipt(self) -> dict[str, Any]:
         kwargs: dict[str, Any] = {}
@@ -250,6 +254,7 @@ def _save(svc: Any, session_id: str, item: _Queued) -> None:
                 **({"reply_to": item.reply_to} if item.reply_to else {}),
                 **({"delivery_text": item.delivery_text} if item.delivery_text else {}),
                 **({"author": item.author} if item.author else {}),
+                **item.order,
             },
         )
     except Exception:  # noqa: BLE001 - the message still queues; only its durability is lost
@@ -423,6 +428,7 @@ async def try_steer(
     tool_choices: list[str] | None = None,
     overtake: bool = False,
     reply_to: dict[str, Any] | None = None,
+    author: dict[str, str] | None = None,
 ) -> bool:
     """Hand a message to the running turn's CLI; False when it must queue or start instead.
 
@@ -451,9 +457,10 @@ async def try_steer(
 
     norm_reply = normalize_reply_to(reply_to)
     steer_text = compose_reply_prompt(text, norm_reply) if norm_reply else text
+    written_by = {"author": author} if author else {}
     if attachments:
-        return bool(await steer(session_id, steer_text, attachments))
-    return bool(await steer(session_id, steer_text))
+        return bool(await steer(session_id, steer_text, attachments, **written_by))
+    return bool(await steer(session_id, steer_text, **written_by))
 
 
 async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
@@ -684,11 +691,15 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
 
 
 def _send_kwargs(
-    tool_choices: list[str] | None, reply_to: dict[str, Any] | None
+    tool_choices: list[str] | None,
+    reply_to: dict[str, Any] | None,
+    author: dict[str, str] | None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"tool_choices": tool_choices}
     if reply_to:
         kwargs["reply_to"] = reply_to
+    if author:
+        kwargs["author"] = author
     return kwargs
 
 
@@ -700,11 +711,13 @@ async def send_or_queue(
     *,
     tool_choices: list[str] | None = None,
     reply_to: dict[str, Any] | None = None,
+    author: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Send now, or queue behind the running turn: ``(turn_id, queue_id)``.
 
     Exactly one of the two is non-empty. Raises ``SessionBusy`` for a chat
     that does not queue and :class:`QueueFull` when the queue is full.
+    ``author`` names who wrote it when it was not the person.
     """
     from dodaios.agent_chat.reply_context import normalize_reply_to, reply_receipt
     from dodaios.agent_chat.screen_reference import is_away
@@ -712,7 +725,7 @@ async def send_or_queue(
     from dodaios.tasks.context import client_timezone
 
     norm_reply = normalize_reply_to(reply_to)
-    send_kwargs = _send_kwargs(tool_choices, norm_reply)
+    send_kwargs = _send_kwargs(tool_choices, norm_reply, author)
 
     queues = _queues(svc)
     if not _queueable(svc, session_id):
@@ -763,6 +776,7 @@ async def send_or_queue(
         client_timezone.get(),
         is_away(),
         reply_to=norm_reply,
+        author=author,
     )
     # Recovery reads persisted notices off-thread. A generation fence detects
     # an admission that both starts and finishes while that snapshot is read.
@@ -835,7 +849,7 @@ async def _deliver_head(svc: Any, session_id: str, pending: _ChatQueue, head: _Q
     token = client_timezone.set(head.timezone)
     pending.delivering = head
     try:
-        with away_from_screen(head.away):
+        with away_from_screen(head.away), as_ordered(head.order):
             if head.deliver is not None:
                 turn_id = await head.deliver()
             else:
@@ -1034,6 +1048,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
         reply_to=raw_reply if isinstance(raw_reply, dict) else None,
         delivery_text=str(saved.get("delivery_text") or ""),
         author=author if isinstance(author, dict) else None,
+        order={ASKS_FIRST_KEY: mark} if (mark := saved.get(ASKS_FIRST_KEY)) else {},
     )
     pending = _queues(svc).setdefault(session_id, _ChatQueue())
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1

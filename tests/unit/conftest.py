@@ -34,7 +34,35 @@ history redirect).
 """
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
+
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+
+@pytest.fixture
+def environments_are_shown() -> None:
+    """For a test that needs what another program was started with. macOS keeps that to some
+    programs, this Python perhaps among them; the app then takes a caller for the person."""
+    if sys.platform != "darwin":
+        return
+    import psutil
+
+    with subprocess.Popen(
+        [sys.executable, "-c", "print(flush=True); input()"],
+        env={**os.environ, "SHOWN": "yes"},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    ) as program:
+        assert program.stdout is not None
+        program.stdout.readline()
+        seen = psutil.Process(program.pid).environ().get("SHOWN")
+        program.communicate(b"\n")
+    if seen != "yes":
+        pytest.skip("macOS does not show this Python's environment to another program")
 
 
 @pytest.fixture(autouse=True)

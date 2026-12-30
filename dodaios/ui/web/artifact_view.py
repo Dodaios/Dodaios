@@ -14,6 +14,10 @@ from __future__ import annotations
 
 import html
 import logging
+import secrets
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse
 
 from dodaios.artifacts.design_guide import THEME_CSS
 
@@ -34,9 +38,10 @@ VIEW_HEADER_CSP = VIEW_CSP + " sandbox;"
 
 # The artifact-page CSP (``/files/{path}/page`` in outputs_routes): an artifact
 # is a self-contained page a worker wrote to be LOOKED AT and used — tabs,
-# filters, a chart drawn on canvas — so inline scripts run. What stays shut is
-# every way out: no network of any kind (no fetch, no remote script, font,
-# image or frame), no forms posting anywhere, no navigation. The script runs in
+# filters, a chart drawn on canvas — so inline scripts run. The page loads
+# nothing (no fetch, no remote script, font, image or frame) and posts no form.
+# This policy cannot stop a page from navigating itself, looking up a name or
+# opening a WebRTC connection: :data:`STAYS_HERE` does. The script runs in
 # an opaque origin that cannot reach the app's cookies, storage or API — the
 # same model Claude artifacts use. The frontend frames the page with
 # ``sandbox="allow-scripts"``, but "Open in browser" loads the same URL as a
@@ -59,6 +64,63 @@ ARTIFACT_PAGE_CSP = (
     "frame-src 'none'; "
     "base-uri 'none';"
 )
+
+#: Keeps a page or a look from every server but this one, whatever its script tries,
+#: also in a tab of its own. A mail address or phone number only opens the reader's own
+#: program. Chromium knows the header (seen from 156). In another browser the
+#: app's own policy (``surface_security``) still keeps a framed page here, but a page
+#: in a tab can leave, and name lookups and WebRTC stay open.
+STAYS_HERE = {"Connection-Allowlist": '(response-origin "mailto:*" "tel:*")'}
+
+#: Known to the pages this process served, so that no website can send a reader through.
+_LEAVE_KEY = secrets.token_urlsafe(16)
+
+#: Added to every such page. A web link the reader clicks is handed to the window
+#: around a framed page, as ``PAGE_JS`` does for a page a worker wrote with the kit.
+#: In a tab it leaves through :func:`leave_page`, which that header does not cover.
+#: The click is met on its way down, because a page may keep it from coming back up.
+PAGE_LINKS_SCRIPT = r"""
+<script>(function(){
+document.currentScript.remove();
+var XLINK="http://www.w3.org/1999/xlink",framed=parent!==window;
+// Other browsers follow the link themselves, and so does a copy the reader saved.
+if(!framed&&!(/^\/api\//.test(location.pathname)&&/Chrome\//.test(navigator.userAgent)))return;
+function clicked(e){
+  var a=e.composedPath().find(function(n){return n.matches&&n.matches("a,area");}),u;
+  try{u=a&&new URL(a.getAttribute("href")||a.getAttributeNS(XLINK,"href")||"",document.baseURI);}
+  catch(x){}
+  var web=u&&/^https?:$/.test(u.protocol);
+  if(!u||u.host===location.host||e.button===2||(framed?u.protocol==="javascript:":!web))return;
+  // For such a click the browser opens a tab of its own, beside the one the app opens.
+  var tab=framed&&(e.button||e.ctrlKey||e.metaKey||e.shiftKey),no;
+  if(tab){e.preventDefault();e.preventDefault=function(){no=true;};}
+  var was={href:a.getAttribute("href"),target:a.getAttribute("target")};
+  // A framed page opens no window, so there the link itself does nothing.
+  if(framed)a.setAttribute("target","_blank");
+  else{a.setAttribute("href",location.origin+"/api/outputs/leave?key=LEAVE_KEY&to="+
+    encodeURIComponent(u.href));a.removeAttribute("target");}
+  setTimeout(function(){
+    for(var n in was)was[n]===null?a.removeAttribute(n):a.setAttribute(n,was[n]);
+    if(framed&&web&&!(tab?no:e.defaultPrevented))
+      parent.postMessage({type:"dodaios-open-link",href:u.href},"*");});}
+["click","auxclick"].forEach(function(t){addEventListener(t,clicked,true);});
+})();</script>
+""".replace("LEAVE_KEY", _LEAVE_KEY)
+
+
+def leave_page(request: Request, to: str, key: str) -> HTMLResponse:
+    """Goes on to the web address ``to`` for a reader who clicked in the page.
+
+    Without a click the address only stands there as a link.
+    """
+    address = html.escape(to)
+    clicked = key == _LEAVE_KEY and request.headers.get("sec-fetch-user") == "?1"
+    go = f'<meta http-equiv="refresh" content="0;url={address}">' if clicked else ""
+    return HTMLResponse(
+        f'<!doctype html><title>{address}</title>{go}<a href="{address}">{address}</a>',
+        headers={"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"},
+    )
+
 
 # The artifact design standard (dodaios/artifacts/design_guide.py): the same
 # tokens in both palettes, so a Markdown output opened in the browser looks
@@ -124,4 +186,12 @@ def render_artifact_html(filename: str, text: str, *, theme: str | None = None) 
     return _shell(filename, f"<pre>{html.escape(text)}</pre>", theme)
 
 
-__all__ = ["ARTIFACT_PAGE_CSP", "VIEW_CSP", "VIEW_HEADER_CSP", "render_artifact_html"]
+__all__ = [
+    "ARTIFACT_PAGE_CSP",
+    "PAGE_LINKS_SCRIPT",
+    "STAYS_HERE",
+    "VIEW_CSP",
+    "VIEW_HEADER_CSP",
+    "leave_page",
+    "render_artifact_html",
+]

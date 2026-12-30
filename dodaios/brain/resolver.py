@@ -37,7 +37,7 @@ from dodaios.brain.manager import TIER_DEFAULTS_BY_PROVIDER
 from dodaios.brain.provider_registry import BrainProviderRegistry
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from dodaios.core.bus import EventBus
     from dodaios.core.config import JarvisConfig
@@ -450,6 +450,20 @@ def _subscription_connected(provider: str) -> bool:
         return False
 
 
+def signed_in(provider: str) -> bool:
+    """Whether the person can use ``provider`` themselves, also where calls are billed.
+
+    ``subscription_connected`` is the stricter question, for work nobody asked for
+    right now. A class without a ``signed_in`` probe has one answer for both.
+    """
+    try:
+        probe = getattr(_get_registry().get_class(provider), "signed_in", None)
+        return bool(probe()) if probe is not None else _subscription_connected(provider)
+    except Exception:  # broad-except: a probe must never break a turn
+        log.info("resolve_subscription_brain: %s probe failed", provider, exc_info=True)
+        return False
+
+
 def _native_system_channel(provider: str) -> bool:
     """Whether ``provider`` forwards a caller's system contract on a real channel.
 
@@ -465,6 +479,24 @@ def _native_system_channel(provider: str) -> bool:
     except Exception:  # noqa: BLE001 - an unloadable plugin earns no preference
         return False
     return bool(getattr(brain_cls, "native_system_prompt", False))
+
+
+def _needs_no_login(provider: str) -> bool:
+    """Whether ``provider`` answers on free hosted models nobody signed in to or picked."""
+    try:
+        return bool(getattr(_get_registry().get_class(provider), "needs_no_login", False))
+    except Exception:  # broad-except: an unloadable plugin is refused when it is created
+        return False
+
+
+def _takes(provider: str, parameter: str) -> bool:
+    """Whether the provider's class accepts ``parameter``, asked of its signature."""
+    import inspect
+
+    try:
+        return parameter in inspect.signature(_get_registry().get_class(provider)).parameters
+    except Exception:  # broad-except: an unreadable plugin class gets no extra argument
+        return False
 
 
 def _subscription_candidates(config: JarvisConfig) -> list[str]:
@@ -492,8 +524,14 @@ def resolve_subscription_brain(
     bus: EventBus | None = None,
     cli_timeout_s: float | None = None,
     only_provider: str = "",
+    usable: Callable[[str], bool] | None = None,
 ) -> Brain | None:
     """A Brain billed against a connected subscription, or None.
+
+    ``usable`` says which logins may write. By default one billed per use
+    (Bedrock, a gateway, a key inside the CLI) may not, and free hosted models do
+    not take its place: text the person's own seat would have written goes to no
+    vendor they never picked. :func:`signed_in` is for text they asked for.
 
     For callers whose output IS the product and who are already waiting seconds
     — the Agentic IDE's prompt composer and work splitter. It exists so those
@@ -535,16 +573,25 @@ def resolve_subscription_brain(
     # provider that is not signed in falls through exactly as before.
     candidates.sort(key=lambda provider: not _native_system_channel(provider))
 
+    usable = usable or _subscription_connected
+    passed_over: list[str] = []
     for provider in candidates:
-        if not _subscription_connected(provider):
+        if not usable(provider):
             log.debug("resolve_subscription_brain: %s not signed in", provider)
+            passed_over.append(provider)
             continue
         kwargs: dict[str, Any] = {"structured_prompts": True}
         model = _deep_model_for(config, provider)
         if model:
             kwargs["model"] = model
+        elif _needs_no_login(provider) and any(map(signed_in, passed_over)):
+            log.info("resolve_subscription_brain: %s was never picked, skipped", provider)
+            continue
         if cli_timeout_s and cli_timeout_s > 0:
             kwargs["cli_timeout_s"] = float(cli_timeout_s)
+        if _takes(provider, "prefer_subscription"):
+            # A login lost between the probe and the turn must fail, not bill a key.
+            kwargs["prefer_subscription"] = True
         try:
             brain = _get_registry().instantiate(provider, **kwargs)
         except TypeError:
@@ -783,6 +830,15 @@ def _reachable_keyed_families(
             continue
         tail.append((provider, _deep_model_for(config, provider)))
     return tail
+
+
+def fallback_families(config: JarvisConfig, provider: str) -> list[str]:
+    """The families that take over when ``provider`` does not answer, though nobody
+    chose them: each one with a usable key, but for the key of the live voice call."""
+    from dodaios.brain.voice_key import without_voice_key
+
+    chain = [(provider, None), *_reachable_keyed_families(config)]
+    return [name for name, _ in without_voice_key(config, chain) if name != provider]
 
 
 def _local_tail(

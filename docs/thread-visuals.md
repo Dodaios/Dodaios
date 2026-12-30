@@ -4,7 +4,7 @@ A coding CLI is built for a terminal, where nothing can be drawn: it explains
 a flow in words, saves a chart and names the file. A thread of the Agentic IDE
 draws what an answer shows, as a figure in the conversation, for every coding
 agent (Claude Code, Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor,
-DeepSeek Harness, Devin and the external runtimes). No vendor has to support it: the agent writes ordinary
+DeepSeek Harness and Devin). No vendor has to support it: the agent writes ordinary
 Markdown, and the thread draws it.
 
 ## What is drawn
@@ -43,11 +43,14 @@ Every visual is drawn in a sandboxed frame with an opaque origin: it cannot
 reach the app's storage or API. A Content-Security-Policy, placed in front of
 everything the author wrote, blocks every fetch. The visual's own scripts do
 not run. The one script the policy allows carries a nonce made for that frame
-and reports the content's height, so the figure fits.
+and reports the content's height, so the figure fits. It also hands a web link
+the reader clicks to the app, which opens it outside the figure; the frame
+itself goes to no other website, also not when a script asks it to.
 
 A page with scripts says so in its foot and offers **Run scripts**. A running
-script can navigate its own frame to a web address, so running is the reader's
-choice and never the default (issue #346).
+script can still look up a host name or open a WebRTC connection, which no page
+policy closes, so running is the reader's choice and never the default (issue
+#346).
 
 ## Which files
 

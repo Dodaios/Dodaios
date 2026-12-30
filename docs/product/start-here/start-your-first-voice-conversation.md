@@ -75,6 +75,11 @@ Wait for **Listening**, then ask a short question at normal volume. A call you
 start with the shortcut, the button or the bar rings softly while it
 connects, unless sound effects are turned off. There is no spoken greeting.
 
+Calls start in **Bypass**: when you ask for an action, the assistant does not ask
+back, even before it pays, deletes for good, or writes to someone new. To be
+asked first, set **App actions** to **Ask** under **Settings > Trust and privacy >
+Without asking**. See [Safety and Approvals](safety-and-approvals).
+
 ### 4. Follow the conversation states
 
 The default conversation flow is:

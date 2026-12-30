@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.desktop_shell import relauncher
 
 
@@ -310,3 +314,76 @@ def test_run_update_command_without_transcript_discards_output(tmp_path: Path) -
         [relauncher.sys.executable, "-c", "print('x')"], root=tmp_path, timeout=30.0
     )
     assert code == 0
+
+
+def test_an_update_child_does_not_see_what_the_first_install_verified(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The new release has another lockfile and another commit; its installer would refuse."""
+    for name in ("JARVIS_PAYLOAD_COMMIT", "JARVIS_AUTHENTICATED_REQUIREMENTS"):
+        monkeypatch.setenv(name, "of the first install")
+    script = "import os, sys; sys.exit('of the first install' in os.environ.values())"
+    command = [relauncher.sys.executable, "-c", script]
+    assert relauncher._run_update_command(command, root=tmp_path, timeout=30.0) == 0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_a_snapshot_is_never_open_to_another_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also while it is copied, after a copy that failed, and beside older snapshots."""
+    root = tmp_path / "install"
+    root.mkdir()
+    _seed_user_state(root)
+    base = tmp_path / "install.pre-update-state"
+    base.mkdir(mode=0o755)
+    entered: list[bool] = []
+
+    def broken_copy(_src: object, dst: str | Path, **_kw: object) -> None:
+        Path(dst).write_text("half a key", encoding="utf-8")
+        entered.append(bool(base.stat().st_mode & 0o077))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", broken_copy)
+    relauncher.snapshot_user_state(root)
+
+    assert entered and not any(entered)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_a_forgotten_update_never_replaces_a_newer_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(  # noqa: S603
+            ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args],  # noqa: S607
+            cwd=tmp_path, check=True, capture_output=True, encoding="utf-8",
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        ).stdout.strip()
+
+    git("init", "-q")
+    revisions = []
+    for version in ("1.0.0", "1.0.1", "1.0.2"):
+        (tmp_path / "version").write_text(version, "utf-8")
+        git("add", "version")
+        git("commit", "-qm", version)
+        revisions.append(git("rev-parse", "HEAD"))
+    previous, staged, installed = revisions
+    (tmp_path / relauncher.MANAGED_MARKER).write_text("{}\n", "utf-8")
+    monkeypatch.setattr(relauncher, "update_log_path", lambda: None)
+    monkeypatch.setattr(relauncher, "_ui_bundle_ready", lambda _root: True)
+    monkeypatch.setattr(relauncher, "_installer_command", lambda *_a: ["git", "version"])
+
+    def finalize() -> str:
+        pending = {"schema": 1, "previous_revision": previous, "target_revision": staged,
+                   "profile": "headless"}  # fmt: skip
+        (tmp_path / relauncher.PENDING_UPDATE_FILENAME).write_text(json.dumps(pending), "utf-8")
+        relauncher.finalize_pending_update(tmp_path)
+        assert not (tmp_path / relauncher.PENDING_UPDATE_FILENAME).exists()
+        return git("rev-parse", "HEAD")
+
+    # The one-line installer brought the newer release after "Update" was clicked.
+    assert finalize() == installed
+    # Control: with the release it was staged on, the update still installs.
+    git("reset", "-q", "--hard", previous)
+    assert finalize() == staged
