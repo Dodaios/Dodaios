@@ -151,7 +151,7 @@ sys.exit(pytest.main(sys.argv[2:]))
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the gates job runs on ubuntu-latest only")
+@pytest.mark.skipif(sys.platform != "linux", reason="the gate's job runs on ubuntu-latest only")
 def test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs(
     tmp_path: Path,
 ) -> None:

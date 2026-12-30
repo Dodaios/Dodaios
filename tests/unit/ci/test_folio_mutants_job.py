@@ -90,43 +90,52 @@ def test_the_split_is_the_same_in_every_process() -> None:
 
 
 @pytest.mark.parametrize("text", ["0/4", "5/4", "4", "1/0", "-1/4", "a/b", "1/4/2", "\u00b2/4"])
-def test_a_shard_that_is_not_one_of_n_is_refused(text: str) -> None:
+def test_a_shard_that_is_not_one_of_n_is_refused(text: str, gate: _Gate) -> None:
     with pytest.raises(SystemExit) as stopped:
         check.main(["--always", "--shard", text])
-    assert stopped.value.code == 2
+    assert stopped.value.code == 2 and gate.events == []
 
 
 # ------------------------------------------------------------------ one shard's run
 
 
 class _Gate:
-    """``fingerprints_agree`` and ``run_tests`` stood in for: what a shard asked of them."""
+    """``fingerprints_agree`` and ``run_tests`` stood in for: what a shard asked of them,
+    in order (``events``), with the faults a test asks for."""
 
-    def __init__(self, survivor: str = "", broken: str = "") -> None:
-        self.survivor, self.broken = survivor, broken
-        self.fingerprinted = 0
+    def __init__(
+        self, survivor: str = "", broken: str = "", red: bool = False, differ: bool = False
+    ) -> None:
+        self.survivor, self.broken, self.red, self.differ = survivor, broken, red, differ
+        self.events: list[str] = []
         self.baseline: list[str] | None = None
         self.planted: list[str] = []
 
     def fingerprints_agree(self) -> tuple[bool, str]:
-        self.fingerprinted += 1
-        return True, ""
+        self.events.append("fingerprints")
+        return not self.differ, "busy_life:1:1\n--\nbusy_life:1:2"
 
     def run_tests(self, mutant: check.Mutant | None, tests: Any) -> check.Outcome:
         if mutant is None:
+            self.events.append("baseline")
             self.baseline = list(tests)
-            return check.Outcome("(no mutant)", 0, 0.0, "", "", "")
+            return check.Outcome("(no mutant)", int(self.red), 0.0, "", "", "the tail")
+        self.events.append(mutant.name)
         self.planted.append(mutant.name)
         code = {self.survivor: 0, self.broken: 2}.get(mutant.name, check.KILLED)
         return check.Outcome(mutant.name, code, 0.1, f"{mutant.tests[0]}", "", "the tail")
 
 
-@pytest.fixture
-def gate(monkeypatch: pytest.MonkeyPatch) -> _Gate:
-    stand_in = _Gate()
+def _stand_in(monkeypatch: pytest.MonkeyPatch, **faults: Any) -> _Gate:
+    stand_in = _Gate(**faults)
     monkeypatch.setattr(check, "fingerprints_agree", stand_in.fingerprints_agree)
     monkeypatch.setattr(check, "run_tests", stand_in.run_tests)
     return stand_in
+
+
+@pytest.fixture
+def gate(monkeypatch: pytest.MonkeyPatch) -> _Gate:
+    return _stand_in(monkeypatch)
 
 
 def test_a_shard_proves_determinism_and_its_own_baseline_then_runs_only_its_mutants(
@@ -134,9 +143,9 @@ def test_a_shard_proves_determinism_and_its_own_baseline_then_runs_only_its_muta
 ) -> None:
     part = check.shard(check.MUTANTS, 2, 3)
     assert check.main(["--always", "--shard", "2/3", "--jobs", "1"]) == 0
-    assert gate.fingerprinted == 1
+    assert gate.events[:2] == ["fingerprints", "baseline"]
+    assert sorted(gate.events[2:]) == sorted(mutant.name for mutant in part)
     assert gate.baseline == sorted({test for mutant in part for test in mutant.tests})
-    assert sorted(gate.planted) == sorted(mutant.name for mutant in part)
     out = capsys.readouterr().out
     assert f"shard 2/3: {len(part)} of {len(check.MUTANTS)} mutants" in out
     assert f"{len(part)} of {len(part)} mutants killed" in out
@@ -147,9 +156,7 @@ def test_a_mutant_that_is_not_killed_fails_its_shard_and_only_its_shard(
     how: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     victim = check.shard(check.MUTANTS, 1, 2)[0]
-    stand_in = _Gate(**{how: victim.name})
-    monkeypatch.setattr(check, "fingerprints_agree", stand_in.fingerprints_agree)
-    monkeypatch.setattr(check, "run_tests", stand_in.run_tests)
+    _stand_in(monkeypatch, **{how: victim.name})
     assert check.main(["--always", "--shard", "1/2", "--jobs", "1"]) == 1
     out = capsys.readouterr().out
     word = "SURVIVED" if how == "survivor" else "BROKEN (exit 2)"
@@ -158,13 +165,35 @@ def test_a_mutant_that_is_not_killed_fails_its_shard_and_only_its_shard(
     assert check.main(["--always", "--shard", "2/2", "--jobs", "1"]) == 0
 
 
+@pytest.mark.parametrize(
+    ("fault", "seen", "said"),
+    [
+        ("differ", ["fingerprints"], "the harness is not deterministic"),
+        ("red", ["fingerprints", "baseline"], "the harness is red without a mutant"),
+    ],
+)
+def test_a_shard_whose_harness_is_not_sound_plants_nothing(
+    fault: str,
+    seen: list[str],
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Worlds that differ between processes, or guarding tests red on the unmutated copy,
+    would make a killed mutant mean nothing: the shard fails before it plants one."""
+    stand_in = _stand_in(monkeypatch, **{fault: True})
+    assert check.main(["--always", "--shard", "1/4", "--jobs", "1"]) == 1
+    assert stand_in.events == seen and stand_in.planted == []
+    assert said in capsys.readouterr().out
+
+
 def test_an_empty_shard_fails_before_it_runs_anything(
     gate: _Gate, capsys: pytest.CaptureFixture[str]
 ) -> None:
     only = check.MUTANTS[0].name
     assert check.main(["--always", "--only", only, "--shard", "2/2"]) == 1
     assert "shard 2/2: 0 of 1 mutants" in capsys.readouterr().out
-    assert gate.fingerprinted == 0 and gate.baseline is None and gate.planted == []
+    assert gate.events == []
     assert check.main(["--always", "--only", only, "--shard", "1/2"]) == 0
     assert gate.planted == [only]
 
@@ -189,8 +218,12 @@ def test_the_folio_lane_follows_what_the_check_watches_and_nothing_else() -> Non
         lanes = classify_changes.classify(paths)
         expected = bool(check.watched(classify_changes._normalize(paths)))
         assert lanes["folio"] is expected, paths
+    assert classify_changes.classify(["jarvis/folio/loop.py"])["folio"] is True
+    assert classify_changes.classify(["dodaios/core/config.py"])["folio"] is False
     pipeline = classify_changes.classify(["scripts/ci/run_gates.py"])
     assert pipeline["python"] and pipeline["full"] and not pipeline["folio"]
+    both = classify_changes.classify(["scripts/ci/run_gates.py", "tests/folio_world/truth.py"])
+    assert both["full"] and both["folio"]
     assert classify_changes.classify([])["folio"]
     assert classify_changes.classify(["README.md"], full=True)["folio"]
     assert not classify_changes.classify(["dodaios/folio/loop.py"], proven=True)["folio"]
@@ -265,8 +298,9 @@ def test_the_job_runs_every_shard_on_its_lane_with_its_own_timeout() -> None:
     assert job["needs"] == "detect"
     assert job["if"] == "needs.detect.outputs.folio == 'true'"
     assert JOB in jobs["gate"]["needs"] and required_results.LANE_JOBS["folio"] == {JOB}
-    # A mutant that hangs is reported by the check (TIMEOUT_S) before the job is cut off.
-    assert job["timeout-minutes"] * 60 > check.TIMEOUT_S
+    # One mutant that hangs is reported by the check (TIMEOUT_S) before the job is cut off:
+    # set-up, fingerprints and baseline took about two minutes a shard, five are allowed.
+    assert job["timeout-minutes"] * 60 >= check.TIMEOUT_S + 300
     # Every shard reports, and none is empty: the check fails an empty shard.
     assert job["strategy"]["fail-fast"] is False
     shards = job["strategy"]["matrix"]["shard"]
