@@ -136,3 +136,19 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-29: added from the owner's sidebar screenshot and request.
   - 2026-12-29: SDD artifacts (`spec.md`, `ux-flows.md`, `sad.md` with §6 sequences, `screens.md`, `tasks.json`, `tasks/`), sidebar filter store/model/UI, 5-locale translations, and unit/component tests implemented for review.
+
+## BL-008 · Preserve bypass mode when failover switches to Devin
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-30
+- Updated: 2026-12-30
+- PR: none
+- Idea: When a provider quota is exhausted and the owner chooses to switch to Devin,
+  the replacement session starts in Code mode even though Bypass mode was selected.
+  Fix the failover handoff so the selected permission mode survives the provider
+  switch, and add regression tests for the exhausted-quota → choose Devin → resume
+  path so this does not happen again.
+- Skipped stages: none
+- Log:
+  - 2026-12-30: added.
