@@ -1,3 +1,4 @@
+import { seniorNotices } from "@/components/agentchat/chatNotice";
 import { AGENT_RESULT_KIND } from "@/components/agentchat/agentResults";
 import { PAGE_NOTICE_KIND } from "@/components/agentchat/PageCard";
 import {
@@ -13,6 +14,7 @@ import { isRoutineResult } from "@/components/agentchat/routineResult";
  * interactive cards, or compact single-line activity items.
  */
 const PRESERVED_NOTICE_KINDS: ReadonlySet<string> = new Set([
+  ...seniorNotices,
   "approval_request",
   "call_recap",
   "call_message",

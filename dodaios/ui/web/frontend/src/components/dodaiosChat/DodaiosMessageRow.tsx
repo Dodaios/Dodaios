@@ -1,3 +1,5 @@
+import { seniorNotices } from "@/components/agentchat/chatNotice";
+import { DelegationNotice } from "@/components/agentchat/DelegationNotice";
 import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon, Reply } from "lucide-react";
@@ -651,6 +653,7 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
   if (item.kind === "call_recap") {
     return <CallRecap item={item} />;
   }
+  if (seniorNotices.has(item.kind)) return <DelegationNotice item={item} />;
   if (item.kind === PAGE_NOTICE_KIND) {
     return <PageCard item={item} />;
   }

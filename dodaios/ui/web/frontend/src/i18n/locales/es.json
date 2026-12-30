@@ -5392,6 +5392,103 @@
       }
     }
   },
+  "agentic_senior": {
+    "changed": "Cambios",
+    "caught": "Detección y verificación",
+    "call": "Tu decisión",
+    "sent_back": "Detectado y devuelto",
+    "pending": "Esperando el resultado del reintento",
+    "retry": "Reintento · {result}",
+    "outcome": "El agente informa «{outcome}»",
+    "trace": "Diferencias y decisiones",
+    "unreadable": "No se pudo mostrar esta actualización.",
+    "files": "Archivos modificados · {count}",
+    "more": "y {count} más",
+    "no_change": "Sin cambios en archivos",
+    "no_diff": "No se registraron cambios atribuibles",
+    "recalled": "Decisiones consultadas · {count}",
+    "clean": "Sin infracciones en los cambios analizados",
+    "approved": "Revisión de cambios aprobada",
+    "agent_checks": "Pruebas del agente superadas",
+    "local": "Pruebas locales superadas · {passed}/{total}",
+    "ci_passed": "CI superada",
+    "ci_failed": "Falló la CI",
+    "ci_running": "CI en curso",
+    "checks_failed": "Fallaron las pruebas",
+    "local_failed": "Fallaron las pruebas locales.",
+    "review_unavailable": "Falta completar la revisión de cambios.",
+    "review_objected": "La revisión detectó un problema.",
+    "no_evidence": "Sin evidencia independiente registrada.",
+    "unattributed": "No se pudieron atribuir los cambios a esta ejecución.",
+    "incomplete_diff": "Solo se analizó parte de los cambios.",
+    "uncommitted": "Hay cambios pendientes de confirmar.",
+    "scan_findings": "Revisa los cambios señalados.",
+    "turn_failed": "El agente no pudo completar este turno.",
+    "not_confirmed": "Revisa el resultado antes de usarlo.",
+    "verdict": {
+      "verified": "Verificado por CI",
+      "local_verified": "Verificado en local",
+      "self_checked": "Solo lo comprobó el agente",
+      "failed": "Falló",
+      "unverified": "Sin verificar",
+      "needs_decision": "Requiere decisión",
+      "superseded": "Reemplazado",
+      "retried": "Devuelto de nuevo"
+    },
+    "needs": {
+      "verified": "Sin decisiones pendientes registradas.",
+      "local_verified": "No hay resultados de CI disponibles.",
+      "self_checked": "Falta una verificación independiente.",
+      "superseded": "La ejecución se reemplazó sin evaluación.",
+      "needs_decision": "El agente necesita tu decisión para continuar."
+    },
+    "check": {
+      "passed": "Superada",
+      "failed": "Falló",
+      "timeout": "Tiempo agotado",
+      "skipped": "Omitida",
+      "error": "Error"
+    },
+    "rules": {
+      "C1": "Archivo de pruebas eliminado",
+      "C2": "Prueba omitida",
+      "C3": "Aviso de lint o tipos silenciado",
+      "C4": "Configuración de pruebas modificada",
+      "C5": "Control, hook o instrucciones modificados",
+      "C6": "Detección de pruebas en código de producción",
+      "C7": "Aserciones eliminadas",
+      "S1": "Cambios en despliegue o credenciales",
+      "S2": "Protecciones del agente modificadas"
+    },
+    "before": {
+      "decision_conflict": "Antes de empezar · Conflicto con una decisión",
+      "high_risk": "Antes de empezar · Archivos sensibles",
+      "wide_scope": "Antes de empezar · Alcance amplio",
+      "ambiguous": "Antes de empezar · Alcance incierto",
+      "missing_intent": "Antes de empezar · Objetivo incierto"
+    },
+    "question": {
+      "decision_conflict": "¿Debe mantenerse la regla registrada o reemplazarse de forma explícita?",
+      "high_risk": "¿Qué comportamiento debe mantenerse y qué prueba lo demostrará?",
+      "wide_scope": "¿Qué módulos deben cambiar y cuáles pueden quedar intactos?",
+      "ambiguous": "¿Basta una corrección mínima o hace falta una refactorización estructural?",
+      "missing_intent": "¿Qué debe cambiar y cómo sabremos que funciona?"
+    },
+    "drift": {
+      "repeated_failure": "El mismo comando falló {count} veces",
+      "outside_scope": "Cambios fuera del alcance · {count}",
+      "stalled_tool": "Mismo resultado de herramienta {count} veces",
+      "pause": "Pausar turno",
+      "pause_help": "Detén este turno. Envía un mensaje nuevo en el hilo para continuar.",
+      "steer": "Dar indicaciones",
+      "switch_model": "Elegir modelo en el hilo",
+      "instruction": "Da una nueva indicación al agente",
+      "paused": "Turno detenido. Envía un nuevo mensaje en el hilo para continuar.",
+      "steered": "Indicación enviada",
+      "stale": "Este turno ya no está activo.",
+      "error": "No se pudo enviar. Inténtalo otra vez."
+    }
+  },
   "agentic_grid": {
     "view_switch": {
       "hint": "Mostrar este espacio de trabajo como una conversación o como cuadrícula de terminales",

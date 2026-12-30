@@ -17,6 +17,8 @@ import { MessageWithChips } from "./ToolChoiceChips";
 import { SideThread, SideThreadAnswer, SideThreadMessage, type RenderSideTimeline } from "./SideThread";
 import { chronological, typingRow, type ChatRow, type TurnPart } from "./chronology";
 import { useSideThreadsLive } from "./useSideThreadsLive";
+import { DelegationNotice } from "./DelegationNotice";
+import { seniorNotices } from "./chatNotice";
 import { ChainResultCard } from "./ChainResultCard";
 import { PAGE_NOTICE_KIND, PageCard, pageNoticeModes } from "./PageCard";
 import { AgentResultLine } from "./AgentResultLine";
@@ -376,6 +378,7 @@ export const AgentTimeline = memo(function AgentTimeline({
       if (item.kind === SIDE_THREAD_STARTED) {
         return <SideThread key={item.id} item={item} renderTimeline={renderSide} typing={!quietTyping} receipt={bubbles} />;
       }
+      if (seniorNotices.has(item.kind)) return <DelegationNotice key={item.id} item={item} />;
       if (item.kind === "chain_result") return <ChainResultCard key={item.id} item={item} />;
       if (item.kind === PAGE_NOTICE_KIND) return <PageCard key={item.id} item={item} mode={pageModes.get(item.id)} />;
       if (item.kind === AGENT_RESULT_KIND) return <AgentResultLine key={item.id} item={item} />;
