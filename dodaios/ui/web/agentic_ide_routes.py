@@ -1469,6 +1469,18 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     )
 
 
+@router.get("/agents/versions", summary="Installed version of every coding agent")
+async def get_agent_versions() -> dict[str, str]:
+    """``{name: version}`` for the installed coding agents that tell one.
+
+    Apart from the quick list on purpose: it starts every CLI once, so a screen
+    shows its rows first and adds the versions when they are here.
+    """
+    from dodaios.workspace.agents import detect_agents
+
+    return {info.name: info.version for info in await detect_agents() if info.version}
+
+
 def _agent_logins() -> dict[str, dict[str, str]]:
     """Per coding agent: its login state and how the person signs it in."""
     from dodaios.agentic_ide.default_selection import login_state
