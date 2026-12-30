@@ -169,6 +169,12 @@ describe("normalizeOverview", () => {
     expect(normalizeOverview({}).named_runs).toEqual([]);
   });
 
+  it("keeps what a run's pull request says, and takes no pull request from a bare word", () => {
+    const pr = { number: 7, url: "https://github.com/me/kiln/pull/7", draft: true, checks: "failing", checks_url: "https://github.com/me/kiln/actions/runs/1" };
+    const data = normalizeOverview({ runs: [{ id: "a", pr }, { id: "b", pr: "https://github.com/me/kiln/pull/8" as never }] });
+    expect(data.runs.map((run) => run.pr)).toEqual([pr, null]);
+  });
+
   it("gives whole records and goals for a record with holes in it", () => {
     const data = normalizeOverview({
       record: [

@@ -570,6 +570,7 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     fixes = work("Sort by the day written", "fix", "merged", 5)
     docs = work("Say how to back up", "docs", "failed", 7)
     (building,) = work("Add a mul function", "feature", "building", 1)
+    building = store.save_run(building, nudges=2)
     (review,) = work("Name the export", "chore", "review", 1)
     read: list[str] = []
     journal = store.journal
@@ -613,9 +614,46 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     for run in (shown[building.id], shown[review.id]):
         assert set(loop.REVIEW_FACTS) <= set(run), "work in hand and in review keep their facts"
         assert [line["kind"] for line in run["journal"]] == ["stage", "note"]
+    assert [shown[building.id]["nudges"], shown[review.id]["nudges"]] == [2, 0], (
+        "work in hand says how often the agent was nudged"
+    )
     assert sorted(read) == sorted([building.id, review.id]), "a settled run's journal is not read"
     assert {named[run.id]["title"] for run in fixes} == {"Sort by the day written"}
     assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
+
+
+async def test_every_way_a_run_settles_makes_it_an_entry_of_the_history(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However a run settled (``RUN_SETTLED``: merged, closed, failed, declined or stopped),
+    the page carries it as its entry of the history: without its journal and review facts,
+    and its journal is not read. A run that never left this computer says so (``host``)."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    added = store.add_proposal(
+        Proposal(id="", project=key, source="scout", kind="fix", title="Sort", prompt="p")
+    )
+    assert added is not None
+    ended: dict[str, str] = {}
+    for state in store_mod.RUN_SETTLED:
+        run = store.save_run(store.open_run(added, 1), state=state)
+        store.write(run.id, "stage", f"a line of the journal of a {state} run")
+        ended[run.id] = state
+    read: list[str] = []
+    journal = store.journal
+
+    def reading(run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        read.append(run_id)
+        return journal(run_id, limit)
+
+    monkeypatch.setattr(store, "journal", reading)
+    page = await world.folio.overview()
+    shown = {run["id"]: run for run in page["runs"] if run["id"] in ended}
+    assert {run_id: run["state"] for run_id, run in shown.items()} == ended
+    for run in shown.values():
+        assert not set(loop.REVIEW_FACTS) & set(run), f"a {run['state']} run is a history entry"
+        assert run["host"] == "local", f"a {run['state']} run stayed on this computer"
+    assert not set(read) & set(ended), "a settled run's journal is not read"
 
 
 #: Folio's note on a run whose follow-up found its work gone (``builder.execute``).
@@ -648,6 +686,7 @@ async def test_after_a_refused_merge_the_entry_says_why_the_run_ended(
     page = await world.folio.overview()
     (shown,) = [shown for shown in page["runs"] if shown["id"] == run.id]
     assert shown["note"] == refusal, "while it waits, the run says why its merge was refused"
+    assert shown["host"] == "github", "its pull request is on GitHub"
 
     if ends == "closed":
         world.host.set(1, state="CLOSED")  # closed on GitHub

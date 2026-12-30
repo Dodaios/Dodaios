@@ -792,6 +792,16 @@ MUTANTS: tuple[Mutant, ...] = (
         "every run a cell names is on the page, in every project that is switched on",
     ),
     Mutant(
+        "stopped-run-keeps-review-facts",
+        "record",
+        "loop.py",
+        "        if run.state in RUN_SETTLED:\n            return shown\n",
+        '        if run.state in RUN_SETTLED and run.state != "stopped":\n'
+        "            return shown\n",
+        (f"{_LEARNING}::test_every_way_a_run_settles_makes_it_an_entry_of_the_history",),
+        "a settled run, however it settled, comes as its entry of the history: no journal is read",
+    ),
+    Mutant(
         "named-runs-once-per-project",
         "record",
         "loop.py",
