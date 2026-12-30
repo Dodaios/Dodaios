@@ -53,6 +53,13 @@ class AccountCreateRequest(BaseModel):
     )
 
 
+class FoundLoginRequest(BaseModel):
+    platform: str = Field(description="Which coding CLI the login belongs to.")
+    config_dir: str = Field(
+        max_length=4096, description="Its folder, exactly as GET /found lists it."
+    )
+
+
 class AccountRenameRequest(BaseModel):
     label: str = Field(max_length=MAX_LABEL_CHARS, description="New display name for the account.")
 
@@ -265,6 +272,42 @@ async def create_account(req: AccountCreateRequest) -> dict[str, Any]:
     platform = _platform(req.platform)
     try:
         account = await asyncio.to_thread(agent_accounts.create_account, platform, req.label)
+    except AccountError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    snapshot = await asyncio.to_thread(agent_accounts.describe, account)
+    _invalidate_accounts_cache()
+    return {
+        "ok": True,
+        "account": snapshot.to_dict(),
+        **await asyncio.to_thread(_collect, bypass_cache=True),
+    }
+
+
+def _found() -> list[dict[str, Any]]:
+    return [
+        login.to_dict()
+        for platform in platforms()
+        for login in agent_accounts.found_logins(platform)
+    ]
+
+
+@router.get("/found", summary="Subscriptions already signed in on this computer, not added yet")
+async def list_found_logins() -> dict[str, Any]:
+    """Logins a coding CLI keeps in a second folder beside its own.
+
+    They are offered, never added by themselves: running work moves on to
+    another subscription when one is used up, and whose plan that may be is the
+    person's choice.
+    """
+    return {"logins": await asyncio.to_thread(_found)}
+
+
+@router.post("/found", summary="Add a subscription found on this computer, without signing in")
+async def add_found_login(req: FoundLoginRequest) -> dict[str, Any]:
+    """Use a found login where it is. Its folder is never changed or erased."""
+    platform = _platform(req.platform)
+    try:
+        account = await asyncio.to_thread(agent_accounts.adopt_login, platform, req.config_dir)
     except AccountError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     snapshot = await asyncio.to_thread(agent_accounts.describe, account)

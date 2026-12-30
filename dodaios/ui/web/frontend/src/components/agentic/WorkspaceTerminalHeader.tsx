@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type PointerEvent, type SVGProps } from "react";
 import { createPortal } from "react-dom";
-import { Check, FileDiff, FolderGit2, FolderInput, GitBranch, Maximize2, Minimize2, MoreHorizontal, Plus, Server, X } from "lucide-react";
+import { AudioLines, Check, FileDiff, FolderGit2, FolderInput, GitBranch, Maximize2, Minimize2, MoreHorizontal, Plus, Server, X } from "lucide-react";
 import { fill, loadLocaleChunk, useT } from "@/i18n";
 import { AgentMark } from "./AgentMark";
 import { BranchIcon } from "./branchIcon";
@@ -49,6 +49,8 @@ interface Props {
   onRestart?: () => void;
   /** Opens the fork dialog: a new agent continuing a copy of this pane's chat. */
   onFork?: () => void;
+  /** Starts the voice mode of the pane's own CLI. Absent for a CLI without one. */
+  onVoice?: () => void;
   /** The git worktree branch this pane runs on, when it is a worktree fork. */
   branch?: string;
   /** The connected computer this pane's agent runs on (a VPS, a local VM). */
@@ -84,7 +86,7 @@ export const WorkspaceTerminalHeader = memo(function WorkspaceTerminalHeader({
   contextMenuRequest, onSwapWithFocused, sendRightClicks = false, onToggleSendRightClicks,
   name, workspaceId, promptCount = 0, agent, agentLogoUrl, displayName, status, appearance, arranging = false,
   maximized = false, addDisabled = false, onArrangeStart, onActivate, onToggleMaximize,
-  onAdd, onClose, onRename, onOpenConversation, onOpenChat, onOpenThread, onReviewChanges, onReviewChangesPrefetch, onShowInGit, onRestart, onFork, branch,
+  onAdd, onClose, onRename, onOpenConversation, onOpenChat, onOpenThread, onReviewChanges, onReviewChangesPrefetch, onShowInGit, onRestart, onFork, onVoice, branch,
   computerName, placementItems, workspaceItems, variant = "bar", focused = false, githubStatusEnabled = true,
 }: Props) {
   const t = useT();
@@ -311,6 +313,8 @@ export const WorkspaceTerminalHeader = memo(function WorkspaceTerminalHeader({
       <PaneDoneGateBadge workspaceId={githubStatusEnabled ? workspaceId : undefined} name={name} appearance={appearance} />
       <SessionGitHubBadge workspaceId={githubStatusEnabled ? workspaceId : undefined} name={name} appearance={appearance} />
       <div data-header-control="true" className="flex shrink-0 items-center gap-0.5">
+        {onVoice && !stopped && <button type="button" data-testid={`pane-voice-${name}`} aria-label={fill(t("ide_panes.header.voice"), { pane: name })}
+          title={fill(t("ide_threads.voice.start"), { agent: displayName })} onClick={onVoice} className={action}><AudioLines className="h-[15px] w-[15px]" /></button>}
         {onReviewChanges && <button type="button" data-testid={`pane-review-changes-${name}`} aria-label={fill(t("agentic_grid.pane.review_changes"), { pane: name })}
           title={t("ide_panes.header.review_changes")} onClick={onReviewChanges} onPointerEnter={() => { cancelPrefetch(); prefetchReview(); }} className={action}><FileDiff className="h-[15px] w-[15px]" /></button>}
         {onShowInGit && <button type="button" data-testid={`pane-show-in-git-${name}`} aria-label={fill(t("agentic_grid.pane.show_in_git"), { pane: name })}

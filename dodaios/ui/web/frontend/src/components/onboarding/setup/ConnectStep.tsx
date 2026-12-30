@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { switchBrainProvider, useProviders, type ProviderDescriptor } from "@/hooks/useProviders";
 import { applyStarterPlan, getStarterPlans, selectStarterPlan, type StarterPlan } from "@/hooks/useStarterPlans";
 import { fill, useT } from "@/i18n";
+import type { AgentAccount } from "@/lib/agentAccountsApi";
 import { subscriptionConnected } from "@/lib/providerFamilies";
 import { SUBSCRIPTION_CLI } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ import {
   type DiscoveredCli,
   type OllamaProbeState,
 } from "./connectDetection";
+import { AccountLines, CliVersion, mainAccount, useCliFacts, type CliFacts } from "./cliAccounts";
 import { CommandPanel, DiscoveredCliRow, KeyToggle, ReadyMark } from "./connectRows";
 import type { FirstSeatPick } from "@/lib/firstSeat";
 
@@ -344,10 +346,14 @@ function ProviderRow({
   onConnect,
   onCheckAgain,
   onKeyChanged,
+  facts,
+  onAddLogin,
 }: {
   spec: ProviderRowSpec;
   sub: SubRowState;
   discovered: DiscoveredCli | undefined;
+  facts: CliFacts;
+  onAddLogin: (login: AgentAccount) => Promise<void>;
   keyProvider: ProviderDescriptor | undefined;
   keyOpen: boolean;
   installOpen: boolean;
@@ -366,13 +372,12 @@ function ProviderRow({
   const showInstall = !signedIn && Boolean(installCommand) && (installOpen || Boolean(sub.installCommand));
   const label = subscriptionRowLabel(spec, sub, discovered, keyProvider);
 
+  const main = mainAccount(facts.accounts, sub.status?.user_email);
+  const email = sub.status?.user_email ?? main?.email;
   const parts: string[] = [];
   if (signedIn) {
-    parts.push(
-      sub.status?.user_email
-        ? fill(t("first_run.connect.signed_in_as"), { account: sub.status.user_email })
-        : t("first_run.connect.signed_in"),
-    );
+    parts.push(email ? fill(t("first_run.connect.signed_in_as"), { account: email }) : t("first_run.connect.signed_in"));
+    if (main?.plan) parts.push(main.plan);
   }
   if (keySaved) parts.push(t("first_run.connect.key_saved"));
   const detail =
@@ -391,7 +396,10 @@ function ProviderRow({
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <Mark providerId={spec.logoId} label={label} />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">{label}</p>
+          <p className="text-sm font-medium text-foreground">
+            {label}
+            <CliVersion version={facts.version} />
+          </p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{detail}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -444,6 +452,7 @@ function ProviderRow({
           testId={`setup-sub-${spec.id}-install`}
         />
       )}
+      <AccountLines accounts={facts.accounts.filter((a) => a !== main)} found={facts.found} onAdd={onAddLogin} />
       {sub.error && !signedIn && <p className="px-4 pb-3 pl-12 text-xs text-destructive">{sub.error}</p>}
       {keyOpen && keyProvider && <KeyPanel provider={keyProvider} onChanged={onKeyChanged} />}
     </div>
@@ -773,6 +782,12 @@ export function ConnectStep({
     void refetch();
   };
 
+  const onLoginAdded = useCallback((agent: string) => {
+    onPick({ provider: agent });
+    void refreshEnv();
+  }, [onPick, refreshEnv]);
+  const cliFacts = useCliFacts(readySubs.map((spec) => spec.id).join(), onLoginAdded);
+
   const renderSubRow = (spec: ProviderRowSpec) => (
     <ProviderRow
       key={spec.id}
@@ -787,6 +802,8 @@ export function ConnectStep({
       onConnect={() => void subs.connect(spec).then((ready) => ready && onPick({ provider: spec.agent }))}
       onCheckAgain={() => void subs.checkAgain(spec)}
       onKeyChanged={onKeyChanged}
+      facts={cliFacts.of(spec.agent)}
+      onAddLogin={cliFacts.add}
     />
   );
 
@@ -794,6 +811,8 @@ export function ConnectStep({
     <DiscoveredCliRow
       key={cli.agent}
       cli={cli}
+      // A plan with a key of its own runs on another CLI's program: that version is not its own.
+      version={cli.keySlot ? undefined : cliFacts.of(cli.agent).version}
       selected={chosen === cli.agent}
       onSelect={() => {
         setChosen(cli.agent);

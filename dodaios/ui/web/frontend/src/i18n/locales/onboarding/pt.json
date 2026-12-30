@@ -27,6 +27,8 @@
       "waiting": "A aguardar…",
       "signed_in": "Sessão iniciada",
       "signed_in_as": "Sessão iniciada como {account}",
+      "found_login": "Já com sessão iniciada neste computador",
+      "add_login": "Adicionar",
       "key_saved": "Chave de API guardada",
       "plans_or_key": "{plans} ou uma chave de API",
       "key_only": "Chave de API",

@@ -6600,6 +6600,11 @@
     "settings_updated": "Updated: Settings",
     "note_saved": "Noted"
   },
+  "first_task": {
+    "title": "Try your first coding task",
+    "body": "A sample project with one failing test. The task is already written, you only press Send.",
+    "open": "Open the sample"
+  },
   "provider_errors": {
     "missing_key": "No API key is set for this model. Connect a provider, or pick another model.",
     "bad_key": "The provider rejected the API key for this model. Check the key, or pick another model.",
@@ -9532,7 +9537,8 @@
       "worktree_branch": "Runs in its own git worktree on branch {branch}",
       "drag_hint": "Drag to reorder, or focus this title and press Alt with an arrow key.",
       "add_beside": "Add agent beside {pane}",
-      "show_in_git": "Show changes in Git"
+      "show_in_git": "Show changes in Git",
+      "voice": "Start voice in {pane}"
     },
     "request_failed": "Request failed ({status}).",
     "seam": {
@@ -10427,6 +10433,41 @@
       "access_unknown": "Access unknown",
       "starting": "Also starting: {models}",
       "failed": "{model} did not start: {reason}"
+    },
+    "voice": {
+      "start": "Start {agent}'s voice mode",
+      "start_conversation": "Talk to {agent} (its own voice mode)",
+      "start_dictation": "Speak to {agent} (its own dictation)",
+      "call": {
+        "starting": "Connecting…",
+        "listening": "Listening…",
+        "speaking": "{agent} is speaking…",
+        "working": "{agent} is working…",
+        "muted": "Your microphone is muted.",
+        "asking": "{agent} needs your approval in the terminal.",
+        "off": "Press the microphone to go on talking, or type.",
+        "terminal": "Show terminal",
+        "mute": "Mute microphone",
+        "unmute": "Unmute microphone",
+        "send": "Send what you said",
+        "talk": "Speak again",
+        "end": "End call",
+        "back": "Back to the chat, the call goes on",
+        "cancel": "Cancel",
+        "more": "you can ask for more",
+        "spoken": "Said aloud"
+      },
+      "end": "End voice and return to the chat",
+      "busy": "The agent is working. Start voice when it is done.",
+      "remote": "This chat runs on another computer, where your microphone is not.",
+      "signed_out": "The agent's voice mode needs its subscription, not an API key. Pick a subscription account for this chat.",
+      "no_conversation": "The agent has no conversation to continue yet. Send a message first.",
+      "failed": "Voice did not start: {reason}",
+      "not_found": "The agent's conversation was not found on this computer. Its voice mode still works in a terminal."
+    },
+    "open_in_app": {
+      "action": "Open in the {app} app",
+      "opened": "Opened in the desktop app. Write in one of the two at a time."
     },
     "groups": {
       "new": "New chat group",
