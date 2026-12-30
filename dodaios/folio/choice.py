@@ -132,6 +132,13 @@ class Choice:
     fields: dict[str, Any] = field(default_factory=dict)
     #: Drawn by lot (#2346): the run is marked ``explored``.
     explored: bool = False
+    #: What the rule read, as :meth:`Folio._next` gave it: every candidate in its order, the
+    #: open goals, the moment and the lot's seed. The decision log keeps them
+    #: (:mod:`.decisions`); a seal has none.
+    among: tuple[Candidate, ...] = ()
+    goals: tuple[Goal, ...] = ()
+    at_ms: int = 0
+    seed: int | None = None
 
 
 def _waited(cell: Cell, now: int) -> int:
