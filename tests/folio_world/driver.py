@@ -369,9 +369,10 @@ class WatchedStore(FolioStore):
         stamp: int,
         *,
         reason: dict[str, Any] | None = None,
+        lesson: str = "",
     ) -> Goal:
         before = self._state_of(goal.id)
-        settled = super().settle_goal(goal, state, result, stamp, reason=reason)
+        settled = super().settle_goal(goal, state, result, stamp, reason=reason, lesson=lesson)
         self._move("goals", goal.id, before, self._state_of(goal.id))
         return settled
 
