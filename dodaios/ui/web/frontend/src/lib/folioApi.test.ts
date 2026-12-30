@@ -81,6 +81,16 @@ describe("folioApi routes", () => {
     ]);
   });
 
+  it("answers the question about worth and switches it, and reads back what the backend says", async () => {
+    // What the backend leaves out is filled as the page reads it: the question on, none shown.
+    const answered = answering({ question: null });
+    expect(await folioApi.answerWorth("run-r1", "not_worth", "Too dear.")).toEqual({ asking: true, question: null });
+    expect(answered).toEqual([{ url: "/api/folio/worth", method: "POST", body: { question: "run-r1", answer: "not_worth", note: "Too dear." } }]);
+    const switched = answering({ asking: false });
+    expect(await folioApi.askWorth(false)).toEqual({ asking: false, question: null });
+    expect(switched).toEqual([{ url: "/api/folio/worth", method: "POST", body: { asking: false } }]);
+  });
+
   it("reads a run's diff", async () => {
     const calls = answering(localDiff());
     const diff = await folioApi.diff("r-units");

@@ -7,7 +7,7 @@
  * answers are counted; the counts stand beside "met" in a goal's detail and
  * beside the outcomes in a kind of work's, in counts, with too few said so.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -25,6 +25,8 @@ let state: FolioOverview;
 let calls: Call[];
 /** The status and the `detail` the backend answers every `POST /worth` with while set. */
 let failing: [number, unknown] | null;
+/** While set, every `POST /worth` waits for it before it answers: an action still on its way. */
+let hold: Promise<void> | null;
 
 /** The backend as the question needs it: the page, and `POST /worth` moving its state as the real one does. */
 function backend() {
@@ -36,6 +38,7 @@ function backend() {
     const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status });
     if (url === "/api/folio") return json(state);
     if (url === "/api/folio/worth" && method === "POST") {
+      if (hold) await hold;
       if (failing) return json({ detail: failing[1] }, failing[0]);
       const worth = state.worth!;
       if (typeof body?.asking === "boolean") {
@@ -190,6 +193,7 @@ beforeEach(() => {
   state = worthOverview();
   calls = [];
   failing = null;
+  hold = null;
   useEventStore.setState({ activeSection: "folio", toasts: [], assistantName: "Nova" });
   vi.stubGlobal("fetch", backend());
 });
@@ -261,6 +265,25 @@ describe("the weekly question about worth", () => {
     renderView();
     const pane = await openRow("worth:run-r-dates");
     expect((within(pane).getByTestId("folio-worth-note") as HTMLTextAreaElement).maxLength).toBe(12);
+    cleanup();
+    // A backend that does not say how long a sentence it keeps leaves the box without a limit, never at none.
+    state = worthOverview();
+    state.worth!.question!.note_chars = 0;
+    renderView();
+    const unsaid = await openRow("worth:run-r-dates");
+    expect((within(unsaid).getByTestId("folio-worth-note") as HTMLTextAreaElement).hasAttribute("maxlength")).toBe(false);
+  });
+
+  it("heads what it is about as a merged change or a goal that was reached", async () => {
+    renderView();
+    const run = await openRow("worth:run-r-dates");
+    expect(within(run).getByRole("heading", { level: 3 }).textContent).toBe("A merged change");
+    cleanup();
+    state = worthOverview();
+    state.worth!.question = goalQuestion();
+    renderView();
+    const goal = await openRow("worth:goal-g-level");
+    expect(within(goal).getByRole("heading", { level: 3 }).textContent).toBe("A goal that was reached");
   });
 
   it("about a goal, names the goal in its row and its detail, with how it ended", async () => {
@@ -276,6 +299,14 @@ describe("the weekly question about worth", () => {
     fireEvent.click(row);
     const detail = within(screen.getByTestId("folio-pane")).getByTestId("folio-worth");
     expect(within(detail).getByRole("heading", { level: 2 }).textContent).toBe("Was “Reach level 3” worth it?");
+    cleanup();
+    // A level goal whose level the backend did not say is one for level 1, as the goal's own row reads it.
+    cleanup();
+    state = worthOverview();
+    state.worth!.question = { ...goalQuestion(), facts: { ...goalQuestion().facts, subject: "" } };
+    renderView();
+    const unsaid = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+    expect(within(unsaid).getByTestId("folio-row-title").textContent).toBe("A question for you: Was “Reach level 2” worth it?");
     cleanup();
     // A kind of goal this page has no words for is named as a goal, never by its key.
     state = worthOverview();
@@ -431,6 +462,65 @@ describe("the weekly question about worth", () => {
   });
 });
 
+/** Holds every `POST /worth` until the returned function lets it answer. */
+function holdTheBackend(): () => void {
+  let release = () => {};
+  hold = new Promise<void>((resolve) => {
+    release = () => {
+      hold = null;
+      resolve();
+    };
+  });
+  return () => release();
+}
+
+describe("an action on its way", () => {
+  /** Whether each control of the question's detail is disabled: the two answers, the sentence, Stop asking. */
+  const disabled = (detail: HTMLElement) =>
+    ["folio-worth-yes", "folio-worth-no", "folio-worth-note", "folio-worth-stop"].map((id) => (within(detail).getByTestId(id) as HTMLButtonElement).disabled);
+
+  it("takes no answer while Stop asking is on its way", async () => {
+    const release = holdTheBackend();
+    renderView();
+    const detail = within(await openRow("worth:run-r-dates")).getByTestId("folio-worth");
+    expect(disabled(detail)).toEqual([false, false, false, false]);
+    fireEvent.click(within(detail).getByTestId("folio-worth-stop"));
+    await waitFor(() => expect(disabled(detail)).toEqual([true, true, true, true]));
+    fireEvent.click(within(detail).getByTestId("folio-worth-yes"));
+    fireEvent.click(within(detail).getByTestId("folio-worth-no"));
+    release();
+    await waitFor(() => expect(screen.queryByTestId("folio-worth")).toBeNull());
+    expect(writes().map((call) => call.body)).toEqual([{ asking: false }]);
+  });
+
+  it("takes one answer, and no Stop asking while it is on its way", async () => {
+    const release = holdTheBackend();
+    renderView();
+    const detail = within(await openRow("worth:run-r-dates")).getByTestId("folio-worth");
+    fireEvent.click(within(detail).getByTestId("folio-worth-yes"));
+    await waitFor(() => expect(disabled(detail)).toEqual([true, true, true, true]));
+    fireEvent.click(within(detail).getByTestId("folio-worth-no"));
+    fireEvent.click(within(detail).getByTestId("folio-worth-stop"));
+    release();
+    await waitFor(() => expect(screen.queryByTestId("folio-worth")).toBeNull());
+    expect(writes().map((call) => call.body)).toEqual([{ question: "run-r-dates", answer: "worth", note: "" }]);
+  });
+
+  it("takes Ask again once while it is on its way", async () => {
+    state.worth = { asking: false, question: null };
+    const release = holdTheBackend();
+    renderView();
+    const goal = await openRow("goal:g-level");
+    const again = within(goal).getByTestId("folio-worth-on") as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    fireEvent.click(again);
+    await waitFor(() => expect(again.disabled).toBe(true));
+    release();
+    await waitFor(() => expect(within(screen.getByTestId("folio-pane")).queryByTestId("folio-worth-off")).toBeNull());
+    expect(writes().map((call) => call.body)).toEqual([{ asking: true }]);
+  });
+});
+
 describe("the answers, counted", () => {
   it("stand beside how a goal ended, with too few said as such, and a resting kind says until when", async () => {
     renderView();
@@ -478,6 +568,17 @@ describe("the answers, counted", () => {
     }
   });
 
+  it("say nothing when a row holds no answer", async () => {
+    state.record[0].worth.goals[0] = { kind: "level", worth: 0, not_worth: 0, answered: 0, too_few: true, needed: 3, rest_until_ms: 0 };
+    state.record[0].worth.cells[2] = { source: "scout", kind: "fix", level: 1, worth: 0, not_worth: 0, answered: 0, too_few: true, needed: 3 };
+    renderView();
+    const level = await openRow("goal:g-level");
+    expect(within(level).queryByTestId("folio-goal-worth")).toBeNull();
+    fireEvent.click(screen.getByTestId("folio-back"));
+    const cell = await openRow("cell:scout:fix:1");
+    expect(within(cell).queryByTestId("folio-cell-worth")).toBeNull();
+  });
+
   it("say nothing of a rest whose day has passed while the page stood open", async () => {
     state.record[0].worth.goals[1].rest_until_ms = Date.now() - 1000;
     renderView();
@@ -519,6 +620,91 @@ describe("a merged change, in every language", () => {
       expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-worth-about").textContent, lang).toMatch(SAID[lang].merged);
       cleanup();
     }
+  });
+});
+
+describe("the days on screen", () => {
+  /** 30 December 2026 at noon UTC: the page's "now". At noon a date reads the same in most time zones; the test reads them in UTC. */
+  const NOW = Date.UTC(2026, 11, 30, 12);
+  let zone: string | undefined;
+
+  beforeAll(() => {
+    zone = process.env.TZ;
+    process.env.TZ = "UTC";
+  });
+
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    // Merged two days ago, asked three hours ago; the "fewer follow-up orders" kind rests twenty days more.
+    state = worthOverview(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** What each language says of the days, word for word: a change merged on 28 December 2026, a goal that ended that day, and a rest until 19 January 2027. */
+  const DAYS: Partial<Record<UiLanguage, { run: string; goal: string; rest: string }>> = {
+    en: {
+      run: "Fix · merged Dec 28, 2026",
+      goal: "Met at a cost · ended Dec 28, 2026",
+      rest: "Not worth it twice in a row: Nova sets no goal of this kind until Jan 19, 2027.",
+    },
+    de: {
+      run: "Fehlerbehebung · zusammengeführt am 28. Dez. 2026", // i18n-allow: German UI fixture.
+      goal: "Erreicht, mit Einbußen · beendet am 28. Dez. 2026", // i18n-allow: German UI fixture.
+      rest: "Zweimal hintereinander nicht gelohnt: Nova setzt bis 19. Jan. 2027 kein Ziel dieser Art.", // i18n-allow: German UI fixture.
+    },
+  };
+
+  it("say the day a change was merged, a goal ended and a rest ends", async () => {
+    for (const [lang, said] of Object.entries(DAYS) as [UiLanguage, { run: string; goal: string; rest: string }][]) {
+      await speak(lang);
+      renderView();
+      const row = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+      expect(within(row).getByTestId("folio-row-when").textContent, lang).toMatch(/ 3 /);
+      fireEvent.click(row);
+      expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-worth-about").textContent, lang).toBe(said.run);
+      fireEvent.click(screen.getByTestId("folio-back"));
+      const rest = await openRow("goal:g-nudges");
+      expect(within(rest).getByTestId("folio-worth-rest").textContent, lang).toBe(said.rest);
+      cleanup();
+      state = worthOverview(NOW);
+      state.worth!.question = goalQuestion();
+      renderView();
+      const goal = await openRow("worth:goal-g-level");
+      expect(within(goal).getByTestId("folio-worth-about").textContent, lang).toBe(said.goal);
+      cleanup();
+      state = worthOverview(NOW);
+    }
+  });
+
+  it("say when it was asked, in its row and its detail", async () => {
+    renderView();
+    const row = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+    expect(within(row).getByTestId("folio-row-when").textContent).toBe(" · asked 3 hours ago");
+    fireEvent.click(row);
+    const detail = within(screen.getByTestId("folio-pane")).getByTestId("folio-worth");
+    expect(detail.querySelector("p")?.textContent).toBe("Was it worth it? · asked 3 hours ago");
+  });
+
+  it("say no day when the backend gave none", async () => {
+    state.worth!.question!.finished_ms = 0;
+    renderView();
+    const run = await openRow("worth:run-r-dates");
+    expect(within(run).getByTestId("folio-worth-about").textContent).toBe("Fix · Merged");
+    cleanup();
+    state = worthOverview(NOW);
+    state.worth!.question = { ...goalQuestion(), finished_ms: 0 };
+    renderView();
+    const goal = await openRow("worth:goal-g-level");
+    expect(within(goal).getByTestId("folio-worth-about").textContent).toBe("Met at a cost");
   });
 });
 
@@ -568,6 +754,13 @@ describe("the contract", () => {
     expect(read.worth?.question?.about).toBe("goal");
     expect(read.worth?.question?.facts.subject).toBe("2");
     expect(read.record[0].worth.goals[0]).toEqual({ kind: "level", worth: 2, not_worth: 1, answered: 3, too_few: false, needed: 3, rest_until_ms: 5 });
+    // Every field of the question and of a count, as the backend sends it.
+    const facts = { kind: "level", subject: "2", target: 3, span: 5, unit: "runs", state: "met", title: "", source: "", level: 0 };
+    const question = { id: "goal-g1", project: "k", about: "goal", ref: "g1", topic: "goal:level", facts, finished_ms: 10, asked_ms: 20, until_ms: 30, note_chars: 900 };
+    const cell = { source: "scout", kind: "fix", level: 3, worth: 1, not_worth: 2, answered: 3, too_few: false, needed: 4 };
+    const whole = normalizeOverview({ worth: { asking: true, question }, record: [{ project: "k", worth: { cells: [cell] } }] });
+    expect(whole.worth).toEqual({ asking: true, question });
+    expect(whole.record[0].worth.cells).toEqual([cell]);
     // A count that does not say whether it is too few reads as too few, never as enough to say anything.
     const unsaid = normalizeOverview({ record: [{ project: "k", worth: { cells: [{ source: "scout", kind: "fix", level: 1, worth: 3, not_worth: 0, answered: 3 }] } }] });
     expect(unsaid.record[0].worth.cells[0].too_few).toBe(true);

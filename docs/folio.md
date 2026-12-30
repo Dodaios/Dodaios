@@ -573,7 +573,8 @@ finished piece of work. It is all counting; no model is asked.
   of goal (`goal:level`) or its cell (`cell:scout/fix/1`). The topic with the
   fewest answers comes first; among those, the one whose answers are most
   evenly split between "worth it" and "not worth it"; then the newest piece of
-  work.
+  work, by the moment it finished (a goal ended, a run was merged), not the
+  moment it started.
 - **When**: at most one question in 7 days, counted from the moment the last
   one was asked, answered or not. Never while the switch is off. Never while a
   run of a project Folio looks after waits for the person's review; a question
@@ -914,7 +915,8 @@ force for nothing.
   and nothing is controlled for (harder proposals, another coding agent, a
   changed project).
 - The answers about worth steer nothing but the rest of a kind of goal: the
-  choice of the next run does not read them, and no cell rests for them.
+  choice of the next run does not read them, and no cell rests for them. While
+  a kind of goal rests, no goal of that kind opens, so none puts its runs first.
 
 ## Tests
 

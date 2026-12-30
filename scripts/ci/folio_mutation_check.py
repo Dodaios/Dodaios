@@ -1450,6 +1450,180 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_WORTH}::test_the_record_on_the_page_says_when_a_rest_ends_and_0_once_it_has",),
         "two not worth it in a row rest that kind in its project for 28 days",
     ),
+    Mutant(
+        "worth-goal-asked-by-its-opening",
+        "worth",
+        "worth.py",
+        "facts, goal.settled_ms)",
+        "facts, goal.opened_ms)",
+        (
+            f"{_WORTH}::test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended",
+            f"{_WORTH}::test_of_two_goals_the_one_that_ended_last_is_asked_about_not_the_one"
+            "_opened_last",
+        ),
+        "a goal finished when it ended, and the newest piece of work is asked about first",
+    ),
+    Mutant(
+        "worth-goal-end-forgotten",
+        "worth",
+        "worth.py",
+        '"state": goal.state,',
+        '"state": "met",',
+        (f"{_WORTH}::test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended",),
+        "a question about a goal says how the goal ended",
+    ),
+    Mutant(
+        "worth-goal-level-forgotten",
+        "worth",
+        "worth.py",
+        '"subject": goal.subject,',
+        '"subject": "",',
+        (f"{_WORTH}::test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended",),
+        "a question about a goal names the level it was for",
+    ),
+    Mutant(
+        "worth-page-finished-when-asked",
+        "worth",
+        "worth.py",
+        '"finished_ms": asked.finished_ms,',
+        '"finished_ms": asked.asked_ms,',
+        (
+            f"{_WORTH}::test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended",
+            f"{_WORTH}::test_the_page_says_when_the_work_was_merged_and_when_it_was_asked",
+        ),
+        "the page says when the piece of work finished, not when it was asked about",
+    ),
+    Mutant(
+        "worth-cell-at-level-one",
+        "worth",
+        "worth.py",
+        'f"cell:{proposal.source}/{proposal.kind}/{proposal.level}"',
+        'f"cell:{proposal.source}/{proposal.kind}/1"',
+        (f"{_WORTH}::test_a_run_at_level_three_is_asked_and_counted_under_its_own_level",),
+        "a run's answers are counted under its cell, its level included",
+    ),
+    Mutant(
+        "worth-counted-at-level-one",
+        "worth",
+        "worth.py",
+        '"level": int(level) if level.isdigit() else 0,',
+        '"level": 1,',
+        (f"{_WORTH}::test_a_run_at_level_three_is_asked_and_counted_under_its_own_level",),
+        "a run's answers are counted under its cell, its level included",
+    ),
+    Mutant(
+        "worth-question-rewritable",
+        "worth",
+        "worth.py",
+        "CREATE TRIGGER IF NOT EXISTS worth_keeps_its_question\n"
+        "BEFORE UPDATE OF id, project, about, ref, topic, facts, finished_ms, asked_ms,"
+        " until_ms ON worth\n"
+        "BEGIN SELECT RAISE(ABORT, 'a question keeps what it asked'); END;\n",
+        "",
+        (f"{_WORTH}::test_folio_db_refuses_to_rewrite_what_an_open_question_asked",),
+        "folio.db refuses an update of what a question asked",
+    ),
+    Mutant(
+        "worth-question-facts-rewritable",
+        "worth",
+        "worth.py",
+        "BEFORE UPDATE OF id, project, about, ref, topic, facts, finished_ms, asked_ms,"
+        " until_ms ON worth",
+        "BEFORE UPDATE OF id, project, about, ref, topic ON worth",
+        (f"{_WORTH}::test_folio_db_refuses_to_rewrite_what_an_open_question_asked",),
+        "folio.db refuses an update of what a question asked, each thing it asked",
+    ),
+    Mutant(
+        "worth-unanswered-reopened",
+        "worth",
+        "worth.py",
+        "BEFORE UPDATE ON worth WHEN OLD.state <> 'open'",
+        "BEFORE UPDATE ON worth WHEN OLD.state = 'answered'",
+        (f"{_WORTH}::test_folio_db_refuses_to_rewrite_what_an_open_question_asked",),
+        "folio.db refuses an update of a question that ended, answered or not",
+    ),
+    Mutant(
+        "worth-page-clock-stopped",
+        "worth",
+        "loop.py",
+        "return worth.page(self.store, stamp, looked_after)",
+        "return worth.page(self.store, 0, looked_after)",
+        (f"{_WORTH}::test_the_page_stops_showing_the_question_at_its_moment_before_any_pass",),
+        "from the question's moment the page no longer shows it, even before Folio's pass",
+    ),
+    Mutant(
+        "worth-answer-tells-nobody",
+        "worth",
+        "loop.py",
+        "            worth.answer(self.store, question, said, note, stamp)\n"
+        "            return self._worth_json(stamp, self.store.projects())\n\n"
+        "        shown = await asyncio.to_thread(write)\n"
+        "        self.changed()\n",
+        "            worth.answer(self.store, question, said, note, stamp)\n"
+        "            return self._worth_json(stamp, self.store.projects())\n\n"
+        "        shown = await asyncio.to_thread(write)\n",
+        (f"{_WORTH}::test_an_answer_and_the_switch_each_tell_the_window",),
+        "an answer tells the window that Folio changed",
+    ),
+    Mutant(
+        "worth-switch-tells-nobody",
+        "worth",
+        "loop.py",
+        "            worth.set_asking(self.store, on, stamp)\n"
+        "            return self._worth_json(stamp, self.store.projects())\n\n"
+        "        shown = await asyncio.to_thread(write)\n"
+        "        self.changed()\n",
+        "            worth.set_asking(self.store, on, stamp)\n"
+        "            return self._worth_json(stamp, self.store.projects())\n\n"
+        "        shown = await asyncio.to_thread(write)\n",
+        (f"{_WORTH}::test_an_answer_and_the_switch_each_tell_the_window",),
+        "the switch tells the window that Folio changed",
+    ),
+    Mutant(
+        "worth-held-back-by-a-build",
+        "worth",
+        "worth.py",
+        'states=("review",), limit=1) for key in projects)',
+        'states=("review", "building"), limit=1) for key in projects)',
+        (f"{_WORTH}::test_a_run_still_being_built_holds_nothing_back",),
+        "only a run that waits for the person's review holds the question back",
+    ),
+    Mutant(
+        "worth-lost-answer-taken",
+        "worth",
+        "worth.py",
+        "    if not done.rowcount:\n",
+        "    if False:\n",
+        (f"{_WORTH}::test_an_answer_the_file_did_not_take_is_refused",),
+        "an answer to a question that ended meanwhile is refused, never reported as taken",
+    ),
+    Mutant(
+        "worth-cell-rests",
+        "worth",
+        "worth.py",
+        '        if asked.about == "goal":\n',
+        "        if True:\n",
+        (f"{_WORTH}::test_not_worth_it_twice_on_a_kind_of_work_rests_no_kind_of_goal",),
+        "only a kind of goal rests; answers about a kind of work rest nothing",
+    ),
+    Mutant(
+        "worth-orphan-run-asked",
+        "worth",
+        "worth.py",
+        'if run.state != "merged" or run.updated_ms <= since or proposal is None:',
+        'if run.state != "merged" or run.updated_ms <= since:',
+        (f"{_WORTH}::test_what_can_be_asked_about",),
+        "a merged run whose proposal is gone is not asked about",
+    ),
+    Mutant(
+        "worth-questions-oldest-first",
+        "worth",
+        "worth.py",
+        "ORDER BY asked_ms DESC, id DESC",
+        "ORDER BY asked_ms ASC, id DESC",
+        (f"{_WORTH}::test_never_more_than_one_question_in_seven_days",),
+        "the questions asked are listed newest first",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.
