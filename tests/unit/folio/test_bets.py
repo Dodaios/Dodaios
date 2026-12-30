@@ -16,6 +16,7 @@ import importlib.util
 import json
 import shutil
 import sqlite3
+import stat
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -3609,6 +3610,14 @@ async def test_a_pass_without_github_does_not_start_the_day_again(
     assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
 
 
+def remove_tree(path: Path) -> None:
+    """``shutil.rmtree``, also on Windows, where git keeps its objects read-only."""
+    for item in path.rglob("*"):
+        if item.is_file():
+            item.chmod(item.stat().st_mode | stat.S_IWRITE)
+    shutil.rmtree(path)
+
+
 def logged_at_info() -> tuple[list[str], int]:
     from loguru import logger
 
@@ -3642,7 +3651,7 @@ async def test_a_stopped_local_prototype_whose_folder_git_cannot_read_is_watched
     assert watching(store, run) and not (store.run(run.id) or run).data["unread_ms"]
     told, sink = logged_at_info()
     try:
-        shutil.rmtree(folder / ".git")
+        remove_tree(folder / ".git")
         for _ in range(3):
             await world.folio.tick()
         clock[0] += DAY - 1
@@ -3708,7 +3717,7 @@ async def test_a_local_run_in_review_whose_folder_git_cannot_read_is_closed_afte
     assert (store.run(run.id) or run).data["unread_ms"] == 0, "read again"
     told, sink = logged_at_info()
     try:
-        shutil.rmtree(folder)
+        remove_tree(folder)
         for _ in range(3):
             await world.folio.tick()
         clock[0] += DAY - 1
