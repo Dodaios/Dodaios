@@ -257,7 +257,7 @@ New declarations in the worker's diff cannot authorize a command for that run.
   ignoring project configuration. A green lint result alone says nothing
   about tests.
 - Pytest needs explicit trust for **that checkout** in `local_check_repos`,
-  for example `["/home/example/project"]`. Use the resolved absolute path.
+  for example `["/projects/example"]`. Use the resolved absolute path.
   A linked checkout has a different path. Only the exact pytest invocations
   in `local_checks.py` qualify, including `pytest` and `python -m pytest -q`.
   The host interpreter runs in isolated mode with automatic plugin loading
