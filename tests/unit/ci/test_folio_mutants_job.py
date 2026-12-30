@@ -196,6 +196,34 @@ def test_the_folio_lane_follows_what_the_check_watches_and_nothing_else() -> Non
     assert not classify_changes.classify(["dodaios/folio/loop.py"], proven=True)["folio"]
 
 
+def test_detect_still_classifies_with_the_standard_library_alone() -> None:
+    """``detect`` runs the classifier on the runner's bare python3, before anything is
+    installed, and every job waits for it. The lane reads ``watched()`` from the check, so
+    the check, and what it imports at load, must load without a third-party package."""
+    done = subprocess.run(  # noqa: S603 - our own interpreter
+        [sys.executable, "-I", "-S", "-c", _STDLIB_ONLY, str(ROOT)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["True", "False"]
+
+
+_STDLIB_ONLY = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from scripts.ci import classify_changes
+print(classify_changes.classify(["dodaios/folio/loop.py"])["folio"])
+print(classify_changes.classify(["README.md"])["folio"])
+"""
+
+
 def _needs(lane: str, result: str | None) -> dict[str, Any]:
     flags = {name: "false" for name in classify_changes.LANES}
     flags.update(full="false", macos="false", release="false", proven="false", desktop_legs="none")
