@@ -1,4 +1,5 @@
-"""Yield the research model to interactive sessions sharing its seat."""
+"""Yield Folio's background model calls (research, the reviewer of a missed goal) to the
+interactive sessions sharing their seat."""
 
 from __future__ import annotations
 
@@ -52,19 +53,26 @@ def seconds_for(system: str, prompt: str, max_tokens: int) -> float:
     return brain.TIMEOUT_S + read + max_tokens / SLOW_WRITE_TOKENS_PER_S
 
 
-async def complete(
+async def answer(
     config: Any,
     system: str,
     prompt: str,
     *,
     occupied_seats: Callable[[], set[str]],
     max_tokens: int,
-) -> str:
+    avoid: frozenset[str] = frozenset(),
+) -> tuple[str, str, bool]:
+    """The first reply of a subscription or local seat (``brain.seats``) that is not in
+    ``avoid`` and that the person is not using: ``(the reply, its seat, whether a seat was
+    left to the person)``. A seat the person takes while it answers is left within about a
+    second. When no seat answered, the reply is empty and the seat is the last free one
+    that failed, could not be built or ran out of time (empty when none was asked)."""
     seats = await asyncio.to_thread(brain.seats, config)
     timeout_s = seconds_for(system, prompt, max_tokens)
-    deferred = False  # a seat was the person's, before or during its call
-    failed = False  # a seat research had to itself was asked and gave nothing
+    deferred, failed = False, ""
     for seat in seats:
+        if seat.provider in avoid:
+            continue
 
         def busy(provider: str = seat.provider) -> bool:
             active = occupied_seats()
@@ -82,13 +90,29 @@ async def complete(
             if work.done():
                 reply = await work
                 if reply:
-                    return reply
-                failed = True
+                    return reply, seat.provider, deferred
+                failed = seat.provider
             else:
                 deferred = True
         finally:
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
+    return "", failed, deferred
+
+
+async def complete(
+    config: Any,
+    system: str,
+    prompt: str,
+    *,
+    occupied_seats: Callable[[], set[str]],
+    max_tokens: int,
+) -> str:
+    reply, failed, deferred = await answer(
+        config, system, prompt, occupied_seats=occupied_seats, max_tokens=max_tokens
+    )
+    if reply:
+        return reply
     # A free seat that gave nothing is a failure even while another seat is the
     # person's: waiting for them would only repeat the call it could not answer.
     if deferred and not failed:

@@ -119,25 +119,20 @@ def _settled(level: int, state: str, n: int, *, corrected: bool = False) -> Run:
         state=state,
         data={"corrected": corrected},
         updated_ms=n,
+        level=level,
     )
 
 
 def test_the_level_rises_only_on_clean_merges() -> None:
-    proposals = {
-        f"p{n}": Proposal(
-            id=f"p{n}", project="k", source="scout", kind="fix", title="t", prompt="p", level=n
-        )
-        for n in (1, 2)
-    }
-    assert capability.level([], proposals)["now"] == 1
+    assert capability.level([])["now"] == 1
     two = [_settled(1, "merged", n) for n in range(2)]
-    assert capability.level(two, proposals)["now"] == 1
+    assert capability.level(two)["now"] == 1
     three = [_settled(1, "merged", n) for n in range(3)]
-    assert capability.level(three, proposals) == {"now": 2, "settled": 3, "merged": 3, "clean": 3}
+    assert capability.level(three) == {"now": 2, "settled": 3, "merged": 3, "clean": 3}
     corrected = [_settled(1, "merged", n, corrected=True) for n in range(5)]
-    assert capability.level(corrected, proposals)["now"] == 1, "changed before merging is not clean"
+    assert capability.level(corrected)["now"] == 1, "changed before merging is not clean"
     shaky = three + [_settled(1, "failed", 7), _settled(1, "closed", 8)]
-    assert capability.level(shaky, proposals)["now"] == 1
+    assert capability.level(shaky)["now"] == 1
 
 
 def test_work_above_the_level_waits_for_the_person(world: World) -> None:

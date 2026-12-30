@@ -226,6 +226,16 @@ def test_batches_stay_in_one_directory_and_isolate_slow_files():
     assert all(len({f.rsplit("/", 1)[0] for f in batch}) == 1 for batch in batches)
     assert sorted(f for batch in batches for f in batch) == sorted(files)
 
+    # Pack known neighbors together across shards, isolate unknowns, and
+    # start the most expensive batch first even when its name sorts last.
+    a, b, new, slow = [f"tests/a/test_{n}.py" for n in ("a", "b", "new", "slow")]
+    files = [new, slow, b, a]
+    history = {a: 5.0, b: 4.0, slow: 50.0}
+    assert run_tests_parallel.shard_batches(files, 1, 1, history) == [[slow], [new], [a, b]]
+    assert run_tests_parallel.shard_batches(files, 1, 2, history) == [[slow]]
+    assert run_tests_parallel.shard_batches(files, 2, 2, history) == [[new], [a, b]]
+    assert run_tests_parallel.shard_batches(files, 1, 1, {}) == [sorted(files)]
+
 
 def test_a_wedged_batch_is_killed_after_minutes_not_after_the_whole_job():
     # Twelve ordinary files: five minutes, not twelve five-minute floors.

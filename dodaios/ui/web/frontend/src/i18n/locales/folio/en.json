@@ -483,6 +483,7 @@
       },
       "nudges": "follow-up orders per run, median: {value}",
       "mastered_title": "At least four of its last five runs were merged unchanged, the newest of them too.",
+      "mastered_title_at": "At least {clean} of its last {of} runs were merged unchanged, the newest of them too.",
       "sources": "Where the proposals come from",
       "source": {
         "proposed": "proposed: {n}",
@@ -511,7 +512,8 @@
       },
       "standing": {
         "losing": "Losing ground: it was mastered before one of its last five runs, and is not now.",
-        "resting": "Resting: {name} starts none of this work by itself for now."
+        "resting": "Resting: {name} starts none of this work by itself for now.",
+        "losing_at": "Losing ground: it was mastered before one of its last {n} runs, and is not now."
       },
       "last_one": "Its last run",
       "last": "Its last {n} runs, the newest first"

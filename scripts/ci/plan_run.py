@@ -66,9 +66,9 @@ MAIN_REF = "refs/heads/main"
 
 UNTHROTTLED = 20  # above the widest matrix: every leg at once
 LINUX_SHARDS = 6
-# Six Windows shards finish in about the time of the Linux ones plus the
-# slower checkout; four made Windows the longest leg of every run.
-WINDOWS_SHARDS = 6
+# The full Windows suite outgrew six shards. Selected PRs still use the
+# smaller matrix from select_tests, independent of the full suite's width.
+WINDOWS_SHARDS = 8
 
 
 def decide(

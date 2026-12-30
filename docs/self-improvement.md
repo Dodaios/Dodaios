@@ -41,9 +41,10 @@ alike, so it cannot pass as learning.
 The kernel is `dodaios/rsi/` and `dodaios/self_change/`. Both are core paths:
 the registry refuses any self-change that touches them, and also one that
 touches what the kernel reads its evidence through (`EVIDENCE_PATHS` in
-`dodaios/self_change/surfaces.py`: the chat event store, the judge from
-another model family, the skill replay, the seat that may be asked, the CI
-workflows). A learner proposes; only the kernel decides.
+`dodaios/self_change/surfaces.py`: the chat event store, the secret mask the
+records are written through, the judge from another model family, the skill
+replay, the seat that may be asked, the CI workflows, and all of
+`dodaios/folio/`, which records and judges Folio's own work). A learner proposes; only the kernel decides.
 
 No person approves anything. A change that the gate cannot measure stays a
 candidate and is never applied. The person keeps three controls: stop, undo, and
@@ -1137,13 +1138,45 @@ and +0.21), and the second round confirms it on the guard tasks. The step
 after that (4.0, +0.11) is not proven on 84 tasks and stays out: a small suite
 proves large effects only.
 
+## Folio's own rules
+
+Folio's choice of the next run, what it calls mastered and the goals it sets
+itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
+rule learner proposes one changed value a round through this registry (surface
+`folio_policy`, author `folio-learner`), and its own gate decides on Folio's
+decision log, not on the benchmark: the night's gate leaves these candidates
+alone. On decisions drawn by lot, weighted as the decision log's replay weighs
+them, a value is let in only when it is certainly ahead of the fixed rule and of
+the rules in effect, and kept after its trial only when it is ahead of the fixed
+rule and of the rules without it. Once kept it is judged every round by what it
+adds, as this page's own gate keeps a change (`keep_verdict`): taken back when the
+rules without it do clearly better, or when the gain it was let in for is gone
+(worse on the half no learner sees, no better on the learner's own half); a check
+that holds is recorded. Once a value of them
+waits, is in effect or rests, the page shows a section "Folio's own rules": the
+rules in effect against the fixed rule as counts, as the last learning round
+measured them ("x of n decisions drawn by lot", "not certain yet" while the range
+includes zero), then each value, the newest first, with undo and lock
+(`folio_policy` in `GET /api/self-improvement`; while Folio is not running
+`running` is false and only the values are listed; reading it replays nothing).
+Folio's values are listed there only, never under "In effect". The gate, the
+guardrail and the limits are in `policy.py`, a core path; the log, the record,
+the lot (`choice.py`) and what a clean merge is (`capability.py`) are evidence
+paths. Taking a value back also takes back, with the reason, any learned value
+that then has no effect (`cascade()` of the handler, read by the registry after
+every take-back), and the rules a value is judged against are exactly what taking
+it back leaves. While the rules cannot be read at all, the page lists their values
+under "In effect" like any other. The details: [folio.md](folio.md), "Folio
+changes its own rules".
+
 ## Locks
 
 The person has three controls over what the assistant learned: stop the loop,
 undo a change, and lock. What the person locks, no learner changes.
 
 **What can be locked.** A parameter (the standing-line switches are
-parameters) and the steering of a coding cell. Nothing else. A note the
+parameters), the steering of a coding cell, and a value of Folio's own rules
+(surface `folio_policy`). Nothing else. A note the
 assistant wrote for itself (a lesson) cannot be locked: the memory changes
 notes, outside the registry, so a lock there would promise what nothing
 enforces. Skills and code have no learner that changes them by itself. A

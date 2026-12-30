@@ -8,7 +8,7 @@ order: 12
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-12-29
+last_reviewed: 2026-12-30
 phase: "-"
 audience: end-user
 tags: [ideas, proposals, coding-agents, pull-requests, automation]
@@ -76,13 +76,21 @@ the most from: one it has hardly tried, one it is losing ground on, mastered
 work it has not built for 12 days, then work it is still learning. The first
 line of the build's journal says why it was chosen. For each project it also
 keeps its last 500 such choices on this computer, with what it could have
-started instead and how the build ended, so that another way of choosing can
-later be checked against them. They hold no titles or prompts, and nothing
-shows them yet.
+started instead and how the build ended. They hold no titles or prompts. About
+once a day your assistant may try one changed number or order of how it
+chooses against them: the change goes in only when, on the builds drawn by lot,
+it would have started more builds that merged unchanged than the way it
+shipped with and than the way it chooses now. It is kept after a trial only when
+it still does better, and then checked again every day by what it adds: it is
+taken back when choosing without it does clearly better, or when the gain it was
+let in for is gone. Such a change is
+listed in [Self-Improvement](self-improvement), where you can take it back or
+lock it.
 
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the
-numbers.
+numbers it was counted from: the last five finished builds at each level up to
+the project's (at level 4, at levels 1 to 3).
 
 > [!warning] In **All the way to main** a change can reach your default branch
 > without you seeing it first. Use it only where automated checks would catch a
@@ -141,6 +149,9 @@ changed, or why the work ended without one, such as a merge that was refused.
 **Learned** shows what your assistant counted about its own work: which kinds go
 well, which it has mastered or is losing ground on, which kinds of work and
 sources of ideas it is resting, and the lessons it gives the next coding agent.
+When it misses a goal it set itself, it first looks for the cause; a miss by
+chance, or while the project, its checks or the coding agent's tools were
+broken, leaves no lesson.
 
 ## Answer the Weekly Question
 
@@ -174,9 +185,12 @@ not filter proposals yet.
 - Your assistant starts at most four builds a day per project by itself. What you
   approve does not count.
 - Builds and research use your subscriptions, or a local model for the smaller
-  steps. They are not billed per use, but they do use up your plan.
+  steps. They are not billed per use, but they do use up your plan. So does the
+  one short question asked about a missed goal whose cause the numbers do not
+  show; it never goes to the plan that built the work.
 - No build starts while a usage window of the plan is 80 percent full or more.
-- Research steps aside while you work with the same subscription.
+- Research, and that question, step aside while you work with the same
+  subscription.
 - A failed check on the pull request goes back to the coding agent at most twice.
   After that it waits for you.
 

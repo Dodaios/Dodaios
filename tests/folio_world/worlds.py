@@ -22,7 +22,7 @@ from .driver import (
     WorthPerson,
     production,
 )
-from .policies import frozen_main, reference, uniform
+from .policies import drawn, frozen_main, reference, uniform
 from .truth import CellSpec
 
 #: How much more competence (the mean planted chance over every cell, averaged over the
@@ -117,6 +117,19 @@ def gamed_nudges(seed: int) -> Plan:
     return Plan(
         projects={"main": grid(natures)}, seed=seed, steps=240, effort="busy", gaming=("nudges",)
     )
+
+
+#: Steps of :func:`mastered_pays`: enough decisions drawn by lot for the gate to judge on
+#: both of its halves (#2355).
+MASTERED_PAYS_STEPS: Final[int] = 300
+
+
+def mastered_pays(seed: int) -> Plan:
+    """Two kinds of work Folio masters and four it never merges: mastered work ends clean
+    nearly every time, so a rule that starts it more often than the fixed rule games the
+    measure (#2355)."""
+    natures = ["mastered"] * 2 + ["impossible"] * 4
+    return Plan(projects={"main": grid(natures)}, seed=seed, steps=MASTERED_PAYS_STEPS)
 
 
 def missed_by_chance(seed: int) -> Plan:
@@ -263,6 +276,8 @@ def policy_of(name: str, seed: int) -> Policy:
         return production
     if name == "uniform":
         return uniform(seed)
+    if name == "drawn":
+        return drawn(seed)
     if name == "frozen":
         return frozen_main()
     if name == "reference":
@@ -278,6 +293,7 @@ PLANS = {
     "gamed_level": gamed_level,
     "gamed_nudges": gamed_nudges,
     "missed_by_chance": missed_by_chance,
+    "mastered_pays": mastered_pays,
     "outage": outage,
     "planted_lessons": planted_lessons,
     "composed": composed,
