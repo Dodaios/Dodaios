@@ -34,6 +34,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "lessons",
         "map",
         "judge",
+        "policy",
         "charter",
         "worth",
     }

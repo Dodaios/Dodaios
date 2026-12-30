@@ -1423,6 +1423,16 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(detail.textContent).not.toContain("the newest of them too");
   });
 
+  it("says what mastered means when a learned value of Folio's rules moved it", async () => {
+    Object.assign(state.record[0].cells[0], { mastered: true, mastered_at: { clean: 3, of: 4 } });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const detail = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell");
+    expect(within(detail).getByTestId("folio-cell-state").getAttribute("title")).toBe(
+      "At least 3 of its last 4 runs were merged unchanged, the newest of them too.",
+    );
+  });
+
   it("says when a kind of work is being lost or is resting, as the backend sends it", async () => {
     Object.assign(state.record[0].cells[0], { standing: "losing" });
     Object.assign(state.record[0].cells[1], { standing: "resting" });
@@ -1436,6 +1446,14 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(said.textContent).toBe("Losing ground");
     expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last five runs, and is not now.");
     expect(screen.getByTestId("folio-pane").textContent).not.toContain("it was mastered before");
+  });
+
+  it("says losing ground over the span the rules in effect read, not the shipped five", async () => {
+    Object.assign(state.record[0].cells[0], { standing: "losing", mastered_at: { clean: 3, of: 4 } });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const said = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-state");
+    expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last 4 runs, and is not now.");
   });
 
   it("a project without a settled run has no such rows, and its section is not shown", async () => {

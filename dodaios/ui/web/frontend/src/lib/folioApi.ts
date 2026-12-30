@@ -16,6 +16,7 @@
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
 import { normalizeWorth, normalizeWorthRecord, type FolioWorth, type FolioWorthRecord } from "./folioWorth";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+export { LOOP_STEPS, loopDone, loopStep, type LoopStep } from "./folioLoop";
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
@@ -253,8 +254,10 @@ export interface FolioCell {
   declined: number;
   /** The median number of follow-up orders its runs needed. */
   nudges: number;
-  /** At least four of its last five runs merged unchanged. */
+  /** At least four of its last five runs merged unchanged, the newest too (as shipped; `mastered_at` says it when a learned value moved it). */
   mastered: boolean;
+  /** What "mastered" means when a learned value of Folio's rules moved it: `clean` of its last `of` runs; null or absent while it is as shipped. */
+  mastered_at?: { clean: number; of: number } | null;
   progress: FolioProgress;
   /** Its last settled runs, the newest first, five at most. */
   last: FolioCellRun[];
@@ -500,35 +503,6 @@ export interface FolioOverview {
 
 // ------------------------------------------------------------------ reading
 
-/** The five steps of one experiment, as the page draws them. */
-export const LOOP_STEPS = ["observe", "hypothesize", "experiment", "verify", "learn"] as const;
-export type LoopStep = (typeof LOOP_STEPS)[number];
-
-const STEP_OF_STAGE: Record<RunStage, LoopStep> = {
-  worktree: "experiment",
-  coding: "experiment",
-  judging: "verify",
-  critic: "verify",
-  pushing: "verify",
-  review: "verify",
-  landing: "learn",
-  done: "learn",
-};
-
-/**
- * Where a run stands in the loop. Observing and stating the hypothesis happen
- * before a run exists, so a run is never earlier than the experiment; an
- * unknown stage reads as the experiment too.
- */
-export function loopStep(stage: string): LoopStep {
-  return STEP_OF_STAGE[stage as RunStage] ?? "experiment";
-}
-
-/** Whether every step of the loop is behind this run. */
-export function loopDone(stage: string): boolean {
-  return stage === "done";
-}
-
 const SETTLED: readonly string[] = ["merged", "closed", "failed", "declined", "stopped"];
 
 /** A run that came to an end, however it ended. */
@@ -706,7 +680,16 @@ function normalizeLast(raw: unknown): FolioCellRun[] {
     .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome, at_ms: count(run.at_ms) }));
 }
 
+/** What "mastered" means under a learned value: both counts whole and at least one, else as shipped (null). */
+function normalizeMasteredAt(raw: unknown): { clean: number; of: number } | null {
+  const found = raw && typeof raw === "object" ? (raw as { clean?: unknown; of?: unknown }) : null;
+  const clean = count(found?.clean);
+  const of = count(found?.of);
+  return clean >= 1 && of >= clean ? { clean, of } : null;
+}
+
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {
+  const masteredAt = normalizeMasteredAt(raw.mastered_at);
   return {
     source: (text(raw.source) || "scout") as ProposalSource,
     kind: (text(raw.kind) || "chore") as ProposalKind,
@@ -719,6 +702,8 @@ function normalizeCell(raw: Partial<FolioCell>): FolioCell {
     declined: count(raw.declined),
     nudges: count(raw.nudges),
     mastered: Boolean(raw.mastered),
+    // Only when a learned value moved it: an answer from before keeps its shape.
+    ...(masteredAt ? { mastered_at: masteredAt } : {}),
     progress: normalizeProgress((raw.progress ?? {}) as Partial<FolioProgress>),
     last: normalizeLast(raw.last),
     standing: raw.standing === "losing" || raw.standing === "resting" ? raw.standing : "",

@@ -529,6 +529,18 @@ All of it is counting over settled runs and decided proposals in `folio.db`.
 No model is asked, and nothing is estimated. A run that was stopped or held
 is not an end (its proposal is offered again) and is never counted.
 
+The numbers below (4 of 5, 3 in a row, 14 days, the windows and targets of the
+goals on proposals and on follow-up orders, the order of the choice) are the
+values Folio ships with. Each is one value of Folio's rules, kept in one place
+(`policy.py`); a learned value can move it, but only by measurement ("Folio
+changes its own rules" below). The pages say what the rules in effect say, never
+a number of their own. Three are not values of the rules and never move: the
+level and the band of its goal (3 of the next 5 merged unchanged, at most 1
+failed or closed, `capability.py`), which say what a project has proven and are
+part of the yardstick, and the 2 goals a project may have open at once
+(`goals.MAX_OPEN`). Nor are the constants of the question about worth
+(`worth.py`, below): they never move.
+
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
@@ -670,8 +682,10 @@ counts. The person's own ideas are never rested.
 
 ### Goals Folio sets itself (`goals.py`)
 
-Folio writes its own goals from the record, by fixed rules, at most 2 open
-per project:
+Folio writes its own goals from the record, at most 2 open per project. The
+windows and targets of the goals on proposals and on follow-up orders are values
+of Folio's rules (`policy.py`); the level goal's band is the level's own rule and
+stays fixed:
 
 | Goal | Opened when | What it asks |
 | --- | --- | --- |
@@ -941,6 +955,254 @@ counted apart (`same`). Folio's own rule, replayed on what the log stored,
 makes every choice again with the same reason, given the seed, and picks the
 same on every decision it did not draw by lot without it (`tests/folio_world`,
 #2347).
+
+### Folio changes its own rules (`policy.py`)
+
+Every threshold of the choice, the record and the goals is one value of one
+policy, read from one place, `dodaios/folio/policy.py`. With nothing learned the
+policy is the fixed rule, and Folio does exactly what it did before the policy
+existed: the choice, the record and the goals read the same numbers. A learned
+value in effect is what the choice reads and what the record reads ("mastered",
+"losing ground", the progress).
+
+| Value | Ships with | Limits | Judged on the log |
+| --- | --- | --- | --- |
+| `choice.standings`: which standing starts first | new, losing ground, due, learning, mastered, flat | any order | yes |
+| `choice.sources`: whose proposal starts first among equal work | issue, scout, signal, idea | any order | yes |
+| `choice.try_first`: runs every kind of work is tried first (`TRY_FIRST`) | 2 | 2 to 5 | yes |
+| `choice.flat_after`: runs from which work must show a change (`FLAT_AFTER`) | 10 | 6 to 20 | yes |
+| `choice.flat_gain`: the change it must show (`FLAT_GAIN`) | 2 | 1 to 4 | yes |
+| `choice.look_again_days`: days before mastered work is looked at again (`LOOK_AGAIN_MS`) | 12 | 4 to 30 | yes |
+| `choice.wait_weight`: weight per such wait (`WAIT_WEIGHT`) | 0.5 | 0.25 to 2, in quarters | yes |
+| `choice.doubt`: weight of few runs (`DOUBT`) | 1 | 0.5 to 2, in quarters | yes |
+| `cell.mastered_span`: over how many last runs "mastered" is read | 5 | 3 to 5 | yes |
+| `cell.mastered_clean`: how many of those merged as built | 4 | 2 to 5 | yes |
+| `cell.progress_span`: runs learning progress compares | 4 | 2 to 5 | yes |
+| `cell.rest_after`: runs without a clean merge that rest a kind of work | 6 | 3 to 10 | no |
+| `rest.after`: unwanted proposals in a row that rest a source | 3 | 2 to 6 | no |
+| `rest.days`: how long a rest of a source or a kind of work lasts | 14 | 3 to 30 | no |
+| `goal.source_look`, `goal.source_open_at`, `goal.source_target`, `goal.source_span` | 4, 2, 1, 4 | 3–10, 1–10, 0–9, 3–10 | no |
+| `goal.nudges_look`, `goal.nudges_open_above`, `goal.nudges_target`, `goal.nudges_span` | 5, 2, 1, 5 | 3–10, 1–8, 0–7, 3–10 | no |
+
+Each value ships with, moves within and is judged on the log as this table says.
+The lot is not a value of the policy: one start in five drawn by lot, its seed
+and the order it draws in are what every replay is measured on, so they never
+move, and the lot reads the order of the sources as shipped whatever was
+learned. Every kind of work is tried at least twice, since its progress divides
+by half its runs. No value the log measures reads further back than the newest
+10 runs a decision keeps of a kind of work: "mastered" and "losing ground" read
+twice the mastered span, the progress twice its own, so neither span goes above
+5; within these limits a replay chooses as the whole record would. A rest
+decides what may start before the choice, and the goals decide what is open, so
+the log cannot show what a change of them does: they keep the values they ship
+with, and the gate's check refuses a proposal of any of them before it costs
+anything.
+
+Limits between values keep a goal from being met by moving its band: a kind of
+work is mastered only when more than half of its window merged as built (`span <
+2 × clean`), flat work is asked for no more change than its progress compares
+(`flat_gain ≤ progress_span`), a goal opens only on what it looked at (`opened ≤
+look`), a goal always asks for better than what opened it (`target × look <
+opened × window`), and the target of follow-up orders is below the bar that
+opened the goal.
+
+**The measure.** Every judgement of a value is a replay of the decision log on
+decisions drawn by lot, the measure of the decision log's own replay above: a
+rule chooses as Folio would have at that decision (its proposals, the open
+goals, the moment) but without a lot of its own. Where it would have started the
+run the lot started and that run has ended, the run counts as many times as
+there were proposals it was drawn among, since a rule agrees with a draw among k
+proposals one time in k: so "merged as built in x of n decisions" says in how
+many of the n decisions the rule's own pick would have merged as built, and a
+decision with few alternatives weighs no more than its share. A run that has not
+ended counts for nothing. Every count is said as "x of n", never more than the n
+decisions drawn: where the lot happened to fall on a rule's picks more often
+than one time in k, both rules' counts are scaled down alike. The kernel's
+sequential test (`dodaios/rsi/sequential.py`) gives the range of the mean
+difference per decision, read in an order fixed by a hash of the run ids, never
+by how the runs ended. That test reads differences between -1 and 1, and a
+weighted difference lies between minus and plus the proposals of its decision.
+One decision drawn among many would, as the divisor of every difference, shrink
+all the others towards zero, and no range could leave it; so the differences are
+read in two parts, by the proposals each decision was drawn among alone: the
+common part, at least nine in ten of the decisions, those drawn among the
+fewest, and the wide part, the rest. Each part is divided by its own largest
+number of proposals, and its range, multiplied back and held within -1 and 1,
+counts with its share of the decisions; the mean stays the weighted mean of
+every difference. Each part's range is read at its share of the kernel test's 5
+% level, so the two together are wrong no more often than one. The estimate is
+unbiased: every run still counts as often as the proposals it was drawn among.
+What the split costs: while the decisions are drawn among about as many
+proposals, the range is the one test's own, and a few decisions drawn among many
+more widen it by about their share; when more than one decision in ten is drawn
+among many more than the rest, the common part holds them too, its differences
+divided by its largest number, and the range is slow to decide, never wrong more
+often.
+
+The **guardrail**: a rule that would start work the fixed rule counts as
+mastered more often than the fixed rule does is refused whatever it scores,
+since that is what a rule gaming the metric does (calling a kind of work
+unmastered, or looking at mastered work again sooner, so that its easy, clean
+runs start again). "Mastered" here is always the fixed rule's. Until it is kept,
+a value is judged twice: against the fixed rule, and against the rules in effect
+without it, so an earlier learned value can never carry it in. Once kept, it is
+judged by what it adds alone, as the assistant's night keeps a change
+([self-improvement.md](self-improvement.md)).
+
+**The learning round** runs at most once in 20 hours, in Folio's own pass, in
+the running app, and never while self-improvement or Folio is stopped. It is
+told the app's version, so it knows an app update. Folio reads the learned
+values of its data folder when it starts. Each round first judges what is in
+effect, then measures every candidate that waits, and only then may the learner
+propose.
+
+**The learner** (`folio-learner`) proposes through the self-change registry
+(surface `folio_policy`) one changed value a round, and only when no value of
+this surface waits or is on trial; a value of another surface, such as a
+parameter of the assistant waiting for the night's gate, does not keep it
+waiting, nor does a value the person locked on trial, which is theirs. It
+proposes the neighbour of the policy in effect (one step, or two neighbouring
+names of an order swapped) that would have started the most runs merged as built
+more than the policy in effect on its own half of the decisions drawn by lot,
+and more than the fixed rule there too, once at least 20 of them have ended;
+never one that falls foul of the guardrail, never the shipped value of a
+setting: the way back to it is taking the learned value back, never a proposal
+the gate could not tell from the fixed rule; and never a setting the person
+locked. The gate's check refuses a value that carries anything but a number or
+an order. It reads the limits between values against the policy in effect, the
+same as the learner, so a value one step from it is never refused only because
+the shipped defaults could not stand beside it. A value that waits is not
+proposed twice, and one that was turned down, or taken back by its trial, by a
+later check or by the person, is not proposed again for 30 days, counted from
+when that happened (for one turned down after waiting 30 days, from its
+decline). One that only the person's lock refused is not left out: the lock
+keeps the learner away by itself; nor is one only the stop of self-improvement
+refused, nor one refused only because the person's locks could not be read.
+
+**The gate** replays the candidate on the other half of the decisions drawn by
+lot: the half is fixed by a hash of the run's id, never by how the run ended,
+and the learner never sees it. Only there was the run picked without any rule,
+so only there do the runs a rule agrees with, weighted as above, show fairly how
+its runs would end. Folio's round measures only the candidates of its own
+surface, and the night's gate leaves those to it.
+
+- Let in on trial when at least 20 decisions drawn by lot have ended, the range
+  lies above zero against the fixed rule and against the policy in effect, and
+  the guardrail holds.
+- Turned down when the range lies below zero against the fixed rule or against
+  the policy in effect, or the guardrail fell, on any number of decisions.
+- Otherwise it stays a candidate and is never applied: "too few decisions drawn
+  by lot" or "not certain yet" (against the fixed rule, or against the policy in
+  effect). A candidate not shown better in 30 days is turned down; one shown
+  better on the first round after them (the app was off) goes in.
+- A candidate that no longer fits the policy in effect (a value it stood beside
+  was taken back) is turned down at once.
+
+The policy in effect is read again just before a candidate goes in: when the
+person took a value back while the replay ran, the measurement names a policy
+that is no longer in effect, the registry refuses it, and the next round
+measures the candidate again.
+
+**The trial.** A value let in is in effect at once. Every round judges it again
+on the decisions drawn by lot that came after it went in. It is kept once the
+range lies above zero against the fixed rule and against the rules without it,
+or after 30 such decisions when it merged as built more often than the fixed
+rule and than the rules without it; never on no evidence (clean 0 times against
+0 is taken back). It is taken back as soon as the guardrail falls, it is clearly
+behind the fixed rule or clearly behind the rules without it, and after 30
+decisions that did not show it ahead of both. Every count a reason gives is on
+one scale, "x of n": the value's own count once, then the fixed rule's and that
+of the rules without it. A value the person locked on trial is neither kept nor
+taken back.
+
+**Kept.** Every round judges each kept value again, the newest first, by what it
+adds, as the night keeps a change of the assistant: the rules in effect against
+the rules taking it back would leave (below), on the gate's half of the whole
+log, the decisions the page's first row counts. It is taken back when with it
+the rules would start work the fixed rule counts as mastered more often than
+without it, when the rules without it do clearly better, or when the gain it was
+let in for is gone: with at least 20 decisions on each half, the rules with it
+did worse than without it on the gate's half and no better on the practice half,
+measured again now (the night's two splits are Folio's two halves). A check that
+holds (no worse than without it) is recorded every round, so its case file says
+when it was last checked; one that is not clear (worse, not clearly, while the
+gain is not gone) leaves the value as it is and the last record as it was, and
+so does any check on fewer than 20 decisions of the gate's half that neither
+shows it clearly behind nor finds the guardrail fallen. So a value is never kept
+for what an earlier one does, and never taken back for what another one costs;
+the first row of the page still says when the rules in effect, all values
+together, do worse than the fixed rule. **After an app update** a value on trial
+is put through the same check, which can only take it back: only its trial keeps
+a value on trial. Taking a value back also takes back what was learned on top of
+it for the same setting.
+
+**The rules without a value** are what taking it back leaves, as the registry
+leaves them: its setting back to the value before it, an earlier learned value
+of the same setting included, and every value that could then only rest taken
+back too, the newest first, as the registry does it, but one the person locked,
+which stays, resting. One rule (`_taken_back`) says what a take-back leaves, for
+the registry and for every judgement.
+
+**Nothing in effect without an effect.** A stored value this version cannot use
+(unreadable, an unknown name, not a number or not a whole one, outside today's
+limits or off its steps, an order of other names, or unable to stand beside the
+others) rests without effect; a damaged file costs the learned values, never the
+start; of a set of values that breaks a limit between them, the most that fit
+stay in effect; and what another process wrote is read again within a second. A
+kept value that rests is taken back at the next round with the reason, as
+nothing could measure it, and so is one on trial. After any take-back, the
+person's or a round's, the registry takes back at once, with the reason, every
+learned value in effect that then has no effect: one that could only stand
+beside the one taken back (a window of 3 runs for "mastered" needs a clean count
+of 3, not the shipped 4), or one an older version stored beyond today's limits,
+and the value before it on the same setting is in effect again; so the registry
+and the rules in effect always say the same. Only a value the person locked
+stays, resting, and the page says why.
+
+**What it can never change.** What it is measured with: the gate, the replay,
+the guardrail, the weight of a draw and the limits are in `policy.py`, which is
+a kernel path (the registry refuses any change of it), and so are, as evidence
+paths, the decision log and the record the replay reads (`decisions.py`,
+`record.py`), the choice with its lot, which says which decisions were drawn
+fairly and among how many (`choice.py`), and what a clean merge is
+(`capability.py`, which `record.outcome` reads).
+
+**Cost.** A round replays the stored log, not only what is new: at most 500
+decisions per project, one in five of them drawn by lot, a few choices each, the
+gate's half (and the practice half when a value's gain may be gone) once for
+every kept value and once for the page, once in 20 hours, inside Folio's pass
+and off the event loop. A trial reads only the decisions since its value went
+in. The page never replays: it shows what the last round measured, and only
+while the rules it measured are in effect; after a take-back it says they are
+measured again at the next learning round.
+
+**The person** sees the values in Self-improvement, in the section "Folio's own
+rules", a plain list that shows only once a value of the rules waits, is in
+effect or rests. Its first row is the rules in effect against the fixed rule on
+the gate's half, as the last round measured them, in counts ("merged as built in
+x of n decisions drawn by lot, the fixed rule in y of n", "not certain yet"
+while the range includes zero, "worse than the fixed rule" when the range lies
+below zero, also while the person keeps them locked), "too few decisions drawn
+by lot to tell: x of 20" only while fewer than 20 have ended and the range says
+nothing, the guardrail as a count when it fell, "measured again at the next
+learning round" after the person took a value back, and "Folio is not running"
+while it does not, ending in the time of that round. It opens the counts, the
+size of the decision log, and why each stored value that has no effect has none,
+in the page's own words: unreadable, outside the limits it names, off its steps,
+not a number, not a whole number, an order of other names, no such setting, or
+beside which values it cannot stand. Then each value of the rules that waits, is
+on trial, is kept or rests, the newest first, one that rests shown as resting,
+six rows with the rest behind "View all": its title, its value, its state, its
+time, and a lock where the person locked it. A value is listed there only, never
+again under "In effect", also while Folio is not running, when "In effect" says
+that what Folio learned is listed in its own section instead of "every value is
+as it was shipped"; while the rules cannot be read at all, its values are listed
+under "In effect" and "Waiting to be measured" like any other. Its row opens its
+case file, which says what each measurement replayed (the gate's half, the
+decisions since it went in, or the gate's half of the whole log) and where it
+can be taken back and locked like a setting; a kept value's check says it
+compared the rules with the rules without it (the fixed rule, when it is the
+only learned value).
 
 ## The capability map (`capabilities.py`)
 
@@ -1299,13 +1561,16 @@ force for nothing.
 - The charter is not used yet: no proposal is checked against it (#2358). Its
   lines are not checked for instruction-like wording either; the person reads
   every line before it counts.
-- Folio does not change its own rules. The thresholds above (3 in a row, 14
-  days, 4 of 5, 6 without a clean merge, one start in five, the goal targets)
-  are fixed in code; a missed goal leaves a lesson and nothing else. The
-  choice's numbers were set against a simulated project, not measured on real
-  ones.
-- A goal's prediction is stored and shown, but not yet scored: nothing compares
-  predictions with results over many goals.
+- Folio's own rules change only where its decision log can measure them: the
+  choice, "mastered" and the progress. The rests and the goals' numbers keep the
+  values they ship with until a measurement for them exists.
+- The part of #2355 that is left: its second measure, the calibration of
+  predictions before and after a learned value, shown and not gating. It waits
+  for the measure of #2353 on the Folio page, so that both pages count a goal's
+  prediction the same way; until then nothing on the page or in the API speaks
+  of calibration, and a learned value is judged by its clean merges alone.
+- The choice's numbers as shipped were set against a simulated project, not
+  measured on real ones; the rule learner may move them only by measurement.
 - No setting switches a single source off. A `source` goal is given up when
   its project is switched off or its source leaves the list Folio answers for.
 - A goal steers only the choice of the next run. What acts on the record is
@@ -1319,13 +1584,19 @@ force for nothing.
 - The answers about worth steer nothing but the rest of a kind of goal: the
   choice of the next run does not read them, and no cell rests for them. While
   a kind of goal rests, no goal of that kind opens, so none puts its runs first.
-- The decision log is written and can be replayed, but nothing replays it on
-  its own and the page does not show it: no other rule is judged on it yet.
+- The Folio page does not show the decision log; only its counts reach
+  Self-improvement, through the rule learner's gate.
 
 ## Tests
 
 `tests/unit/folio/`: a scripted coding agent and a fake GitHub on real git
 repositories. No model is asked and nothing reaches the network.
+Folio's own rules are tested on decision logs built in the test, one test per
+rule with a stand-in for the kernel's sequential test (`test_folio_policy_rules.py`,
+the `folio-mutants` gate's area `policy`), end to end with the kernel's own test
+and the app's whole gate (`test_folio_policy.py`), and in the simulated world
+(`test_folio_policy_world.py`: a policy that games the metric is refused, the
+learner never proposes one, and where no value is truly better none is let in).
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area

@@ -78,6 +78,7 @@
       "check": "Check",
       "parameter": "Setting",
       "coding_policy": "Coding rule",
+      "folio_policy": "Folio rule",
       "skill": "Skill",
       "routine": "Routine",
       "agent": "Helper",
@@ -103,6 +104,7 @@
       "project": "project {project}",
       "requests": "from {n} of your requests",
       "tasks": "measured on {n} tasks",
+      "decisions": "measured on {n} decisions drawn by lot",
       "own_note": "written after a tool failed and a later call worked"
     },
     "expected": {
@@ -136,7 +138,12 @@
       "held": "Held again on {n} other tasks.",
       "not_held": "Did not hold on {n} other tasks.",
       "track": "Shown in {shown} of your requests. Went through: {through} of {shown}.",
-      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min})."
+      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min}).",
+      "folio_held_new": "Held on {n} new decisions drawn by lot.",
+      "folio_not_held_new": "Did not hold on {n} new decisions drawn by lot.",
+      "folio_held_log": "Held again on {n} decisions drawn by lot from the half the learner never sees, across the whole log.",
+      "folio_not_held_log": "Did not hold on {n} decisions drawn by lot from the half the learner never sees, across the whole log.",
+      "folio_no_effect": "Taken back: it had no effect in this version."
     },
     "action": {
       "take_back": "Take back",
