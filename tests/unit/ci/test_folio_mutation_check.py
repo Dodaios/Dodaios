@@ -102,14 +102,14 @@ def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
 
 
 def _gate_tools() -> list[str]:
-    """What the ``gates`` job of ci.yml installs for the static gates, folio-mutants among
-    them: a light set, not the app's dependencies."""
+    """What the ``folio-mutants`` job of ci.yml installs for the check: a light set, not
+    the app's dependencies."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    for step in workflow["jobs"]["gates"]["steps"]:
+    for step in workflow["jobs"]["folio-mutants"]["steps"]:
         given = step.get("with") or {}
         if str(step.get("uses", "")).endswith("install-locked") and given.get("tools-only"):
             return str(given["with"]).split()
-    raise AssertionError("the gates job installs no light tool set")
+    raise AssertionError("the folio-mutants job installs no light tool set")
 
 
 def _with_requirements(names: list[str]) -> set[str]:
