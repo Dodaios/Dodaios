@@ -2570,6 +2570,115 @@ async def test_a_reshaping_none_of_whose_entries_can_be_read_is_not_a_round(
     assert found[cloud].reason["reshaped_into"] == found["sync boards between laptops"].id
 
 
+@pytest.mark.parametrize(
+    "declined",
+    [
+        {"candidate": 1, "job": "", "text": ""},
+        {"candidate": 1, "job": None, "text": None, "why": "It needs a server."},
+        {"candidate": 1},
+        {"candidate": 1, "job": "  ", "text": "\n"},
+    ],
+    ids=["empty", "null", "out", "blank"],
+)
+async def test_a_reshaping_declined_by_its_number_leaves_the_refusal_final_and_is_a_round(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declined: dict[str, Any]
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    relay, roster = "sync boards through a hosted relay", "plan cards like a flight roster"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "transfer", relay, field="aviation"),
+            cand("transfer", "combine", roster, field="aviation"),
+        ]
+    }
+    model.check = lambda kind, data: crossing(data, {relay: 1})
+    model.reshape = lambda kind, data: {"candidates": [declined]}
+    assert await run(world, project, threads)
+    assert model.kinds() == ["propose", "check", "reshape"]
+    # Declined as if left out: the refusal is final with its limit named, the
+    # candidate that passed is kept, and the round is stored with no wait.
+    found = rows(world, project)
+    assert found[relay].state == "refused" and "reshaped_into" not in found[relay].reason
+    assert found[relay].reason["code"] == "limit" and found[relay].reason["limit"] == LIMITS[0]
+    assert found[relay].reason["final"] is True
+    assert found[roster].state == "chosen"
+    assert set(found) == {relay, roster}
+    summary = opp.last_round(world.store, project.key)
+    assert (summary["written"], summary["refused"], summary["chosen"]) == (2, 1, 1)
+    assert (summary["reshaped"], summary["unreadable"]) == (0, 0)
+    assert opp.deferred(world.store, project.key) == {}
+
+
+async def test_a_reshaping_entry_neither_a_reshaping_nor_a_decline_is_counted_and_final(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    jobs = [
+        "sync boards through a hosted relay",
+        "keep every board in our cloud",
+        "store boards on our own server",
+    ]
+    local = "sync boards between laptops"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", job, field="aviation") for job in jobs]
+    }
+    model.check = lambda kind, data: crossing(data, dict.fromkeys(jobs, 1))
+    model.reshape = lambda kind, data: {
+        "candidates": [
+            {"candidate": 1, "job": "sync boards over the office network", "text": ""},
+            {"candidate": 2, "job": 5, "text": None},
+            {"candidate": 3, "job": local, "text": "Over the site's own network."},
+            # Placed by no number: counted, and no refusal is reshaped by them.
+            {"candidate": "1", "job": local, "text": "Again."},
+            {"candidate": 4, "job": local, "text": "Again."},
+            "a reshaping in prose",
+        ]
+    }
+    assert await run(world, project, threads)
+    found = rows(world, project)
+    for job in jobs[:2]:
+        assert found[job].reason["code"] == "limit" and found[job].reason["limit"] == LIMITS[0]
+        assert found[job].reason["final"] is True and "reshaped_into" not in found[job].reason
+    assert found[jobs[2]].reason["reshaped_into"] == found[local].id
+    assert set(found) == {*jobs, local}
+    summary = opp.last_round(world.store, project.key)
+    assert (summary["written"], summary["reshaped"], summary["unreadable"]) == (3, 1, 5)
+    assert opp.deferred(world.store, project.key) == {}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"candidate": "1", "job": "", "text": ""},
+        {"candidate": True, "job": "sync boards between laptops", "text": "Peer to peer."},
+        {"candidate": 1.0, "job": "sync boards between laptops", "text": "Peer to peer."},
+        {"candidate": 0, "job": "sync boards between laptops", "text": "Peer to peer."},
+        {"candidate": 2, "job": "sync boards between laptops", "text": "Peer to peer."},
+        "sync boards between laptops",
+    ],
+    ids=["text", "bool", "float", "zero", "unknown", "prose"],
+)
+async def test_a_reshaping_whose_entries_name_no_refused_candidate_is_not_a_round(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: Any
+) -> None:
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    monkeypatch.setattr(opp, "now_ms", lambda: 10**13)
+    relay = "sync boards through a hosted relay"
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", relay, field="aviation")]
+    }
+    model.check = lambda kind, data: crossing(data, {relay: 1})
+    model.reshape = lambda kind, data: {"candidates": [entry, entry]}
+    assert await run(world, project, threads)
+    assert model.kinds() == ["propose", "check", "reshape"]
+    assert opp.candidates(world.store, project.key) == []
+    assert opp.last_round(world.store, project.key) == {}
+    assert opp.deferred(world.store, project.key) == {"at_ms": 10**13 + 3_600_000, "times": 1}
+
+
 async def test_each_project_has_its_own_week_its_own_wait_and_its_own_subjects(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2187,11 +2187,81 @@ MUTANTS: tuple[Mutant, ...] = (
         "unreadable-reshaping-leaves-all-out",
         "opportunities",
         "opportunities.py",
-        "    if entries and not by_number:\n"
-        '        raise Unreadable("no reshaping of the answer could be read")\n',
+        "    if entries and not placed:\n"
+        '        raise Unreadable("no entry of the reshaping names a refused candidate")\n',
         "",
-        (f"{_OPPS}::test_a_reshaping_none_of_whose_entries_can_be_read_is_not_a_round",),
-        "a reshaping none of whose entries can be read is not a round",
+        (
+            f"{_OPPS}::test_a_reshaping_none_of_whose_entries_can_be_read_is_not_a_round",
+            f"{_OPPS}::test_a_reshaping_whose_entries_name_no_refused_candidate_is_not_a_round",
+        ),
+        "a reshaping none of whose entries can be placed is not a round",
+    ),
+    Mutant(
+        "reshaping-decline-unreadable",
+        "opportunities",
+        "opportunities.py",
+        "    if entries and not placed:\n",
+        "    if entries and not by_number:\n",
+        (
+            f"{_OPPS}::test_a_reshaping_declined_by_its_number_leaves_the_refusal_final_and_is_a_round",
+        ),
+        "a placed entry that leaves job and text empty, null or out declines: the refusal is final",
+    ),
+    Mutant(
+        "reshaping-decline-counted",
+        "opportunities",
+        "opportunities.py",
+        "        elif job or text or not all(",
+        "        elif True or not all(",
+        (
+            f"{_OPPS}::test_a_reshaping_declined_by_its_number_leaves_the_refusal_final_and_is_a_round",
+        ),
+        "a declined reshaping is no unreadable entry",
+    ),
+    Mutant(
+        "reshaping-one-of-two-declines",
+        "opportunities",
+        "opportunities.py",
+        "        elif job or text or not all(",
+        "        elif not all(",
+        (
+            f"{_OPPS}::test_a_reshaping_entry_neither_a_reshaping_nor_a_decline_is_counted_and_final",
+        ),
+        "a placed entry with a job without a text, or the reverse, is counted as unreadable",
+    ),
+    Mutant(
+        "reshaping-malformed-not-counted",
+        "opportunities",
+        "opportunities.py",
+        "            work.unreadable += 1  # neither a reshaping nor a decline\n",
+        "            pass\n",
+        (
+            f"{_OPPS}::test_a_reshaping_entry_neither_a_reshaping_nor_a_decline_is_counted_and_final",
+        ),
+        "a placed entry that is neither a reshaping nor a decline is counted as unreadable",
+    ),
+    Mutant(
+        "reshaping-unplaced-not-counted",
+        "opportunities",
+        "opportunities.py",
+        "            work.unreadable += 1\n            continue\n",
+        "            continue\n",
+        (
+            f"{_OPPS}::test_a_reshaping_entry_neither_a_reshaping_nor_a_decline_is_counted_and_final",
+        ),
+        "an entry of the reshaping placed by no number is counted as unreadable",
+    ),
+    Mutant(
+        "reshaping-placed-by-text-number",
+        "opportunities",
+        "opportunities.py",
+        '        number = _number(entry.get("candidate")) if isinstance(entry, dict) else None\n',
+        '        number = int(str(entry.get("candidate"))) if isinstance(entry, dict) else None\n',
+        (
+            f"{_OPPS}::test_a_reshaping_none_of_whose_entries_can_be_read_is_not_a_round",
+            f"{_OPPS}::test_a_reshaping_whose_entries_name_no_refused_candidate_is_not_a_round",
+        ),
+        "an entry is placed by a plain integer only, never a number written as text",
     ),
     Mutant(
         "duplicate-reason-without-distance",

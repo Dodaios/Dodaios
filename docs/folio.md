@@ -886,11 +886,17 @@ round finishes on a headless server with no subscription.
    limit"), and the reshaped ones are judged again against every limit, asked
    once more the same way: anything but a plain pass of every limit is a
    second refusal, and a second refusal is final (`reason.final`), as is a
-   refusal whose reshaping the answer left out. A reshaping that is not JSON,
-   is cut off, or of which no entry can be read (none with the number of a
-   refused candidate, a job and a text: numbers written as text, say) left
-   nothing out: it could not be read (below). The reshaped candidate keeps its
-   source, move and evidence and names the one it reshapes (`reshaped_from`).
+   refusal whose reshaping the answer left out or declined. An entry of the
+   reshaping is placed by its number alone, a plain integer naming a refused
+   candidate. A placed entry with a job and a text is that candidate's
+   reshaping; one that leaves both empty, null or out declines it, as if it
+   were left out. Any other entry (no such number; a job without a text, or
+   the reverse; a job or text that is not a string) is counted as unreadable
+   and reshapes nothing, so that refusal is final too. A reshaping that is not
+   JSON, is cut off, or none of whose entries can be placed (numbers written
+   as text, say) left nothing out: it could not be read (below). The reshaped
+   candidate keeps its source, move and evidence and names the one it
+   reshapes (`reshaped_from`).
    A charter without limits needs no judgement.
 4. **Novelty**, in Python, by the map's own word measure (the weighted score of
    `CapabilityMap.nearest`, a word weighing as there): the distance (1 minus the
@@ -970,8 +976,8 @@ switched on: `{project, round, next_ms, candidates}`.
   calls made), `written` (candidates read from the proposal), and how each of
   them ended, `refused`, `duplicate`, `passed`, `chosen`, which add up to
   `written` (a reshaped one counts as its reshaping ended); `reshaped` (how
-  many were reshaped) and `unreadable` (proposal entries that could not be
-  read, not stored).
+  many were reshaped) and `unreadable` (entries of the proposal and of the
+  reshaping that could not be read, not stored).
 - `next_ms`: when the next round may run, also after a round that could not
   finish; 0 when it may run now and none ran yet.
 - `candidates`: the newest round's rows, at most 60: every one that passed by

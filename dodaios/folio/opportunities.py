@@ -1306,24 +1306,31 @@ def _reshapings(
     """The reshaped version of each refused candidate the answer brought back, as new
     rows after the round's; a refusal whose reshaping did not come back is final.
 
-    Raises :class:`Unreadable` for an answer that is not a list of candidates (not
-    JSON, cut off) or whose entries could none be read (no number of a refused
-    candidate with a job and a text: numbers written as text, say): that is no answer
-    that left every candidate out."""
+    An entry is placed by its number alone (an integer naming a refused candidate).
+    A placed entry with a job and a text is a reshaping; one that leaves both empty,
+    null or out declines it, as if it were left out. Any other entry is counted in
+    ``work.unreadable``. Raises :class:`Unreadable` for an answer that is not a list
+    of candidates (not JSON, cut off) or none of whose entries can be placed (numbers
+    written as text, say): that is no answer that left every candidate out."""
     entries = answer.get("candidates")
     if not isinstance(entries, list):
         raise Unreadable("the reshaping could not be read")
     by_number: dict[int, tuple[str, str]] = {}
+    placed = False
     for entry in entries:
-        if not isinstance(entry, dict):
+        number = _number(entry.get("candidate")) if isinstance(entry, dict) else None
+        if number is None or not 1 <= number <= len(refused):
+            work.unreadable += 1
             continue
-        number = _number(entry.get("candidate"))
+        placed = True
         job = _clean(entry.get("job"), MAX_JOB_CHARS)
         text = _clean(entry.get("text"), MAX_TEXT_CHARS)
-        if number is not None and 1 <= number <= len(refused) and job and text:
+        if job and text:
             by_number.setdefault(number, (job, text))
-    if entries and not by_number:
-        raise Unreadable("no reshaping of the answer could be read")
+        elif job or text or not all(isinstance(entry.get(k), str | None) for k in ("job", "text")):
+            work.unreadable += 1  # neither a reshaping nor a decline
+    if entries and not placed:
+        raise Unreadable("no entry of the reshaping names a refused candidate")
     reshaped: list[Candidate] = []
     for number, original in enumerate(refused, 1):
         if number not in by_number:
