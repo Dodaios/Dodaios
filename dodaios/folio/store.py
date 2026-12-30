@@ -570,7 +570,7 @@ class FolioStore:
     def _add_run_ends(self) -> None:
         """A file from before runs kept how they ended in columns gets ``corrected`` and
         ``nudges``, each run's read from its data (:func:`corrected`, :func:`nudges`), once;
-        and the index a cell's runs are counted over (:meth:`cell_ends`)."""
+        and the index a cell's runs are counted over (:meth:`cell_record`)."""
         self._add_run_columns(
             {"corrected": "INTEGER NOT NULL DEFAULT 0", "nudges": "INTEGER NOT NULL DEFAULT 0"}
         )
@@ -1143,7 +1143,7 @@ class FolioStore:
         )
         return [self._run(r) for r in rows]
 
-    def cell_ends(
+    def cell_record(
         self, project: str, *, states: Collection[str], cells: Collection[str] | None, newest: int
     ) -> dict[str, tuple[list[tuple[str, bool, int, int]], list[Run]]]:
         """Per cell of ``project`` (those named in ``cells``, else every cell a run was kept

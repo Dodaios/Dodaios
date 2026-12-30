@@ -3175,7 +3175,7 @@ def test_the_choice_reads_each_kind_of_work_over_its_indexes(tmp_path: Path) -> 
     conn.set_trace_callback(asked.append)
     store.proposals(project="k", states=("proposed",), limit=None)
     store.runs_since(NOW, project="k")
-    store.cell_ends("k", states=record.SETTLED, cells=["scout/fix/1"], newest=record.NEWEST)
+    store.cell_record("k", states=record.SETTLED, cells=["scout/fix/1"], newest=record.NEWEST)
     store.runs_ended("k", states=record.SETTLED, cell="scout/fix/1", limit=record.NEWEST)
     conn.set_trace_callback(None)
     plans = [

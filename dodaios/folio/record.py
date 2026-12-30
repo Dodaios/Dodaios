@@ -237,14 +237,14 @@ def cells(
 ) -> dict[CellKey, Cell]:
     """Every kind of work of ``project`` that has a settled run, or those of ``keys`` that
     have one, read from ``folio.db`` however far back its runs lie
-    (:meth:`.FolioStore.cell_ends`): each run in the cell it was started in. Of each, its
+    (:meth:`.FolioStore.cell_record`): each run in the cell it was started in. Of each, its
     newest :data:`NEWEST` settled runs one by one, and how all of them ended, counted over an
     index from what each run keeps (``runs.corrected``, ``runs.nudges``) and read as
     :func:`outcome` and :func:`nudges_of` read a run. What the choice of the next run and
     the page's kinds of work are read from. Blocking."""
     named = None if keys is None else sorted({scope(*key) for key in keys})
     found: dict[CellKey, Cell] = {}
-    for cell, (counted, newest) in store.cell_ends(
+    for cell, (counted, newest) in store.cell_record(
         project, states=SETTLED, cells=named, newest=NEWEST
     ).items():
         key = cell_parts(cell)
