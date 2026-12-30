@@ -733,3 +733,21 @@ class Terminal:
     def cwd(self, workspace_folder: str) -> str:
         """The folder this pane's agent runs in: its own worktree, else the workspace's."""
         return self.folder or workspace_folder
+
+
+def output_viewers(term: Terminal) -> list[Any]:
+    """Every output callback this pane should write to, newest last.
+
+    Falls back to the owner slot alone when nothing registered — a test (or any
+    caller) that sets ``viewer_output`` by hand still gets its output.
+    """
+    if term.watchers:
+        return [viewer.output for viewer in term.watchers]
+    return [term.viewer_output] if term.viewer_output is not None else []
+
+
+def exit_viewers(term: Terminal) -> list[Any]:
+    """The same, for the one-shot "the agent stopped" callback."""
+    if term.watchers:
+        return [viewer.exit for viewer in term.watchers if viewer.exit is not None]
+    return [term.viewer_exit] if term.viewer_exit is not None else []

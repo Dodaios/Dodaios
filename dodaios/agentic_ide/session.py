@@ -129,7 +129,14 @@ from .agent_sessions import (
 from .background_placement import PlacementListener
 from .folders import ProjectProfile, probe_project
 from .names import free_positions, normalize, position_of, resolve
-from .pane_state import PaneViewer, Terminal, account_label, account_labels
+from .pane_state import (
+    PaneViewer,
+    Terminal,
+    account_label,
+    account_labels,
+    exit_viewers,
+    output_viewers,
+)
 from .pane_state import PendingPromptAttachmentBatch as PendingPromptAttachmentBatch
 from .screen_settle import settle_soon
 from .terminal_input import (
@@ -1456,24 +1463,6 @@ async def _connect_pty_host(*, start: bool) -> Any:
 _HOST_LOST_CODE = -1
 
 
-def _viewers(term: Terminal) -> list[Any]:
-    """Every output callback this pane should write to, newest last.
-
-    Falls back to the owner slot alone when nothing registered — a test (or any
-    caller) that sets ``viewer_output`` by hand still gets its output.
-    """
-    if term.watchers:
-        return [viewer.output for viewer in term.watchers]
-    return [term.viewer_output] if term.viewer_output is not None else []
-
-
-def _exit_viewers(term: Terminal) -> list[Any]:
-    """The same, for the one-shot "the agent stopped" callback."""
-    if term.watchers:
-        return [viewer.exit for viewer in term.watchers if viewer.exit is not None]
-    return [term.viewer_exit] if term.viewer_exit is not None else []
-
-
 async def announce_prompt(term: Terminal) -> None:
     """Tell every attached viewer that this pane was just handed a prompt.
 
@@ -2518,7 +2507,7 @@ class Registry:
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
             settle_soon(term)
-            for viewer in _viewers(term):
+            for viewer in output_viewers(term):
                 await viewer(text)
 
         async def _closed(_tid: str, code: int) -> None:
@@ -2528,7 +2517,7 @@ class Registry:
             if code == _HOST_LOST_CODE and self._host_went_away():
                 self._note_host_lost(term)
             thread_voice.pane_ended(term)
-            for viewer in _exit_viewers(term):
+            for viewer in exit_viewers(term):
                 await viewer(code)
 
         return _output, _closed
@@ -4487,7 +4476,7 @@ class Registry:
             settle_soon(term)
             term.output_seen.set()
             # Every viewer must receive the output, including secondary windows.
-            for viewer in _viewers(term):
+            for viewer in output_viewers(term):
                 await viewer(text)
 
         async def _closed(_tid: str, code: int) -> None:
@@ -4501,7 +4490,7 @@ class Registry:
                 term.status = "exited"
                 term.exit_code = code
                 self._note_host_lost(term)
-                for viewer in _exit_viewers(term):
+                for viewer in exit_viewers(term):
                     await viewer(code)
                 return
             died_young = time.monotonic() - spawned_at < RESUME_FAILED_WINDOW_S
@@ -4542,7 +4531,7 @@ class Registry:
             term.status = "exited"
             term.exit_code = code
             thread_voice.pane_ended(term)
-            for viewer in _exit_viewers(term):
+            for viewer in exit_viewers(term):
                 await viewer(code)
 
         # BEFORE the slot, not inside it — and that ordering is the whole point.
