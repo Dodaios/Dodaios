@@ -27,7 +27,7 @@ import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
 import { isApiRunner, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { rankModels } from "@/lib/modelRanking";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
@@ -86,6 +86,7 @@ export function DodaiosComposer({
   const send = useAgentChat((s) => s.send);
 
   const savedHidden = useSavedHiddenModels((s) => s.hidden);
+  const savedDisabled = useSavedDisabledProviders((s) => s.disabled);
   const connected = useEventStore((s) => s.connected);
   const voiceMode = useVoiceModeSwitch();
 
@@ -217,9 +218,10 @@ export function DodaiosComposer({
   );
 
   const brainProviders = useMemo<ProviderOption[]>(() => {
-    const anyConnected = providers.some((p) => p.connected);
-    return anyConnected ? providers.filter((p) => p.connected) : providers;
-  }, [providers]);
+    const enabled = providers.filter((p) => isProviderEnabled(p, savedDisabled));
+    const anyConnected = enabled.some((p) => p.connected);
+    return anyConnected ? enabled.filter((p) => p.connected) : enabled;
+  }, [providers, savedDisabled]);
 
   const brainSections = useMemo<BrainSection[]>(
     () =>

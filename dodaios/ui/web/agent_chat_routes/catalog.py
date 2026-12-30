@@ -280,8 +280,6 @@ def _catalog_rows(
 
     prefs = agent_provider_prefs.load()
     from dodaios.agent_chat.catalog import OLLAMA_SEATS
-
-    agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
     seats = OLLAMA_SEATS if surface == "agent" else ()
@@ -339,8 +337,7 @@ def _catalog_rows(
         d["context_handover"] = capability_for_runner(runner)
         d["context_window"] = context_window_capability(runner)
         d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
-        if agents:
-            d["enabled"] = prefs.enabled(row.id)
+        d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
         _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
