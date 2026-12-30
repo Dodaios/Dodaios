@@ -2378,7 +2378,7 @@ MUTANTS: tuple[Mutant, ...] = (
         '        2 * policy.INDEX["cell.progress_span"].high,\n'
         '        policy.INDEX["cell.rest_after"].high,\n'
         "        LAST_RUNS,\n",
-        "        2 * MASTERED_SPAN - 1,\n",
+        "        2 * MASTERED_SPAN - 1,\n        0,\n",
         (
             f"{_LEARNING}::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests",
         ),
