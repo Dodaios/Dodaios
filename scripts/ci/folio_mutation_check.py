@@ -1702,6 +1702,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "a merge the person changed first is corrected, not as built, and leaves a lesson",
     ),
     Mutant(
+        "candidate-judges-a-change",
+        "judge",
+        "checks.py",
+        '    for check in store.checks(project, states=("active",)):\n',
+        '    for check in store.checks(project, states=("active", "candidate")):\n',
+        (f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",),
+        "a candidate judges no change",
+    ),
+    Mutant(
         "merge-meanwhile-on-github-not-settled",
         "judge",
         "builder.py",
