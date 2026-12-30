@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sqlite3
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -743,12 +744,12 @@ class JobIndex:
             return found
 
         order = sorted(query, key=lambda word: (-weighs(word), word))
-        asked = sum(weighs(word) for word in order)
+        asked = math.fsum(weighs(word) for word in order)
         best: tuple[str, str, float] = ("", "", 0.0)
         first = total  # the place of the best: of equals, the first held
         scored: set[int] = set()
         for i, word in enumerate(order):
-            rest = sum(weighs(w) for w in order[i:])
+            rest = math.fsum(weighs(w) for w in order[i:])
             if 2 * rest / (asked + rest) < best[2] - _EVEN:
                 break
             for place in self._holding.get(word, ()):
@@ -771,8 +772,9 @@ def _score(
     query: frozenset[str], bag: frozenset[str], weighs: Callable[[str], float], asked: float
 ) -> float:
     """The weighted Dice coefficient of ``query`` (its words weighing ``asked``) and one
-    job held with the words ``bag``."""
-    return 2 * sum(weighs(w) for w in query & bag) / (asked + sum(weighs(w) for w in bag))
+    job held with the words ``bag``. Summed exactly (``math.fsum``), so the score does
+    not depend on the order a set yields its words in, nor on the Python version."""
+    return 2 * math.fsum(weighs(w) for w in query & bag) / (asked + math.fsum(map(weighs, bag)))
 
 
 def novelty(capability: JobIndex, earlier: JobIndex, job: str) -> tuple[float, dict[str, Any]]:

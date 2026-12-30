@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -1081,7 +1082,7 @@ def nearest_of_all(index: opp.JobIndex, job: str) -> tuple[str, str, float]:
     best: tuple[str, str, float] = ("", "", 0.0)
     for key, text, words in jobs:
         if query & words:
-            score = opp._score(query, words, weighs, sum(weighs(w) for w in query))
+            score = opp._score(query, words, weighs, math.fsum(map(weighs, query)))
             if score > best[2]:
                 best = (key, text, score)
     return best
