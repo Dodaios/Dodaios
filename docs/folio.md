@@ -174,22 +174,22 @@ reason and nothing is touched.
   capability map, the charter or the opportunity round may run as long as the
   slowest seat it waits for needs, a local model on a CPU alone: the self-build
   loop's two minutes, and the time to read its prompt at 20 tokens a second (3
-  characters a token) and to write its whole budget at 5 (`capacity.seconds_for`).
+  characters a token) and to write its whole budget at 5 (`capacity.seconds_for`). <!-- rule: opportunities.call-time-fits-the-slowest-seat -->
   That time travels with the call (`BrainRequest.timeout_s`, set by
   `self_build.brain.ask_seat`) to every seat `brain.seats` can pick, so no seat
-  gives up earlier at its own default: a local server (Ollama, or any
+  gives up earlier at its own default: <!-- rule: opportunities.call-time-reaches-the-seat --> a local server (Ollama, or any
   OpenAI-compatible one) may stay silent that long while its model reads, in
-  place of its 120 s read limit, while connecting to it still fails within 2 s;
+  place of its 120 s read limit, while connecting to it still fails within 2 s; <!-- rule: opportunities.local-seat-may-stay-silent -->
   a subscription CLI's turn may run that long in place of its own 90 to 120 s
-  cap. A faster seat answers sooner; one that stopped is given up after that
+  cap. <!-- rule: opportunities.subscription-turn-may-run --> A faster seat answers sooner; one that stopped is given up after that
   time. Every other caller of a model names no time and keeps each provider's
-  own limits.
+  own limits. <!-- rule: opportunities.other-callers-keep-their-limits -->
   An empty round waits for new evidence and periodically checks for outside
   developments. The separate daily limit for starting automatic builds still
   applies.
 - Research has a second kind of investigation, the opportunity round: capabilities
   the project does not have yet, from outside its code ("Opportunities", below).
-  It takes the slot of a discovery when one is due.
+  It takes the slot of a discovery when one is due. <!-- rule: opportunities.round-takes-a-discovery-slot -->
 - Existing model ideas that still await approval are adopted into research. Already
   approved orders and their run histories retain their original decisions.
 - Project needs and public research can both start a question. The local
@@ -743,7 +743,7 @@ of that project rests for an hour; research and the charter keep their pass.
 Only no seat answering makes the whole pass wait, as it does for research:
 for the person while their own sessions alone kept every seat from answering
 (a seat theirs, or taken half way), and otherwise, a free seat that gave
-nothing even while another is the person's, the loop backs off. A
+nothing even while another is the person's, the loop backs off. <!-- rule: map.no-seat-makes-the-pass-wait --> A
 manifest that does not parse, or nests deeper than Python reads, declares no
 script.
 
@@ -770,7 +770,7 @@ pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
 `n` of the project's `N` entries hold it, so a word every entry holds says
 almost nothing; `N` counts as at least 2, since one entry alone holds every
 word it has and cannot tell a word that names its job from one every job would
-have. Nothing scored under 0.15 is returned: an empty list means no
+have. <!-- rule: map.one-entry-weighs-as-one-of-two --> Nothing scored under 0.15 is returned: an empty list means no
 entry shares a word that tells jobs apart. It is scored in Python over the
 project's list rather than with SQLite FTS5: the answer is the same on every
 SQLite build and platform, the weights need the whole list anyway, and FTS5's
@@ -881,129 +881,129 @@ yet, from four other inputs, and names one way of varying for every candidate.
 
 | Source | What it starts from | Its evidence |
 | --- | --- | --- |
-| `need` | what the person does again and again by hand or works around: their own coding threads in the project (Folio's own never count), the requests the self-build loop counted more than once, the open issues they wrote (an issue with no author, or a GitHub that names no login, is nobody's) | only refs to those items: a candidate that cites anything else, a stranger's issue, the map or a public reading, or nothing, is refused (`need_not_person`, with up to 8 of the refs that are not the person's) |
-| `adjacent` | two capabilities on the map that together give a third | two different current entries of the map (`adjacent_no_pair`) |
-| `outside` | public primary sources read through `sources.py` | a reading of this round that had text (`outside_no_source`) |
-| `transfer` | how another field solves the same job | the field it borrows from (`transfer_no_field`) |
+| `need` | what the person does again and again by hand or works around: their own coding threads in the project (Folio's own never count), the requests the self-build loop counted more than once, the open issues they wrote (an issue with no author, or a GitHub that names no login, is nobody's) | only refs to those items: a candidate that cites anything else, a stranger's issue, the map or a public reading, or nothing, is refused (`need_not_person`, with up to 8 of the refs that are not the person's) <!-- rule: opportunities.need-is-the-persons-own --> <!-- rule: opportunities.need-never-folios-own-threads --> <!-- rule: opportunities.need-counted-more-than-once --> <!-- rule: opportunities.need-nobody-without-an-author --> <!-- rule: opportunities.need-refusal-names-8-refs --> |
+| `adjacent` | two capabilities on the map that together give a third | two different current entries of the map (`adjacent_no_pair`) <!-- rule: opportunities.adjacent-two-current-entries --> |
+| `outside` | public primary sources read through `sources.py` | a reading of this round that had text (`outside_no_source`) <!-- rule: opportunities.outside-a-reading-with-text --> |
+| `transfer` | how another field solves the same job | the field it borrows from (`transfer_no_field`) <!-- rule: opportunities.transfer-names-a-field --> |
 
 **Moves**, one per candidate: `combine`, `transfer`, `invert` (turn one of the
 charter's principles around, named by number from 1, whatever the source; never
 a hard limit, and a principle the person also wrote as a limit, in any letter
-case or spacing, cannot be inverted: `invert_no_principle`, `invert_limit`),
+case or spacing, cannot be inverted: `invert_no_principle`, `invert_limit`), <!-- rule: opportunities.invert-names-a-principle --> <!-- rule: opportunities.invert-never-a-limit -->
 `remove` (what could go away), `automate` (a job done by hand), `serve` (a new
 situation or audience).
 
-Every ref a candidate cites is checked against its rule; its evidence keeps the
+Every ref a candidate cites is checked against its rule; <!-- rule: opportunities.every-ref-checked --> its evidence keeps the
 first 8 that hold, each with what it is (the thread, request or issue, the
-map's job, the reading's address).
+map's job, the reading's address). <!-- rule: opportunities.evidence-keeps-8 -->
 
 **A round** is a few model calls, each under the background policy on the path
 research uses (`investigate.answer`: a subscription or a local model, never a
-per-token key, yielding to the person's own sessions): the proposal, one
-judgement per 48 candidate-limit pairs, and, when a candidate crossed a limit,
+per-token key, yielding to the person's own sessions): <!-- rule: opportunities.round-yields-to-the-person --> the proposal, one
+judgement per 48 candidate-limit pairs, <!-- rule: opportunities.judgement-48-pairs-a-call --> and, when a candidate crossed a limit,
 one reshaping and a judgement of the reshaped ones; a candidate a judgement
 left unanswered is asked about in one more. A round of 24 candidates against
 two limits in which nothing crosses a limit and every answer is complete is
-two calls; with reshaping, four. Every call's budget has room for the longest
+two calls; with reshaping, four. <!-- rule: opportunities.calls-of-a-round --> Every call's budget has room for the longest
 answer in the asked form that Python reads (600 tokens for its frame, and per
 entry at about 3 characters a token: 340 for a candidate, 140 for a verdict
 with a reason of 240 characters, 200 for a reshaped candidate), so no such
-answer is cut off, and the time a local model on a CPU alone needs to write it
+answer is cut off, <!-- rule: opportunities.budget-room-for-the-longest-answer --> and the time a local model on a CPU alone needs to write it
 (the proposal's 8,760 tokens at 5 a second; see "Investigations" above), and
 that time reaches the local server itself, so a round finishes on a headless
 server with no subscription whose model reads at least 20 tokens a second and
-writes at least 5.
+writes at least 5. <!-- rule: opportunities.round-finishes-on-a-slow-local-model -->
 
-1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
+1. One call writes many cheap candidates: at most 6 per source, 24 in all, <!-- rule: opportunities.six-a-source-24-in-all --> each
    a job in at most 12 words and one or two sentences. It is shown the
-   charter (its principles numbered from 1), 60 of the map's current jobs (by
-   area), up to 20 each of the person's threads, counted requests and issues,
-   the public readings (2,000 characters of each) and the jobs of the 40 newest
-   earlier candidates that count for novelty (step 4). Every entry of the answer
+   charter (its principles numbered from 1), <!-- rule: opportunities.proposal-shown-the-charter --> 60 of the map's current jobs (by
+   area), <!-- rule: opportunities.proposal-shown-60-map-jobs --> up to 20 each of the person's threads, counted requests and issues, <!-- rule: opportunities.proposal-shown-20-of-each-need -->
+   the public readings (2,000 characters of each) <!-- rule: opportunities.proposal-shown-2000-characters --> and the jobs of the 40 newest
+   earlier candidates that count for novelty (step 4). <!-- rule: opportunities.proposal-shown-40-earlier-jobs --> Every entry of the answer
    is read (its budget bounds it): a source's entries beyond its 6 are left out,
    and what cannot be read (no known source or move, no job or text), wherever
-   it stands, is counted, not stored; a job, text and field are cut at 160, 320
-   and 80 characters.
+   it stands, is counted, not stored; <!-- rule: opportunities.every-entry-read --> a job, text and field are cut at 160, 320
+   and 80 characters. <!-- rule: opportunities.job-text-field-cut -->
 2. Python checks the evidence rule of each source and move (above).
 3. **The charter.** A call judges the remaining candidates against every hard
    limit, at most 48 candidate-limit pairs to a call (24 candidates against two
    limits in one call, against six limits in three). Python keeps a limit as
    passed only where the answer says, for that candidate and that limit, that
    it does not cross it, and nowhere says otherwise: a limit the answer
-   anywhere says is crossed is crossed. A verdict
+   anywhere says is crossed is crossed. <!-- rule: opportunities.crossed-anywhere-is-crossed --> A verdict
    left out, or anything but a plain `true` or `false`, is unanswered: it does
-   not pass the limit, and it is not a crossing either. A candidate that
+   not pass the limit, and it is not a crossing either. <!-- rule: opportunities.limit-passed-only-on-false --> A candidate that
    crosses a limit is kept in the table as refused, with the limit named
    (`reason.limit`, all crossed in `reason.limits`, any left unanswered in
-   `reason.unanswered`). A candidate the judgement left unanswered, and named
-   no crossing for, is asked about once more; if it is still unanswered it is
+   `reason.unanswered`). <!-- rule: opportunities.crossing-refused-naming-the-limit --> A candidate the judgement left unanswered, and named
+   no crossing for, is asked about once more; <!-- rule: opportunities.unanswered-asked-once-more --> if it is still unanswered it is
    refused as `unjudged`, with the limits left unanswered and none named as
-   crossed. An answer that says nothing plain at all (prose, cut off before its
+   crossed. <!-- rule: opportunities.still-unanswered-is-unjudged --> An answer that says nothing plain at all (prose, cut off before its
    first verdict, numbers written as text) could not be read: every candidate
-   it was asked about is asked about once more. What a readable answer said
+   it was asked about is asked about once more. <!-- rule: opportunities.unreadable-judgement-asked-again --> What a readable answer said
    stands when the one asked once more cannot be read (a candidate it left out
-   is `unjudged`); a candidate for which neither answer could be read was never
-   judged, and the round could not finish (below). One call reshapes the
+   is `unjudged`); <!-- rule: opportunities.readable-answer-stands --> a candidate for which neither answer could be read was never
+   judged, and the round could not finish (below). <!-- rule: opportunities.never-judged-round-cannot-finish --> One call reshapes the
    candidates refused for a named limit ("the same job without crossing this
    limit"), and the reshaped ones are judged again against every limit, asked
-   once more the same way: anything but a plain pass of every limit is a
-   second refusal, and a second refusal is final (`reason.final`), as is a
-   refusal whose reshaping the answer left out or declined. An entry of the
+   once more the same way: <!-- rule: opportunities.reshaped-and-judged-again --> anything but a plain pass of every limit is a
+   second refusal, and a second refusal is final (`reason.final`), <!-- rule: opportunities.second-refusal-final --> as is a
+   refusal whose reshaping the answer left out or declined. <!-- rule: opportunities.reshaping-left-out-is-final --> An entry of the
    reshaping is placed by its number alone, a plain integer naming a refused
-   candidate. A placed entry with a job and a text is that candidate's
+   candidate. <!-- rule: opportunities.reshaping-placed-by-its-number --> A placed entry with a job and a text is that candidate's
    reshaping; one that leaves both empty, null or out declines it, as if it
-   were left out. Any other entry (no such number; a job without a text, or
+   were left out. <!-- rule: opportunities.reshaping-declined-by-empty-job-and-text --> Any other entry (no such number; a job without a text, or
    the reverse; a job or text that is not a string) is counted as unreadable
-   and reshapes nothing, so that refusal is final too. A reshaping that is not
+   and reshapes nothing, so that refusal is final too. <!-- rule: opportunities.other-reshaping-entry-unreadable --> A reshaping that is not
    JSON, is cut off, or none of whose entries can be placed (numbers written
-   as text, say) left nothing out: it could not be read (below). The reshaped
+   as text, say) left nothing out: it could not be read (below). <!-- rule: opportunities.unreadable-reshaping-not-a-round --> The reshaped
    candidate keeps its source, move and evidence and names the one it
-   reshapes (`reshaped_from`).
-   A charter without limits needs no judgement.
+   reshapes (`reshaped_from`). <!-- rule: opportunities.reshaped-keeps-its-evidence -->
+   A charter without limits needs no judgement. <!-- rule: opportunities.no-limits-no-judgement -->
 4. **Novelty**, in Python, by the map's own word measure (the weighted score of
    `CapabilityMap.nearest`, a word weighing as there): the distance (1 minus the
    score) of the candidate's job to the nearest of all the map's current entries
    (each by its job and area, weighed among the current entries; a stale entry
-   is a capability the project lost and does not count, however near it is),
+   is a capability the project lost and does not count, however near it is), <!-- rule: opportunities.novelty-against-the-current-map --> <!-- rule: opportunities.lost-capability-does-not-count -->
    and to the nearest earlier candidate of the project that counts, of any
    round, or a candidate that passed earlier in the same round (weighed among
-   the candidates' jobs). An earlier candidate counts unless it was refused for
+   the candidates' jobs). <!-- rule: opportunities.novelty-against-earlier-candidates --> An earlier candidate counts unless it was refused for
    anything but crossing a hard limit: one an evidence rule refused or no
    judgement could judge (`unjudged`) was never judged as an idea, so it may
    come again, founded; a duplicate, one that passed and one the charter
-   refused for crossing a limit count. The distance is kept to three places,
-   and one kept below 0.4 is a duplicate, with what it restates. On the map of
+   refused for crossing a limit count. <!-- rule: opportunities.which-earlier-candidates-count --> The distance is kept to three places,
+   and one kept below 0.4 is a duplicate, with what it restates. <!-- rule: opportunities.duplicate-below-0-4 --> On the map of
    the tests' three jobs "export a board as a PDF file" is 0.3 from "export a
    board to a file", a duplicate, and "share a board with a link" 0.513 from
    "share a board with someone", new; held alone, each of those jobs is 0.301
    and 0.473 from them. A candidate's words are split once, when it is stored,
-   and later rounds read them with it; a measure takes the job's words the
+   and later rounds read them with it; <!-- rule: opportunities.words-split-once --> a measure takes the job's words the
    weightiest first and stops once no job left could be nearer, so a job that
-   shares only words most jobs hold is not scored once a nearer one is found.
+   shares only words most jobs hold is not scored once a nearer one is found. <!-- rule: opportunities.measure-stops-when-none-can-be-nearer -->
    A round still reads every earlier candidate of the project, so its cost
    grows with the history, once a week, in a worker thread.
 5. **Spread first.** What passes is ranked: a candidate whose source and move
    no candidate before it has, then one with a new source, then one with a new
-   move; among equals the more distant. At most 3 are `chosen`, no two from the
-   same source and move; they are what the next step, feature bets, may draft
-   a case from (`opportunities.chosen`). The rest stay `passed`.
+   move; among equals the more distant. <!-- rule: opportunities.spread-first --> At most 3 are `chosen`, no two from the
+   same source and move; <!-- rule: opportunities.three-chosen-no-two-alike --> they are what the next step, feature bets, may draft
+   a case from (`opportunities.chosen`). <!-- rule: opportunities.bets-read-the-chosen --> The rest stay `passed`.
 
 The round is written to `folio.db` at once, at its end, in one transaction:
-its rows, its summary, the subject it read and the end of any wait. A round
+its rows, its summary, the subject it read and the end of any wait. <!-- rule: opportunities.written-at-once-in-one-transaction --> A round
 that stops half way (no seat answered, the loop needed the seat), or fails
-while it is written, leaves nothing. Nor does an answer that cannot be read: a
+while it is written, leaves nothing. <!-- rule: opportunities.half-way-round-leaves-nothing --> Nor does an answer that cannot be read: a
 proposal that is not JSON, cut off, or of which no entry can be read; a
 judgement as above; a reshaping as above. It is not a round in which the
 model proposed nothing, the judge refused everything or no reshaping came
-back, so nothing is counted and the week is not used up.
+back, so nothing is counted and the week is not used up. <!-- rule: opportunities.unreadable-answer-is-not-a-round -->
 Everything a round reads of `folio.db` and every word it scores runs off the
-event loop.
+event loop. <!-- rule: opportunities.off-the-event-loop -->
 
 **When a round runs.** In the slot of a research pass, when no investigation
-has a step to take and no waiting idea is to be adopted, for a project whose charter is in force, whose capability
+has a step to take and no waiting idea is to be adopted, for a project whose charter is in force, <!-- rule: opportunities.runs-when-research-has-nothing-to-take --> <!-- rule: opportunities.runs-with-a-charter-in-force --> whose capability
 map is complete (no surface waits to be sorted, since novelty is measured
-against it), with room in its build queue (fewer than 8 proposals waiting), and
-with a model seat free; at most once in 7 days per project. Otherwise nothing
+against it), <!-- rule: opportunities.runs-with-a-complete-map --> with room in its build queue (fewer than 8 proposals waiting), <!-- rule: opportunities.runs-with-room-in-the-queue --> and
+with a model seat free; <!-- rule: opportunities.runs-with-a-free-seat --> at most once in 7 days per project. <!-- rule: opportunities.once-in-7-days --> Otherwise nothing
 runs, nothing is stored and nothing is logged as a failure; research goes on
 with a discovery.
 
@@ -1011,26 +1011,26 @@ with a discovery.
 model that cannot write the proposal in time or a subscription at its limit,
 or an answer could not be read) waits an hour before it
 runs again; the wait doubles with every such round in a row, up to a day, and
-a round that finishes ends the wait. The passes in between go to discovery, so
+a round that finishes ends the wait. <!-- rule: opportunities.wait-an-hour-doubling-to-a-day --> The passes in between go to discovery, so
 the large proposal call is not repeated every pass and discovery is not
-starved. When no seat answered, the loop is told as well: research backs off
-as for a discovery the seat did not answer. A seat that was free and gave
+starved. <!-- rule: opportunities.passes-in-between-go-to-discovery --> When no seat answered, the loop is told as well: research backs off
+as for a discovery the seat did not answer. <!-- rule: opportunities.loop-backs-off-when-no-seat-answered --> A seat that was free and gave
 nothing counts as no seat answering even while another seat is the person's
 (they code on their subscription while the local model cannot finish): waiting
-for them would repeat, every pass, the call the free seat could not answer.
+for them would repeat, every pass, the call the free seat could not answer. <!-- rule: opportunities.free-seat-that-gave-nothing-is-no-answer -->
 Only when the person's own sessions alone kept every seat from answering (a
 seat theirs, or taken half way) does the loop wait for them, as for any
-research step, with the round still due.
+research step, with the round still due. <!-- rule: opportunities.waits-for-the-person-only -->
 
 **No private word in a public search.** The `outside` source reads one public
 subject per round, a name of the fixed list in `sources.py`: one this project's
-research chose before, else any, the one read longest ago first. The subject is
+research chose before, else any, the one read longest ago first. <!-- rule: opportunities.one-public-subject-longest-ago-first --> The subject is
 chosen in Python; no project name, path, thread or issue text is ever part of
-it, and `sources.passages` refuses any other subject. The person's threads,
+it, and `sources.passages` refuses any other subject. <!-- rule: opportunities.no-private-word-in-a-search --> The person's threads,
 issues and counted requests reach only the model call.
 
 `GET /api/folio` carries `opportunities`, one entry per project that is
-switched on: `{project, round, next_ms, candidates}`.
+switched on: `{project, round, next_ms, candidates}`. <!-- rule: opportunities.page-per-switched-on-project -->
 
 - `project`: the project's key.
 - `round`: the newest round's summary, `null` before the first: `id`,
@@ -1039,14 +1039,14 @@ switched on: `{project, round, next_ms, candidates}`.
   them ended, `refused`, `duplicate`, `passed`, `chosen`, which add up to
   `written` (a reshaped one counts as its reshaping ended); `reshaped` (how
   many were reshaped) and `unreadable` (entries of the proposal and of the
-  reshaping that could not be read, not stored).
+  reshaping that could not be read, not stored). <!-- rule: opportunities.round-summary-counts -->
 - `next_ms`: the earliest time the next round may run as far as the week and the
   wait of a round that could not finish go; a time at or before now means they let
   it run now. The end of a wait stays once it has passed, so a project whose first
   round could not finish gives that time, not 0: it is 0 only while no round ran
-  and none had to wait.
+  and none had to wait. <!-- rule: opportunities.next-ms-earliest-time -->
 - `candidates`: the newest round's rows, at most 60: every one that passed by
-  its rank (the chosen are its top), then the rest in the order written. Each
+  its rank (the chosen are its top), then the rest in the order written. <!-- rule: opportunities.page-candidates-ranked-then-written --> Each
   has `id`, `project`, `round` (the round's id), `source`, `move`, `job` and
   `title` (the same words: the bets read `title`), `text`, `evidence`
   (`[{ref, text}]`), `detail` (`field` of a transfer, `inverts` and
@@ -1059,7 +1059,7 @@ switched on: `{project, round, next_ms, candidates}`.
   `distance`), `reshaped_from` (the id it reshapes, or empty), `distance`
   (0 to 1, to the nearest of what it was measured against; `null` for one
   refused before it was measured), `rank` (its place among what passed, from
-  1; 0 when it did not pass) and `at_ms`.
+  1; 0 when it did not pass) and `at_ms`. <!-- rule: opportunities.page-candidate-fields -->
 
 There is no page for it yet.
 
@@ -1075,7 +1075,7 @@ again after an hour, doubling up to a day, 20
 need items of each kind, a request counted at least twice, 60 capabilities and
 40 earlier jobs shown (novelty measured against all of them), 2,000 characters
 of a public reading, 60 candidates on the page. None of them is a surface a
-learner can change (`dodaios/self_change/surfaces.py`).
+learner can change (`dodaios/self_change/surfaces.py`). <!-- rule: opportunities.limits-fixed-in-code -->
 
 ## Who may do what
 

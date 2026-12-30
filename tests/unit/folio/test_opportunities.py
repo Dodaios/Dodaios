@@ -1854,6 +1854,26 @@ def test_the_requests_the_self_build_loop_counted_more_than_once_are_needs(
     assert found[0]["ref"].startswith("noticed:")
 
 
+def test_a_coding_thread_in_a_worktree_folio_made_is_no_need_of_the_person(
+    tmp_path: Path,
+) -> None:
+    """The need source reads the person's own coding threads; Folio's own never count."""
+    from dodaios.folio import library
+
+    root = str(tmp_path / "boards")
+    repos = {root: library.Repo(root)}
+    now = time.time()
+    library.add_chat_threads(
+        repos,
+        [
+            (f"{root}{library.FOLIO_WORKTREE}/run-1", now, "Folio's own run"),
+            (root, now, "move the finished cards by hand"),
+        ],
+        now=now,
+    )
+    assert repos[root].last_asked() == ["move the finished cards by hand"]
+
+
 def test_at_most_20_counted_requests_are_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, utc_clock: None
 ) -> None:

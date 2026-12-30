@@ -29,6 +29,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
+| `docs/folio-rules/<area>.md` | The rule map: each marked rule of `folio.md`, its test and its mutant (below). |
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
@@ -295,6 +296,20 @@ Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a
 property test) or the rule does not matter (then the mutant goes, with the
 reason in the pull request).
+
+## The rule map
+
+A rule of `folio.md` carries a marker right after the sentence that states it,
+`<!-- rule: <area>.<name> -->` (the area is the mutant's; one marker per rule).
+`docs/folio-rules/<area>.md` gives each one row, `| rule | what it says | test |
+mutant |`: the test that guards it (`<path>::<function>`, several joined by
+`<br>`) and the registered mutant that proves the test bites, or `none: <reason>`
+when the code lives where the check cannot plant (outside `dodaios/folio/`).
+`tests/unit/folio/test_folio_rule_map.py` fails when a marked rule has no row, a
+row has no marker, a test it names does not exist, or a mutant it names is not
+registered or is judged by none of the row's tests. It reads files and imports
+the check only, so it runs with the gates job's light tools. A new rule gets its
+marker, its row, its test and its mutant in the same pull request.
 
 ## What the harness does not cover
 
