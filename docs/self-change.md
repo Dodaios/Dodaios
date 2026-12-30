@@ -162,7 +162,11 @@ See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 `rollback(id)` writes back the exact bytes from before the change (a created
 thing is removed) and first unwinds any newer change on the same target.
 `rollback_since(ms)` reverts everything still in effect since a time. Mirrored
-self-build changes are reverted through the self-build ledger's own undo.
+self-build changes are reverted through the self-build ledger's own undo. After
+either, a handler that offers `resting()` (Folio's rules: a value that could only
+stand beside the one taken back) names what now has no effect, and the registry
+takes that back too, the newest first, with the reason as its note (actor
+`gate`; a locked one stays), so nothing is listed in effect that has none.
 
 ## What the owner sees
 

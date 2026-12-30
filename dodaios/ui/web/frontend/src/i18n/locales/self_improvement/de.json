@@ -101,7 +101,8 @@
       "kinds": "Drei Arten von Änderungen: Werte, die er eingestellt und an Aufgaben belegt hat, wie er Coding-Agenten steuert, belegt an der Hälfte deiner Anfragen, und Notizen, die er sich selbst geschrieben hat; die sind in Kraft, aber noch nicht gemessen.",
       "note_title": "Eine Notiz an sich selbst",
       "note_gone": "Diese Notiz ist nicht mehr im Gedächtnis.",
-      "not_measured": "noch nicht gemessen"
+      "not_measured": "noch nicht gemessen",
+      "folio_only": "Sonst noch nichts: Was Folio für seine eigenen Regeln gelernt hat, steht unter „Folios eigene Regeln“."
     },
     "locks": {
       "title": "Von dir gesperrt",
@@ -357,7 +358,7 @@
     },
     "folio": {
       "title": "Folios eigene Regeln",
-      "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt. Sie wurde aus Folios Entscheidungsprotokoll gelernt und bleibt nur, solange sie auf ausgelosten Entscheidungen besser abschneidet als die feste Regel.",
+      "about": "Eine der Regeln, nach denen Folio seine nächste Arbeit wählt, gelernt aus Folios Entscheidungsprotokoll. Sie kommt nur hinein, wenn sie auf ausgelosten Entscheidungen besser abschneidet als die feste Regel und als die Regeln ohne sie. Jede Runde beurteilt sie erneut, und sie wird zurückgenommen, sobald sie deutlich schlechter abschneidet als eine von beiden.",
       "measure_title": "Die geltenden Regeln gegen die feste Regel",
       "fixed_in_effect": "Folio arbeitet nach der festen Regel: kein gelernter Wert ist in Kraft.",
       "counts": "unverändert zusammengeführt in {learned} von {n} ausgelosten Entscheidungen, die feste Regel in {fixed} von {n}",
@@ -365,12 +366,10 @@
       "range_better": "besser als die feste Regel",
       "range_worse": "schlechter als die feste Regel",
       "range_unclear": "noch nicht sicher",
-      "guard": "Hätte in {of} Entscheidungen {learned}-mal gemeisterte Arbeit gestartet, die feste Regel {fixed}-mal: abgelehnt, egal wie sie sonst abschneidet.",
+      "guard": "Hätte in {learned} von {of} ausgelosten Entscheidungen Arbeit gestartet, die die feste Regel als gemeistert zählt, die feste Regel in {fixed} von {of}.",
       "waiting": "vorgeschlagen {when}, wartet auf ausgeloste Entscheidungen; bis dahin nicht angewendet",
-      "claim": "kommt nur hinein, wenn sie öfter Arbeit startet, die unverändert zusammengeführt wird, als die feste Regel",
-      "held": "auf {n} Entscheidungen erneut bestätigt",
+      "claim": "kommt nur hinein, wenn sie öfter Arbeit startet, die unverändert zusammengeführt wird, als die feste Regel und als die geltenden Regeln",
       "trial": "Auf Probe: bei jeder neuen ausgelosten Entscheidung beurteilt, gegen die feste Regel und gegen die Regeln ohne ihn.",
-      "measured_on": "Nachgespielt auf {n} ausgelosten Entscheidungen, die der Lerner nie gesehen hat, {when}.",
       "log_title": "Folios Entscheidungsprotokoll",
       "log": "{decisions} Entscheidungen, davon {lot} ausgelost",
       "round_last": "der Lerner hat zuletzt {when} nachgesehen",
@@ -379,7 +378,7 @@
       "setting": {
         "choice_standings": "Welche Art von Arbeit zuerst startet",
         "choice_sources": "Wessen Vorschläge bei gleicher Arbeit zuerst starten",
-        "choice_try_first": "Läufe, die jede Art von Arbeit versucht wird, bevor eine vorgezogen wird",
+        "choice_try_first": "Läufe, in denen jede Art von Arbeit erprobt wird, bevor eine vorgezogen wird",
         "choice_flat_after": "Läufe, nach denen Arbeit eine Veränderung zeigen muss, um weiter Lernfeld zu sein",
         "choice_flat_gain": "Veränderung bei unverändert zusammengeführten Läufen, die Arbeit zeigen muss",
         "choice_look_again_days": "Tage, nach denen gemeisterte Arbeit wieder angesehen wird",
@@ -413,14 +412,26 @@
         "idea": "Ideen"
       },
       "fixed_short": "die feste Regel gilt",
-      "guard_short": "abgelehnt: hätte in {of} Entscheidungen {learned}-mal gemeisterte Arbeit gestartet, die feste Regel {fixed}-mal",
+      "guard_short": "startet gemeisterte Arbeit in {learned} von {of} Entscheidungen, die feste Regel in {fixed} von {of}",
       "rests_short": "ohne Wirkung in dieser Version",
       "trial_locked": "Gesperrt: Der Wert bleibt, wie er ist, und wird weder durch eine Messung behalten noch zurückgenommen, bis du ihn entsperrst.",
       "field_measure": "Gegen die feste Regel",
       "field_resting": "Ohne Wirkung in dieser Version",
       "unmeasured": "wird in der nächsten Lernrunde wieder gemessen",
       "view_all": "Alle anzeigen",
-      "view_fewer": "Weniger anzeigen"
+      "view_fewer": "Weniger anzeigen",
+      "not_running": "Folio läuft nicht: Nichts misst seine Regeln, bis es läuft",
+      "measured_on_gate": "Nachgespielt auf {n} ausgelosten Entscheidungen aus der Hälfte, die der Lerner nie sieht, {when}.",
+      "measured_on_trial": "Nachgespielt auf {n} ausgelosten Entscheidungen, seit sie gilt, {when}.",
+      "measured_on_recheck": "Nachgespielt auf {n} ausgelosten Entscheidungen aus der Hälfte, die der Lerner nie sieht, über das ganze Protokoll, {when}.",
+      "measured_on_check": "Ohne Nachspielen zurückgenommen: Sie hatte in dieser Version keine Wirkung, {when}.",
+      "rest": {
+        "unknown": "Diese Version kennt keine solche Einstellung.",
+        "unreadable": "Der gespeicherte Wert lässt sich nicht lesen.",
+        "outside": "Diese Version erlaubt {low} bis {high}.",
+        "order": "Diese Version ordnet andere Namen.",
+        "beside": "Sie kann nicht neben diesen Werten stehen: {others}."
+      }
     }
   }
 }

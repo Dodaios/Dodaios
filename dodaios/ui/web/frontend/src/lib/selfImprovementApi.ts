@@ -52,19 +52,40 @@ export const FOLIO_POLICY_SURFACE = "folio_policy";
 /**
  * A rule replayed against the fixed rule on Folio's decisions drawn by lot (`Tally.public`
  * in dodaios/folio/policy.py). Per decision with a known end, a rule counts when it would
- * have started the run the lot started and that run merged as built.
+ * have started the run the lot started and that run merged as built; a run drawn among k
+ * proposals stands for k decisions, as the decision log's own replay counts the lot.
  */
 export interface FolioCounts {
   /** Decisions drawn by lot whose run has a known end. */
   decisions: number;
-  /** `agree`: the rule would have started the run the lot started; `clean`: and it merged as built. */
+  /**
+   * `agree`: how often the rule would have started the run the lot started; `clean`: of
+   * the `decisions`, how many its own picks would have merged as built (each run weighted).
+   */
   learned: { agree: number; clean: number };
   fixed: { agree: number; clean: number };
   /** How often each rule would have started work the fixed rule counts as mastered, of `of` decisions. */
   mastered: { learned: number; fixed: number; of: number };
-  /** Decisions the gate needs before it says anything. */
+  /** Decisions the decision on these counts asked for (the gate's 20); 0 when it asked for none. */
   need: number;
+  /** The decision was "too few to tell": fewer than `need` had ended. */
   too_few: boolean;
+}
+
+/**
+ * Why a value of Folio's rules has no effect in this version (`Entry` in
+ * dodaios/folio/policy.py), for the page to word in its own language: `unknown` (no such
+ * setting), `unreadable`, `outside` (`low`, `high`, `step`), `order` (other names), or
+ * `beside` (it cannot stand beside the settings in `together`, each with its value).
+ */
+export interface FolioRest {
+  code: "unknown" | "unreadable" | "outside" | "order" | "beside" | string;
+  fields: {
+    low?: number;
+    high?: number;
+    step?: number;
+    together?: { name: string; value: unknown }[];
+  };
 }
 
 /** One value of Folio's rules as the page reads it (`overview` in dodaios/folio/policy.py). */
@@ -93,15 +114,16 @@ export interface FolioRuleChange {
   default: unknown;
   since_ms: number;
   locked: boolean;
-  /** Why its value has no effect in this version (the kernel's words); "" while it has one. */
-  rests?: string;
+  /** Why its value has no effect in this version; null while it has one. */
+  rests?: FolioRest | null;
 }
 
 /** A stored value of Folio's rules that has no effect in this version (`Entry.public`). */
-export interface FolioRestingValue {
+export interface FolioRestingValue extends FolioRest {
   name: string;
   value: unknown;
   status: "dormant" | string;
+  /** The kernel's own words for the same, never shown: the page words `code`. */
   why: string;
 }
 
@@ -117,6 +139,8 @@ export type FolioMeasure = FolioCounts & {
 
 /** Folio's own rules on the Self-improvement page (`folio_policy` of the overview). */
 export interface FolioRules {
+  /** Folio runs: while it does not, nothing is measured and only the values are listed. */
+  running?: boolean;
   settings: FolioSetting[];
   /** Every value that waits, is on trial or is kept, the newest first. */
   changes: FolioRuleChange[];
@@ -461,7 +485,7 @@ export interface SelfImprovementOverview {
   daily_use?: DailyUse | null;
   /** Every lock of the person, oldest first (absent on an older backend). */
   locks?: LockEntry[];
-  /** Folio's own rules against the fixed rule; null while Folio is not running (absent on an older backend). */
+  /** Folio's own rules against the fixed rule (absent on an older backend). */
   folio_policy?: FolioRules | null;
   now_ms: number;
 }

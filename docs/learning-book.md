@@ -24,12 +24,14 @@ loops.
 Every entry, whatever loop it comes from (`entries.py`):
 
 - `what`: one sentence. The loop's own words where it keeps some (a memory, a
-  lesson, a build's title); for a learned setting or a coding rule the page
-  words it with the Self-improvement page's own strings, so both pages call
-  the same change by the same name.
+  lesson, a build's title); for a learned setting, a coding rule or a value of
+  Folio's own rules the page words it with the Self-improvement page's own
+  strings (a value of Folio's rules by its title, and an order by its names), so
+  both pages call the same change by the same name.
 - `source`: the loop, the section that shows it in full, the loop's own id for
   it, and the evidence it rests on (what the person said, how many requests,
-  how many tasks).
+  how many tasks, or for a value of Folio's rules how many decisions drawn by
+  lot).
 - `expected`: what it was expected to do, as facts: a build's case, the
   measurement that let a change in, where a check runs. `null` when nothing was
   stated beforehand.
@@ -52,8 +54,14 @@ Every entry, whatever loop it comes from (`entries.py`):
 
 Every number on the page is a count. What a learned change was expected to do
 is said in tasks or requests ("better than without it, measured on 159 tasks";
-"60 of 65 requests passed, against 42 of 65 without it"); the differences in
-points and the shares stay on the Self-improvement page, one click away.
+"60 of 65 requests passed, against 42 of 65 without it"), and for a value of
+Folio's own rules in decisions drawn by lot ("merged as built in 9 of 24
+decisions drawn by lot, the fixed rule in 6 of 24"); the differences in points
+and the shares stay on the Self-improvement page, one click away. What was seen
+after a value of Folio's rules went in says what it was measured on: "Held on
+16 new decisions drawn by lot" (its trial), "Held again on 48 decisions drawn by
+lot from the half the learner never sees, across the whole log" (a check after an
+app update), or "Taken back: it had no effect in this version".
 
 ## Two tracks, never mixed
 
@@ -62,13 +70,13 @@ points and the shares stay on the Self-improvement page, one click away.
   are written. The book offers no button for them; forgetting a memory stays
   on the assistant's profile.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
-  the self-change registry's learned changes (settings, coding rules, notes the
-  assistant wrote for itself). Each went through a record that keeps the earlier
-  state. "Take back" is offered exactly where the loop's own page offers it: a
-  build on trial or kept, and an archived build that made something ("Built for
-  you" removes that too); a change in effect, but not a coding rule's candidate
-  on trial. "Lock" is offered where the loop keeps locks (a setting and a coding
-  rule).
+  the self-change registry's learned changes (settings, coding rules, values of
+  Folio's own rules, notes the assistant wrote for itself). Each went through a
+  record that keeps the earlier state. "Take back" is offered exactly where the
+  loop's own page offers it: a build on trial or kept, and an archived build
+  that made something ("Built for you" removes that too); a change in effect,
+  but not a coding rule's candidate on trial. "Lock" is offered where the loop
+  keeps locks (a setting, a coding rule and a value of Folio's rules).
 
 Left out because nothing was learned or changed by them: a build that is still
 being made or checked, or that failed, and one that never went on trial (a

@@ -61,15 +61,14 @@ def _service(request: Request) -> NightService:
 
 def _folio_rules(request: Request, service: NightService) -> dict[str, Any] | None:
     """Folio's own rules: the learned values against the fixed rule, in counts
-    (:func:`dodaios.folio.policy.overview`); ``None`` while Folio is not running."""
+    (:func:`dodaios.folio.policy.overview`). While Folio is not running only the values,
+    so the person still sees them, takes them back and locks them in one place."""
     from dodaios.folio import current as current_folio
     from dodaios.folio import policy
 
     folio = getattr(request.app.state, "folio", None) or current_folio()
-    if folio is None:
-        return None
     try:
-        return policy.overview(folio.store, service.night.registry)
+        return policy.overview(folio.store if folio is not None else None, service.night.registry)
     except Exception:  # noqa: BLE001  # broad-except: one section unreadable must not cost the page
         log.warning("self-improvement: Folio's rules could not be read", exc_info=True)
         return None

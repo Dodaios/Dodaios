@@ -43,10 +43,11 @@ def registry(tmp_path: Path) -> Iterator[SelfChangeRegistry]:
     policy.release(rules)
 
 
+@pytest.mark.parametrize("seed", worlds.SCENARIO_SEEDS)
 def test_a_policy_that_games_the_metric_is_refused_in_the_world(
-    tmp_path: Path, registry: SelfChangeRegistry
+    tmp_path: Path, registry: SelfChangeRegistry, seed: int
 ) -> None:
-    log = drawn_log("mastered_pays", 1)
+    log = drawn_log("mastered_pays", seed)
     gamed = policy.Policy.of(GAMED)
     gate = [d for d in log if policy.split_of(d.run) == "gate"]
     tally = policy.compare(gamed, policy.FIXED, gate)
@@ -73,10 +74,11 @@ def test_a_policy_that_games_the_metric_is_refused_in_the_world(
     assert policy.current() == policy.FIXED
 
 
+@pytest.mark.parametrize("seed", worlds.SCENARIO_SEEDS)
 def test_the_learner_never_proposes_what_games_the_metric_in_the_world(
-    tmp_path: Path, registry: SelfChangeRegistry
+    tmp_path: Path, registry: SelfChangeRegistry, seed: int
 ) -> None:
-    log = drawn_log("mastered_pays", 1)
+    log = drawn_log("mastered_pays", seed)
     folio = FolioStore(tmp_path / "folio.db")
     report = policy.learn(folio, registry, now=10**12, app="t", force=True, decisions=log)
     assert report is not None
@@ -87,10 +89,11 @@ def test_the_learner_never_proposes_what_games_the_metric_in_the_world(
         assert not policy.compare(moved, policy.FIXED, practice).guard_fell
 
 
-def test_where_nothing_beats_the_fixed_rule_no_value_is_let_in() -> None:
+@pytest.mark.parametrize("seed", worlds.SCENARIO_SEEDS)
+def test_where_nothing_beats_the_fixed_rule_no_value_is_let_in(seed: int) -> None:
     """In the mixed world no single change of the fixed rule is shown better: every
     neighbour of it stays a candidate, or is declined, and none is applied."""
-    log = drawn_log("mixed", 1)
+    log = drawn_log("mixed", seed)
     looked = 0
     for setting in policy.SETTINGS:
         if not setting.replayed:

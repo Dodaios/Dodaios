@@ -87,7 +87,7 @@ def test_a_candidate_that_beats_the_fixed_rule_goes_on_trial_and_is_kept(
     assert report["decided"][0]["outcome"] == "trial", report["decided"]
     assert policy.current().changed() == SCOUT_FIRST
     admitted = registry.store.evidence(change.id)[-1]["evidence"]
-    assert admitted["counts"]["learned"]["clean"] == 10 and admitted["target"]["low"] > 0
+    assert admitted["counts"]["learned"]["clean"] == 20 and admitted["target"]["low"] > 0
     log.sources_pays(10)
     one_round(folio, registry, log)
     assert state_of(registry, change.id) is State.LIVE
@@ -155,13 +155,16 @@ def test_a_range_that_came_apart_says_nothing_is_certain(monkeypatch: pytest.Mon
 
 
 def test_the_policy_its_gate_and_its_yardstick_are_kernel_paths() -> None:
-    """No self-change may edit the limits, the gate, the log the gate replays or what a run
-    counts as."""
+    """No self-change may edit the limits, the gate, the log the gate replays, the lot that
+    says which decisions were drawn fairly, or what a run counts as (a clean merge)."""
     for path in (
         "dodaios/folio/policy.py",
         "dodaios/folio/decisions.py",
         "dodaios/folio/record.py",
+        "dodaios/folio/choice.py",
+        "dodaios/folio/capability.py",
     ):
+        assert kernel.is_kernel_path(path), path
         assert kernel.core_reasons(Surface.CODE, "x", None, (path,)), path
     assert Surface.FOLIO_POLICY in kernel.LOCKABLE
 

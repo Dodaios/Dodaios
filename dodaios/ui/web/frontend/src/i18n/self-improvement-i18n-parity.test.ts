@@ -136,8 +136,11 @@ describe("self-improvement strings", () => {
       "self_improvement.outcome.": ["admitted", "declined", "waiting", "kept", "taken_back"],
       "self_improvement.resting.": ["restale", "dormant"],
       "self_improvement.author.": ["tuner", "owner", "memory-learner", "rsi-selector", "folio-learner"],
-      // Folio's own rules (views/selfImprovement/folioRules.ts): where a replay's range lies.
+      // Folio's own rules (views/selfImprovement/folioRules.ts): where a replay's range lies,
+      // what it was replayed on, and why a value has no effect in this version.
       "self_improvement.folio.range_": ["better", "worse", "unclear"],
+      "self_improvement.folio.measured_on_": ["gate", "trial", "recheck", "check"],
+      "self_improvement.folio.rest.": ["unknown", "unreadable", "outside", "order", "beside"],
       // How coding agents are steered (dodaios/rsi/overview.py, `_policy`).
       "self_improvement.policy.claim_": ["pass", "cost", "p"],
       "self_improvement.stack.": ["kinds", "note_title", "note_gone", "not_measured"],

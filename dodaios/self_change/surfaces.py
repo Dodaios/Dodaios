@@ -117,9 +117,13 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",
-    # What Folio's policy gate replays and counts: the decision log, what a run counts as.
+    # What Folio's policy gate replays and counts (#2355): the decision log, the record, the
+    # choice with its lot (which decisions were drawn by lot, and how), and what a clean
+    # merge is (``capability.clean``, which ``record.outcome`` reads).
     "dodaios/folio/decisions.py",
     "dodaios/folio/record.py",
+    "dodaios/folio/choice.py",
+    "dodaios/folio/capability.py",
     ".github/workflows/*",
 )
 

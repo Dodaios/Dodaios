@@ -101,7 +101,8 @@
       "kinds": "改动分三类：它调整并在任务上验证过的值；它引导编码代理的方式，已在你一半的请求上验证；以及它为自己写下的笔记，笔记已经生效，但尚未测量。",
       "note_title": "它为自己写下的笔记",
       "note_gone": "这条笔记已不在记忆中。",
-      "not_measured": "尚未测量"
+      "not_measured": "尚未测量",
+      "folio_only": "暂无其他：Folio 为自己的规则学到的内容列在“Folio 自己的规则”下。"
     },
     "locks": {
       "title": "你已锁定",
@@ -357,7 +358,7 @@
     },
     "folio": {
       "title": "Folio 自己的规则",
-      "about": "Folio 选择下一项工作所依据的规则之一。它是从 Folio 的决策日志中学到的，只有在抽签决策上比固定规则表现更好时才会保留。",
+      "about": "Folio 选择下一项工作所依据的规则之一，从 Folio 的决策日志中学到。只有在抽签决策上比固定规则、也比去掉它的规则表现更好时才会采纳。每一轮都会重新评估它，一旦它明显比其中任何一个差，就会被撤回。",
       "measure_title": "生效的规则与固定规则对比",
       "fixed_in_effect": "Folio 按固定规则运行：没有学到的值生效。",
       "counts": "在 {n} 个抽签决策中有 {learned} 个按原样合并，固定规则为 {n} 个中的 {fixed} 个",
@@ -365,12 +366,10 @@
       "range_better": "优于固定规则",
       "range_worse": "不如固定规则",
       "range_unclear": "尚不确定",
-      "guard": "在 {of} 个决策中会开始已掌握的工作 {learned} 次，固定规则为 {fixed} 次：无论得分如何都会被拒绝。",
+      "guard": "在 {of} 个抽签决策中会有 {learned} 个开始固定规则视为已掌握的工作，固定规则为 {of} 个中的 {fixed} 个。",
       "waiting": "{when}提出，等待抽签决策给出结论；在此之前不会应用",
-      "claim": "只有比固定规则更常开始按原样合并的工作时才会采纳",
-      "held": "在 {n} 个决策上再次确认",
+      "claim": "只有比固定规则、也比现行规则更常开始按原样合并的工作时才会采纳",
       "trial": "试用中：在每个新的抽签决策上评估，既与固定规则比较，也与去掉它的规则比较。",
-      "measured_on": "在学习器从未见过的 {n} 个抽签决策上重放，{when}。",
       "log_title": "Folio 的决策日志",
       "log": "{decisions} 个决策，其中 {lot} 个为抽签决定",
       "round_last": "学习器上次查看是在{when}",
@@ -413,14 +412,26 @@
         "idea": "想法"
       },
       "fixed_short": "固定规则生效",
-      "guard_short": "已拒绝：在 {of} 个决策中会开始已掌握的工作 {learned} 次，固定规则为 {fixed} 次",
+      "guard_short": "在 {of} 个决策中有 {learned} 个开始已掌握的工作，固定规则为 {of} 个中的 {fixed} 个",
       "rests_short": "在此版本中无效",
       "trial_locked": "已锁定：它保持原样，在你解锁之前，不会因任何衡量被保留或撤回。",
       "field_measure": "与固定规则对比",
       "field_resting": "在此版本中无效",
       "unmeasured": "将在下一轮学习中重新测量",
       "view_all": "查看全部",
-      "view_fewer": "收起"
+      "view_fewer": "收起",
+      "not_running": "Folio 未在运行：在它运行之前，没有什么会测量它的规则",
+      "measured_on_gate": "在学习器从未见过的那一半中的 {n} 个抽签决策上重放，{when}。",
+      "measured_on_trial": "在它生效以来的 {n} 个抽签决策上重放，{when}。",
+      "measured_on_recheck": "在整个日志中学习器从未见过的那一半里的 {n} 个抽签决策上重放，{when}。",
+      "measured_on_check": "未经重放即撤回：它在此版本中无效，{when}。",
+      "rest": {
+        "unknown": "此版本没有这项设置。",
+        "unreadable": "无法读取保存的值。",
+        "outside": "此版本允许 {low} 到 {high}。",
+        "order": "此版本排序的是另一些名称。",
+        "beside": "它无法与这些值并存：{others}。"
+      }
     }
   }
 }

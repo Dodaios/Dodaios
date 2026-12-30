@@ -101,7 +101,8 @@
       "kinds": "Três tipos de alteração: valores que afinou e provou em tarefas, a forma como orienta os agentes de código, provada em metade dos seus pedidos, e notas que escreveu para si próprio, que estão em vigor mas ainda não foram medidas.",
       "note_title": "Uma nota que escreveu para si próprio",
       "note_gone": "Esta nota já não está na memória.",
-      "not_measured": "ainda não medido"
+      "not_measured": "ainda não medido",
+      "folio_only": "Mais nada por agora: o que o Folio aprendeu para as suas próprias regras está em «As regras próprias do Folio»."
     },
     "locks": {
       "title": "Bloqueado por você",
@@ -357,7 +358,7 @@
     },
     "folio": {
       "title": "As regras próprias do Folio",
-      "about": "Uma das regras com que o Folio escolhe o seu próximo trabalho. Foi aprendida a partir do registo de decisões do Folio e só se mantém enquanto se sair melhor do que a regra fixa em decisões tiradas à sorte.",
+      "about": "Uma das regras com que o Folio escolhe o seu próximo trabalho, aprendida a partir do registo de decisões do Folio. Só entra se se sair melhor do que a regra fixa e do que as regras sem ela em decisões tiradas à sorte. Cada ronda volta a avaliá-la, e é retirada assim que se sair claramente pior do que qualquer uma das duas.",
       "measure_title": "As regras em vigor face à regra fixa",
       "fixed_in_effect": "O Folio funciona com a regra fixa: nenhum valor aprendido está em vigor.",
       "counts": "integrado tal como foi construído em {learned} de {n} decisões tiradas à sorte, a regra fixa em {fixed} de {n}",
@@ -365,12 +366,10 @@
       "range_better": "melhor do que a regra fixa",
       "range_worse": "pior do que a regra fixa",
       "range_unclear": "ainda não é certo",
-      "guard": "Teria começado trabalho dominado {learned} vezes em {of} decisões, a regra fixa {fixed} vezes: recusado, seja qual for a sua pontuação.",
+      "guard": "Teria começado trabalho que a regra fixa conta como dominado em {learned} de {of} decisões tiradas à sorte, a regra fixa em {fixed} de {of}.",
       "waiting": "proposto {when}, espera que as decisões tiradas à sorte o digam; até lá não é aplicado",
-      "claim": "só entra se começar mais vezes do que a regra fixa trabalho que é integrado tal como foi construído",
-      "held": "confirmado de novo em {n} decisões",
+      "claim": "só entra se começar mais vezes do que a regra fixa e do que as regras em vigor trabalho que é integrado tal como foi construído",
       "trial": "À experiência: avaliado em cada nova decisão tirada à sorte, face à regra fixa e face às regras sem ele.",
-      "measured_on": "Repetido sobre {n} decisões tiradas à sorte que o aprendiz nunca viu, {when}.",
       "log_title": "O registo de decisões do Folio",
       "log": "{decisions} decisões, {lot} delas tiradas à sorte",
       "round_last": "o aprendiz olhou pela última vez {when}",
@@ -413,14 +412,26 @@
         "idea": "ideias"
       },
       "fixed_short": "a regra fixa em vigor",
-      "guard_short": "recusado: teria começado trabalho dominado {learned} vezes em {of} decisões, a regra fixa {fixed}",
+      "guard_short": "começa trabalho dominado em {learned} de {of} decisões, a regra fixa em {fixed} de {of}",
       "rests_short": "sem efeito nesta versão",
       "trial_locked": "Bloqueado: fica como está, sem ser mantido nem desfeito por nenhuma medição, até o desbloquear.",
       "field_measure": "Face à regra fixa",
       "field_resting": "Sem efeito nesta versão",
       "unmeasured": "volta a ser medido na próxima ronda de aprendizagem",
       "view_all": "Ver tudo",
-      "view_fewer": "Ver menos"
+      "view_fewer": "Ver menos",
+      "not_running": "O Folio não está a correr: nada mede as suas regras até que corra",
+      "measured_on_gate": "Repetido sobre {n} decisões tiradas à sorte da metade que o aprendiz nunca vê, {when}.",
+      "measured_on_trial": "Repetido sobre {n} decisões tiradas à sorte desde que entrou, {when}.",
+      "measured_on_recheck": "Repetido sobre {n} decisões tiradas à sorte da metade que o aprendiz nunca vê, em todo o registo, {when}.",
+      "measured_on_check": "Retirado sem repetir nada: não tinha efeito nesta versão, {when}.",
+      "rest": {
+        "unknown": "Esta versão não tem essa definição.",
+        "unreadable": "O valor guardado não pode ser lido.",
+        "outside": "Esta versão permite de {low} a {high}.",
+        "order": "Esta versão ordena outros nomes.",
+        "beside": "Não pode estar ao lado destes valores: {others}."
+      }
     }
   }
 }

@@ -1144,14 +1144,24 @@ itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
 rule learner proposes one changed value a round through this registry (surface
 `folio_policy`, author `folio-learner`), and its own gate decides on Folio's
 decision log, not on the benchmark: the night's gate leaves these candidates
-alone. Once a value of them waits, is in effect or rests, the page shows a
-section "Folio's own rules": the rules in effect against the fixed rule as
-counts, as the last learning round measured them ("x of n decisions drawn by
-lot", "not certain yet" while the range includes zero), then each value, the
-newest first, with undo and lock (`folio_policy` in `GET
-/api/self-improvement`, `null` while Folio is not running; reading it replays
-nothing). The gate, the guardrail and the limits are in `policy.py`, a core
-path. The details: [folio.md](folio.md), "Folio changes its own rules".
+alone. A value is judged by what it adds, against the fixed rule and against the
+rules in effect without it, on decisions drawn by lot weighted as the decision
+log's replay weighs them: let in only when it is certainly ahead of both, kept on
+trial the same way, and judged again every round once kept, which takes it back as
+soon as the rules with it do clearly worse than either. Once a value of them
+waits, is in effect or rests, the page shows a section "Folio's own rules": the
+rules in effect against the fixed rule as counts, as the last learning round
+measured them ("x of n decisions drawn by lot", "not certain yet" while the range
+includes zero), then each value, the newest first, with undo and lock
+(`folio_policy` in `GET /api/self-improvement`; while Folio is not running
+`running` is false and only the values are listed; reading it replays nothing).
+Folio's values are listed there only, never under "In effect". The gate, the
+guardrail and the limits are in `policy.py`, a core path; the log, the record,
+the lot (`choice.py`) and what a clean merge is (`capability.py`) are evidence
+paths. Taking a value back also takes back, with the reason, any learned value
+that could only stand beside it (`resting()` of the handler, read by the
+registry after every take-back). The details: [folio.md](folio.md), "Folio
+changes its own rules".
 
 ## Locks
 

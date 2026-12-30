@@ -19,7 +19,7 @@ import { TextLink } from "../folio/parts";
 import { Section } from "../selfBuild/List";
 import { relativeTime } from "../selfBuild/shared";
 import { LockMark } from "./LockControl";
-import { folioCertainty, folioCounts, folioGuard, folioTitle, folioValue, guardFell } from "./folioRules";
+import { folioCertainty, folioCounts, folioGuard, folioRest, folioTitle, folioValue, guardFell } from "./folioRules";
 import { wordFor } from "./words";
 
 const LIST = "divide-y divide-border overflow-hidden rounded-md border border-border bg-card";
@@ -40,6 +40,7 @@ const ICONS: Record<string, { icon: LucideIcon; tone: string }> = {
   better: { icon: CircleCheck, tone: "text-success" },
   worse: { icon: CircleAlert, tone: "text-destructive" },
   guard: { icon: ShieldAlert, tone: "text-destructive" },
+  stopped: { icon: CirclePause, tone: "text-muted-foreground" },
   proposed: { icon: Hourglass, tone: "text-muted-foreground" },
   trial: { icon: FlaskConical, tone: "text-warning" },
   live: { icon: CircleCheck, tone: "text-success" },
@@ -57,12 +58,14 @@ export function showsFolioRules(rules: FolioRules | null | undefined): rules is 
 }
 
 /**
- * Where the rules in effect stand: the fixed rule, not measured yet, too few decisions to
- * tell, the guardrail fell (turned down whatever the counts say), or where the range lies.
+ * Where the rules in effect stand: the fixed rule, Folio not running (nothing measures
+ * them), not measured yet, the guardrail fell, too few decisions to tell, or where the
+ * range lies.
  */
 export function rulesState(rules: FolioRules): string {
   const measure = rules.measure;
   if (!rules.learned_differs) return "fixed";
+  if (rules.running === false) return "stopped";
   if (!measure) return "unmeasured";
   if (guardFell(measure)) return "guard";
   if (measure.too_few) return "too_few";
@@ -74,6 +77,7 @@ export function rulesState(rules: FolioRules): string {
 export function rulesFacts(t: T, rules: FolioRules): string[] {
   const state = rulesState(rules);
   if (state === "fixed") return [t("self_improvement.folio.fixed_short"), fill(t("self_improvement.folio.log"), rules.log)];
+  if (state === "stopped") return [t("self_improvement.folio.not_running")];
   if (state === "unmeasured") return [t("self_improvement.folio.unmeasured")];
   const measure = rules.measure as FolioMeasure;
   if (state === "guard") return [fill(t("self_improvement.folio.guard_short"), { ...measure.mastered })];
@@ -248,7 +252,7 @@ export function FolioRulesDetail({
   } else if (!measure) {
     against = (
       <p className="text-base text-foreground" data-testid="si-folio-unmeasured">
-        {t("self_improvement.folio.unmeasured")}
+        {t(state === "stopped" ? "self_improvement.folio.not_running" : "self_improvement.folio.unmeasured")}
       </p>
     );
   } else {
@@ -294,9 +298,9 @@ export function FolioRulesDetail({
           {(rules.resting?.length ?? 0) > 0 && (
             <Field label={t("self_improvement.folio.field_resting")} testId="si-folio-resting">
               {rules.resting?.map((entry) => (
-                <div key={entry.name}>
+                <div key={entry.name} data-testid="si-folio-resting-entry">
                   <p className="text-base text-foreground">{folioTitle(t, entry.name)}</p>
-                  <p className="font-mono text-xs leading-relaxed text-muted-foreground">{entry.why}</p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{folioRest(t, entry, locale)}</p>
                 </div>
               ))}
             </Field>

@@ -80,9 +80,10 @@ started instead and how the build ended. They hold no titles or prompts. About
 once a day your assistant may try one changed number or order of how it
 chooses against them: the change goes in only when, on the builds drawn by lot,
 it would have started more builds that merged unchanged than the way it
-shipped with, and it stays only while new builds keep showing that. Such a
-change is listed in [Self-Improvement](self-improvement), where you can take it
-back or lock it.
+shipped with and than the way it chooses now. It is checked again every day,
+and taken back as soon as it does clearly worse than either. Such a change is
+listed in [Self-Improvement](self-improvement), where you can take it back or
+lock it.
 
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the

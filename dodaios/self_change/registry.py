@@ -152,7 +152,11 @@ class LockSnapshot:
 
 
 class Handler(Protocol):
-    """Reads and writes the live text of one surface. ``None`` means "does not exist"."""
+    """Reads and writes the live text of one surface. ``None`` means "does not exist".
+
+    A handler may also offer ``resting() -> dict[str, str]``: the targets whose stored text
+    has no effect, with why; after a take-back the registry takes back what rests then.
+    """
 
     def read(self, target: str) -> str | None: ...
 
@@ -649,7 +653,39 @@ class SelfChangeRegistry:
             done = [self._revert_one(c, actor) for c in newer]
             done.append(self._revert_one(change, actor))
             self._say(done[-1], f"I put my {self._label(change)} back to how it was before.")
+            self._revert_resting(change.surface)
             return done
+
+    def _revert_resting(self, surface: Surface) -> list[Change]:
+        """After a take-back: a learned change still in effect whose value its handler now
+        says has no effect (``resting()``, as a value of Folio's rules that could only stand
+        beside the one taken back) is taken back too, the newest first, with the handler's
+        reason, so nothing is called in effect that has none. A locked one stays. A handler
+        without ``resting`` has nothing that rests."""
+        handler = self._handlers.get(surface)
+        resting = getattr(handler, "resting", None)
+        done: list[Change] = []
+        while handler is not None and resting is not None:
+            why = resting()
+            active = self.store.list(states=tuple(ACTIVE_STATES), limit=500)
+            found = next(
+                (
+                    c
+                    for c in sorted(active, key=lambda c: -c.seq)
+                    if c.surface is surface
+                    and why.get(c.target)
+                    and handler.read(c.target) == c.after
+                    and not self.lock_reason(surface, c.target)
+                ),
+                None,
+            )
+            if found is None:
+                return done
+            note = f"no effect once another value was taken back: {why[found.target]}"[:500]
+            moved = self._revert_one(found, GATE)
+            self.store.set_note(moved.id, note)
+            done.append(moved)
+        return done
 
     def rollback_since(self, since_ms: int, actor: str = OWNER) -> list[Change]:
         """Revert every change still in effect that was recorded at or after ``since_ms``."""
@@ -667,6 +703,8 @@ class SelfChangeRegistry:
                     done.append(self._revert_one(change, actor))
             if done:
                 self._say(done[0], f"I reverted {len(done)} of my own changes since you asked.")
+            for surface in {c.surface for c in done}:
+                self._revert_resting(surface)
             return done
 
     # ------------------------------------------------------------- locks

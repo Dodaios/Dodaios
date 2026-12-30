@@ -101,7 +101,8 @@
       "kinds": "Three kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, and notes it wrote for itself, which are in effect but not measured yet.",
       "note_title": "A note it wrote for itself",
       "note_gone": "This note is gone from the memory.",
-      "not_measured": "not measured yet"
+      "not_measured": "not measured yet",
+      "folio_only": "Nothing else yet: what Folio learned for its own rules is listed under Folio's own rules."
     },
     "locks": {
       "title": "Locked by you",
@@ -357,7 +358,7 @@
     },
     "folio": {
       "title": "Folio's own rules",
-      "about": "One of the rules Folio picks its next work by. It was learned from Folio's decision log and is kept only while it does better than the fixed rule on decisions drawn by lot.",
+      "about": "One of the rules Folio picks its next work by, learned from Folio's decision log. It goes in only when it does better than the fixed rule and than the rules without it, on decisions drawn by lot. Every round judges it again, and it is taken back as soon as it does clearly worse than either.",
       "measure_title": "The rules in effect against the fixed rule",
       "fixed_in_effect": "Folio runs on the fixed rule: no learned value is in effect.",
       "counts": "merged as built in {learned} of {n} decisions drawn by lot, the fixed rule in {fixed} of {n}",
@@ -365,12 +366,10 @@
       "range_better": "better than the fixed rule",
       "range_worse": "worse than the fixed rule",
       "range_unclear": "not certain yet",
-      "guard": "Would have started mastered work {learned} times in {of} decisions, the fixed rule {fixed} times: turned down whatever it scores.",
+      "guard": "Would start work the fixed rule counts as mastered in {learned} of {of} decisions drawn by lot, the fixed rule in {fixed} of {of}.",
       "waiting": "proposed {when}, waits for decisions drawn by lot to tell; not applied until then",
-      "claim": "let in only if it starts work that merges as built more often than the fixed rule",
-      "held": "held again on {n} decisions",
+      "claim": "let in only if it starts work that merges as built more often than the fixed rule and than the rules in effect",
       "trial": "On trial: judged on every new decision drawn by lot, against the fixed rule and against the rules without it.",
-      "measured_on": "Replayed on {n} decisions drawn by lot that the learner never saw, {when}.",
       "log_title": "Folio's decision log",
       "log": "{decisions} decisions, {lot} of them drawn by lot",
       "round_last": "the learner last looked {when}",
@@ -413,14 +412,26 @@
         "idea": "ideas"
       },
       "fixed_short": "the fixed rule in effect",
-      "guard_short": "turned down: would start mastered work {learned} times in {of}, the fixed rule {fixed}",
+      "guard_short": "starts mastered work in {learned} of {of} decisions, the fixed rule in {fixed} of {of}",
       "rests_short": "no effect in this version",
       "trial_locked": "Locked: it stays as it is, neither kept nor taken back by measurement, until you unlock it.",
       "field_measure": "Against the fixed rule",
       "field_resting": "No effect in this version",
       "unmeasured": "measured again at the next learning round",
       "view_all": "View all",
-      "view_fewer": "View fewer"
+      "view_fewer": "View fewer",
+      "not_running": "Folio is not running: nothing measures its rules until it runs",
+      "measured_on_gate": "Replayed on {n} decisions drawn by lot from the half the learner never sees, {when}.",
+      "measured_on_trial": "Replayed on {n} decisions drawn by lot since it went in, {when}.",
+      "measured_on_recheck": "Replayed on {n} decisions drawn by lot from the half the learner never sees, across the whole log, {when}.",
+      "measured_on_check": "Taken back without a replay: it had no effect in this version, {when}.",
+      "rest": {
+        "unknown": "This version has no such setting.",
+        "unreadable": "The stored value cannot be read.",
+        "outside": "This version allows {low} to {high}.",
+        "order": "This version orders other names.",
+        "beside": "It cannot stand beside these values: {others}."
+      }
     }
   }
 }

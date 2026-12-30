@@ -129,10 +129,30 @@ def test_folio_reads_the_learned_values_of_its_data_folder_at_its_start(
     learned.write(
         "choice.sources", policy.text_for("choice.sources", ("scout", "issue", "signal", "idea"))
     )
-    loop.install(tmp_path, _config)
+    folio = loop.install(tmp_path, _config)
     found = policy.installed()
     assert found is not None and found.path == tmp_path / policy.FILE_NAME
     assert policy.current()["choice.sources"] == ("scout", "issue", "signal", "idea")
+    assert folio._policy_round is not None, "the running app learns its rules"  # noqa: SLF001
+
+
+def test_the_running_apps_round_is_told_the_apps_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the version the round could never tell an app update, and a value would never
+    be checked again on the whole log after one."""
+    from dodaios import __version__
+
+    told: dict[str, Any] = {}
+
+    def learn(_store: Any, _registry: Any, **kwargs: Any) -> None:
+        told.update(kwargs)
+
+    monkeypatch.setattr(policy, "learn", learn)
+    night = SimpleNamespace(paused=lambda: False)
+    app_state = SimpleNamespace(self_improvement=SimpleNamespace(night=night))
+    loop._rules_round(FolioStore(tmp_path / "folio.db"), app_state)(10**12)  # noqa: SLF001
+    assert told["app"] == __version__ and told["now"] == 10**12
 
 
 def test_the_registry_of_the_app_takes_back_and_locks_folios_values(

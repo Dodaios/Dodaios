@@ -8,10 +8,10 @@ import type { ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { NOTE_SURFACE, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
+import { NOTE_SURFACE, type FolioRest, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
 import { relativeTime } from "../selfBuild/shared";
 import { claimWords, isPolicy, policyProof, policySentence } from "./policy";
-import { folioGuard, folioProof, folioTitle, folioValue, folioValues, isFolioRule } from "./folioRules";
+import { folioGuard, folioMeasuredOn, folioProof, folioRest, folioTitle, folioValue, folioValues, isFolioRule } from "./folioRules";
 import { PolicyLines } from "./PolicyLines";
 import { LockButton, LockMark, type LockHandle } from "./LockControl";
 import { trackSentence } from "./noteTrack";
@@ -24,11 +24,11 @@ export function ChangeDetail({
   onUndo,
   lock,
   onClose,
-  rests = "",
+  rests = null,
 }: {
   change: LearnedChange;
-  /** Why the value of a change of Folio's rules has no effect in this version; "" when it has one. */
-  rests?: string;
+  /** Why the value of a change of Folio's rules has no effect in this version; null when it has one. */
+  rests?: FolioRest | null;
   locale: string;
   busy: boolean;
   onUndo?: () => void;
@@ -223,8 +223,8 @@ export function ChangeDetail({
                   </Field>
                   {rests && (
                     <Field label={t("self_improvement.folio.field_resting")}>
-                      <p className="font-mono text-xs leading-relaxed text-muted-foreground" data-testid="si-detail-folio-rests">
-                        {rests}
+                      <p className="text-base leading-relaxed text-foreground" data-testid="si-detail-folio-rests">
+                        {folioRest(t, rests, locale)}
                       </p>
                     </Field>
                   )}
@@ -329,15 +329,17 @@ function FolioMeasurement({ found, kind, locale }: { found: Measurement | null; 
   const t = useT();
   if (!found) return <Quiet>{t("self_improvement.effect.none")}</Quiet>;
   const guard = folioGuard(t, found.counts);
+  // Taken back without a replay (it had no effect in this version): no counts to show.
+  const replayed = found.split !== "check";
   return (
     <div className="space-y-1">
-      <p className="text-base tabular-nums text-foreground" data-testid={`si-detail-folio-${kind}`}>
-        {folioProof(t, found)}
-      </p>
+      {replayed && (
+        <p className="text-base tabular-nums text-foreground" data-testid={`si-detail-folio-${kind}`}>
+          {folioProof(t, found)}
+        </p>
+      )}
       {guard && <p className="text-sm text-destructive">{guard}</p>}
-      <p className="text-sm text-muted-foreground">
-        {fill(t("self_improvement.folio.measured_on"), { n: found.n, when: relativeTime(found.ts_ms, locale) })}
-      </p>
+      <p className="text-sm text-muted-foreground">{folioMeasuredOn(t, found, relativeTime(found.ts_ms, locale))}</p>
       {found.reason && (
         <p className="font-mono text-xs leading-relaxed text-muted-foreground" data-testid={`si-detail-reason-${kind}`}>
           {found.reason}

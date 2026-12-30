@@ -137,10 +137,13 @@
       "outcomes": "Angenommen {accepted} von {uses}, korrigiert {corrected}, ignoriert {ignored}.",
       "held": "Hat sich an {n} weiteren Aufgaben erneut gehalten.",
       "not_held": "Hat sich an {n} weiteren Aufgaben nicht gehalten.",
-      "held_decisions": "Auf {n} neuen ausgelosten Entscheidungen erneut bestätigt.",
-      "not_held_decisions": "Auf {n} neuen ausgelosten Entscheidungen nicht bestätigt.",
       "track": "In {shown} deiner Anfragen gezeigt. Durchgegangen: {through} von {shown}.",
-      "track_few": "In {shown} deiner Anfragen gezeigt. Zu wenige, um zu sagen, wie sie liefen (weniger als {min})."
+      "track_few": "In {shown} deiner Anfragen gezeigt. Zu wenige, um zu sagen, wie sie liefen (weniger als {min}).",
+      "folio_held_new": "Auf {n} neuen ausgelosten Entscheidungen bestätigt.",
+      "folio_not_held_new": "Auf {n} neuen ausgelosten Entscheidungen nicht bestätigt.",
+      "folio_held_log": "Auf {n} ausgelosten Entscheidungen aus der Hälfte, die der Lerner nie sieht, über das ganze Protokoll erneut bestätigt.",
+      "folio_not_held_log": "Auf {n} ausgelosten Entscheidungen aus der Hälfte, die der Lerner nie sieht, über das ganze Protokoll nicht bestätigt.",
+      "folio_no_effect": "Zurückgenommen: Sie hatte in dieser Version keine Wirkung."
     },
     "action": {
       "take_back": "Zurücknehmen",

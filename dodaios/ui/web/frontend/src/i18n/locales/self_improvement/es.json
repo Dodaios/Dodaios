@@ -101,7 +101,8 @@
       "kinds": "Tres tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, y notas que se escribió a sí mismo, que están en vigor pero aún no se han medido.",
       "note_title": "Una nota que se escribió a sí mismo",
       "note_gone": "Esta nota ya no está en la memoria.",
-      "not_measured": "aún sin medir"
+      "not_measured": "aún sin medir",
+      "folio_only": "Nada más por ahora: lo que Folio aprendió para sus propias reglas aparece en «Las reglas propias de Folio»."
     },
     "locks": {
       "title": "Bloqueado por ti",
@@ -357,7 +358,7 @@
     },
     "folio": {
       "title": "Las reglas propias de Folio",
-      "about": "Una de las reglas con las que Folio elige su siguiente trabajo. Se aprendió del registro de decisiones de Folio y solo se conserva mientras lo haga mejor que la regla fija en decisiones echadas a suertes.",
+      "about": "Una de las reglas con las que Folio elige su siguiente trabajo, aprendida del registro de decisiones de Folio. Solo entra si lo hace mejor que la regla fija y que las reglas sin ella en decisiones echadas a suertes. Cada ronda la juzga de nuevo, y se retira en cuanto lo hace claramente peor que cualquiera de las dos.",
       "measure_title": "Las reglas en vigor frente a la regla fija",
       "fixed_in_effect": "Folio funciona con la regla fija: no hay ningún valor aprendido en vigor.",
       "counts": "fusionado tal como se construyó en {learned} de {n} decisiones echadas a suertes, la regla fija en {fixed} de {n}",
@@ -365,12 +366,10 @@
       "range_better": "mejor que la regla fija",
       "range_worse": "peor que la regla fija",
       "range_unclear": "aún no es seguro",
-      "guard": "Habría empezado trabajo dominado {learned} veces en {of} decisiones, la regla fija {fixed} veces: rechazado, puntúe lo que puntúe.",
+      "guard": "Habría empezado trabajo que la regla fija cuenta como dominado en {learned} de {of} decisiones echadas a suertes, la regla fija en {fixed} de {of}.",
       "waiting": "propuesto {when}, espera a que las decisiones echadas a suertes lo digan; hasta entonces no se aplica",
-      "claim": "solo entra si empieza más a menudo que la regla fija trabajo que se fusiona tal como se construyó",
-      "held": "confirmado de nuevo en {n} decisiones",
+      "claim": "solo entra si empieza más a menudo que la regla fija y que las reglas en vigor trabajo que se fusiona tal como se construyó",
       "trial": "A prueba: se juzga en cada decisión nueva echada a suertes, frente a la regla fija y frente a las reglas sin él.",
-      "measured_on": "Repetido sobre {n} decisiones echadas a suertes que el aprendiz nunca vio, {when}.",
       "log_title": "El registro de decisiones de Folio",
       "log": "{decisions} decisiones, {lot} de ellas echadas a suertes",
       "round_last": "el aprendiz miró por última vez {when}",
@@ -379,7 +378,7 @@
       "setting": {
         "choice_standings": "Qué tipo de trabajo empieza primero",
         "choice_sources": "Qué propuestas empiezan primero entre trabajos iguales",
-        "choice_try_first": "Ejecuciones con que se prueba cada tipo de trabajo antes de preferir alguno",
+        "choice_try_first": "Ejecuciones con las que se prueba cada tipo de trabajo antes de preferir alguno",
         "choice_flat_after": "Ejecuciones tras las que un trabajo debe mostrar un cambio para seguir siendo de aprendizaje",
         "choice_flat_gain": "Cambio en fusiones sin cambios que debe mostrar el trabajo",
         "choice_look_again_days": "Días tras los que se vuelve a mirar un trabajo dominado",
@@ -413,14 +412,26 @@
         "idea": "ideas"
       },
       "fixed_short": "la regla fija en vigor",
-      "guard_short": "rechazado: habría empezado trabajo dominado {learned} veces en {of} decisiones, la regla fija {fixed}",
+      "guard_short": "empieza trabajo dominado en {learned} de {of} decisiones, la regla fija en {fixed} de {of}",
       "rests_short": "sin efecto en esta versión",
       "trial_locked": "Bloqueado: se queda como está, sin conservarse ni deshacerse por ninguna medición, hasta que lo desbloquees.",
       "field_measure": "Frente a la regla fija",
       "field_resting": "Sin efecto en esta versión",
       "unmeasured": "se vuelve a medir en la próxima ronda de aprendizaje",
       "view_all": "Ver todo",
-      "view_fewer": "Ver menos"
+      "view_fewer": "Ver menos",
+      "not_running": "Folio no está en marcha: nada mide sus reglas hasta que lo esté",
+      "measured_on_gate": "Repetido sobre {n} decisiones echadas a suertes de la mitad que el aprendiz nunca ve, {when}.",
+      "measured_on_trial": "Repetido sobre {n} decisiones echadas a suertes desde que entró, {when}.",
+      "measured_on_recheck": "Repetido sobre {n} decisiones echadas a suertes de la mitad que el aprendiz nunca ve, en todo el registro, {when}.",
+      "measured_on_check": "Retirado sin repetir nada: no tenía efecto en esta versión, {when}.",
+      "rest": {
+        "unknown": "Esta versión no tiene ese ajuste.",
+        "unreadable": "El valor guardado no se puede leer.",
+        "outside": "Esta versión admite de {low} a {high}.",
+        "order": "Esta versión ordena otros nombres.",
+        "beside": "No puede estar junto a estos valores: {others}."
+      }
     }
   }
 }

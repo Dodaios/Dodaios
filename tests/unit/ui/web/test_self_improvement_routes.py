@@ -53,7 +53,9 @@ def test_the_page_gets_what_was_measured_what_is_in_effect_and_what_the_nights_d
         "folio_policy",
     }
     assert body["daily_use"] is None  # this sandbox has no chat record
-    assert body["folio_policy"] is None  # Folio is not running here
+    # Folio is not running here: its section says so and measures nothing.
+    folio = body["folio_policy"]
+    assert (folio["running"], folio["changes"], folio["measure"]) == (False, [], None)
     status = body["status"]
     assert status["paused"] is False and status["last_night_ms"] > 0
     assert status["locks_readable"] is True and body["locks"] == []
@@ -429,6 +431,7 @@ def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
         http.app.state.folio = SimpleNamespace(store=FolioStore(tmp_path / "folio.db"))
         section = http.get("/api/self-improvement").json()["folio_policy"]
         assert set(section) == {
+            "running",
             "settings",
             "changes",
             "learned_differs",
@@ -438,6 +441,7 @@ def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
             "last_round_ms",
             "round_ms",
         }
+        assert section["running"] is True
         assert section["log"] == {"decisions": 0, "lot": 0} and section["last_round_ms"] == 0
         assert section["measure"] is None, "no learning round has measured anything yet"
         assert section["changes"] == [] and section["learned_differs"] is False

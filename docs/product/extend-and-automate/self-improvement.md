@@ -119,11 +119,13 @@ a repeat, or a stop. It shows what happened, not what caused it.
 has learned something about how it picks its next build. About once a day it may
 propose one changed number or order, such as how often every kind of work is tried
 first. The change goes in only when, replayed on the builds that were drawn by lot,
-it would have started more builds that merged unchanged than the rules as shipped.
-It stays only while new builds keep showing that. The first row compares the rules
-in effect with the rules as shipped, in counts, and says **not certain yet** while
-the range includes zero. Below it each changed value is listed, the newest first.
-Select one to take it back or lock it.
+it would have started more builds that merged unchanged than the rules as shipped
+and than the rules in effect. It is checked again every day, and taken back as
+soon as it does clearly worse than either. The first row compares the rules in
+effect with the rules as shipped, in counts, and says **not certain yet** while the
+range includes zero. Below it each changed value is listed, the newest first, and
+only there. Select one to take it back or lock it. While Ideas & Implementation is
+not running, the section says so and measures nothing.
 
 ## What Runs, When, and What It Costs
 

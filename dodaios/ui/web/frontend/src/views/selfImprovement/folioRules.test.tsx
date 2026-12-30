@@ -2,10 +2,11 @@
  * Folio's own rules on the Self-improvement page, a plain list: the rules in effect
  * against the fixed rule in counts ("x of n", never points), "not certain yet" while the
  * range includes zero, too few decisions said to be too few, the guardrail when it fell
- * (and nothing that contradicts it); every value of them once, the newest first, six rows
- * and the rest behind "View all", opening its case file where it can be taken back and
- * locked; a candidate that waits and is never applied; a value with no effect in this
- * version said so; and no section at all while there is nothing to tell.
+ * as a count; every value of them once, the newest first, six rows and the rest behind
+ * "View all", opening its case file where it can be taken back and locked; a candidate
+ * that waits and is never applied; a value with no effect in this version said so, in the
+ * page's own words; the same on a page with measured work; never again under "In effect",
+ * also while Folio is not running; and no section at all while there is nothing to tell.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -197,7 +198,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(within(detail).getByTestId("si-detail-folio-admitted").textContent).toBe(
       "merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24, better than the fixed rule",
     );
-    expect(detail.textContent).toContain("Replayed on 24 decisions drawn by lot that the learner never saw");
+    expect(detail.textContent).toContain("Replayed on 24 decisions drawn by lot from the half the learner never sees");
     expect(detail.textContent).toContain("against the fixed rule and against the rules without it");
     expect(detail.textContent).toContain("Folio's rule learner");
 
@@ -283,7 +284,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(within(rulesDetail).getByTestId("si-folio-log").textContent).toContain("the learner has not looked yet");
   });
 
-  it("says too few, and when the guardrail fell says only that, never that the rules are better", async () => {
+  it("says too few, and when the guardrail fell says it in counts, never that the rules are better", async () => {
     const gaming: Measurement = {
       ...ADMITTED,
       step: "settle",
@@ -305,12 +306,13 @@ describe("Folio's own rules on the Self-improvement page", () => {
     fireEvent.click(screen.getByTestId("si-folio-change"));
     const detail = await screen.findByTestId("si-change-detail");
     expect(detail.textContent).toContain(
-      "Would have started mastered work 40 times in 40 decisions, the fixed rule 0 times: turned down whatever it scores.",
+      "Would start work the fixed rule counts as mastered in 40 of 40 decisions drawn by lot, the fixed rule in 0 of 40.",
     );
     cleanup();
 
     // The rules in effect would start mastered work more often: certain and ahead in counts,
-    // and still the row and the detail say it is turned down, and nothing says better.
+    // and still the row and the detail say only that, in counts, and nothing says better or
+    // that rules still in effect were turned down.
     installFetch(
       overview(
         [learned()],
@@ -321,21 +323,31 @@ describe("Folio's own rules on the Self-improvement page", () => {
     const guarded = await screen.findByTestId("si-folio-measure");
     expect(guarded.dataset.state).toBe("guard");
     expect(within(guarded).getByTestId("si-folio-measure-meta").textContent).toBe(
-      "turned down: would start mastered work 6 times in 44, the fixed rule 1 · 3 hours ago",
+      "starts mastered work in 6 of 44 decisions, the fixed rule in 1 of 44 · 3 hours ago",
     );
     fireEvent.click(guarded);
     const rulesDetail = await screen.findByTestId("si-folio-detail");
-    expect(within(rulesDetail).getByTestId("si-folio-guard").textContent).toContain("turned down whatever it scores");
+    expect(within(rulesDetail).getByTestId("si-folio-guard").textContent).toBe(
+      "Would start work the fixed rule counts as mastered in 6 of 44 decisions drawn by lot, the fixed rule in 1 of 44.",
+    );
     expect(rulesDetail.textContent).not.toContain("better than the fixed rule");
+    expect(screen.getByTestId("self-improvement-view").textContent).not.toMatch(/turned down|\d+ times/);
   });
 
-  it("says a value has no effect in this version, and why, in its case file", async () => {
+  it("says a value has no effect in this version, and why, in the page's own words", async () => {
+    const outside = { code: "outside", fields: { low: 3, high: 5, step: 1 } };
+    const beside = { code: "beside", fields: { together: [{ name: "cell.mastered_clean", value: 4 }] } };
+    const why = "cell.mastered_span must be 3 to 5, not 11";
     installFetch(
       overview(
         [learned({ state: "live", after: 11 })],
         rules({
-          changes: [{ id: "f1", target: "cell.mastered_span", state: "live", before: 5, after: 11, default: 5, since_ms: NOW - 2 * DAY, locked: false, rests: "cell.mastered_span must be 3 to 5, not 11" }],
-          resting: [{ name: "cell.mastered_span", value: 11, status: "dormant", why: "cell.mastered_span must be 3 to 5, not 11" }],
+          changes: [{ id: "f1", target: "cell.mastered_span", state: "live", before: 5, after: 11, default: 5, since_ms: NOW - 2 * DAY, locked: false, rests: outside }],
+          resting: [
+            { name: "cell.mastered_span", value: 11, status: "dormant", why, ...outside },
+            { name: "choice.sources", value: ["scout", "forum"], status: "dormant", why: "choice.sources orders ['issue']", code: "order", fields: {} },
+            { name: "cell.progress_span", value: 3, status: "dormant", why: "mastered needs more", ...beside },
+          ],
         }),
       ),
     );
@@ -345,8 +357,18 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("no effect in this version · 11 · 2 days ago");
     fireEvent.click(row);
     const rests = await screen.findByTestId("si-detail-folio-rests");
-    expect(rests.textContent).toBe("cell.mastered_span must be 3 to 5, not 11");
+    expect(rests.textContent).toBe("This version allows 3 to 5.");
     expect(screen.getByTestId("si-change-detail").textContent).toContain("No effect in this version");
+    fireEvent.click(within(screen.getByTestId("si-change-detail")).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByTestId("si-folio-measure"));
+    const entries = (await screen.findAllByTestId("si-folio-resting-entry")).map((e) => e.textContent);
+    expect(entries).toEqual([
+      "Last runs a kind of work is judged mastered overThis version allows 3 to 5.",
+      "Whose proposals start first among equal workThis version orders other names.",
+      "Newest runs learning progress comparesIt cannot stand beside these values: Of those, runs that must have merged as built (4).",
+    ]);
+    // The kernel's own words, with their Python lists, are never shown.
+    expect(screen.getByTestId("si-folio-detail").textContent).not.toMatch(/must be|\[|orders \[/);
   });
 
   it("leaves the section out while there is nothing to tell, and without Folio", async () => {
@@ -364,10 +386,60 @@ describe("Folio's own rules on the Self-improvement page", () => {
 
     installFetch(overview([learned()], null));
     renderView();
-    // Without Folio's section its values are listed where every other change is.
-    const [row] = await screen.findAllByTestId("si-change-row");
-    expect(row.textContent).toContain("Last runs a kind of work is judged mastered over");
-    expect(screen.queryByTestId("shelf-si-folio")).toBeNull();
+    // An older backend without the section: a value of Folio's rules is never listed under
+    // "In effect", where it would read as a fourth kind of change.
+    await screen.findByTestId("si-empty");
+    expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
+    expect(screen.queryByTestId("si-stack-kinds")).toBeNull();
+  });
+
+  it("while Folio is not running lists its values in their own section only, and says nothing measures them", async () => {
+    installFetch(overview([learned({ state: "live" })], rules({ running: false, measure: null, last_round_ms: 0, changes: [{ ...rules().changes[0], state: "live" }] })));
+    renderView();
+    const measure = await screen.findByTestId("si-folio-measure");
+    expect(measure.dataset.state).toBe("stopped");
+    expect(within(measure).getByTestId("si-folio-measure-meta").textContent).toBe(
+      "Folio is not running: nothing measures its rules until it runs · the learner has not looked yet",
+    );
+    expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
+    expect(screen.getAllByTestId("si-folio-change")).toHaveLength(1);
+  });
+
+  it("shows the section, and its case file with undo and lock, on a page that also has measured work", async () => {
+    const page = overview([learned({ state: "live" })], rules({ changes: [{ ...rules().changes[0], state: "live" }] }));
+    page.domains = [{ ...page.domains[0], tasks: { practice: 4, select: 4, guard: 2, sealed: 0 }, tasks_total: 10 }];
+    const calls = installFetch(page);
+    renderView();
+    const section = await screen.findByTestId("shelf-si-folio");
+    expect(screen.queryByTestId("si-empty")).toBeNull();
+    // Only Folio's value is in effect: "In effect" never says every value is as shipped.
+    expect(screen.getByTestId("si-stack-none").textContent).toBe(
+      "Nothing else yet: what Folio learned for its own rules is listed under Folio's own rules.",
+    );
+    expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
+    fireEvent.click(within(section).getByTestId("si-folio-change"));
+    const detail = await screen.findByTestId("si-change-detail");
+    fireEvent.click(within(detail).getByTestId("si-detail-undo"));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/self-improvement/changes/f1/undo")).toBe(true));
+  });
+
+  it("marks rules clearly behind the fixed rule as worse, never better", async () => {
+    installFetch(overview([learned({ locked: true })], rules({}, { low: -0.3, high: -0.05, certain: true })));
+    renderView();
+    const measure = await screen.findByTestId("si-folio-measure");
+    expect(measure.dataset.state).toBe("worse");
+    expect(within(measure).getByTestId("si-folio-measure-meta").textContent).toContain("worse than the fixed rule · merged as built in 7 of 30");
+  });
+
+  it("titles a lock on a value of Folio's rules by the value's own title in the page's language", async () => {
+    const page = overview([learned()], rules());
+    const doc = "Among equal kinds of work, whose proposal starts first.";
+    page.locks = [{ surface: "folio_policy", target: "choice.sources", exists: false, set_ms: NOW - DAY, doc, title: doc, policy: null } as never];
+    installFetch(page);
+    renderView();
+    const section = await screen.findByTestId("shelf-si-locks");
+    expect(section.textContent).toContain("Whose proposals start first among equal work");
+    expect(section.textContent).not.toContain(doc);
   });
 
   it("says when the rules in effect were not measured since a value was taken back", async () => {

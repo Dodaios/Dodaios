@@ -8,10 +8,11 @@
  *
  * A replay counts decisions, not tasks, so everything here is said in counts, "x of n",
  * never in points. A range that includes zero is "not certain yet", whatever the counts
- * say, and too few decisions are said to be too few.
+ * say, and too few decisions are said to be too few only where a decision was made on
+ * too few.
  */
 import { fill } from "@/i18n";
-import { FOLIO_POLICY_SURFACE, type FolioCounts, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
+import { FOLIO_POLICY_SURFACE, type FolioCounts, type FolioRest, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
 import { certainty, fmtValue, paramKey } from "./words";
 
 type T = (key: string) => string;
@@ -78,7 +79,8 @@ export function guardFell(counts: FolioCounts | undefined): boolean {
 
 /**
  * The guardrail in counts, only when it fell: a rule that starts work the fixed rule
- * counts as mastered more often games the yardstick, and is refused whatever it scores.
+ * counts as mastered more often games the yardstick. A fact, "x of n"; what came of it is
+ * said by the state beside it.
  */
 export function folioGuard(t: T, counts: FolioCounts | undefined): string {
   if (!counts || !guardFell(counts)) return "";
@@ -87,4 +89,25 @@ export function folioGuard(t: T, counts: FolioCounts | undefined): string {
     fixed: counts.mastered.fixed,
     of: counts.mastered.of,
   });
+}
+
+/** What a measurement replayed, by where it was made (`split`): the gate's half, the decisions since a value went in, or the gate's half of the whole log. */
+export function folioMeasuredOn(t: T, found: Measurement, when: string): string {
+  const split = ["gate", "trial", "recheck", "check"].includes(found.split) ? found.split : "gate";
+  return fill(t(`self_improvement.folio.measured_on_${split}`), { n: found.n, when });
+}
+
+/** Why a value has no effect in this version, in a sentence of the page's own language. */
+export function folioRest(t: T, rest: FolioRest | null | undefined, locale: string): string {
+  if (!rest) return "";
+  const { fields } = rest;
+  if (rest.code === "outside") {
+    return fill(t("self_improvement.folio.rest.outside"), { low: fmtValue(fields.low, locale), high: fmtValue(fields.high, locale) });
+  }
+  if (rest.code === "beside") {
+    const others = (fields.together ?? []).map((other) => `${folioTitle(t, other.name)} (${folioValue(t, other.value, locale)})`);
+    return fill(t("self_improvement.folio.rest.beside"), { others: others.join("; ") });
+  }
+  const known = ["unknown", "unreadable", "order"].includes(rest.code) ? rest.code : "unknown";
+  return t(`self_improvement.folio.rest.${known}`);
 }

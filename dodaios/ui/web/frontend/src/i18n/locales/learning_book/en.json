@@ -137,10 +137,13 @@
       "outcomes": "Accepted {accepted} of {uses}, corrected {corrected}, ignored {ignored}.",
       "held": "Held again on {n} other tasks.",
       "not_held": "Did not hold on {n} other tasks.",
-      "held_decisions": "Held again on {n} new decisions drawn by lot.",
-      "not_held_decisions": "Did not hold on {n} new decisions drawn by lot.",
       "track": "Shown in {shown} of your requests. Went through: {through} of {shown}.",
-      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min})."
+      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min}).",
+      "folio_held_new": "Held on {n} new decisions drawn by lot.",
+      "folio_not_held_new": "Did not hold on {n} new decisions drawn by lot.",
+      "folio_held_log": "Held again on {n} decisions drawn by lot from the half the learner never sees, across the whole log.",
+      "folio_not_held_log": "Did not hold on {n} decisions drawn by lot from the half the learner never sees, across the whole log.",
+      "folio_no_effect": "Taken back: it had no effect in this version."
     },
     "action": {
       "take_back": "Take back",

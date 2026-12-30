@@ -110,8 +110,11 @@ describe("learning book strings", () => {
       "learning_book.proof.": [
         "better", "worse", "unclear", "as_good", "pass", "pass_alone", "cost", "p", "requests", "none",
       ],
-      // A check after a change went in: on tasks, or for Folio's rules on decisions drawn by lot.
-      "learning_book.seen.": ["held", "not_held", "held_decisions", "not_held_decisions"],
+      // A check after a change went in: on tasks, or for Folio's rules on decisions drawn by
+      // lot, new ones (its trial) or the gate's half of the whole log (a recheck).
+      "learning_book.seen.": [
+        "held", "not_held", "folio_held_new", "folio_not_held_new", "folio_held_log", "folio_not_held_log", "folio_no_effect",
+      ],
       "learning_book.track.learned.": ["title", "empty"],
       "learning_book.track.changed.": ["title", "empty"],
     };
