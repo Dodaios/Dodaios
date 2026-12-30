@@ -92,6 +92,9 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _PART = f"{_MAP}::test_each_part_of_a_stop_rule_decides_a_reading"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: A refused merge, then each way the run ended, without a coding run: the gate's light
+#: environment cannot drive one (#2347).
+_REFUSED = "test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note"
 _CHARTER = "tests/unit/folio/test_charter.py"
 #: Where a charter draft stores what it merged; the draft's own lines got its time just before.
 _DRAFT_STORES = "            merged = merge(charter, fresh, found.files)\n"
@@ -748,6 +751,158 @@ MUTANTS: tuple[Mutant, ...] = (
         "if not run.state:\n            return shown",
         (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
         "a settled run comes as its entry of the history, without journal and review facts",
+    ),
+    Mutant(
+        "history-entry-without-note",
+        "record",
+        "loop.py",
+        '            "note": _run_note(run),\n',
+        "",
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "a run of the history opens its entry with Folio's note: what was tried, why it ended",
+    ),
+    Mutant(
+        "closed-entry-without-refusal",
+        "record",
+        "loop.py",
+        '"note": _run_note(run),',
+        '"note": run.note,',
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a run closed after a rule refused its merge says that refusal in its entry",
+    ),
+    Mutant(
+        "merged-entry-says-old-refusal",
+        "record",
+        "loop.py",
+        'if run.note or run.state == "merged":',
+        "if run.note:",
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a merge ends a refusal: the entry of a merged run says what it changed",
+    ),
+    Mutant(
+        "entry-says-refusal-over-note",
+        "record",
+        "loop.py",
+        '"merged":\n        return run.note\n',
+        '"merged":\n'
+        '        return run.note if run.state == "merged"'
+        ' else str(run.data.get("merge_refused") or run.note)\n',
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a run rejected after a refused merge says rejected: Folio's note comes before a refusal",
+    ),
+    Mutant(
+        "history-entry-without-summary",
+        "record",
+        "loop.py",
+        '            "summary": str(data.get("summary") or ""),\n',
+        "",
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "the entry of a merged run says what the change did",
+    ),
+    Mutant(
+        "history-entry-without-links",
+        "record",
+        "loop.py",
+        '            "pr": data.get("pr") if isinstance(data.get("pr"), dict) else None,\n'
+        '            "thread": str(data.get("session_id") or ""),\n',
+        "",
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "a run of the history opens its entry with the pull request and the thread link",
+    ),
+    Mutant(
+        "named-runs-of-one-project",
+        "record",
+        "loop.py",
+        'for known in learned.values()\n            for run, title in known["named_runs"]',
+        "for known in list(learned.values())[:1]\n"
+        '            for run, title in known["named_runs"]',
+        (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
+        "every run a cell names is on the page, in every project that is switched on",
+    ),
+    Mutant(
+        "stopped-run-keeps-review-facts",
+        "record",
+        "loop.py",
+        "        if run.state in RUN_SETTLED:\n            return shown\n",
+        '        if run.state in RUN_SETTLED and run.state != "stopped":\n'
+        "            return shown\n",
+        (f"{_LEARNING}::test_every_way_a_run_settles_makes_it_an_entry_of_the_history",),
+        "a settled run, however it settled, comes as its entry of the history: no journal is read",
+    ),
+    Mutant(
+        "named-runs-once-per-project",
+        "record",
+        "loop.py",
+        '            {**self.run_json(run), "title": title}\n'
+        "            for known in learned.values()\n",
+        '            {**self.run_json(run), "title": title}\n'
+        "            for project in projects\n"
+        "            for known in learned.values()\n",
+        (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
+        "each run a cell names comes once, however many projects there are",
+    ),
+    Mutant(
+        "named-runs-of-switched-off-projects",
+        "record",
+        "loop.py",
+        "learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}",
+        "learned = {p.key: self._learned(p, stamp) for p in projects}",
+        (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
+        "the record and the named runs come for every project that is switched on, no other",
+    ),
+    Mutant(
+        "history-entry-without-work",
+        "record",
+        "loop.py",
+        '            "proposal": run.proposal,\n',
+        "",
+        (
+            f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",
+            f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",
+        ),
+        "a run names its work: the page finds the title and the kind of work by it",
+    ),
+    Mutant(
+        "history-entry-work-in-hand-only",
+        "record",
+        "loop.py",
+        "if run.state in RUN_SETTLED:\n            return shown",
+        "if run.state in RUN_SETTLED:\n"
+        '            return {k: v for k, v in shown.items() if k != "proposal"}',
+        (
+            f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",
+            f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",
+        ),
+        "a settled run keeps its work like work in hand: only the journal and review facts go",
+    ),
+    Mutant(
+        "history-entry-without-agent",
+        "record",
+        "loop.py",
+        "if run.state in RUN_SETTLED:\n            return shown",
+        "if run.state in RUN_SETTLED:\n"
+        '            return {k: v for k, v in shown.items() if k not in ("provider", "agent_id")}',
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "a run of the history shows the agent that built it",
+    ),
+    Mutant(
+        "history-entry-without-branch",
+        "record",
+        "loop.py",
+        "if run.state in RUN_SETTLED:\n            return shown",
+        "if run.state in RUN_SETTLED:\n"
+        '            return {k: v for k, v in shown.items() if k != "branch"}',
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "a run of the history without a pull request shows its branch",
+    ),
+    Mutant(
+        "history-entry-dated-by-start",
+        "record",
+        "loop.py",
+        '"updated_ms": run.updated_ms,',
+        '"updated_ms": run.started_ms,',
+        (f"{_LEARNING}::test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded",),
+        "a run of the history is dated by when it ended",
     ),
     Mutant(
         "source-time-oldest",

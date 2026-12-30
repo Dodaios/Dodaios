@@ -403,11 +403,24 @@ runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 from it, as `named_runs`, come the runs a cell names that the window lacks,
 however old, each with the title of its work, so each of a cell's last runs
 can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
-run, in either list, is an entry of the history: it comes without its journal
-and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
-`loop.py`), which only the detail of work in hand or in review shows, and its
-journal is not read.
+cell, read from the project's 400 newest runs (`record.RUNS_READ`), in every
+project that is switched on. A settled run, in either list, is an entry of the
+history: it comes without its journal and the review facts (`tests`,
+`changed`, `critic`; `REVIEW_FACTS` in `loop.py`), which only the detail of
+work in hand or in review shows, and its journal is not read. It keeps every
+other fact of a run, and with them all its row and its entry show: its work
+(`proposal`, by which the page finds the title and the kind of work), its
+project, how and when it ended (`state`, `updated_ms`), the agent that built it
+(`provider`, `agent_id`), its `pr` or, without one, its `branch` (the title as
+well once its work has left the page), its `thread`, Folio's `note` (why it
+failed, was declined or closed) and the `summary` of what a merge changed.
+Without a note of Folio's, the `note` of a run that has not merged is why its
+merge was refused, if it was: a run closed after a rule refused its merge says
+that refusal, and one the person rejected after it says `rejected`. A merge ends
+a refusal: the entry of a run that merged after a refused attempt says what the
+merge changed; the refusal stays in its journal. The page shows that summary for
+a merge only: the entry of a run that ended any other way never says what its
+change would have done.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's

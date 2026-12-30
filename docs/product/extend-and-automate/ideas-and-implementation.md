@@ -135,10 +135,12 @@ desktop app. To turn the work down, close the pull request on GitHub.
 - **Request changes** sends your words to the coding agent.
 - **Reject** deletes the branch after one confirmation.
 
-**History** keeps finished and abandoned work. **Learned** shows what your
-assistant counted about its own work: which kinds go well, which it has mastered
-or is losing ground on, which kinds of work and sources of ideas it is resting,
-and the lessons it gives the next coding agent.
+**History** keeps finished and abandoned work. A row with a pull request opens it
+in the side panel; any other row opens its entry. The entry says what a merge
+changed, or why the work ended without one, such as a merge that was refused.
+**Learned** shows what your assistant counted about its own work: which kinds go
+well, which it has mastered or is losing ground on, which kinds of work and
+sources of ideas it is resting, and the lessons it gives the next coding agent.
 
 ## Write a Charter
 
