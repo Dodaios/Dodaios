@@ -866,9 +866,12 @@ The question about worth is tested on a fake clock (`test_folio_worth.py`):
 nine weeks of passes every three hours ask no more than one question in any
 7 days, an unanswered question counts nowhere, and two "not worth it" in a row
 rest the kind of goal. Its constants are pinned as "Was it worth it?" writes
-them (3 days, 14 days, 1,000 characters), and a pass while nothing
-qualifies is counted in SQLite's own steps: ten times the history takes about
-as many. Its mutants are in the `folio-mutants` gate (area `worth`).
+them (7 days, 3 days, 14 days, 28 days, 1,000 characters); Folio's own pass
+asks about a run merged 14 days less a millisecond ago and not about one merged
+14 days ago; a pass while nothing qualifies is counted in SQLite's own steps:
+ten times the history takes about as many; and a `folio.db` from before the
+two indexes gets them when it is opened. Its mutants are in the
+`folio-mutants` gate (area `worth`).
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

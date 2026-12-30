@@ -12,11 +12,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { FolioView } from "@/views/FolioView";
-import { loadLocaleChunk, setUiLanguage } from "@/i18n";
+import { loadLocaleChunk, setUiLanguage, translate, type UiLanguage } from "@/i18n";
 import { normalizeOverview, type FolioOverview } from "@/lib/folioApi";
 import type { FolioWorthQuestion } from "@/lib/folioWorth";
 import { useEventStore } from "@/store/events";
 import { worthOverview } from "./testFixtures";
+import { worthCount } from "./Worth";
 
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
 
@@ -76,6 +77,101 @@ beforeAll(async () => {
   setUiLanguage("en");
   await loadLocaleChunk("folio");
 });
+
+/** Every language the page ships a catalog of Folio's words in. */
+const SHIPPED = Object.keys(import.meta.glob("../../i18n/locales/folio/*.json"))
+  .map((path) => path.replace(/^.*\/([^/]+)\.json$/, "$1"))
+  .sort();
+
+/**
+ * What each language says, word for word as its catalog has it: a count of one
+ * answer as one and of several as several, whatever the "worth it" among them
+ * (none of 1 too few, 1 of 2 too few, 1 of 3, none of 1), the answers of the
+ * page's level goal (1 of 1) and of its kind of work (3 of 4), and a merged
+ * change in its row and in its detail.
+ */
+const SAID: Record<UiLanguage, { counts: string[]; level: string; cell: string; row: string; merged: RegExp }> = {
+  en: {
+    counts: ["worth it: 0 of 1 answer, too few to say", "worth it: 1 of 2 answers, too few to say", "worth it: 1 of 3 answers", "worth it: 0 of 1 answer"],
+    level: " · worth it: 1 of 1 answer, too few to say",
+    cell: " · worth it: 3 of 4 answers",
+    row: "Fix · Merged",
+    merged: /^Fix · merged \S.*$/,
+  },
+  de: {
+    counts: [
+      "hat sich gelohnt: 0 von 1 Antwort, zu wenige für eine Aussage", // i18n-allow: German UI fixture.
+      "hat sich gelohnt: 1 von 2 Antworten, zu wenige für eine Aussage", // i18n-allow: German UI fixture.
+      "hat sich gelohnt: 1 von 3 Antworten", // i18n-allow: German UI fixture.
+      "hat sich gelohnt: 0 von 1 Antwort", // i18n-allow: German UI fixture.
+    ],
+    level: " · hat sich gelohnt: 1 von 1 Antwort, zu wenige für eine Aussage", // i18n-allow: German UI fixture.
+    cell: " · hat sich gelohnt: 3 von 4 Antworten", // i18n-allow: German UI fixture.
+    row: "Fehlerbehebung · Zusammengeführt", // i18n-allow: German UI fixture.
+    merged: /^Fehlerbehebung · zusammengeführt am \S.*$/, // i18n-allow: German UI fixture.
+  },
+  es: {
+    counts: [
+      "valió la pena: 0 de 1 respuesta, muy pocas para decir algo",
+      "valió la pena: 1 de 2 respuestas, muy pocas para decir algo",
+      "valió la pena: 1 de 3 respuestas",
+      "valió la pena: 0 de 1 respuesta",
+    ],
+    level: " · valió la pena: 1 de 1 respuesta, muy pocas para decir algo",
+    cell: " · valió la pena: 3 de 4 respuestas",
+    row: "Corrección · Fusionada",
+    merged: /^Corrección · fusionado el \S.*$/,
+  },
+  pt: {
+    counts: ["valeu a pena: 0 de 1 resposta, poucas para dizer algo", "valeu a pena: 1 de 2 respostas, poucas para dizer algo", "valeu a pena: 1 de 3 respostas", "valeu a pena: 0 de 1 resposta"],
+    level: " · valeu a pena: 1 de 1 resposta, poucas para dizer algo",
+    cell: " · valeu a pena: 3 de 4 respostas",
+    row: "Correção · Integrado",
+    merged: /^Correção · integrada em \S.*$/,
+  },
+  zh: {
+    counts: ["值得：1 个回答中 0 个，太少，还说明不了什么", "值得：2 个回答中 1 个，太少，还说明不了什么", "值得：3 个回答中 1 个", "值得：1 个回答中 0 个"],
+    level: " · 值得：1 个回答中 1 个，太少，还说明不了什么",
+    cell: " · 值得：4 个回答中 3 个",
+    row: "修复 · 已合并",
+    merged: /^修复 · 合并于 \S.*$/,
+  },
+};
+
+/** The counts `SAID[lang].counts` words, in its order. */
+const COUNTS = [
+  { worth: 0, not_worth: 1, answered: 1, too_few: true, needed: 3 },
+  { worth: 1, not_worth: 1, answered: 2, too_few: true, needed: 3 },
+  { worth: 1, not_worth: 2, answered: 3, too_few: false, needed: 3 },
+  { worth: 0, not_worth: 1, answered: 1, too_few: false, needed: 3 },
+];
+
+/** The page in `lang`, with its catalog of Folio's words loaded. */
+async function speak(lang: UiLanguage) {
+  setUiLanguage(lang);
+  await loadLocaleChunk("folio");
+}
+
+/** The rows of the weekly question the list shows, every section opened in full. */
+function questionRows(): (string | undefined)[] {
+  for (const more of screen.queryAllByTestId("folio-view-all")) {
+    if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+  }
+  return screen
+    .queryAllByTestId("folio-row")
+    .filter((row) => row.dataset.type === "worth")
+    .map((row) => row.dataset.key);
+}
+
+/** The kinds of work the pills offer, "all" first. */
+async function pills(): Promise<(string | undefined)[]> {
+  await screen.findByTestId("folio-inbox");
+  return screen.getAllByTestId("folio-kind").map((pill) => pill.dataset.kind);
+}
+
+function pick(kind: string | undefined) {
+  fireEvent.click(screen.getAllByTestId("folio-kind").find((pill) => pill.dataset.kind === kind)!);
+}
 
 /** The weekly question about a goal for level 2 of Harbor Notes, met at a cost. */
 function goalQuestion(): FolioWorthQuestion {
@@ -341,6 +437,9 @@ describe("the answers, counted", () => {
     const met = await openRow("goal:g-nudges");
     expect(within(met).getByTestId("folio-goal-state").textContent).toBe("Met · worth it: 0 of 2 answers, too few to say");
     expect(within(met).getByTestId("folio-worth-rest").textContent).toMatch(/^Not worth it twice in a row: Nova sets no goal of this kind until .+\.$/);
+    // The question is on: nothing says it was switched off, and nothing offers to ask again.
+    expect(within(met).queryByTestId("folio-worth-off")).toBeNull();
+    expect(within(met).queryByTestId("folio-worth-on")).toBeNull();
     fireEvent.click(screen.getByTestId("folio-back"));
     const level = await openRow("goal:g-level");
     // One answer is "1 answer"; the count is part of the state's text, so the two wrap as one line, never two columns.
@@ -356,11 +455,43 @@ describe("the answers, counted", () => {
   });
 
   it("say one answer as one, in every language", async () => {
-    setUiLanguage("de");
-    await loadLocaleChunk("folio");
+    expect(Object.keys(SAID).sort(), "every language the page ships is checked").toEqual(SHIPPED);
+    for (const lang of SHIPPED as UiLanguage[]) {
+      await speak(lang);
+      renderView();
+      const level = await openRow("goal:g-level");
+      expect(within(level).getByTestId("folio-goal-worth").textContent, lang).toBe(SAID[lang].level);
+      fireEvent.click(screen.getByTestId("folio-back"));
+      const cell = await openRow("cell:scout:fix:1");
+      expect(within(cell).getByTestId("folio-cell-worth").textContent, lang).toBe(SAID[lang].cell);
+      cleanup();
+    }
+  });
+
+  it("say several answers as several and one as one, whatever the worth it among them, in every language", async () => {
+    for (const lang of SHIPPED as UiLanguage[]) {
+      await speak(lang);
+      expect(
+        COUNTS.map((counted) => worthCount(translate, counted)),
+        lang,
+      ).toEqual(SAID[lang].counts);
+    }
+  });
+
+  it("say nothing of a rest whose day has passed while the page stood open", async () => {
+    state.record[0].worth.goals[1].rest_until_ms = Date.now() - 1000;
     renderView();
-    const level = await openRow("goal:g-level");
-    expect(within(level).getByTestId("folio-goal-worth").textContent).toBe(" · hat sich gelohnt: 1 von 1 Antwort, zu wenige für eine Aussage"); // i18n-allow: German UI fixture.
+    const met = await openRow("goal:g-nudges");
+    expect(within(met).getByTestId("folio-goal-worth").textContent).toBe(" · worth it: 0 of 2 answers, too few to say");
+    expect(within(met).queryByTestId("folio-worth-note-line")).toBeNull();
+  });
+
+  it("with the question switched off, a resting kind says both until when it rests and how to ask again", async () => {
+    state.worth = { asking: false, question: null };
+    renderView();
+    const met = await openRow("goal:g-nudges");
+    expect(within(met).getByTestId("folio-worth-rest")).toBeTruthy();
+    expect(within(met).getByTestId("folio-worth-off").textContent).toContain("You switched off the weekly question about worth.");
   });
 
   it("stand beside the outcomes of a kind of work, as a count once there are enough", async () => {
@@ -371,6 +502,56 @@ describe("the answers, counted", () => {
     const other = await openRow("cell:scout:prototype:3");
     expect(within(other).queryByTestId("folio-cell-worth")).toBeNull();
     expect(within(other).queryByTestId("folio-worth-note-line")).toBeNull();
+  });
+});
+
+describe("a merged change, in every language", () => {
+  it("is called merged in its row and in its detail with the words of its catalog", async () => {
+    for (const lang of SHIPPED as UiLanguage[]) {
+      await speak(lang);
+      renderView();
+      const needs = await screen.findByTestId("folio-group-needs");
+      const row = within(needs)
+        .getAllByTestId("folio-row")
+        .find((found) => found.dataset.type === "worth")!;
+      expect(within(row).getByTestId("folio-row-facts").textContent, lang).toBe(SAID[lang].row);
+      fireEvent.click(row);
+      expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-worth-about").textContent, lang).toMatch(SAID[lang].merged);
+      cleanup();
+    }
+  });
+});
+
+describe("the kinds of work", () => {
+  it("keep the question about a change under its own kind of work, and under no other", async () => {
+    renderView();
+    const kinds = await pills();
+    expect(kinds).toContain("fix");
+    pick("fix");
+    expect(questionRows()).toEqual(["worth:run-r-dates"]);
+    for (const other of kinds.filter((kind) => kind !== "all" && kind !== "fix")) {
+      pick(other);
+      expect(questionRows(), other).toEqual([]);
+    }
+    pick("all");
+    expect(questionRows()).toEqual(["worth:run-r-dates"]);
+  });
+
+  it("gain none from a question about a goal, which stands under All only", async () => {
+    state.worth!.question = null;
+    renderView();
+    const without = await pills();
+    cleanup();
+    state = worthOverview();
+    state.worth!.question = goalQuestion();
+    renderView();
+    expect(await pills()).toEqual(without);
+    for (const kind of without.filter((name) => name !== "all")) {
+      pick(kind);
+      expect(questionRows(), kind).toEqual([]);
+    }
+    pick("all");
+    expect(questionRows()).toEqual(["worth:goal-g-level"]);
   });
 });
 
@@ -387,5 +568,8 @@ describe("the contract", () => {
     expect(read.worth?.question?.about).toBe("goal");
     expect(read.worth?.question?.facts.subject).toBe("2");
     expect(read.record[0].worth.goals[0]).toEqual({ kind: "level", worth: 2, not_worth: 1, answered: 3, too_few: false, needed: 3, rest_until_ms: 5 });
+    // A count that does not say whether it is too few reads as too few, never as enough to say anything.
+    const unsaid = normalizeOverview({ record: [{ project: "k", worth: { cells: [{ source: "scout", kind: "fix", level: 1, worth: 3, not_worth: 0, answered: 3 }] } }] });
+    expect(unsaid.record[0].worth.cells[0].too_few).toBe(true);
   });
 });

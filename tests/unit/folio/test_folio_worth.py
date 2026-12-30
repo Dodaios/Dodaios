@@ -193,14 +193,15 @@ def test_never_more_than_one_question_in_seven_days(tmp_path: Path, clock: SimCl
 
 
 def test_the_next_question_waits_the_whole_week(plain: FolioStore) -> None:
-    """Seven days from the last question asked, to the millisecond, answered or not."""
+    """Seven days from the last question asked, to the millisecond, answered or not: the
+    week written as docs/folio.md writes it, so a longer or a shorter one fails here."""
     runs = [ended(f"r{n}", f"p{n}", "merged", 1_000 + n) for n in range(4)]
     proposals = [proposal(f"p{n}", kind=("fix", "test", "chore", "feature")[n]) for n in range(4)]
     start = 2 * DAY
     assert worth.step(plain, _here(), _facts(runs, proposals), start)
     first = worth.questions(plain)[0]
     worth.answer(plain, first.id, "worth", "", start + HOUR)  # answering early changes nothing
-    almost = start + worth.WEEK_MS - 1
+    almost = start + 7 * DAY - 1
     assert worth.step(plain, _here(), _facts(runs, proposals), almost) is False
     assert len(worth.questions(plain)) == 1
     assert worth.step(plain, _here(), _facts(runs, proposals), almost + 1)
@@ -250,6 +251,39 @@ def test_what_finished_in_the_last_fourteen_days_can_be_asked_about_and_nothing_
     runs = [ended("r-inside", "p1", "merged", inside), ended("r-edge", "p1", "merged", edge)]
     found = worth.candidates(plain, KEY, runs, [proposal("p1")], now)
     assert sorted(c.ref for c in found) == ["g-inside", "r-inside"]
+
+
+@pytest.mark.parametrize(("age", "asked_about_it"), [(14 * DAY - 1, True), (14 * DAY, False)])
+def test_folio_s_pass_asks_about_a_run_merged_up_to_fourteen_days_ago(
+    tmp_path: Path, clock: SimClock, age: int, asked_about_it: bool
+) -> None:
+    """docs/folio.md: a merged run "from the last 14 days", through Folio's own pass and
+    its reader of merged runs. A review held the question back since the merge; once it
+    is decided, a run merged fourteen days less a millisecond ago is asked about, one
+    merged fourteen days ago to the millisecond is not, and the pass asks about newer
+    work instead."""
+    store = _store(tmp_path)
+    _project(store)
+    folio = _folio(store)
+    merged = _merge(store, 1)
+    held = Proposal(id="held", project=KEY, source="scout", kind="test", title="t", prompt="x")
+    review = store.save_run(store.open_run(held, 1), state="review")
+    clock.advance(DAY)
+    folio.learn()
+    assert worth.questions(store) == [], "a run waits for review: nothing is asked"
+    store.save_run(review, state="closed")
+    clock.ms = merged.updated_ms + age - 1  # the pass reads the clock once: at ``age``
+    folio.learn()
+    asked = [(q.about, q.ref, q.asked_ms - q.finished_ms) for q in worth.questions(store)]
+    if asked_about_it:
+        assert asked == [("run", merged.id, age)]
+    else:
+        assert asked == []
+        newer = _merge(store, 2, kind="chore")
+        clock.advance(HOUR)
+        folio.learn()
+        assert [(q.about, q.ref) for q in worth.questions(store)] == [("run", newer.id)]
+    store.close()
 
 
 # ------------------------------------------------------------------ where the answer teaches most
@@ -429,6 +463,31 @@ def test_each_project_s_record_on_the_page_holds_only_its_own_answers(
         ("test", 0, 1)
     ]
     assert records["other"]["goals"] == []
+    store.close()
+
+
+def test_the_record_on_the_page_says_when_a_rest_ends_and_0_once_it_has(
+    tmp_path: Path, clock: SimClock
+) -> None:
+    """``record[].worth.goals[].rest_until_ms`` as ``GET /api/folio`` carries it: the moment
+    a resting kind of goal opens again while it rests, 28 days after the second "not
+    worth it", and 0 once that moment has passed, as the contract says."""
+    store = _store(tmp_path)
+    _project(store)
+    start = clock.peek()
+    _ask_and_answer(store, "n1", "nudges", "not_worth", start)
+    second = _ask_and_answer(store, "n2", "nudges", "not_worth", start + 7 * DAY)
+    until = second.closed_ms + 28 * DAY
+    folio = _folio(store)
+
+    def rests() -> list[tuple[str, int]]:
+        (known,) = folio._overview()["record"]
+        return [(goal["kind"], goal["rest_until_ms"]) for goal in known["worth"]["goals"]]
+
+    clock.ms = until - HOUR
+    assert rests() == [("nudges", until)]
+    clock.ms = until + HOUR
+    assert rests() == [("nudges", 0)]
     store.close()
 
 
@@ -1112,3 +1171,32 @@ def test_a_pass_reads_what_finished_in_the_period_never_the_whole_history(
 
     short, long = steps_with(10), steps_with(100)
     assert long < 1.2 * short, (short, long)
+
+
+def test_a_folio_db_from_before_the_question_gets_the_indexes_its_pass_reads_through(
+    tmp_path: Path,
+) -> None:
+    """The pass reads the merged runs and the met goals of the period through an index on
+    each. A ``folio.db`` written before those indexes, with its runs and goals, gets both
+    when the app opens it, on the columns the pass filters by."""
+    path = tmp_path / "folio.db"
+    old = FolioStore(path)
+    _merge(old, 1)
+    _met(old, "g1", "nudges", 2 * DAY)
+    old.close()
+    raw = sqlite3.connect(path)  # the file as an older Folio left it
+    raw.execute("DROP INDEX runs_project")
+    raw.execute("DROP INDEX goals_settled")
+    raw.commit()
+    raw.close()
+    store = FolioStore(path)
+    conn, _lock = store.database()
+
+    def columns(index: str) -> list[str]:
+        return [str(row[2]) for row in conn.execute(f"PRAGMA index_info({index})")]
+
+    assert columns("runs_project") == ["project", "state", "updated_ms"]
+    assert columns("goals_settled") == ["project", "state", "settled_ms"]
+    assert [r.state for r in store.runs(project=KEY)] == ["merged"]
+    assert [g.id for g in store.goals(KEY)] == ["g1"]
+    store.close()
