@@ -27,6 +27,8 @@
       "waiting": "Waiting…",
       "signed_in": "Signed in",
       "signed_in_as": "Signed in as {account}",
+      "found_login": "Already signed in on this computer",
+      "add_login": "Add",
       "key_saved": "API key saved",
       "plans_or_key": "{plans}, or an API key",
       "key_only": "API key",

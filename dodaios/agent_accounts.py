@@ -67,7 +67,7 @@ import stat
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -186,6 +186,14 @@ class AgentAccount:
     label: str
     config_dir: Path
     builtin: bool = False
+    #: The folder is the person's, made outside this app (:func:`adopt_login`).
+    #: Its login is used as it is; nothing in it is ever changed or erased.
+    external: bool = False
+
+    @property
+    def keeps_own_setup(self) -> bool:
+        """Whether the folder has the person's own setup, so none is carried into it."""
+        return self.builtin or self.external
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -194,6 +202,7 @@ class AgentAccount:
             "label": self.label,
             "config_dir": str(self.config_dir),
             "builtin": self.builtin,
+            **({"external": True} if self.external else {}),
         }
 
 
@@ -219,8 +228,20 @@ class AccountSnapshot:
             "message": self.message,
             "email": self.email,
             "tier": self.tier,
+            "plan": self.plan,
             "warning": self.warning,
         }
+
+    @property
+    def plan(self) -> str:
+        """The plan as its vendor names it ("Claude Max"); ``""`` when the login does not say."""
+        if not (self.connected and self.mode == "subscription" and self.tier):
+            return ""
+        if self.account.platform == "claude":
+            from dodaios.claude_auth import subscription_label
+
+            return subscription_label(self.tier)
+        return self.tier
 
 
 # ---------------------------------------------------------------- storage
@@ -421,6 +442,7 @@ def _parse_account(raw: Any) -> AgentAccount | None:
         label=label.strip()[:MAX_LABEL_CHARS],
         config_dir=directory,
         builtin=False,
+        external=raw.get("external") is True,
     )
 
 
@@ -540,12 +562,7 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
     clean_label = (label or "").strip()[:MAX_LABEL_CHARS]
     if not clean_label:
         raise AccountError("An account needs a name.")
-    existing = [a for a in list_accounts(platform) if not a.builtin]
-    if len(existing) >= MAX_ACCOUNTS_PER_PLATFORM:
-        raise AccountError(
-            f"{_display(platform)} already has the maximum of "
-            f"{MAX_ACCOUNTS_PER_PLATFORM} extra accounts."
-        )
+    _refuse_when_full(platform)
     account_id = f"{platform}:{uuid4().hex[:12]}"
     directory = _accounts_root() / platform / f"{_slug(clean_label)}-{account_id[-6:]}"
     try:
@@ -559,12 +576,72 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
         config_dir=directory,
         builtin=False,
     )
+    return _store_account(account)
+
+
+def _refuse_when_full(platform: Platform) -> None:
+    existing = [a for a in list_accounts(platform) if not a.builtin]
+    if len(existing) >= MAX_ACCOUNTS_PER_PLATFORM:
+        raise AccountError(
+            f"{_display(platform)} already has the maximum of "
+            f"{MAX_ACCOUNTS_PER_PLATFORM} extra accounts."
+        )
+
+
+def _store_account(account: AgentAccount) -> AgentAccount:
     with _WRITE_LOCK:
         state = _store_for_update()
         state["accounts"] = [*state["accounts"], account.to_dict()]
         _write_store(state)
-    logger.info("Agent accounts: added {} account {!r}", platform, clean_label)
+    logger.info("Agent accounts: added {} account {!r}", account.platform, account.label)
     return account
+
+
+def found_logins(platform: Platform) -> list[AccountSnapshot]:
+    """Subscriptions of this CLI that are signed in beside its own folder and not added yet.
+
+    Whoever uses two subscriptions in a terminal gives the CLI a second folder
+    next to its own (``~/.claude-work`` beside ``~/.claude``). Offered is what
+    this app can run without a new sign-in, and only another identity: a backup
+    of the main folder holds the same login. A few small file reads, no process.
+    """
+    known = snapshots(platform)
+    taken = {os.path.realpath(s.account.config_dir) for s in known}
+    identities = {s.email.lower() for s in known if s.connected and s.email}
+    native = Path(os.path.expanduser(_native_dir_template(platform)))
+    try:
+        beside = sorted(p for p in native.parent.glob(f"{native.name}?*") if p.is_dir())
+    except OSError as exc:
+        logger.info("Agent accounts: {} could not be searched: {}", native.parent, exc)
+        return []
+    found: list[AccountSnapshot] = []
+    for folder in beside:
+        if os.path.realpath(folder) in taken:
+            continue
+        name = folder.name.removeprefix(native.name).strip("-_. ") or folder.name
+        login = describe(
+            AgentAccount("", platform, name[:MAX_LABEL_CHARS], folder, external=True)
+        )
+        if not login.connected or login.mode != "subscription" or not login.email:
+            continue
+        if login.email.lower() not in identities:
+            identities.add(login.email.lower())
+            found.append(login)
+    return found
+
+
+def adopt_login(platform: Platform, config_dir: str) -> AgentAccount:
+    """Add one of :func:`found_logins` by its folder. Nothing is copied or signed in."""
+    if platform not in platforms():
+        raise AccountError(f"Unknown platform: {platform}")
+    login = next(
+        (s.account for s in found_logins(platform) if str(s.account.config_dir) == config_dir),
+        None,
+    )
+    if login is None:
+        raise AccountError("That login is not there any more.")
+    _refuse_when_full(platform)
+    return _store_account(replace(login, id=f"{platform}:{uuid4().hex[:12]}"))
 
 
 def rename_account(account_id: str, label: str) -> AgentAccount:
@@ -587,13 +664,7 @@ def rename_account(account_id: str, label: str) -> AgentAccount:
                 entries.append(entry)
         state["accounts"] = entries
         _write_store(state)
-    return AgentAccount(
-        id=account.id,
-        platform=account.platform,
-        label=clean_label,
-        config_dir=account.config_dir,
-        builtin=False,
-    )
+    return replace(account, label=clean_label)
 
 
 def set_active(platform: Platform, account_id: str) -> AgentAccount:
@@ -617,7 +688,8 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
     """Forget an added account, optionally erasing its directory.
 
     ``remove_files=False`` is the default on purpose: forgetting is reversible
-    (re-add and point at the same folder), erasing a login is not.
+    (re-add and point at the same folder), erasing a login is not. The folder of
+    an ``external`` account is the person's own and stays either way.
     """
     account = resolve(account_id)
     if account is None:
@@ -635,7 +707,7 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
             platform: value for platform, value in state["active"].items() if value != account_id
         }
         _write_store(state)
-    if remove_files:
+    if remove_files and not account.external:
         try:
             shutil.rmtree(account.config_dir)
         except OSError as exc:
@@ -996,9 +1068,10 @@ def inherit_default_mode(
     opens in the CLI's own fallback, which is the behaviour that existed before.
     """
     account = resolve(account_id)
-    if account is None or account.platform != platform or account.builtin:
+    if account is None or account.platform != platform or account.keeps_own_setup:
         # The built-in account reads the native directory itself. Nothing was
         # redirected, so nothing was lost, so there is nothing to carry over.
+        # An external folder has the setup the person gave it.
         return False
     spec = _MODE_FILES.get(platform)
     if spec is None:
@@ -1260,7 +1333,7 @@ def login_renewed_since(platform: Platform, account_id: str | None, marker: floa
 
 
 def _describe_codex(account: AgentAccount) -> AccountSnapshot:
-    from dodaios.codex_auth import codex_login_in
+    from dodaios.codex_auth import codex_login_in, codex_plan_in
 
     connected, mode, email = codex_login_in(account.config_dir)
     if not connected:
@@ -1277,6 +1350,7 @@ def _describe_codex(account: AgentAccount) -> AccountSnapshot:
             mode="subscription",
             message=f"Signed in via ChatGPT ({email})." if email else "Signed in via ChatGPT.",
             email=email,
+            tier=codex_plan_in(account.config_dir),
         )
     return AccountSnapshot(
         account=account,

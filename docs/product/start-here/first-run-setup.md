@@ -68,6 +68,17 @@ by what is already ready on your machine:
    copy button and **Check again**, so you never have to trigger a failed click
    just to find the install command.
 
+Each installed CLI also shows its version. Where its login file names them, the
+row shows the account and the plan, for example *Claude Max* or *ChatGPT Plus*.
+
+If you already use a second subscription, its login sits in a folder beside the
+CLI's own, such as `~/.claude-work` or `~/.codex-work`. Setup lists it as
+**Already signed in on this computer**. Select **Add** to use it without signing
+in again. Dodaios never adds one by itself, because running work can move on to
+another added subscription when one is used up. It uses the folder as it is and
+never changes or deletes it. Logins in other places are not found; add those
+under **Settings > API Keys**.
+
 Use the language pills in the top-right corner (**EN**, **DE**, **ES**, **中文**,
 **PT**) if you prefer another interface language. Select **Skip for now** if you
 want to explore the app first and connect a provider later on the **API Keys**
