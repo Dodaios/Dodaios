@@ -341,6 +341,29 @@ describe("LearningBookView", () => {
     expectNoRawKeys();
   });
 
+  it("says a note from SOUL.md rests on the person's words; only a how-to on a tool that failed", async () => {
+    // The memory's notebooks call SOUL.md's entries notes too (loops.py): kind alone does not make a how-to.
+    const soul = entry({
+      id: "memory:s1",
+      loop: "memory",
+      track: "learned",
+      kind: "note",
+      what: "Keeps its answers short.",
+      source: { loop: "memory", section: "agent-instructions", ref: "s1", evidence: "keep it short", count: null },
+      expected: { kind: "remembered", target: "soul" },
+      facts: { target: "soul", via: "", store: "notebook" },
+    });
+    installFetch(book({ learned: { entries: [MEMORY, soul, NOTE], total: 3, next_before_ms: null } }));
+    show();
+    await rows();
+    let detail = await openDetail(soul.id);
+    expect(detail.getByTestId("lb-detail-meta").textContent).toBe("Memory and notes · Note · In effect · yesterday");
+    expect(detail.getByTestId("lb-from").textContent).toBe("Memory and notes · you said: “keep it short”");
+    await closeDetail();
+    detail = await openDetail(NOTE.id);
+    expect(detail.getByTestId("lb-from").textContent).toBe("Memory and notes · written after a tool failed and a later call worked");
+  });
+
   it("keeps the two tracks apart, Changed first, each newest first", async () => {
     installFetch(
       book({
@@ -961,15 +984,25 @@ describe("LearningBookView rows in time", () => {
       const when = within(el).getByTestId("lb-when");
       const facts = within(el).getByTestId("lb-facts");
       expect(meta.lastElementChild).toBe(when);
-      // The time keeps its width; only the facts before it are cut, with an ellipsis.
-      expect(meta.className).toContain("min-w-0");
-      expect(meta.className).not.toContain("truncate");
-      expect(when.className).toContain("shrink-0");
-      expect(when.className).not.toContain("truncate");
-      expect(facts.className).toContain("min-w-0");
-      expect(facts.className).toContain("truncate");
       expect(when.textContent!.startsWith(" · ")).toBe(true);
       expect(meta.textContent).toBe(`${facts.textContent}${when.textContent}`);
+      // jsdom lays nothing out, so the classes that do it on screen are pinned, each for what it does.
+      // The row sets the icon, the column and the mark side by side, from the top;
+      const button = within(el).getByTestId("lb-row");
+      expect(button.classList).toContain("flex");
+      expect(button.classList).toContain("items-start");
+      // the column takes the room they leave and may narrow below its text,
+      expect(new Set(meta.parentElement!.classList)).toEqual(new Set(["min-w-0", "flex-1"]));
+      // so the title stays on one line, cut with an ellipsis,
+      const what = within(el).getByTestId("lb-what");
+      expect(what.classList).toContain("block");
+      expect(what.classList).toContain("truncate");
+      // and so does the quiet line under it: one flex row that neither wraps nor stacks,
+      expect(new Set(meta.classList)).toEqual(new Set(["mt-0.5", "flex", "min-w-0", "text-meta", "text-muted-foreground"]));
+      // in which only the facts give way, with an ellipsis,
+      expect(new Set(facts.classList)).toEqual(new Set(["min-w-0", "truncate"]));
+      // while the time keeps its width and the space before its " · ", which a flex item would drop.
+      expect(new Set(when.classList)).toEqual(new Set(["shrink-0", "whitespace-pre"]));
     }
   });
 
