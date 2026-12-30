@@ -86,7 +86,7 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.core.calling_program import ANYBODY, an_agents, remember, remember_the_app
+from dodaios.core.calling_program import ANYBODY, an_agents, can_look, remember, remember_the_app
 
 #: Bumped only for an incompatible change; a client leaves a host speaking
 #: another version alone (it may hold turns from before an update).
@@ -272,6 +272,7 @@ class TurnHost:
         from dodaios.terminal.pty_host import host_process_times
 
         remember_the_app(self._app)
+        can_look()  # while this process still has files to spare
         server = await asyncio.start_server(
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
