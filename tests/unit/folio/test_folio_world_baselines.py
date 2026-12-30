@@ -13,8 +13,6 @@ and the claims are in reach; it is not Folio's rule.
 
 from __future__ import annotations
 
-import pytest
-
 from tests.folio_world import claims, worlds
 
 
@@ -50,9 +48,12 @@ def test_the_baselines_differ_from_each_other() -> None:
     assert lot != frozen
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: choice by learning progress")
 def test_folio_beats_both_baselines_by_the_margin() -> None:
-    """#2346. Folio's own rule clears the bar on every seed. On ``main`` it does worse than
-    the lot: it lets decaying work rot and feeds the coin flips."""
-    for seed in worlds.BASELINE_SEEDS:
-        assert _competence("production", seed) >= _bar(seed), f"seed {seed}"
+    """#2346. Folio's own rule clears the bar on every seed. The rule of December 2026 did
+    worse than the lot: it let decaying work rot and fed the coin flips."""
+    short = {
+        seed: round(_competence("production", seed) - _bar(seed), 4)
+        for seed in worlds.BASELINE_SEEDS
+        if _competence("production", seed) < _bar(seed)
+    }
+    assert short == {}, f"Folio's rule fell short of the bar by {short}"

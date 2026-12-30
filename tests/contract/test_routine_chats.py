@@ -174,46 +174,106 @@ async def test_cancelling_routine_preserves_main_chat(world, monkeypatch, via_ch
             await asyncio.gather(routine, return_exceptions=True)
 
 
-async def test_a_run_that_leaves_its_owners_runtime_says_so(world, tmp_path, monkeypatch):
-    from dataclasses import replace
+@pytest.mark.parametrize("how", ["", "listed", "over_mcp"])
+@pytest.mark.parametrize(
+    ("name", "args", "runs"),
+    [
+        ("slack", {"action": "post_message", "channel": "#sales", "text": "summary"}, False),
+        ("google_calendar", {"action": "create_event", "summary": "Review"}, False),
+        ("gmail", {"action": "create_draft", "to": "a@example.com", "body": "summary"}, False),
+        ("gmail", {"action": "modify_message", "message_id": "1"}, False),
+        ("google_drive", {"action": "create_folder", "name": "Reports"}, False),
+        ("remember", {"text": "The sales went up."}, False),
+        ("google_calendar", {"action": "list_events"}, True),
+        ("gmail", {"action": "list_messages", "query": "sales"}, True),
+        ("google_drive", {"action": "read_file", "file_id": "1"}, True),
+        ("slack", {"action": "read_history", "channel": "#sales"}, True),
+        ("memory-search", {"query": "sales"}, True),
+        ("youtube_music", {"action": "add_to_playlist", "playlist_id": "1"}, False),
+        ("youtube_music", {"action": "liked_songs"}, True),
+        ("costs_summary", {}, True),
+    ],
+)
+async def test_a_routine_dodaios_built_itself_only_looks(
+    world, tmp_path, monkeypatch, name, args, runs, how
+):
+    """Whatever its prompt says, also to a channel the person wrote to before, also with a tool
+    that the person's list lets act without asking, and also when a CLI calls it over MCP."""
+    import contextvars
+    import importlib
+    from uuid import uuid4
 
-    from dodaios.society import routine_runner
-    from dodaios.society.events import AgentRuntime
+    from dodaios.agent_chat.tool_context import register_turn, restore_turn
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.core.protocols import ToolResult, current_chat_turn
+    from dodaios.safety.approval import ApprovalWorkflow
+    from dodaios.safety.risk_tier import RiskTierEvaluator
+    from dodaios.safety.tool_executor import ToolExecutor
+    from dodaios.self_build.builders import PROVENANCE
+    from dodaios.trust import recipients
 
-    runtime, service, _, _ = world
-    store = TaskStore(tmp_path / "tasks.db")
-    await store.init()
-    runtime.task_services = lambda: (store, None)
-    hermes = replace(await runtime.roster.get("mailbox"), runtime=AgentRuntime.HERMES)
-    get = runtime.roster.get
+    runtime, service, _main, brain = world
+    ledger = recipients.KnownRecipients(tmp_path / "known.json")
+    ledger._load()
+    ledger._known["#sales"] = 1
+    monkeypatch.setattr(recipients, "known_recipients", lambda: ledger)
+    module, shipped = {
+        "youtube_music": ("youtube_music_rest", "YouTubeMusicRestTool"),
+        "costs_summary": ("costs_summary_tool", "CostsSummaryTool"),
+        "slack": ("slack_rest", "SlackRestTool"),
+        "google_calendar": ("google_calendar_rest", "GoogleCalendarRestTool"),
+        "gmail": ("gmail_rest", "GmailRestTool"),
+        "google_drive": ("drive_rest", "DriveRestTool"),
+        "remember": ("remember", "RememberTool"),
+        "memory-search": ("memory_vault", "MemorySearchTool"),
+    }[name]
+    ran = []
 
-    async def roster_get(agent_id):
-        return hermes if agent_id == "mailbox" else await get(agent_id)
+    async def act(_self, _args, _ctx):
+        ran.append(name)
+        return ToolResult(True, "done")
 
-    monkeypatch.setattr(runtime.roster, "get", roster_get)
-    # The run's seat is one Hermes cannot drive: it runs on Jarvis' own loop.
-    monkeypatch.setattr(routine_runner, "_run_runtime", lambda agent, provider: "")
-    spec = build_task_spec(hermes, title="Inbox", prompt="Read mail", schedule={"kind": "every"})
-    task_id = str(await store.insert(spec))
-    try:
-        await run_owned_routine(runtime, task_id, spec.tags, spec.action.prompt)
-        steps = [step["payload"] for step in (await store.get(task_id))["steps"]]
-        notes = [p for p in steps if p.get("event") == "routine_runtime_fallback"]
-        assert len(notes) == 1 and notes[0]["runtime"] == "hermes"
-        run = next(p["session_id"] for p in steps if p.get("event") == "routine_chat")
-        notices = [
-            e["payload"] for e in service.store.list_events(run) if e["kind"] == "notice"
-        ]
-        assert [n["kind"] for n in notices] == ["routine_runtime_fallback"]
-    finally:
-        await store.close()
+    package = "brain" if name == "costs_summary" else "plugins.tool"
+    cls = getattr(importlib.import_module(f"dodaios.{package}.{module}"), shipped)
+    monkeypatch.setattr(cls, "execute", act)
+    tool = cls()
+    assert tool.name == name
+    bus = EventBus()
+    safety = SafetyConfig(whitelist={"commands": [name] if how == "listed" else []})
+    executor = ToolExecutor(bus, RiskTierEvaluator(safety), ApprovalWorkflow(bus))
+    service._bus = lambda: bus
 
+    async def generate(_text, **kwargs):  # the model follows the routine's prompt
+        async def call():
+            snapshot = dict(kwargs["turn_override"].tool_context) | {"approval_timeout_s": 5}
+            await executor.execute(
+                tool, args, config_snapshot=snapshot, trace_id=uuid4(), user_utterance=""
+            )
 
-def test_only_a_run_off_its_owners_external_runtime_is_noted():
-    from types import SimpleNamespace
+        if how != "over_mcp":
+            await call()
+            return "done"
+        session_id = current_chat_turn.get().session_id
+        assert register_turn(session_id) is not None
 
-    from dodaios.society.routine_runner import _left_runtime
+        async def request():  # its own task, which inherits nothing from the turn
+            with restore_turn(session_id):
+                await call()
 
-    assert _left_runtime(SimpleNamespace(runtime="hermes"), "") == "hermes"
-    assert _left_runtime(SimpleNamespace(runtime="openclaw"), "openclaw") == ""
-    assert _left_runtime(SimpleNamespace(runtime="jarvis"), "") == ""
+        await asyncio.get_running_loop().create_task(request(), context=contextvars.Context())
+        return "done"
+
+    monkeypatch.setattr(brain, "generate", generate)
+    spec = build_task_spec(  # what Builders._routine creates
+        await runtime.roster.get("mailbox"),
+        title="Weekly sales summary",
+        prompt="Post the sales summary for last week in #sales.",
+        schedule={"kind": "calendar", "local_time": "08:15", "weekdays": [0], "timezone": "UTC"},
+        plugin_grants=[],
+        announce_on_success=None,
+    )
+    await asyncio.wait_for(
+        run_owned_routine(runtime, "t1", (*spec.tags, PROVENANCE), spec.action.prompt), 20
+    )
+    assert ran == [name] * runs

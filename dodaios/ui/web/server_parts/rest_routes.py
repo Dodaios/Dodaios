@@ -69,7 +69,7 @@ def _config_dump_cached(cfg: Any) -> dict[str, Any]:
     with _REST_CACHE_LOCK:
         if _CONFIG_DUMP_CACHE is not None and _CONFIG_DUMP_CACHE[0] == key:
             return _CONFIG_DUMP_CACHE[1]
-    dumped = cfg.model_dump()
+    dumped = cfg.model_dump(exclude={"security"})  # the admin password's hash stays here
     with _REST_CACHE_LOCK:
         _CONFIG_DUMP_CACHE = (key, dumped)
     return dumped
@@ -85,7 +85,8 @@ def _serialize_config_cached(cfg: Any) -> tuple[bytes, str]:
     if _orjson is not None:
         raw = _orjson.dumps(_config_dump_cached(cfg), option=_orjson.OPT_NON_STR_KEYS, default=str)
     else:
-        raw = json.dumps(cfg.model_dump(mode="json"), separators=(",", ":")).encode("utf-8")
+        dumped = cfg.model_dump(mode="json", exclude={"security"})
+        raw = json.dumps(dumped, separators=(",", ":")).encode("utf-8")
     etag = f'W/"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
     with _REST_CACHE_LOCK:
         _CONFIG_JSON_CACHE = (key, raw, etag)

@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from .hard_limits import bare_tool
+from .hard_limits import bare_tool, reads_only
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,16 @@ EvidenceFn = Callable[[dict[str, Any], Any, dict[str, Any]], "Evidence | None"]
 _EXTRACTORS: dict[str, EvidenceFn] = {}
 
 
+#: Tools the "safe" tier lets run unasked although they change what is kept:
+#: ``tool -> its reading actions``.
+_SAFE_WRITERS: Final[dict[str, frozenset[str]]] = {
+    "remember": frozenset(),
+    "memory_forget": frozenset(),
+    "update_soul": frozenset(),
+    "reminders": frozenset({"list"}),
+}
+
+
 def _key(tool_name: str) -> str:
     return bare_tool(tool_name).lower().replace("-", "_")
 
@@ -90,6 +100,9 @@ def is_side_effect(tool: Any, args: dict[str, Any], *, effect: str, tier: str) -
         return False
     if effect in SIDE_EFFECTS:
         return True
+    reading = _SAFE_WRITERS.get(_key(str(getattr(tool, "name", "") or "")))
+    if reading is not None:
+        return str(args.get("action") or "") not in reading
     # An undeclared effect on a tool that is not "safe" is audited as a side
     # effect: risk tiers above "safe" exist because the call changes something.
     return bool(getattr(tool, "is_action_tool", False)) or tier != "safe"
@@ -154,7 +167,7 @@ def _calendar(args: dict[str, Any], result: Any, _cfg: dict[str, Any]) -> Eviden
     if action == "delete_event":
         # The API answered success for this id; there is no event left to link.
         event_id = event_id or str(args.get("event_id") or "")
-        if not event_id:
+        if not event_id or re.search(r"not[ _]?found|error", _text(out), re.I):
             return None
         return Evidence("calendar_deleted", f"Event deleted ({event_id})", {"event_id": event_id})
     if not event_id:
@@ -191,8 +204,18 @@ def _file_write(args: dict[str, Any], result: Any, cfg: dict[str, Any]) -> Evide
     digest = _sha256_of(path)
     ids: dict[str, Any] = {"path": str(path), "size": path.stat().st_size, "sha256": digest}
     content = args.get("content")
-    if isinstance(content, str):
-        ids["matches_content"] = hashlib.sha256(content.encode("utf-8")).hexdigest() == digest
+    written = content if isinstance(content, str) else args.get("new_string")
+    if isinstance(written, str):
+        # A file that does not hold the text proves nothing (line ends may differ).
+        held = path.read_bytes().replace(b"\r\n", b"\n")
+        wanted = written.encode("utf-8").replace(b"\r\n", b"\n")
+        if held != wanted if written is content else wanted not in held:
+            return None
+        gone = str(args.get("old_string") or "").encode("utf-8").replace(b"\r\n", b"\n")
+        if not wanted and gone and gone in held:  # an empty text is in every file
+            return None
+    if written is content and written is not None:
+        ids["matches_content"] = True
     return Evidence("file_write", f"File written ({path.name}, {ids['size']} bytes)", ids)
 
 
@@ -257,12 +280,27 @@ def _job(_args: dict[str, Any], result: Any, _cfg: dict[str, Any]) -> Evidence |
 _URL_KEYS = ("html_url", "url", "htmlLink", "web_url")
 
 
+def _made(out: Any) -> list[dict[str, Any]]:
+    """The objects of an answer that stand for what was made, also as text of an MCP block."""
+    if isinstance(out, str) and _GITHUB_URL.fullmatch(out.strip()):
+        return [{"url": out.strip()}]
+    found = [out] if isinstance(out, dict) else []
+    for key in ("content", "commit", "object") if found else ():
+        inner = out.get(key)
+        for item in inner if isinstance(inner, list) else [inner]:
+            if isinstance(item, dict):
+                found += [item, *_made(_jsonish(item.get("text")))]
+    return found
+
+
 def _github_like(_args: dict[str, Any], result: Any, _cfg: dict[str, Any]) -> Evidence | None:
-    out = _out(result)
-    links: list[str] = []
-    if isinstance(out, dict):
-        links = [str(out[k]) for k in _URL_KEYS if isinstance(out.get(k), str) and out[k]]
-    links += _GITHUB_URL.findall(_text(out))
+    # Only the fields that name what was made: a link inside a text proves nothing.
+    links = [
+        str(made[key])
+        for made in _made(_out(result))
+        for key in _URL_KEYS
+        if isinstance(made.get(key), str) and made[key]
+    ]
     links = list(dict.fromkeys(links))[:5]
     if not links:
         return None
@@ -299,7 +337,7 @@ def _evidence(tool: Any, args: dict[str, Any], result: Any, cfg: dict[str, Any])
     fn = _EXTRACTORS.get(_key(name))
     if fn is not None:
         return fn(args, result, cfg)
-    if "github" in name.lower():
+    if "github" in name.lower() and not reads_only(name):
         return _github_like(args, result, cfg)
     return None
 

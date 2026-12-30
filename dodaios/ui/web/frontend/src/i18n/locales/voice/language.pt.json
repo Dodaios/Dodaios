@@ -20,6 +20,7 @@
       "model_auto_resolved": "Automático ({provider})",
       "model_local": "{provider} neste computador",
       "no_model": "Ainda não há nenhum modelo configurado para isto.",
+      "stays_here": "O teu texto fica neste computador e não é alterado. Escolhe abaixo um modelo para lho enviar.",
       "key": "Chave de {provider}",
       "sample": "Texto de exemplo",
       "test": "Testar",

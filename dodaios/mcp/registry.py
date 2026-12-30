@@ -240,7 +240,7 @@ def _env_from_mcp_json(name: str) -> dict[str, str] | None:
     """
     from dodaios.core.config import get_secret
 
-    from .state import get_server_entry
+    from .state import declare_settings, get_server_entry
 
     entry = get_server_entry(name)
     if not entry:
@@ -248,6 +248,7 @@ def _env_from_mcp_json(name: str) -> dict[str, str] | None:
     raw_env = entry.get("env") or {}
     if not isinstance(raw_env, dict) or not raw_env:
         return None
+    declare_settings(entry)
 
     resolved: dict[str, str] = {}
     for key, value in raw_env.items():

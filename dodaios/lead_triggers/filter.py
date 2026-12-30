@@ -21,10 +21,18 @@ _REMEMBERED: Final[int] = 4096
 
 def _listed(value: str, entries: tuple[str, ...]) -> bool:
     value = value.strip().lower()
+    # One plain address. Anything else with an "@" (two addresses, a display name) only
+    # matches an entry that names it in full: its end says nothing about who wrote it.
+    plain = value.count("@") <= 1 and not any(c.isspace() or c in '<>,;()"' for c in value)
     for entry in entries:
+        if value == entry:
+            return True
+        if "@" in value and not plain:
+            continue
         if entry.startswith("@") and value.endswith(entry):
             return True
-        if fnmatch.fnmatchcase(value, entry):
+        # ``*`` is the only wildcard: "renovate[bot]" is a name.
+        if fnmatch.fnmatchcase(value, entry.replace("[", "[[]").replace("?", "[?]")):
             return True
     return False
 
@@ -37,6 +45,17 @@ class Stage1:
         self._rates: dict[str, deque[float]] = {}
         self._seen_ids: dict[str, None] = {}
         self._threads: dict[tuple[str, str], float] = {}
+
+    def over_rate(self, source: str, settings: TriggerSettings) -> bool:
+        """Count one admission of ``source``; true when this minute's limit is used up."""
+        now = self._clock()
+        window = self._rates.setdefault(source, deque())
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= settings.rate_per_minute:
+            return True
+        window.append(now)
+        return False
 
     def verdict(
         self, event: TriggerEvent, settings: TriggerSettings, *, thread_owned: bool = False
@@ -68,12 +87,8 @@ class Stage1:
             last = self._threads.get((event.source, event.thread_key))
             if not thread_owned and last is not None and now - last < settings.dedupe_window_s:
                 return "duplicate_thread"
-        window = self._rates.setdefault(event.source, deque())
-        while window and now - window[0] > 60:
-            window.popleft()
-        if len(window) >= settings.rate_per_minute:
+        if self.over_rate(event.source, settings):
             return "rate_limited"
-        window.append(now)
         self._seen_ids[event_id] = None
         if len(self._seen_ids) > _REMEMBERED:
             self._seen_ids.pop(next(iter(self._seen_ids)))

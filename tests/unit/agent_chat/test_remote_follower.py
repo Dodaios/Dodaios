@@ -92,15 +92,13 @@ def test_each_cli_planner_and_acp_bind_to_host_paths():
     plan = CliPlan(
         argv=["C:/Tools/tool.exe"], env={}, stdin_text=None, shape="text", vendor_session=None
     )
-    from dodaios.agent_runtimes import RUNNER_RUNTIMES
-
-    for runner in plans.CLI_RUNNERS.union(RUNNER_RUNTIMES):
+    for runner in plans.CLI_RUNNERS:
         binary = plans.remote_binary(runner, plan)
         assert binary == (CLI_BINARIES[runner][0] or "tool")
     acp = AcpTurn(turn_id="turn", cwd="C:/local", prompt_text="question")
     acp.place_remote("/host/project")
     assert acp.cwd == "/host/project" and not acp.mcp_servers
-    acp.open_session = "active"
+    acp.initialized = {}
     with pytest.raises(ValueError):
         acp.place_remote("/else")
 

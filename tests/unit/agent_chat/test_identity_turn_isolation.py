@@ -9,6 +9,7 @@ coding thread (no identity) is a plain CLI session and is left alone.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -35,13 +36,13 @@ def _identity(tmp_path: Path, session_id: str) -> dodaios_harness.Identity:
     return dodaios_harness.Identity(session_id=session_id, text="x", compact="x", path=path)
 
 
-def _plan(planner, tmp_path: Path, identity):
+def _plan(planner, tmp_path: Path, identity, mode: str = "default"):
     return planner(
         prompt="hi",
         cwd=tmp_path,
         model="",
         effort="",
-        permission_mode="default",
+        permission_mode=mode,
         resume=None,
         identity=identity,
     )
@@ -77,6 +78,36 @@ def test_a_society_seat_loses_connectors_web_and_sub_agents_but_keeps_its_worksp
     removed = _disallowed(argv)
     assert {"WebSearch", "WebFetch", "Task", "Agent"} <= removed
     assert not removed & {"Bash", "PowerShell"}
+
+
+@pytest.mark.parametrize("planner_name", ["plan_claude", "plan_glm"])
+@pytest.mark.parametrize(
+    ("rule", "mode", "keeps"),
+    [
+        ("cli:gh:merge", "auto", False),
+        ("plugin:vercel:deploy", "auto", False),
+        ("plugin:society_shell", "auto", False),
+        ("plugin:slack:send", "auto", True),  # no command line of the app
+        ("cli:gh:merge", "ask", True),  # there the CLI asks for every command itself
+        ("cli:gh:merge", "bypass", True),  # Bypass asks nothing
+    ],
+)
+def test_no_shell_decides_alone_about_an_ask_first_rule_but_in_bypass(
+    tmp_path, monkeypatch, planner_name, rule, mode, keeps
+):
+    from dodaios.society import surface
+
+    rules = {"require_approval": [rule], "always_allow": []}
+    agent = SimpleNamespace(agent_id="coder", approval_rules=rules)
+    runtime = SimpleNamespace(cached_agent={"coder": agent}.get)
+    monkeypatch.setattr(surface, "current_runtime", lambda: runtime)
+    for chat in ("society:coder", "society:coder:routine:t:1"):
+        planner = getattr(runner_cli, planner_name)
+        argv = _plan(planner, tmp_path, _identity(tmp_path, chat), mode).argv
+        # GLM runs the same binary without Auto: there the CLI asks.
+        asks = planner_name == "plan_glm" and mode == "auto"
+        assert not asks or argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+        assert ({"Bash", "PowerShell"} <= _disallowed(argv)) is not (keeps or asks)
 
 
 def test_a_coding_thread_is_a_plain_cli_session(tmp_path):
@@ -165,3 +196,12 @@ def test_the_seats_without_a_flag_for_it_plan_no_unknown_options(
         ] == known_mcp_flags.get(runner, [])
     finally:
         runner_cli._release_plan(with_identity)
+
+
+def test_a_run_nobody_watches_is_not_offered_the_question_tool(tmp_path):
+    def removed(session_id: str) -> list[str]:
+        flags = runner_cli.identity_turn_flags("claude-cli", _identity(tmp_path, session_id))
+        return flags[flags.index("--disallowedTools") + 1].split(",")
+
+    assert "AskUserQuestion" in removed("society:scout:routine:t1:run1")
+    assert "AskUserQuestion" not in removed("society:scout")

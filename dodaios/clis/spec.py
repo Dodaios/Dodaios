@@ -18,6 +18,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from dodaios.core.redact import public_slot
+
 AuthType = Literal["oauth_cli", "api_key", "config_file", "none"]
 
 StatusParseStrategy = Literal[
@@ -165,7 +167,10 @@ class CliSpec:
                 ),
                 status_command=tuple(model.auth.status_command),
                 status_parse=model.auth.status_parse,
-                secret_keys=tuple(model.auth.secret_keys),
+                secret_keys=tuple(
+                    public_slot(key) if key in model.auth.public_keys else key
+                    for key in model.auth.secret_keys
+                ),
                 env_vars=tuple(model.auth.env_vars),
             ),
             risk=RiskConfig(
@@ -218,6 +223,8 @@ class AuthConfigModel(BaseModel):
     status_command: list[str] = Field(default_factory=list)
     status_parse: StatusParseStrategy = "text_nonempty"
     secret_keys: list[str] = Field(default_factory=list)
+    #: The ``secret_keys`` that hold an account id, which stays readable in logs.
+    public_keys: list[str] = Field(default_factory=list)
     env_vars: list[str] = Field(default_factory=list)
 
     @field_validator("env_vars")

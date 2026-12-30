@@ -29,7 +29,7 @@ from typing import Any
 
 from dodaios.agent_chat.events import is_background_notice
 
-from .devices import MobileDevices, get_devices
+from .devices import MobileDevices, PairingError, get_devices
 from .webpush import WebPushSender
 
 log = logging.getLogger(__name__)
@@ -214,6 +214,13 @@ class MobilePushNotifier:
         sent = 0
         for device in targets:
             assert device.push is not None
+            try:  # a slow push service: the phone may have been removed meanwhile
+                current = await asyncio.to_thread(self.devices.push_targets)
+            except PairingError:  # an unreadable device file means no phones
+                log.warning("mobile push: could not read the paired phones", exc_info=True)
+                break
+            if not any(d.id == device.id and d.push == device.push for d in current):
+                continue
             result = await self.sender.send(device.push, payload, urgency=urgency)
             if result == "sent":
                 sent += 1

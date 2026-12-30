@@ -38,8 +38,10 @@ collect their answer.
 ## Wire protocol
 
 Newline-delimited JSON over one loopback TCP connection, authenticated by a
-random token the client handed over in the environment. One client at a time;
-a new authenticated client replaces the old one (an app restart).
+random token the client handed over in the environment, and closed to a program
+of an agent, which can read that token as well
+(:func:`dodaios.core.calling_program.an_agents`). One client at a time; a new
+authenticated client replaces the old one (an app restart).
 
 Requests carry ``rid`` and are answered ``{"rid", "ok", ...}``. Unprompted
 events carry ``ev``: ``line`` (one stdout line, numbered by ``seq`` from 1),
@@ -83,6 +85,8 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+from dodaios.core.calling_program import ANYBODY, an_agents, can_look, remember, remember_the_app
 
 #: Bumped only for an incompatible change; a client leaves a host speaking
 #: another version alone (it may hold turns from before an update).
@@ -243,10 +247,12 @@ class TurnHost:
         *,
         idle_exit_s: float = IDLE_EXIT_S,
         unwatched_stdin_s: float = UNWATCHED_STDIN_S,
+        app: str = "",
     ) -> None:
         from dodaios.core.process_tree import make_process_tree
 
         self._token = token
+        self._app = app
         self._spool_dir = spool_dir
         self._turns: dict[str, HostedTurn] = {}
         self._client: _Client | None = None
@@ -265,6 +271,8 @@ class TurnHost:
     async def serve(self, state_path: Path) -> None:
         from dodaios.terminal.pty_host import host_process_times
 
+        remember_the_app(self._app)
+        can_look()  # while this process still has files to spare
         server = await asyncio.start_server(
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
@@ -379,6 +387,10 @@ class TurnHost:
             )
             client.close()
             return
+        if self._app != ANYBODY and await asyncio.to_thread(an_agents, writer):
+            logger.warning("Turn host: refused a program an agent started")
+            client.close()
+            return
         previous = self._client
         if previous is not None and not previous.closed:
             logger.info("Turn host: a new client replaces the attached one")
@@ -458,6 +470,9 @@ class TurnHost:
             if turn is not None and not turn.alive:
                 self._turns.pop(turn.turn_id, None)
             return {}
+        if op == "told":
+            remember(int(frame.get("pid") or 0), frame.get("told"))
+            return None
         if op == "list":
             return {"turns": [t.summary() for t in self._turns.values()]}
         if op == "set_mcp_upstream":
@@ -842,6 +857,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log", default=None, help="Log file (none when omitted).")
     parser.add_argument("--idle-exit", type=float, default=IDLE_EXIT_S)
     parser.add_argument("--token-file", default=None, help="Read the token from this file.")
+    parser.add_argument("--app", default="", help="The process that started this host.")
     args = parser.parse_args(argv)
 
     token = os.environ.pop(TOKEN_ENV, "")
@@ -860,7 +876,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Turn host: no token — refusing to start.", file=sys.stderr)
         return 2
     _configure_logging(Path(args.log) if args.log else None)
-    host = TurnHost(token, Path(args.spool), idle_exit_s=args.idle_exit)
+    host = TurnHost(token, Path(args.spool), idle_exit_s=args.idle_exit, app=args.app)
     try:
         asyncio.run(host.serve(Path(args.state)))
     except KeyboardInterrupt:

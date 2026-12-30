@@ -229,7 +229,12 @@ def _owner_msg(content: str, *media: ChannelMedia, language: str = "de") -> Chan
         session_id=uuid4(),
         kind="voice" if any(m.kind == "voice" for m in media) else "text",
         content=content,
-        metadata={"telegram_chat_id": 100, "friend_id": None, "telegram_language": language},
+        metadata={
+            "telegram_chat_id": 100,
+            "telegram_owner": True,
+            "friend_id": None,
+            "telegram_language": language,
+        },
         media=media,
     )
 

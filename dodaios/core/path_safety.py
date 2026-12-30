@@ -15,9 +15,18 @@ from __future__ import annotations
 
 import os
 import re
+import stat
+import sys
 from pathlib import Path
 
-__all__ = ["UnsafePathError", "contained_path", "is_safe_name", "safe_child"]
+__all__ = [
+    "UnsafePathError",
+    "contained_path",
+    "is_link",
+    "is_safe_name",
+    "open_new",
+    "safe_child",
+]
 
 #: One path component: letters, digits, dot, dash, underscore, space. It must
 #: start with a letter or digit, so ``.``, ``..`` and hidden names never pass.
@@ -31,6 +40,50 @@ class UnsafePathError(ValueError):
 def is_safe_name(name: str) -> bool:
     """True when *name* is a single, plain path component."""
     return isinstance(name, str) and _SAFE_NAME.fullmatch(name) is not None
+
+
+def is_link(path: str | os.PathLike[str]) -> bool:
+    """Whether *path* itself leads elsewhere: a symlink, or a junction on Windows.
+
+    Anybody can make a junction there, and ``Path.is_symlink`` calls it a folder.
+    """
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):  # nothing there, as ``Path.is_symlink`` has it
+        return False
+    junction = 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT, which only Windows defines
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == junction
+
+
+def open_new(path: str, flags: int) -> int:
+    """The ``opener`` for ``open(path, "xb", opener=open_new)``: a link is a taken name.
+
+    Everywhere else that is what "x" does. Windows follows a link to nowhere and
+    creates the file it names, unless told to look at the link itself.
+    """
+    if sys.platform != "win32":
+        return os.open(path, flags, 0o666)
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    # GENERIC_WRITE, FILE_SHARE_READ | WRITE, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(path, 0x40000000, 3, None, 1, 0x00200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return msvcrt.open_osfhandle(handle, flags)
 
 
 def contained_path(root: str | os.PathLike[str], candidate: str | os.PathLike[str]) -> Path:

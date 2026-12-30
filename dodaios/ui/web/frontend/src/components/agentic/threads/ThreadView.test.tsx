@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
-import type { IdeProject } from "@/lib/agenticIdeApi";
+import type { IdeProject, WorkspacePaneRow } from "@/lib/agenticIdeApi";
+import type { VoiceCall } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
@@ -12,7 +13,9 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
+import { useWorkspacePanesStore } from "@/store/workspacePanes";
 
+vi.mock("./call/CallLight", () => ({ CallLight: () => null, CallBars: () => null }));
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
@@ -49,7 +52,7 @@ import { inspectGit, prepareGit } from "@/lib/gitApi";
 import { ThreadView } from "./ThreadView";
 import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
-import { setDraggedThread, useThreadChatStore } from "./threadModel";
+import { rememberedSeat, rememberPick, setDraggedThread, useThreadChatStore } from "./threadModel";
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -174,6 +177,25 @@ describe("ThreadView", () => {
     expect(useIdeThreadsStore.getState().projectOf).toEqual({ s1: "p1" });
   });
 
+  it("keeps the start page while a call has only just begun, and docks the box with the first words", async () => {
+    const call = { phase: "listening", heard: "", level: 0, can_mute: true, can_send: false };
+    const row = sessionRow({ title: "", message_count: 0 });
+    useThreadChatStore.setState({ sessions: [row], activeSessionId: "s1", activeSession: row, timeline: { ...EMPTY_TIMELINE, voiceCall: call as VoiceCall } });
+    useWorkspacePanesStore.setState({ panes: [{ workspace_id: "w1", name: "T1", history_id: "h1", thread_id: "s1", agent: "claude", display_name: "Claude Code", status: "live" } as WorkspacePaneRow] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: { s1: "p1" } });
+    render(<ThreadView onScreen />);
+    expect(screen.getByText(/What should we build in/)).toBeTruthy();
+    expect(screen.getByTestId("thread-call").dataset.phase).toBe("listening");
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    act(() => useThreadChatStore.setState((state) => ({
+      timeline: reduceEvents(state.timeline, [{ seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "Clean up", spoken: true } }]),
+    })));
+    expect(screen.queryByText(/What should we build in/)).toBeNull();
+    expect(screen.getByTestId("thread-user-message").textContent).toContain("Clean up");
+    expect(screen.getByTestId("thread-call")).toBeTruthy();
+    useWorkspacePanesStore.setState({ panes: [] });
+  });
+
   describe("a sent message", () => {
     /** The server takes its time; `answer()` lets it through, so the thread is free for the next test. */
     const heldAnswer = () => {
@@ -280,6 +302,39 @@ describe("ThreadView", () => {
     render(<ThreadView onScreen />);
     await waitFor(() => expect(useThreadChatStore.getState().draft).toEqual(expect.objectContaining({ provider: "claude-api", model: "claude-opus-5-5", effort: "low" })));
     await waitFor(() => expect(screen.getByTestId("thread-model-picker").textContent).toContain("Opus 5.5"));
+  });
+
+  it.each(["auto", "bypassPermissions"])("starts the person's first own thread in the agent's default after one an agent opened in %s", async (mode) => {
+    const modes = ["default", "auto", "bypassPermissions"].map((id) => ({ id, label: id, description: "" }));
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], permission_modes: modes }] });
+    const opened = sessionRow({ session_id: "theirs", permission_mode: mode, started_by: "society:lead" });
+    useThreadChatStore.setState({ sessions: [opened], catalog: null });
+    useIdeThreadsStore.getState().openThread("theirs", "p1");
+    render(<ThreadView onScreen />);
+    const socket = FakeSocket.instances.find((ws) => ws.url.includes("/theirs/ws"));
+    await act(async () => socket!.onmessage!({ data: JSON.stringify({ type: "snapshot", session: opened, events: [] }) }));
+    await waitFor(() => expect(useThreadChatStore.getState().catalog).toBeTruthy());
+    expect(useThreadChatStore.getState().draft.permissionMode).toBe(mode);
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    await waitFor(() => expect(useThreadChatStore.getState().draft.permissionMode).toBe("default"));
+    const box = screen.getByTestId("thread-composer-input");
+    fireEvent.change(box, { target: { value: "Mine" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(api.createAgentChatSession).toHaveBeenCalledWith(expect.objectContaining({ permission_mode: "default" })));
+  });
+
+  it("remembers a model picked in a thread an agent opened without that thread's access mode", () => {
+    const draft = { ...useThreadChatStore.getState().draft, provider: "claude-api", model: "claude-opus-5-5", permissionMode: "bypassPermissions" };
+    const theirs = sessionRow({ permission_mode: "bypassPermissions", started_by: "society:lead" });
+    const state = { ...useThreadChatStore.getState(), catalog: CATALOG, draft, activeSession: theirs };
+    rememberPick(state, { model: draft.model });
+    expect(rememberedSeat()).toMatchObject({ model: draft.model, permissionMode: "default" });
+    rememberPick(state, { permissionMode: "bypassPermissions" }); // the person picks the mode itself
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
+    rememberPick({ ...state, draft: { ...draft, permissionMode: "auto" } }, { effort: "low" });
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
+    rememberPick({ ...state, activeSession: sessionRow() }, { model: draft.model });
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
   });
 
   it("files a thread started in a draft under its project when the person moved on meanwhile", async () => {
@@ -1334,6 +1389,7 @@ describe("ThreadView switching smoothness", () => {
   it("allows forking an earlier completed turn into a new worktree while a newer turn is running", async () => {
     const src = sessionRow({ session_id: "s1", title: "Login work", running: true });
     const forked = sessionRow({ session_id: "s-fork", title: "Login work", forked_from: "s1", cwd: "C:/repo/.worktrees/login-work" });
+    const toasts = vi.spyOn(useEventStore.getState(), "pushToast");
     api.fetchAgentChatSessions.mockResolvedValue([forked, src]);
     const origFetch = globalThis.fetch;
     const forkCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -1341,7 +1397,7 @@ describe("ThreadView switching smoothness", () => {
       const url = String(input);
       if (url === "/api/agent-chat/sessions/s1/fork" && init?.method === "POST") {
         forkCalls.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
-        return Promise.resolve(new Response(JSON.stringify(forked), { status: 201, headers: { "Content-Type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ ...forked, not_restored: ["docs/a.key"] }), { status: 201, headers: { "Content-Type": "application/json" } }));
       }
       return origFetch(input, init);
     }));
@@ -1372,5 +1428,6 @@ describe("ThreadView switching smoothness", () => {
 
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
     expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { worktree: true, title: "Login work", up_to_turn_id: "t1" } }]);
+    expect(toasts).toHaveBeenCalledWith("warning", "Not restored, behind this repository's own content filter or marked as unchanged in Git: docs/a.key");
   });
 });

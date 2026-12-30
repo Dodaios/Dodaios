@@ -285,6 +285,8 @@ def freeze_station(station: Path, work: Path, icon: Path | None) -> None:
             "numpy",
             "--exclude-module",
             "matplotlib",
+            "--exclude-module",
+            "dodaios",  # as in freeze_unix.py
             "--hidden-import",
             "PIL.PngImagePlugin",
             "--hidden-import",

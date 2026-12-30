@@ -18,7 +18,9 @@ Kinds (``payload`` keys in brackets):
                         was recorded, and on turns that do not recall.
 ``turn_started``       [turn_id, provider, model, effort, runner]
 ``text_delta``         [turn_id, message_id, text]     — live only, never stored
-``assistant_text``     [turn_id, message_id, text]     — the finished block
+``assistant_text``     [turn_id, message_id, text, from_error?] — the finished block;
+                        ``from_error``: a CLI's own error report in place of an
+                        answer. It is shown in the app and never leaves it
 ``reasoning_started``  [turn_id, message_id]           — live only: the model began
                         to think (its thinking may be redacted, so this is the
                         only sign of it until the finished block arrives)
@@ -154,6 +156,8 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
         "usage_delta",
         "subagent_progress",
         "turn_resumed",
+        # What a voice call in the thread is doing now; nothing once it ended.
+        "voice_call",
     }
 )
 

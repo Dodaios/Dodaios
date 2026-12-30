@@ -8,7 +8,12 @@ import shlex
 from pathlib import PurePosixPath
 from typing import Any, Literal, TypedDict
 
-from dodaios.agentic_ide.remote import REMOTE_ROOT, SECRET_PATTERNS, is_secret_name
+from dodaios.agentic_ide.remote import REMOTE_ROOT, SERVER_GIT
+from dodaios.agentic_ide.secret_paths import (
+    LOCAL_SECRET_PATTERNS,
+    SECRET_DIRS,
+    is_secret_name,
+)
 from dodaios.computers.remote_terminal import SshPtyPool
 
 _LIMIT = 128 * 1024
@@ -21,30 +26,32 @@ class _Entry(TypedDict):
     directory: bool
 
 
-def _allowed(part: str) -> bool:
-    return (
-        part.casefold() not in {"", ".", "..", ".git", ".ssh", ".gnupg"}
+def _allowed(path: str, *, directory: bool = False) -> bool:
+    return all(
+        part.casefold() not in {"", ".", "..", ".git"}
         and not part.endswith((" ", "."))
-        and not re.search(r"[/\\:\x00-\x1f]", part)
-        and not is_secret_name(part)
-    )
+        and not re.search(r"[\\:\x00-\x1f]", part)
+        for part in path.split("/")
+    ) and not is_secret_name(f"{path}/" if directory else path)
 
 
-async def _list_entries(sftp: Any, current: PurePosixPath) -> dict[str, Any]:
+async def _list_entries(sftp: Any, current: PurePosixPath, path: str) -> dict[str, Any]:
     from asyncssh import FILEXFER_TYPE_DIRECTORY, FILEXFER_TYPE_REGULAR
 
     rows: list[_Entry] = []
     async for entry in sftp.scandir(str(current)):
         if entry.attrs.type not in {FILEXFER_TYPE_DIRECTORY, FILEXFER_TYPE_REGULAR}:
             continue
-        if not isinstance(entry.filename, str) or not _allowed(entry.filename):
+        directory = entry.attrs.type == FILEXFER_TYPE_DIRECTORY
+        if (
+            not isinstance(entry.filename, str)
+            or "/" in entry.filename
+            or not _allowed(
+                f"{path}/{entry.filename}" if path else entry.filename, directory=directory
+            )
+        ):
             continue
-        rows.append(
-            {
-                "name": entry.filename,
-                "directory": entry.attrs.type == FILEXFER_TYPE_DIRECTORY,
-            }
-        )
+        rows.append({"name": entry.filename, "directory": directory})
         if len(rows) > _ENTRIES:
             break
     rows.sort(key=lambda row: (not row["directory"], row["name"].casefold()))
@@ -75,7 +82,7 @@ async def _read_entry(
         ):
             raise ValueError("Not a workspace file")
     if mode == "list":
-        return await _list_entries(sftp, current)
+        return await _list_entries(sftp, current, path)
     if mode == "file":
         if not parts or attrs.type != FILEXFER_TYPE_REGULAR:
             raise ValueError("Choose a regular file")
@@ -99,7 +106,11 @@ async def inspect_copy(
 ) -> dict[str, Any]:
     """The client supplies relative names only. Reject symlinks and special files."""
     parts = path.split("/") if path else []
-    if len(parts) > 64 or not all(map(_allowed, parts)) or (mode == "changes" and path):
+    if (
+        len(parts) > 64
+        or (path and not _allowed(path, directory=mode == "list"))
+        or (mode == "changes" and path)
+    ):
         raise ValueError("Invalid relative path")
     async with asyncio.timeout(20):
         base = PurePosixPath(await pool.home()) / REMOTE_ROOT
@@ -114,23 +125,49 @@ async def inspect_copy(
         return await _changes(pool, folder, snapshot)
 
 
+def _without_secrets(text: str) -> str:
+    """The name rule on what the server sent: a pathspec cannot say all of it.
+
+    Of a file only the longer list names (``docker.env``) the name stays, without its
+    text: the person who reviews the work sees that it was changed.
+    """
+    kept: list[str] = []
+    hidden = in_diff = False
+    for line in text.split("\n"):  # a line of a file never starts a header: it has a sign first
+        name = None
+        if line.startswith("diff --git "):
+            in_diff = True
+            both = line.removeprefix("diff --git ")  # the same name twice: a/x b/x
+            name = both[: len(both) // 2].strip('"')[2:]
+        elif not in_diff and not line.startswith("## "):
+            name = line[3:].rpartition(" -> ")[2].strip('"')
+        if name is not None:
+            hidden = is_secret_name(name)
+        if not hidden or name and not is_secret_name(name, LOCAL_SECRET_PATTERNS):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 async def _changes(pool: SshPtyPool, folder: str, snapshot: str) -> dict[str, Any]:
     # An agent can commit as it works. Diff against the uploaded snapshot,
     # including those commits, staged changes and the current working tree.
     ref = snapshot if re.fullmatch(r"[a-f0-9]{40,64}", snapshot) else "refs/jarvis/uploaded"
     exclusions = shlex.join(
-        [f":(exclude,icase,glob)**/{pattern}" for pattern in SECRET_PATTERNS]
+        f":(exclude,icase,glob)**/{pattern}"
+        for pattern in (*LOCAL_SECRET_PATTERNS, *(f"{folder}/**" for folder in SECRET_DIRS))
     )
     script = (
-        f"cd {shlex.quote(folder)} || exit 1\n"
+        f"{SERVER_GIT}cd {shlex.quote(folder)} || exit 1\n"
         "export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0\n"
         f"git rev-parse --verify {ref} >/dev/null 2>&1 || exit 1\n"
-        f"git -c core.fsmonitor=false status --short --branch -- . {exclusions} "
+        f"git status --short --branch -- . {exclusions} "
         "| head -c 16384\n"
-        f"git -c core.fsmonitor=false diff --no-ext-diff --no-textconv --no-color {ref} "
-        f"-- . {exclusions} | head -c {_LIMIT + 1}\n"
+        "echo\n"  # a list cut short must not run into the first file's header
+        f"git diff --no-ext-diff --no-textconv --no-color {ref} "
+        "--no-renames --src-prefix=a/ --dst-prefix=b/ "
+        f"--submodule=short -- . {exclusions} | head -c {_LIMIT + 1}\n"
     )
     code, out, _ = await pool.run(script, timeout_s=15)
     if code:
         raise ValueError("No Git snapshot")
-    return {"text": out[:_LIMIT], "truncated": len(out) > _LIMIT}
+    return {"text": _without_secrets(out[:_LIMIT]), "truncated": len(out) > _LIMIT}

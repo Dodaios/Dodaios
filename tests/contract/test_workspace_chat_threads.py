@@ -282,15 +282,396 @@ async def test_the_result_asks_to_link_the_agent_inside_the_reply_sentence(rig: 
         assert words in LINK_IN_SENTENCE, words
 
 
-async def test_a_thread_opens_in_the_pane_stance_not_with_full_access(rig: Rig):
-    from dodaios.agent_chat.permissions import default_permission
-    from dodaios.agent_chat.service import resolve_runner
+OWN_MODES = {
+    ".claude/settings.json": '{"permissions": {"defaultMode": "acceptEdits"}}',
+    ".codex/config.toml": 'sandbox_mode = "workspace-write"\napproval_policy = "never"',
+}
 
-    await create(rig)
+
+@pytest.mark.parametrize("mode", ["chat", "grid"])
+@pytest.mark.parametrize("chat_asks", [False, True])
+async def test_each_agent_opens_in_the_mode_set_for_it_whatever_the_chat_is_in(
+    rig: Rig, own_settings: Any, mode: str, chat_asks: bool
+):
+    """Several agents in one request: the same rule for a thread and a terminal."""
+    from dodaios.safety.bypass import asks_first
+
+    for name, text in OWN_MODES.items():
+        own_settings(name, text)
+    with asks_first(chat_asks):
+        result = await create(
+            rig, mode=mode, cli=None, agents=[{"cli": "Codex"}, {"cli": "Claude Code", "count": 2}]
+        )
+        await rig.settle()
+
+    assert result["status"] == "created" and result["mode"] == mode, result
+    opened = rig.threads() if mode == "chat" else rig.workspace.terminals[1:]
+    assert sorted(agent.permission_mode for agent in opened) == [
+        "acceptEdits", "acceptEdits", "sandbox-only",
+    ]
+    # The one who asked can say in which mode each of them runs.
+    assert sorted(agent["access"] for agent in result["agents"]) == [
+        "acceptEdits", "acceptEdits", "sandbox-only",
+    ]
+
+
+async def test_an_agent_that_cannot_ask_in_a_thread_opens_as_a_terminal_that_asks(
+    rig: Rig, own_settings: Any, monkeypatch: pytest.MonkeyPatch
+):
+    from dodaios.agent_own_mode import OWN_SETTINGS
+    from dodaios.society import coding_threads
+    from dodaios.workspace import launch_picks
+
+    async def installed() -> dict[str, bool]:
+        return {"kimi": True}
+
+    monkeypatch.setattr(coding_threads, "_installed_clis", installed)
+    own_settings(".kimi-code/config.toml", 'default_permission_mode = "manual"')
+
+    result = await create(rig, cli="Kimi")
+
+    assert result["status"] == "created" and result["mode"] == "grid", result
+    assert "has to ask before it acts" in str(result)
+    pane = rig.workspace.terminals[-1]
+    # No flag: that CLI reads the person's setting itself.
+    assert pane.permission_mode == OWN_SETTINGS and rig.threads() == []
+    assert launch_picks.launch_argv("kimi", permission_mode=pane.permission_mode) == ()
+
+
+@pytest.fixture
+def kimi_asks(rig: Rig, own_settings: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dodaios.society import coding_threads
+
+    async def installed() -> dict[str, bool]:
+        return {"kimi": True}
+
+    monkeypatch.setattr(coding_threads, "_installed_clis", installed)
+    own_settings(".kimi-code/config.toml", 'default_permission_mode = "manual"')
+
+
+@pytest.mark.usefixtures("kimi_asks")
+@pytest.mark.parametrize("place", ["folder", "project"])
+@pytest.mark.parametrize("mode", [None, "grid"])
+async def test_a_terminal_opens_where_the_request_says_also_when_nothing_is_open_there(
+    rig: Rig, tmp_path: Any, place: str, mode: str | None
+):
+    """What a thread cannot keep opens as a terminal, and a thread needs no open workspace."""
+    site = tmp_path / "Website"
+    where = {"folder": str(site)} if place == "folder" else {"project": "Website"}
+
+    result = await create(rig, cli="Kimi", **where, **({"mode": mode} if mode else {}))
+
+    if mode and place == "project":  # asked for a grid that is not open: the person says where
+        assert result["status"] == "needs_clarification"
+        return
+    assert result["status"] == "opened" and result["mode"] == "grid", result
+    assert ("has to ask before it acts" in str(result.get("mode_note"))) is (mode is None)
+    [pane] = rig.registry.get(result["workspace_id"]).terminals
+    assert pane.agent == "kimi" and len(rig.workspace.terminals) == 1
+    assert rig.registry.get(result["workspace_id"]).folder == str(site)
+    # The next one joins the terminals of that folder instead of opening it once more.
+    again = await create(rig, cli="Kimi", mode="grid", folder=str(site), prompt="Next task")
+    assert again["status"] == "created" and again["workspace_id"] == result["workspace_id"]
+
+
+@pytest.mark.usefixtures("kimi_asks")
+async def test_a_request_that_opens_nothing_says_why_and_is_no_delivery(rig: Rig):
+    from dodaios.brain.delegate_tool import DelegateTool
+    from dodaios.core.protocols import ExecutionContext
+
+    rig.registry._sessions.clear()
+    tool = DelegateTool(lambda: {"workspace-orchestrate": WorkspaceOrchestrationTool(
+        rig.orchestrator)})
+    answer = await tool.execute(
+        {"target": "coding_agent:Kimi", "task": "Fix the failing tests",
+         "options": {"image_refs": []}},
+        ExecutionContext(uuid4(), "", {}, None),
+    )
+    assert not answer.success and answer.output["job_id"] is None, answer.output
+    assert answer.output["state"] == "needs_clarification"
+    assert "Delivery accepted" not in str(answer.output)
+    assert rig.threads() == [] and not rig.registry.sessions
+
+
+async def test_work_from_outside_gives_no_order_to_a_terminal_that_would_not_ask(rig: Rig):
+    from dodaios.agentic_ide.session import SessionError
+    from dodaios.safety.reversibility import autonomy_origin
+
+    [pane] = rig.workspace.terminals
+    where = {"workspace_id": rig.workspace.id, "terminal_id": "pane:" + pane.history_id}
+    pane.agent, pane.permission_mode = "claude", "auto"
+    typed: list[str] = []
+    rig.registry.write = lambda _name, keys, _owner=None: typed.append(keys) or True
+
+    async def deliver(*_args: Any, **_kwargs: Any) -> Any:
+        typed.append("prompt")
+        return pane
+
+    async def idle(_term: Any) -> str:
+        return ""
+
+    rig.registry._send_prompt_locked = deliver
+    rig.registry.turn_in_progress = idle
+    ref = where["terminal_id"]
+    with autonomy_origin("trigger"):
+        for mode in ("auto", "acceptEdits", "bypassPermissions", "", "own-settings"):
+            pane.permission_mode = mode
+            with pytest.raises(SessionError, match="came from outside"):
+                await rig.registry.send_prompt(ref, "do it", workspace_id=rig.workspace.id)
+        for action, extra in (("keys", {"keys": ["enter"]}), ("respond", {"prompt": "1"})):
+            pressed = await rig.orchestrator.pane_action({"action": action, **where, **extra})
+            assert pressed["status"] == "not_accepted" and "outside" in pressed["reason"]
+        assert typed == []
+        pane.permission_mode = "default"
+        await rig.registry.send_prompt(ref, "do it", workspace_id=rig.workspace.id)
+        await rig.orchestrator.pane_action({"action": "interrupt", **where})
+    assert typed[0] == "prompt" and len(typed) == 2
+    pane.permission_mode = "auto"
+    await rig.registry.send_prompt(ref, "do it", workspace_id=rig.workspace.id)
+    assert len(typed) == 3, "the person's own order"
+
+
+async def test_a_turn_that_does_more_unasked_takes_nothing_from_a_chat_that_asks(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+):
+    """The refusal says why, and names no way that is refused just the same."""
+    from dodaios.agent_chat import service as chat
+    from dodaios.agent_chat.questions import QuestionSpec
+    from dodaios.safety.bypass import ORDER, asks_first
+
+    monkeypatch.setattr(chat, "_claude_cli_installed", lambda: True)
+    service, told = rig.service, []
+    thread = service.create_session(
+        provider="claude-api", surface="agent", permission_mode="auto", cwd=rig.workspace.folder
+    ).session_id
+    service.hold = asyncio.Event()
+    turn = await service.send(thread, "The person's own work")
+    await asyncio.wait_for(service.runner_started.wait(), 5)
+
+    async def writer(text: str, *_images: Any) -> bool:
+        told.append(text)
+        return True
+
+    service._steerers[thread] = (turn, writer)
+    spec = QuestionSpec(question="Next?", options=(), kind="text", recommended_count=0)
+    question = await service.open_questions(thread, (spec,))
+    where = {"terminal_id": "thread:" + thread, "prompt": "Push it"}
+    with asks_first(ORDER):
+        steered = await rig.orchestrator.run(
+            {"action": "send", "while_busy": "steer", "request_id": str(uuid4()), **where}
+        )
+        answered = await rig.orchestrator.run({"action": "respond", **where})
+    assert steered["status"] == "not_accepted" and "more without asking" in steered["reason"]
+    assert steered["while_busy_options"] == {"steer": False, "interrupt": True, "queue": True}
+    assert answered["status"] == "not_accepted" and "only the person" in answered["reason"]
+    assert not told and service.pending_questions(thread) == [question]
+    answered = await rig.orchestrator.run({"action": "respond", **where})
+    assert answered["status"] == "answered", "the person's own chat in Bypass"
+    service.hold.set()
+    await rig.settle()
+
+
+@pytest.fixture
+def app_tool(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """``workspace-orchestrate`` as the running app builds it, with a gateway of its own."""
+    from dodaios.agentic_ide import orchestration
+    from dodaios.agentic_ide import session as session_mod
+    from dodaios.brain import factory
+    from dodaios.core import runtime_refs
+
+    for ref in ("_BRAIN_MANAGER", "_SUPERVISOR_TOOL_GATEWAY"):
+        monkeypatch.setattr(runtime_refs, ref, [])
+    monkeypatch.setattr(orchestration, "get_orchestrator", lambda: rig.orchestrator)
+    monkeypatch.setattr(session_mod, "get_registry", lambda: rig.registry)
+    factory._register_runtime_manager(SimpleNamespace(_tools={}, _bus=None))
+    tools = runtime_refs.get_supervisor_tool_gateway().lead_extra_tools()
+    return tools["workspace-orchestrate"]
+
+
+async def asked(tool: Any, args: dict[str, Any], mode: str = "ask") -> bool:
+    """Whether the call waits for a yes in the real executor. Nobody gives one here."""
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.core.events import ActionApprovalRequired
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+
+    bus, cards = EventBus(), []
+
+    async def seen(event: ActionApprovalRequired) -> None:
+        cards.append(event.tool_name)
+
+    bus.subscribe(ActionApprovalRequired, seen)
+    safety = RiskTierEvaluator(SafetyConfig(approval_mode=mode))
+    executor = ToolExecutor(bus, safety, ApprovalWorkflow(bus, timeout_s=0.05))
+    result = await executor.execute(tool, args, config_snapshot={})
+    if mode == "bypass":
+        assert result.success, result.error
+        return False
+    assert result.success is not bool(cards), result.error
+    return bool(cards)
+
+
+async def test_an_order_into_a_terminal_in_bypass_is_asked_about_outside_bypass_alone(
+    rig: Rig, app_tool: Any, own_settings: Any
+):
+    """One the person put there: an agent opened for the same order would act on less."""
+    from dodaios.agent_chat.approval_card import describe_call
+    from dodaios.safety.reversibility import autonomy_origin
+
+    [pane] = rig.workspace.terminals
+    where = {"workspace_id": rig.workspace.id, "terminal_id": "pane:" + pane.history_id}
+
+    async def run(_args: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        return {"status": "accepted"}
+
+    rig.orchestrator.run = run
+    send = {"action": "send", "prompt": "Clean up", **where}
+    by_name = {"action": "respond", "prompt": "yes", "agent": pane.name}
+    for agent, mode, asks in (
+        ("claude", "default", False), ("claude", "auto", False), ("codex", "auto", False),
+        ("claude", "bypassPermissions", True), ("codex", "full-access", True),
+    ):
+        pane.agent, pane.permission_mode = agent, mode
+        for args in (send, {**send, "action": "respond"}, by_name):
+            assert await asked(app_tool, args) is asks, (agent, mode, args)
+            assert not await asked(app_tool, args, "bypass")
+            # The card says which terminal it is and why it is asked about.
+            for name in (app_tool.name, f"mcp__dodaios__{app_tool.name}"):
+                card = describe_call(name, args, rule={"scopes": ["chat"]})
+                because = {"code": "terminal_in_bypass", "name": pane.name}
+                assert card.get("because") == (because if asks else None), (agent, mode, args)
+                assert card["rule"] is not None, "an earlier yes covers it"
+        assert not await asked(app_tool, {"action": "observe", **where})
+        # The title of a thread, or a name nothing has, is no terminal.
+        for title in ("Paint job", "Fix the login page"):
+            answer = {"action": "respond", "prompt": "Blue", "agent": title}
+            assert not await asked(app_tool, answer), (agent, mode)
+    # Named by the ID of the resolve alone: the send finds it all the same.
+    issued = rig.orchestrator._issue({"project_id": "p", **where})
+    assert await asked(app_tool, {"action": "send", "prompt": "Clean up", "request_id": issued})
+    # Set as that coding agent's own default, one opened for the order would act on as much.
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}')
+    pane.agent, pane.permission_mode = "claude", "bypassPermissions"
+    assert not await asked(app_tool, send)
+    # Work from outside gets no card here: such a terminal does not take it (above).
+    own_settings(".claude/settings.json", "{}")
+    with autonomy_origin("trigger"):
+        assert not rig.orchestrator.asks_before(send)
+
+
+async def test_the_apps_own_commands_ask_before_the_same_terminals(
+    rig: Rig, app_tool: Any, own_settings: Any
+):
+    import httpx
+
+    from dodaios.agent_chat.approval_card import describe_call
+    from dodaios.commands.registry import get_command
+    from dodaios.core.protocols import ExecutionContext
+    from dodaios.plugins.tool.app_command import RegistryCommandTool, _Runtime
+
+    sent: list[str] = []
+
+    def app(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    runtime = _Runtime(transport=httpx.MockTransport(app), control_key_resolver=lambda: None)
+    prompt, fanout = (
+        RegistryCommandTool(get_command(name), runtime)
+        for name in ("agentic-ide-prompt", "agentic-ide-fanout")
+    )
+    [alex] = rig.workspace.terminals
+    iris = Terminal("t2", "Iris", "claude", "Claude Code", 1, status="live")
+    rig.workspace.terminals.append(iris)
+    iris.permission_mode = "bypassPermissions"
+    order = {"prompt": "Clean up"}
+    work = {"instruction": "Clean up"}
+    for tool, args, names in (
+        (prompt, {"name": "Iris", **order}, "Iris"), (prompt, {"name": "Alex", **order}, ""),
+        (fanout, {"terminals": ["Alex", "Iris"], **work}, "Iris"),
+        (fanout, {"terminals": ["Alex"], **work}, ""),
+        (fanout, {"spawn": [{"count": 1}], **work}, ""),
+    ):
+        assert await asked(tool, args) is bool(names), (tool.name, args)
+        because = describe_call(tool.name, args).get("because")
+        assert because == ({"code": "terminal_in_bypass", "name": names} if names else None)
+        assert not await asked(tool, args, "bypass")
+    # "The terminal here" is the one on screen, whatever name the model gave: the question
+    # is about that one, so an order for the other name does not reach it.
+    rig.workspace.surface_view, rig.workspace.surface_terminal = "chat", "t2"
+    sent.clear()
+    said = ExecutionContext(uuid4(), "Prompt the terminal here to clean up", {}, None)
+    refused = await prompt.execute({"name": "Alex", **order}, said)
+    assert not refused.success and "Iris" in refused.error and sent == []
+    assert (await prompt.execute({"name": "Iris", **order}, said)).success
+    assert sent == ["/api/agentic-ide/terminals/Iris/prompt"]
+    alex.permission_mode = "full-access"
+    assert await asked(prompt, {"name": "Alex", **order})
+
+
+@pytest.mark.parametrize("by_agent", [False, True])
+async def test_a_terminal_an_agent_moves_to_a_computer_asks_there(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, by_agent: bool
+):
+    from dodaios.agentic_ide import pane_launch, workspace_placement
+    from dodaios.core.app_call import BY_AGENT
+
+    async def unread(_agent: str, _computer: str) -> None:
+        return None
+
+    monkeypatch.setattr(pane_launch, "_settings_there", unread)
+    [pane] = rig.workspace.terminals
+    token = BY_AGENT.set(by_agent)
+    try:
+        for agent, mode, there in (
+            ("claude", "bypassPermissions", "default"), ("claude", "plan", "plan"),
+            ("codex", "sandbox-only", "sandbox-only"), ("codex", "auto", "auto"),
+            ("codex", "full-access", "approve-for-me"), ("claude", "", ""),
+        ):
+            pane.agent, pane.permission_mode = agent, mode
+            moved = await pane_launch.mode_there(pane, "vps")
+            assert moved == (there if by_agent else mode), (agent, mode)
+        # The mode is known before the folder travels, and the terminal has it once it is there.
+        pane.agent, pane.permission_mode = "claude", "bypassPermissions"
+
+        async def travel(*_args: Any, **_kwargs: Any) -> str:
+            assert pane.permission_mode == "bypassPermissions"
+            return "moved"
+
+        monkeypatch.setattr(rig.registry, "_offload_locked", travel)
+        await workspace_placement.move_out(rig.registry, rig.workspace, pane, "vps", {})
+        assert pane.permission_mode == ("default" if by_agent else "bypassPermissions")
+    finally:
+        BY_AGENT.reset(token)
+
+
+async def test_an_agent_opened_for_work_from_outside_asks(rig: Rig, own_settings: Any):
+    from dodaios.safety.reversibility import autonomy_origin
+
+    own_settings(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}')
+    with autonomy_origin("trigger"):
+        await create(rig, cli="Claude Code")
+        await create(rig, cli="Claude Code", mode="grid")
+        await rig.settle()
 
     [thread] = rig.threads()
-    runner = resolve_runner(thread.provider, surface="agent")
-    assert thread.permission_mode == default_permission(runner)
+    assert thread.permission_mode == rig.workspace.terminals[-1].permission_mode == "default"
+
+
+@pytest.mark.parametrize("by_agent", [False, True])
+async def test_a_fork_an_agent_makes_is_a_new_agent_in_its_own_mode(
+    rig: Rig, own_settings: Any, by_agent: bool
+):
+    from dodaios.agentic_ide.agent_sessions import ResumeHandle
+
+    own_settings(".codex/config.toml", OWN_MODES[".codex/config.toml"])
+    [source] = rig.workspace.terminals
+    source.permission_mode = "full-access"
+    source.resume = ResumeHandle("codex", "11111111-1111-4111-8111-111111111111", 1.0)
+
+    copy = await rig.registry.fork_terminal(source.name, by_agent=by_agent)
+
+    assert copy.permission_mode == ("sandbox-only" if by_agent else "full-access")
 
 
 async def test_the_model_and_effort_asked_for_are_the_threads(rig: Rig):

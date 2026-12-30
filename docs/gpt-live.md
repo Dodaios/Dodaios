@@ -213,33 +213,20 @@ access modes on the Gemini Live card:
   - **Test.** The provider test checks the plan only
     (`_test_google_subscription` in `dodaios/brain/provider_test.py`). It
     opens no voice and makes no API-key probe.
-- **Direct handoff route.** `WS /api/voice/antigravity/call`
-  (`dodaios/ui/web/voice_call_routes.py` →
-  `dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`) still exists,
-  without Dodaios tools and with the stricter settings below. No page opens it
-  since the handoff card was removed;
-  `tests/unit/ui_web/test_antigravity_voice_routes.py` covers it.
-  - **Local and single-call only.** The WebSocket route requires valid UI
-    credentials and closes with `4401` without them, refuses non-loopback
-    requests (`local_only`), and allows one active handoff at a time via
-    `app.state.antigravity_voice_lock` (`busy`).
-  - **Sandboxed official client without API/Cloud billing.** The backend
-    locates `agy` (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`, or
-    `~/.local/bin`) and spawns it in an isolated temporary workspace with
-    `--sandbox`, an OS-only environment (`_client_env()`, stripping provider
-    keys, Cloud project selectors, and alternate endpoints; `ANTIGRAVITY_MIC`
-    is passed on only as a loopback address), and a generated
-    `session-settings.json` (`useG1Credits: false`, `modelProvider: ""`,
-    `agentMode: "plan"`, `toolPermission: "strict"`,
-    `allowNonWorkspaceAccess: false`). A regular call sets `agentMode: ""`
-    and `toolPermission: "request-review"` instead, through
-    `GoogleVoiceTools.configure` (see below).
-  - **Entitlement gate and lifetime.** Voice (`/voice live`) starts only after
-    the client's `statusLine` snapshot reports an eligible personal plan
-    (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
-    quota; snapshot files are deleted before opening the microphone. On this
-    route the audio stays in the official client, and closing the tab or
-    WebSocket tears down the PTY child process.
+- **Sandboxed official client without API/Cloud billing.** The backend locates
+  `agy` (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`, or `~/.local/bin`)
+  and spawns it in an isolated temporary workspace with `--sandbox`, an OS-only
+  environment (`_client_env()`, stripping provider keys, Cloud project selectors,
+  and alternate endpoints; `ANTIGRAVITY_MIC` is passed on only as a loopback
+  address), and a generated `session-settings.json` (`useG1Credits: false`,
+  `modelProvider: ""`, `allowNonWorkspaceAccess: false`). A call sets
+  `agentMode: ""` and `toolPermission: "request-review"` through
+  `GoogleVoiceTools.configure` (see below); without that the client starts in
+  `plan` / `strict`.
+- **Entitlement gate and lifetime.** Voice (`/voice live`) starts only after the
+  client's `statusLine` snapshot reports an eligible personal plan (`Plus`, `Pro`,
+  or `Ultra`) with remaining `gemini-weekly` and `gemini-5h` quota; snapshot files
+  are deleted before opening the microphone.
 
 ### How a subscription call runs
 

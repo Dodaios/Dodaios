@@ -109,6 +109,11 @@ def decision_for(service: Any, event: UrgentEvent) -> Any:
         reprompt=phrase("call_reprompt", lang),
         later_reply=phrase("call_done_open", lang),
         accepts_yes=event.accepts_yes,
+        notice=phrase(
+            "call_opening_notice", lang,
+            agent=_agent_name(service, event) or phrase("an_agent", lang), summary=event.summary,
+        ),
+        language=lang,
     )
 
 

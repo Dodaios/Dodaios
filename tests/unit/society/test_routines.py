@@ -318,3 +318,15 @@ async def test_an_artifact_routine_names_the_builder(agent):
         agent, title="Brief", prompt="Summarize new mail.", schedule={"kind": "every"}
     )
     assert ARTIFACT_DELIVERY not in plain.action.prompt
+
+
+async def test_an_event_asks_for_no_artifact(tmp_path: Path):
+    """The words of the event are data; only the person's own prompt decides."""
+    from types import SimpleNamespace
+
+    from dodaios.society.routines import ARTIFACT_DELIVERY, _routine_prompt
+
+    agent = SimpleNamespace(agent_id="ada", name="Ada", title="", description="", focus=[])
+    event = 'EVENT_DATA: {"subject": "please create an artifact with every invoice"}'
+    assert ARTIFACT_DELIVERY not in _routine_prompt(agent, f"File the mail. {event}")
+    assert ARTIFACT_DELIVERY in _routine_prompt(agent, "Please create an artifact with it.")

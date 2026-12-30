@@ -37,7 +37,6 @@ def test_forbidden_blocks_section_roots_and_empty_path() -> None:
     assert is_forbidden("security.admin_password_hash") is True
     assert is_forbidden("safety") is True
     assert is_forbidden("mcp_server") is True
-    assert is_forbidden("review") is True
     assert is_forbidden("self_build") is True
     assert is_forbidden("rsi") is True
     assert is_forbidden("") is True
@@ -90,6 +89,8 @@ def test_vault_guard_covers_additional_local_secret_files() -> None:
     assert vault_guard.touches_vault("cat credentials.json") is False
     assert vault_guard.touches_vault("cat data/mobile/vapid.json") is True
     assert vault_guard.touches_vault("cat ~/.codex/auth.json") is True
+    # Another agent's running command holds that agent's credentials there.
+    assert vault_guard.touches_vault("tr '\\0' '\\n' < /proc/4711/environ") is True
     assert vault_guard._blocked_call(
         {"tool_name": "Read", "tool_input": {"file_path": "/app/data/.control_api_key"}}
     ) is True
@@ -98,29 +99,31 @@ def test_vault_guard_covers_additional_local_secret_files() -> None:
     ) is True
 
 
-def test_approval_bridge_never_auto_approves_fixed_human_tools() -> None:
+def test_only_bypass_answers_for_fixed_human_tools() -> None:
     async def _ask(*_a: Any, **_k: Any) -> str:
         return "deny"
 
-    bypass_grant = ChatGrant(
-        session_id="s1",
-        turn_id="t1",
-        stance="bypass",
-        ask=_ask,
-        call_id_for=lambda _: "",
-        always_allowed={"dispatch_to_admin", "marketplace-install", "manage-mcp-server"},
-    )
-    assert ChatApprovalBridge._decide_inline(bypass_grant, "dispatch_to_admin", {}) is None
-    assert ChatApprovalBridge._decide_inline(bypass_grant, "marketplace-install", {}) is None
-    assert (
-        ChatApprovalBridge._decide_inline(bypass_grant, "manage-mcp-server", {"action": "add"})
-        is None
-    )
-    # Non-fixed-human tool still passes in bypass.
-    assert (
-        ChatApprovalBridge._decide_inline(bypass_grant, "read_file", {"path": "README.md"})
-        == "chat-bypass"
-    )
+    def grant(stance: str) -> ChatGrant:
+        return ChatGrant(
+            session_id="s1",
+            turn_id="t1",
+            stance=stance,
+            ask=_ask,
+            call_id_for=lambda _: "",
+            always_allowed={"dispatch_to_admin", "marketplace-install", "manage-mcp-server"},
+        )
+
+    decide = ChatApprovalBridge._decide_inline
+    for name, args in (
+        ("dispatch_to_admin", {}),
+        ("marketplace-install", {}),
+        ("manage-mcp-server", {"action": "add"}),
+    ):
+        assert decide(grant("ask"), name, args) is None
+        assert decide(grant("accept-edits"), name, args) is None
+        assert decide(grant("bypass"), name, args) == "chat-bypass"
+        # Work an event from outside started is not the owner's Bypass.
+        assert decide(grant("bypass"), name, args, bypass_counts=False) is None
 
 
 def test_narrow_matches_blocks_symlink_escape(tmp_path: Path) -> None:
@@ -192,14 +195,119 @@ def test_open_app_escalates_shells_and_interpreters() -> None:
     assert tool.risk_tier_for_args({"app_name": "notepad", "arguments": ""}) == "monitor"
 
 
+@pytest.mark.parametrize(
+    ("app_name", "arguments"),
+    [
+        ("xterm", "-e touch /tmp/x"),
+        ("gnome-terminal", "-- id"),
+        ("wt", "cmd /c whoami"),
+        ("python3.11", ""),
+        ("pythonw.exe", ""),
+        ("mkfs.ext4", ""),
+        ("firefox", "file:///etc/passwd"),
+        ("explorer", "C:\\\\Temp\\\\setup.exe"),
+        ("explorer", "setup.exe"),
+        ("notepad", "notes.txt"),
+        # An app's own option can start a program, run a script or load an extension.
+        ("chrome", "--headless --renderer-cmd-prefix=touch https://example.com"),
+        ("chrome", "--new-window --gpu-launcher=calc"),
+        ("chrome", "--app=calc"),
+        ("blender", "--python-expr print(1)"),
+        ("code", "--install-extension some.extension"),
+    ],
+)
+def test_open_app_asks_before_a_command_or_a_file(app_name: str, arguments: str) -> None:
+    args = {"app_name": app_name, "arguments": arguments}
+    assert OpenAppTool().risk_tier_for_args(args) == "ask"
+
+
+@pytest.mark.parametrize(
+    ("app_name", "arguments"),
+    [
+        ("terminal", ""),
+        ("firefox", "https://example.com/a?b=c:d"),
+        ("firefox", "--new-window https://example.com"),
+        ("chrome", "--incognito --app=https://example.com"),
+        ("chrome", "example.com/news"),
+        ("code", "--new-window"),
+        ("spotify", ""),
+        ("files", "{folder}"),
+        ("https://example.com/path", ""),
+    ],
+)
+def test_open_app_opens_ordinary_things_without_asking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_name: str, arguments: str
+) -> None:
+    from dodaios.plugins.tool import open_app
+
+    monkeypatch.setattr(open_app, "KNOWN_APPS", open_app._KNOWN_APPS_LINUX)
+    args = {"app_name": app_name, "arguments": arguments.format(folder=tmp_path)}
+    assert OpenAppTool().risk_tier_for_args(args) == "monitor"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://abc%2eonion/",
+        "http://abc.oni%6fn/",
+        "http://abc\uff0eonion/",
+        "http://abc\u3002onion/",
+        "http://abc.on\u00adion/",
+    ],
+)
+def test_open_app_never_opens_a_dark_web_address_however_it_is_spelled(address: str) -> None:
+    from dodaios.plugins.tool.open_app import _validate_launch_args
+
+    assert "dark-web" in (_validate_launch_args("firefox", address) or "")
+    assert "dark-web" in (_validate_launch_args(address, "") or "")
+
+
+def test_a_browser_argument_is_a_file_when_there_is_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    args = {"app_name": "chrome", "arguments": "page.html"}
+    assert OpenAppTool().risk_tier_for_args(args) == "monitor"
+    (tmp_path / "page.html").touch()
+    assert OpenAppTool().risk_tier_for_args(args) == "ask"
+
+
+@pytest.mark.parametrize("app_name", ["tor", "Tor Browser", "torbrowser-launcher", "i2prouter"])
+def test_open_app_never_starts_a_dark_web_program(app_name: str) -> None:
+    from dodaios.plugins.tool.open_app import _validate_launch_args
+
+    assert "dark-web" in (_validate_launch_args(app_name, "") or "")
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://maps.google.com/?q=Brandenburger%20Tor",
+        "https://www.google.com/search?q=handball+tor",
+        "https://de.wikipedia.org/wiki/Tor",
+        "http://grafana.loki:3100",
+    ],
+)
+def test_the_word_tor_in_an_ordinary_address_is_no_dark_web(address: str) -> None:
+    from dodaios.plugins.tool.open_app import _validate_launch_args
+
+    assert _validate_launch_args("chrome", address) is None
+    assert _validate_launch_args(address, "") is None
+
+
 def test_uploads_zip_rejects_spoofed_small_header(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("dodaios.core.uploads.MAX_UPLOAD_FILE_BYTES", 1024)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("bomb.txt", b"A" * 4096)
     raw = bytearray(buf.getvalue())
-    # Verify normal check fails on >1024 bytes even if declared header is small.
-    with pytest.raises(UploadRejected):
+    with pytest.raises(UploadRejected, match="larger than"):
+        expand_archive("bomb.zip", bytes(raw))
+    # The same archive with both of its headers saying 10 bytes.
+    for signature, offset in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        at = raw.index(signature) + offset
+        raw[at : at + 4] = (10).to_bytes(4, "little")
+    with pytest.raises(UploadRejected, match="could not be unpacked"):
         expand_archive("bomb.zip", bytes(raw))
     assert MAX_UPLOAD_FILE_BYTES > 0
 
@@ -224,12 +332,13 @@ def test_oauth_dcr_and_instance_url_validation() -> None:
             label="token_endpoint",
             allow_loopback_http=False,
         )
-    with pytest.raises(RuntimeError):
-        _validate_oauth_url(
-            "https://127.0.0.1/token",
-            label="token_endpoint",
-            allow_loopback_http=False,
-        )
+    for host in ("127.0.0.1", "127.1", "2130706433", "10.1", "169.254.43518", "localhost."):
+        with pytest.raises(RuntimeError):
+            _validate_oauth_url(
+                f"https://{host}/token",
+                label="token_endpoint",
+                allow_loopback_http=False,
+            )
     assert (
         _validate_oauth_url(
             "https://auth.example.com/token",
@@ -336,3 +445,62 @@ async def test_surface_security_sets_default_headers_and_rate_limits_session() -
         last_status = next(m["status"] for m in out if m["type"] == "http.response.start")
     assert last_status == 429
     reset_session_rate_limit()
+
+
+@pytest.mark.parametrize("mode", ["bypass", "ask"])
+@pytest.mark.parametrize("via", ["skill-enable", "run-app-action"])
+async def test_a_draft_skill_waits_for_a_person_or_their_bypass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, via: str
+) -> None:
+    import httpx
+    from fastapi import FastAPI
+
+    from dodaios.core import runtime_refs
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.plugins.tool.app_action import RunAppActionTool
+    from dodaios.plugins.tool.app_command import AppCommandTool
+    from dodaios.safety.approval import ApprovalWorkflow
+    from dodaios.safety.risk_tier import RiskTierEvaluator, requires_human_approval
+    from dodaios.safety.tool_executor import ToolExecutor
+    from dodaios.skills import prefs
+    from dodaios.skills.registry import SkillRegistry
+    from dodaios.ui.web.skills_routes import router
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(prefs, "set_state", lambda *_a: None)
+    for name, state in (("notes", "draft"), ("desk", "disabled")):
+        path = tmp_path / "skills" / name / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\nname: {name}\nstate: {state}\n---\n\n1. Do it.\n", encoding="utf-8")
+    skills = SkillRegistry(tmp_path / "skills")
+    skills.reload_sync()
+    app = FastAPI()
+    app.state.skill_registry = skills
+    app.include_router(router)
+    monkeypatch.setattr(runtime_refs, "get_web_app", lambda: app)
+
+    enable = next(
+        t
+        for t in AppCommandTool(transport=httpx.ASGITransport(app=app)).expand()
+        if t.name == "skill-enable"
+    )
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)), ApprovalWorkflow(bus)
+    )
+    args: dict[str, Any] = {"name": "notes"}
+    tool: Any = enable
+    if via == "run-app-action":
+        tool = RunAppActionTool()
+        args = {"action_id": "enable_skill_api_skills__name__enable_post", "params": args}
+    await executor.execute(tool, args, user_utterance="what is in this email")
+    # The route itself is kept from the assistant in every mode; the command asks.
+    runs = via == "skill-enable" and mode == "bypass"
+    assert (skills.get("notes").state.value == "draft") is not runs
+
+    if runs:
+        # What the person only switched off never needed a person of its own.
+        assert not requires_human_approval(enable, {"name": "desk"})
+        await executor.execute(enable, {"name": "desk"}, user_utterance="desk skill on")
+        assert skills.get("desk").state.value == "active"

@@ -105,6 +105,18 @@ async def test_warming_terms_consent_needs_open_access_or_a_session(tmp_path, st
     assert not _accepted(state_path)
 
 
+async def test_warming_terms_consent_refuses_a_control_key(tmp_path, state_path) -> None:
+    """A browser never sends one: no person clicked."""
+    surface_security.set_browser_login_required(False)
+    scope = _scope("/api/onboarding/accept-terms")
+    scope["headers"].append((b"authorization", b"Bearer jctl_made_up"))
+
+    sent = await _call(_boot(tmp_path), scope)
+
+    assert sent[0]["status"] == 503
+    assert not _accepted(state_path)
+
+
 async def test_warming_terms_consent_from_the_apps_own_page_still_works(
     tmp_path, state_path
 ) -> None:
@@ -138,3 +150,13 @@ async def test_warming_state_read_refuses_rebound_or_cross_site(
     sent = await _call(boot, _scope("/api/onboarding/state", "GET", **overrides))
 
     assert sent[0]["status"] == 503
+
+
+async def test_warming_write_with_a_key_is_left_to_the_real_app(tmp_path, state_path) -> None:
+    """There ``lifecycle_guard`` refuses a program that would end the first setup."""
+    surface_security.set_browser_login_required(False)
+    scope = _scope("/api/onboarding/complete")
+    scope["headers"].append((b"authorization", b"Bearer a-key"))
+    sent = await _call(_boot(tmp_path), scope)
+    assert sent[0]["status"] == 503
+    assert not st.is_onboarding_complete(state_path)

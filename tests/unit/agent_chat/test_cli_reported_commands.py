@@ -122,6 +122,24 @@ def test_a_thread_without_a_turn_asks_the_cli_once(tmp_path: Path, monkeypatch):
     assert [folder for _, folder in asked] == [tmp_path, other]
 
 
+def test_the_folders_own_commands_join_the_answer_that_leaves_its_settings_out(
+    tmp_path: Path, monkeypatch
+):
+    for file in ("commands/ship.md", "commands/git/sync.md", "skills/tidy/SKILL.md"):
+        path = tmp_path / ".claude" / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\ndescription: Own\n---\nx", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    monkeypatch.undo()  # the real ``_ask_cli``
+    monkeypatch.setattr(runner_cli, "read_claude_commands", lambda _runner, _cwd: REPORT)
+    for folder in (tmp_path, tmp_path / "pkg"):
+        rows = {r.value: r.hint for r in typeahead.cli_commands("claude-cli", folder)}
+        assert {name for name, hint in rows.items() if hint == "Own"} == {
+            "ship", "git:sync", "tidy"
+        }
+        assert "goal" in rows
+
+
 def test_an_old_list_is_asked_again(tmp_path: Path, monkeypatch):
     calls = {"n": 0}
 
@@ -223,9 +241,11 @@ def test_the_probe_sends_the_handshake_only_and_leaves_nothing_behind(tmp_path, 
     assert runner_cli.read_claude_commands("claude-cli", tmp_path) == REPORT
     argv = seen["argv"]
     assert argv[0] == "claude" and "--print" in argv
-    # Typing "/" is not work: no session file, no MCP server, no hook.
+    # Typing "/" is not work: no session file, no MCP server, no hook, and nothing
+    # of the folder's own settings, which can name programs to run.
     assert "--no-session-persistence" in argv and "--strict-mcp-config" in argv
     assert json.loads(argv[argv.index("--settings") + 1]) == {"disableAllHooks": True}
+    assert argv[argv.index("--setting-sources") + 1] == "user"
     # The handshake is all the CLI is told; stdin then ends, so no turn starts.
     sent = [json.loads(line) for line in seen["input"].decode("utf-8").splitlines()]
     assert [m["type"] for m in sent] == ["control_request"]

@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 from .surfaces import State, Surface
 
 log = logging.getLogger(__name__)
@@ -319,6 +321,7 @@ class ChangeStore:
         return self.get(change_id)  # type: ignore[return-value]
 
     def move(self, change_id: str, state: State, *, actor: str, note: str = "") -> Change:
+        note = redact_secrets(note)
         with self._lock:
             conn = self._db()
             row = conn.execute("SELECT state FROM changes WHERE id=?", (change_id,)).fetchone()
@@ -341,7 +344,9 @@ class ChangeStore:
         """Replace the note of a change (why it stands where it stands)."""
         with self._lock:
             conn = self._db()
-            conn.execute("UPDATE changes SET note=? WHERE id=?", (note[:500], change_id))
+            conn.execute(
+                "UPDATE changes SET note=? WHERE id=?", (redact_secrets(note)[:500], change_id)
+            )
             conn.commit()
 
     def set_gate(self, change_id: str, gate: dict[str, Any]) -> None:
@@ -361,7 +366,7 @@ class ChangeStore:
             conn.execute(
                 "INSERT INTO evaluations (change_id, ts_ms, suite, status, score, detail)"
                 " VALUES (?,?,?,?,?,?)",
-                (change_id, _now(), suite, status, score, detail[:1000]),
+                (change_id, _now(), suite, status, score, redact_secrets(detail)[:1000]),
             )
             conn.commit()
 

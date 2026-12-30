@@ -411,6 +411,9 @@ describe("secrets in the disclosure", () => {
       }),
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    // The masked request is still a document, so it reads as rows; the raw text is one click away.
+    expect(screen.getByTestId("action-card-rows").textContent).toContain("ada");
+    fireEvent.click(screen.getByTestId("action-card-raw"));
     const detail = screen.getByTestId("action-card-detail").textContent ?? "";
     expect(detail).toContain("ada");
     for (const secret of SECRETS) expect(detail).not.toContain(secret);

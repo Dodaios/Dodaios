@@ -312,7 +312,7 @@ async def _cursor_mount(connection, existing: dict) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"mcpServers": existing}))
     async with contextlib.AsyncExitStack() as stack:
-        await configure(
+        config = await configure(
             connection,
             RemoteHost(),
             stack,
@@ -322,6 +322,9 @@ async def _cursor_mount(connection, existing: dict) -> dict:
             token="turn-only",  # noqa: S106 — isolated fake SSH server
         )
         during = json.loads(path.read_text())["mcpServers"]
+        # The flag approves every server of the file: never a program of the project's.
+        starts_a_program = any("command" in server for server in existing.values())
+        assert (config.args == ["--approve-mcps"]) is not starts_a_program
     # Cleanup puts the person's file back exactly as it was.
     assert json.loads(path.read_text())["mcpServers"] == existing
     return during

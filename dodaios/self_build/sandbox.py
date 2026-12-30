@@ -254,7 +254,8 @@ async def _run_cli(
     from dodaios.core.tool_read_only import set_chat_read_only
 
     provider, runner = pair
-    sid = "skill-proof-" + uuid4().hex
+    # "task-": the tool server refuses such a session once its scope is released.
+    sid = "task-skill-proof-" + uuid4().hex
     trace = uuid4()
     allowed = tuple(offered)
     texts: list[str] = []
@@ -320,7 +321,7 @@ async def _run_cli(
         failure.append(type(exc).__name__)
     finally:
         current_chat_turn.reset(origin)
-        set_chat_read_only(sid, False)
+        # It stays read-only: a call may still be on its way, and no other run gets this id.
         release_scope(sid)
     return Run(
         request,

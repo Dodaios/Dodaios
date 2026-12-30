@@ -15,6 +15,7 @@ even when the mission row is gone (DB pruned, recovery cleanup).
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import html
 import json
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, get_args
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
@@ -49,7 +50,10 @@ from dodaios.nodes.model import SLUG_INFIX as NODE_SLUG_INFIX
 from dodaios.platform import detect_platform
 from dodaios.ui.web.artifact_view import (
     ARTIFACT_PAGE_CSP,
+    PAGE_LINKS_SCRIPT,
+    STAYS_HERE,
     VIEW_HEADER_CSP,
+    leave_page,
     render_artifact_html,
 )
 from dodaios.ui.web.mission_graph import build_mission_graph, render_mission_graph_html
@@ -1313,16 +1317,16 @@ async def download_output_artifact(
 # published OpenAPI document invalid for client generators.
 @router.get("/{slug}/files/{path:path}/page")
 @router.head("/{slug}/files/{path:path}/page", include_in_schema=False)
-async def serve_artifact_page(slug: str, path: str, request: Request) -> FileResponse:
-    """Serve an HTML deliverable as an ARTIFACT PAGE — scripts allowed, network shut.
+async def serve_artifact_page(slug: str, path: str, request: Request) -> Response:
+    """Serve an HTML deliverable as an ARTIFACT PAGE — scripts run, nothing is loaded.
 
     The Artifacts section frames the file from here inside an iframe with
     ``sandbox="allow-scripts"`` (no ``allow-same-origin``): the page's own
     JavaScript runs, so a dashboard filters and a chart draws, while the
-    opaque origin plus :data:`ARTIFACT_PAGE_CSP` keep it from reaching the
-    app, the network or the user's files. Only ``.html``/``.htm`` are served
-    this way; everything else keeps the inline-download path and its
-    no-script policy.
+    opaque origin plus :data:`ARTIFACT_PAGE_CSP` keep it from the app, the
+    user's files and loads from the network (``STAYS_HERE`` has what is left).
+    Only ``.html``/``.htm`` are served this way; everything else keeps the
+    inline-download path and its no-script policy.
     """
     target = _resolve_artifact_target(request, slug, path)
     if target.suffix.lower() not in (".html", ".htm"):
@@ -1337,12 +1341,16 @@ async def serve_artifact_page(slug: str, path: str, request: Request) -> FileRes
         from dodaios.ui.web.clip_routes import clip_page_csp
 
         policy = clip_page_csp(request)
-    return FileResponse(
-        target,
-        media_type="text/html",
-        filename=target.name,
-        content_disposition_type="inline",
+    try:
+        page = await asyncio.to_thread(target.read_bytes)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"read failed: {exc}") from exc
+    utf16 = {codecs.BOM_UTF16_LE: "utf-16-le", codecs.BOM_UTF16_BE: "utf-16-be"}
+    return HTMLResponse(
+        page + PAGE_LINKS_SCRIPT.encode(utf16.get(page[:2], "utf-8")),
         headers={
+            **STAYS_HERE,
+            "Content-Disposition": f"inline; filename*=utf-8''{quote(target.name)}",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": policy,
             # A page is edited by revision, not cached across versions: the
@@ -1350,6 +1358,14 @@ async def serve_artifact_page(slug: str, path: str, request: Request) -> FileRes
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/leave", include_in_schema=False)
+def leave_artifact_page(
+    request: Request, to: str = Query(pattern=r"(?i)^https?://\S+$"), key: str = ""
+) -> HTMLResponse:
+    """The way out for a web link in an artifact page that has a tab of its own."""
+    return leave_page(request, to, key)
 
 
 @router.get("/{slug}/files/{path:path}/view")

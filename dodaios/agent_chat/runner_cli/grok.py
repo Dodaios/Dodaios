@@ -57,7 +57,7 @@ def plan_grok(
     # Grok Build takes the prompt on argv, so the identity rides in front of
     # it — the compact cut, and only on a fresh conversation.
     prompt = _identity_message("grok-cli", prompt, identity, resume)
-    mode = normalize_permission("grok-cli", permission_mode)
+    mode = normalize_permission("grok-cli", permission_mode, source="grok-cli")
     work = _resolved_cwd(cwd)
     if identity is not None:
         # grok has no --mcp-config; a project `.grok/config.toml` is how
@@ -73,8 +73,9 @@ def plan_grok(
         "--cwd",
         str(work),
     ]
-    if mode == "plan":
-        argv += ["--permission-mode", "plan"]
+    if mode in ("plan", "auto", "dontAsk"):
+        # These decide without a person: what they do not allow is declined.
+        argv += ["--permission-mode", mode]
     else:
         # Print-mode grok cannot answer a permission prompt. default and
         # acceptEdits therefore decline MCP tools (live Morning Briefing,

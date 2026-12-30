@@ -70,7 +70,7 @@ async def test_catalog_route_uses_session_seat_and_keeps_empty_results(
 
     session = SimpleNamespace(surface="agent", account_id="seat-two", cwd=str(tmp_path))
     service = SimpleNamespace(
-        store=SimpleNamespace(get_session=lambda sid: session),
+        store=SimpleNamespace(get_session=lambda sid: session, chat_selection=lambda: None),
         default_cwd=lambda surface: str(tmp_path),
     )
     monkeypatch.setattr(agent_accounts, "resolve", lambda account: SimpleNamespace(id=account))

@@ -44,7 +44,7 @@
         "schema": 1,
         "name": "Home Helper",
         "title": "Runs the smart home",
-        "instructions": "You run my smart home.\n\n## How you work\n- Confirm in one line what you changed.\n- Prefer scenes over changing many devices one by one.\n\n## Boundaries\n- Locks, alarms and cameras only after I confirm.",
+        "instructions": "You run my smart home.\n\n## How you work\n- Confirm in one line what you changed.\n- Prefer scenes over changing many devices one by one.\n\n## Boundaries\n- Locks, alarms and cameras only after I confirm, except in Bypass permissions.",
         "tier": "specialist"
       }
     },

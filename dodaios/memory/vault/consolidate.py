@@ -6,19 +6,21 @@ Once a day this pass
 
 - merges groups of near-duplicates into one sentence (the newest memory of a
   group is superseded by the merged sentence, the others are closed as
-  "merged"),
+  "merged"; the owner's own words are never rewritten, only what the newest of
+  them says too is closed),
 - resolves contradictions: of two memories that cannot both be true the newer
   one wins, and the older one is closed (never erased, so the history stays),
 - retires what has gone stale without a model (a date long passed, a how-to
   note nobody ever needed),
 - asks for stronger wording on lessons the owner had to give a second time.
 
-Python decides what is applied: an owner-pinned memory is never touched, an
-older statement never overrides a newer one, and an inferred memory never
-overrides one the owner said. Memories past their end date need no work: they
-already drop out of every read. The pass writes ONE notice, and only when it
-changed something. It runs on the owner's subscription or a local model, never
-on a metered key (``review.ModelReviewer(allow_metered=False)``).
+Python decides what is applied: an owner-pinned memory is never touched, a
+sensitive one is not shown to the model, an older statement never overrides a
+newer one, and an inferred memory never overrides one the owner said. Memories
+past their end date need no work: they already drop out of every read. The pass
+writes ONE notice, and only when it changed something. It runs on the owner's
+subscription or a local model, never on a metered key
+(``review.ModelReviewer(allow_metered=False)``).
 """
 
 from __future__ import annotations
@@ -47,6 +49,11 @@ SIMILARITY: Final[float] = 0.55
 #: Word overlap from which two memories may contradict each other.
 RELATED: Final[float] = 0.3
 MAX_GROUPS: Final[int] = 10
+#: The pass never sends the memory as a whole: at most this many memories of a
+#: group and, over all groups, as much text as the always-on block may hold. The
+#: other groups take their turn on the next days.
+MAX_GROUP_MEMBERS: Final[int] = 8
+MAX_PROMPT_CHARS: Final[int] = 2400
 MAX_TEXT_CHARS: Final[int] = 300
 REVIEW_MAX_TOKENS: Final[int] = 1200
 #: Days after a due date from which a dated memory is stale.
@@ -144,18 +151,34 @@ def _touchable(vault: MemoryVault) -> list[Memory]:
     return [m for m in vault.list() if not lessons.owner_pinned(vault, m, state)]
 
 
-def similar_groups(vault: MemoryVault, *, limit: int = MAX_GROUPS) -> list[list[Memory]]:
+def _showable(vault: MemoryVault) -> dict[str, Memory]:
+    """The touchable memories the model may see and decide about: no sensitive one."""
+    return {m.id: m for m in _touchable(vault) if m.sensitivity == "normal"}
+
+
+def similar_groups(vault: MemoryVault) -> list[list[Memory]]:
     """Groups of current, not owner-pinned memories of one kind whose words mostly overlap."""
-    return _clusters(_touchable(vault), SIMILARITY)[:limit]
+    return _clusters(list(_showable(vault).values()), SIMILARITY)
 
 
-def related_groups(
-    vault: MemoryVault, merge_groups: list[list[Memory]], *, limit: int = MAX_GROUPS
-) -> list[list[Memory]]:
+def related_groups(vault: MemoryVault, merge_groups: list[list[Memory]]) -> list[list[Memory]]:
     """Groups on one subject that are not near-duplicates: candidates for a contradiction."""
     merging = {m.id for group in merge_groups for m in group}
-    candidates = [m for m in _touchable(vault) if m.id not in merging]
-    return _clusters(candidates, RELATED)[:limit]
+    candidates = [m for m in _showable(vault).values() if m.id not in merging]
+    return _clusters(candidates, RELATED)
+
+
+def _todays(groups: list[list[Memory]], day: int, room: int) -> tuple[list[list[Memory]], int]:
+    """The groups that fit into one prompt, starting at another one each day; the room left."""
+    start = day % len(groups) if groups else 0
+    chosen: list[list[Memory]] = []
+    for group in groups[start:] + groups[:start]:
+        shown = group[:MAX_GROUP_MEMBERS]
+        size = sum(len(m.text) for m in shown)
+        if len(chosen) < MAX_GROUPS and size <= room:
+            chosen.append(shown)
+            room -= size
+    return chosen, room
 
 
 def build_prompt(
@@ -231,6 +254,18 @@ def _carry(members: list[Memory]) -> dict[str, str]:
 
 
 def _merge_members(vault: MemoryVault, members: list[Memory], text: str) -> bool:
+    fresh = _showable(vault)
+    if any(m.id not in fresh for m in members):
+        log.info("memory consolidation: skipped a merge (a memory changed meanwhile)")
+        return False
+    said = [m for m in members if m.origin == "user"]
+    if said:
+        # The owner's words stay as they are: closed is only what the newest of them says too.
+        newest = said[-1]
+        repeated = [
+            m for m in members[: members.index(newest)] if _words(m.text) <= _words(newest.text)
+        ]
+        return any([vault.invalidate(m.id, reason=f"merged into {newest.id}") for m in repeated])
     keep, others = members[-1], members[:-1]
     try:
         result = vault.supersede(
@@ -285,7 +320,8 @@ def resolve_conflicts(
     The newer statement wins, and a statement the owner made is never closed
     by an inferred one. The closed memory stays in the history.
     """
-    by_id = {m.id: (i, m) for i, group in enumerate(groups) for m in group}
+    fresh = _showable(vault)
+    by_id = {m.id: (i, m) for i, group in enumerate(groups) for m in group if m.id in fresh}
     closed = 0
     for item in conflicts:
         keep_id = str(item.get("keep") or "")
@@ -327,7 +363,8 @@ def retire_stale(vault: MemoryVault) -> int:
 
 def strengthen(vault: MemoryVault, shown: list[Memory], items: list[dict[str, Any]]) -> int:
     """Rewrite the lessons the owner had to repeat; returns how many were reworded."""
-    by_id = {m.id: m for m in shown}
+    fresh = _showable(vault)
+    by_id = {m.id: m for m in shown if m.id in fresh}
     done = 0
     for item in items:
         old = by_id.get(str(item.get("id") or ""))
@@ -380,10 +417,15 @@ async def run_if_due(vault: MemoryVault, reviewer: Reviewer, notify: Notifier | 
     if not due(vault) or vault_runtime.learning_paused():
         return 0
     tidy = Tidy(retired=await asyncio.to_thread(retire_stale, vault))
-    groups = await asyncio.to_thread(similar_groups, vault)
-    related = await asyncio.to_thread(related_groups, vault, groups)
+    similar = await asyncio.to_thread(similar_groups, vault)
+    related = await asyncio.to_thread(related_groups, vault, similar)
+    showable = await asyncio.to_thread(_showable, vault)
     reword = await asyncio.to_thread(lessons.needing_stronger, vault)
-    reword = [m for m in reword if not lessons.owner_pinned(vault, m)][:MAX_REWORD]
+    reword = [m for m in reword if m.id in showable][:MAX_REWORD]
+    day = date.fromisoformat(vault.now()[:10]).toordinal()
+    room = MAX_PROMPT_CHARS - sum(len(m.text) for m in reword)
+    groups, room = _todays(similar, day, room)
+    related, _ = _todays(related, day, room)
     answered = True
     if groups or related or reword:
         raw: Any = None

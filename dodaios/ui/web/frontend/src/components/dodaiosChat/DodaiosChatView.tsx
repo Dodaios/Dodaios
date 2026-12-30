@@ -18,6 +18,7 @@ import {
   type WaitingAgent,
 } from "@/components/agentchat/reduce";
 import { useSideThreadsLive } from "@/components/agentchat/useSideThreadsLive";
+import { failedAnswer } from "@/components/home/conversationHistory";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
 import { useTranscriptView } from "@/components/society/chat/useTranscriptView";
@@ -33,7 +34,9 @@ import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
 import "./DodaiosChat.css";
+import { ConnectAiNotice, useFirstSeat } from "./ConnectAiNotice";
 import { DodaiosComposer } from "./DodaiosComposer";
+import { FirstTaskCard } from "./FirstTaskCard";
 import {
   DodaiosMessageActionsProvider,
   loadStoredReactions,
@@ -290,6 +293,16 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   }, [catalog, catalogStale, loadCatalog]);
   useHistoryPolling(loadSessions, !compact);
 
+  // A message with files is not offered: only its text can be sent again from here.
+  const send = useAgentChat((s) => s.send);
+  const failed = useMemo(() => failedAnswer(unanswered), [unanswered]);
+  useFirstSeat(surface === "jarvis" && !opening && (unanswered.length === 0 || failed !== null));
+  const retry = useMemo(() => {
+    const message = failed?.message;
+    if (!message?.text.trim() || message.attachments.length || sending) return undefined;
+    return () => void send(message.text, [], message.toolChoices?.map((choice) => choice.id));
+  }, [failed, send, sending]);
+
   const onDecide = useCallback(
     (
       approvalId: string,
@@ -455,7 +468,9 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
         <div className="dodaios-chat-column flex flex-col items-center">
           <Greeting suggestions />
         </div>
+        {surface === "jarvis" && <ConnectAiNotice />}
         {composer}
+        {surface === "jarvis" && !compact && <FirstTaskCard />}
       </div>
     );
   }
@@ -503,6 +518,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
                 item={row.item}
                 onDecide={onDecide}
                 showTyping={false}
+                onRetry={failed?.turn.id === row.item.id ? retry : undefined}
               />
             );
           })}

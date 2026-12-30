@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Loader2, Plus, X } from "lucide-react";
-import { LoginFlowBox } from "@/components/AgentAccountsPanel";
+import { LoginFlowBox } from "@/components/LoginFlowBox";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo, providerFamily } from "@/components/providers/ProviderLogo";
 import { fill, useLocaleChunk, useT } from "@/i18n";

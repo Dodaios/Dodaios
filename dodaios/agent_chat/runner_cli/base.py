@@ -10,7 +10,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable
-from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -19,7 +18,6 @@ from typing import Any, Final
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli")
 
@@ -36,10 +34,9 @@ class CliUnavailable(RuntimeError):
 #: panes' launch picks — three readers of one fact, so a CLI added here is
 #: offerable everywhere at once.
 CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
-    # ACP runtime ids name the executable on the host. A user-defined
-    # runner has no fixed executable, so the SSH launcher resolves argv[0]
-    # from that turn's expanded plan when the command name is empty.
-    **{runner: (name,) for runner, name in RUNNER_RUNTIMES.items()},
+    # A user-defined runner has no fixed executable, so the SSH launcher
+    # resolves argv[0] from that turn's expanded plan when the command name
+    # is empty.
     "custom-cli": ("",),
     "claude-cli": ("claude", "claude.cmd", "claude.exe"),
     "codex-cli": ("codex", "codex.cmd", "codex.exe"),
@@ -369,12 +366,9 @@ def _share_user_setup(platform: str, account_id: str) -> None:
     login, and never fatal.
     """
     try:
-        from dodaios import agent_accounts, agent_config_parity
+        from dodaios import agent_config_parity
 
-        report = agent_config_parity.ensure_parity(platform, account_id)  # type: ignore[arg-type]
-        mode_file = agent_accounts.mode_file_name(platform)  # type: ignore[arg-type]
-        if report.shared.get(str(mode_file)) not in {"mirrored", "current"}:
-            agent_accounts.inherit_default_mode(platform, account_id)  # type: ignore[arg-type]
+        agent_config_parity.share_user_setup(platform, account_id)
     except Exception as exc:  # noqa: BLE001 — parity is a convenience, never a gate
         log.debug("CLI setup sharing failed for %s (%s)", platform, type(exc).__name__)
 
@@ -547,21 +541,12 @@ class CliPlan:
     #: is over with the working folder and the wall-clock start, and answers
     #: the id the CLI's own store gave the conversation (or None).
     discover: Callable[[Path, float], str | None] | None = None
-    #: An Agent Client Protocol turn (Hermes, OpenClaw — ``runner_acp``): the
+    #: An Agent Client Protocol turn (Antigravity, Devin): the
     #: pump hands every stdout object to it instead of a ``_SHAPES`` translator,
     #: and it writes its own requests on stdin.
     acp: Any | None = None
-    #: Called once the process is gone (a runtime releasing its Gateway).
+    #: Called once the process is gone (a per-turn config file to remove).
     after_turn: Callable[[], None] | None = None
-    #: The local gateway knows failures that a runtime may render as prose.
-    provider_failure: Future[str] | None = None
-    #: Why a turn that ended without an answer failed, from the runtime's own
-    #: log (``RuntimeLaunch.failure_probe``), given the turn's wall-clock start.
-    failure_probe: Callable[[float], str] | None = None
-    #: A process that is already running (an agent runtime's warm process,
-    #: ``agent_runtimes.warm.Lease``): driven instead of spawning ``argv``.
-    #: Its owner contains it, so the turn adds no process tree of its own.
-    proc: Any | None = None
     #: Optional native title generator invoked off the event loop when a
     #: headless CLI (e.g. ``codex exec``) skips its own interactive titler.
     native_title: Callable[[str], str] | None = None
@@ -752,6 +737,10 @@ _CLAUDE_CODE_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "glm-cli"
 def _cli_tool_summary(name: str, args: Any) -> str:
     if not isinstance(args, dict):
         return ""
+    from dodaios.agent_chat.approval_card import opened_agents
+
+    if opened := opened_agents(name, args):
+        return opened
     for key in (
         "command",
         "file_path",

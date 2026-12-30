@@ -186,6 +186,10 @@ def refresh_handoffs(
     return refs
 
 
+def _source_of(dropped: Path, checked: bool) -> Path:
+    return dropped if checked else dropped.resolve()
+
+
 async def ingest(
     cwd: str | Path,
     *,
@@ -194,6 +198,7 @@ async def ingest(
     provider: str = "",
     always_copy: bool = False,
     describe_images: bool = True,
+    checked: bool = False,
 ) -> list[Any]:
     """Store what was dropped in ``cwd`` and read what is in it.
 
@@ -207,6 +212,9 @@ async def ingest(
     A path already inside ``cwd`` is referenced where it lies; anything else is
     copied in, because an agent's reach outside its working directory is
     neither guaranteed nor silent.
+
+    ``checked`` paths are resolved ones that passed an approval check: one that a
+    link has replaced since is refused instead of followed.
 
     Returns ``drop_analysis.DropAnalysis`` entries — one per file, in the order
     they arrived. Raises :class:`AttachmentError` when nothing usable was
@@ -238,7 +246,8 @@ async def ingest(
             reference = drops.reference(inside, agent=provider)
             attached.append((Path(inside).name, reference))
             try:
-                body = await asyncio.to_thread(drops.read_for_analysis, folder / inside)
+                here = await asyncio.to_thread(folder.resolve)
+                body = await asyncio.to_thread(drops.read_for_analysis, here / inside)
             except OSError as exc:
                 # The reference still ships; the file simply goes undescribed.
                 log.info("chat attach: %r not readable for analysis (%s)", inside, exc)
@@ -249,11 +258,11 @@ async def ingest(
         # expanduser() is string work; the stat itself goes to a worker thread
         # (a dropped file may live on a slow network share). The copy streams
         # from the path, so a large recording is never held in memory.
-        resolved = Path(candidate).expanduser()  # noqa: ASYNC240
-        if not await asyncio.to_thread(resolved.is_file):
+        dropped = Path(candidate).expanduser()  # noqa: ASYNC240
+        if not await asyncio.to_thread(dropped.is_file):
             log.info("chat attach: unreadable dropped path %r", candidate)
             continue
-        to_copy.append((resolved.name, resolved))
+        to_copy.append((dropped.name, await asyncio.to_thread(_source_of, dropped, checked)))
 
     for name, source in uploads or []:
         to_copy.append((name or "file", source))

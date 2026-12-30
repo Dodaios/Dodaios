@@ -10,6 +10,7 @@ Every request runs against an ``httpx.MockTransport``; nothing leaves the box.
 from __future__ import annotations
 
 import json
+import socket
 
 import httpx
 import pytest
@@ -368,3 +369,81 @@ def test_an_open_connector_sends_no_credential_and_keeps_its_transport() -> None
     assert resolved is not None
     assert resolved[0].transport == "sse"
     assert resolved[0].headers == {}
+
+
+# ----------------------------------------------------------------------
+# Where a probed server may send the app
+# ----------------------------------------------------------------------
+
+
+def _probe_network(
+    monkeypatch: pytest.MonkeyPatch, auth_server: str, inside: dict[str, str]
+) -> list[str]:
+    """A fake network under the client the app really builds; returns what it was asked for."""
+    seen: list[str] = []
+
+    async def answer(_self, request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.method == "POST":
+            return httpx.Response(401, request=request)
+        if "/oauth-protected-resource" in request.url.path:
+            return httpx.Response(
+                200, json={"authorization_servers": [auth_server]}, request=request
+            )
+        return httpx.Response(404, request=request)
+
+    def resolve(host, port, *_a, **_k):
+        address = inside.get(str(host), "93.184.216.34")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port or 0))]
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "address"),
+    [("127.1", "127.0.0.1"), ("localhost.", "127.0.0.1"), ("nas", "192.168.1.20"),
+     ("inside.example.net", "10.0.0.5")],
+)  # fmt: skip
+async def test_a_probed_server_cannot_name_an_internal_sign_in_server(
+    monkeypatch: pytest.MonkeyPatch, name: str, address: str
+) -> None:
+    seen = _probe_network(monkeypatch, f"https://{name}:8443", {name: address})
+    await probe_connector(URL)
+    assert [u for u in seen if not u.startswith("https://mcp.example.com/")] == []
+
+
+@pytest.mark.asyncio
+async def test_an_https_connector_never_drops_to_plain_http_on_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _probe_network(monkeypatch, "http://mcp.example.com:7777/any/path?x=1#", {})
+    await probe_connector(URL)
+    assert [u for u in seen if u.startswith("http://")] == []
+
+
+@pytest.mark.asyncio
+async def test_a_public_sign_in_server_on_another_host_is_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _probe_network(monkeypatch, "https://auth.example.net", {})
+    await probe_connector(URL)
+    assert "https://auth.example.net/.well-known/oauth-authorization-server" in seen
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_to_another_port_gets_no_key() -> None:
+    seen: list[httpx.Request] = []
+    moved = httpx.Response(307, headers={"location": "https://mcp.example.com:8443/mcp"})
+    with pytest.raises(ConnectorError, match="redirected"):
+        await probe_connector(
+            URL, headers={"X-Api-Key": "CANARY"}, transport=_transport({("POST", URL): moved}, seen)
+        )
+    assert [str(r.url) for r in seen] == [URL]
+
+
+def test_a_connector_never_takes_the_name_of_an_app_credential() -> None:
+    assert connector_id("Custom API 0a1b", URL, ()) == "connector-custom-api-0a1b"
+    assert connector_id("Marketplace Publisher", URL, ()) == "connector-marketplace-publisher"

@@ -52,9 +52,11 @@ from rich.theme import Theme
 
 from dodaios.core import config as cfg
 from dodaios.core.branding import DEFAULT_INSTALL_DIR_NAME, LEGACY_DEFAULT_INSTALL_DIR_NAMES
+from dodaios.core.credential_file import unreadable_copy
 from dodaios.core.identity_boot import resolve_config_file
 from dodaios.core.identity_migration import LegacyState, inspect_legacy, is_directory_link
 from dodaios.core.process_utils import wait_procs
+from dodaios.core.secret_slots import saved_names
 from dodaios.setup.wizard import SECRETS
 
 # Same Charcoal + Gold palette as install/installer.py and the first-run wizard,
@@ -236,9 +238,12 @@ def _uninstall_key_candidates() -> list[str]:
     """Every credential name worth probing: the wizard's first, then the rest.
 
     ``dodaios.setup.secret_slot_sources`` adds the fixed slots and the names computed
-    at runtime that can be listed (computers, CLIs, plugin tokens, ...).
+    at runtime that can be listed (computers, CLIs, plugin tokens, ...). The names
+    noted at each save complete them: the chunks of a long token, and slots of a
+    routine or an agent deleted since.
     """
     names = [spec.key for spec in SECRETS]
+    names.extend(sorted(saved_names(cfg._resolve_writable_data_dir())))
     try:
         from dodaios.setup.secret_slot_sources import all_secret_keys
 
@@ -540,16 +545,31 @@ def _remove_cli_commands(install_dir: Path) -> None:
         _console.print(f"    [bad]⚠ could not remove the terminal commands: {escape(str(exc))}[/]")
 
 
+def _remove_token_chunks(key: str) -> None:
+    """The further entries of a plugin token too long for one (never read on macOS,
+    where the one vault item holds them all and goes whole)."""
+    if sys.platform == "darwin" or not (key.startswith("plugin_") and key.endswith("_tokens")):
+        return
+    from dodaios.core.plugin_token_store import ChunkedBackend, KeyringBackend
+
+    chunks = ChunkedBackend(KeyringBackend())
+    for bank in (0, 1):
+        chunks._clear_bank(key, bank, strict=False)
+    chunks._clear_overflow(key)
+    chunks._clear_cleanup_extent_best_effort(key)
+
+
 def _remove_keys(keys: list[str]) -> int:
     deleted = 0
     for key in keys:
+        _remove_token_chunks(key)
         # macOS first: remove the Keychain item without ever reading it, so
         # the Keychain shows no password dialog (one per item otherwise).
         macos_gone = _macos_delete_keychain_items(key)
         # Shared cleanup for every OS: removes the platform keyring entry
         # (non-macOS) and the file-fallback copy. With the Keychain item
         # already gone this path reads nothing on macOS and stays silent.
-        if cfg.delete_secret(key) or macos_gone:
+        if cfg.delete_secret(key) or macos_gone or unreadable_copy(key):
             deleted += 1
     _remove_credential_bookkeeping()
     if deleted:

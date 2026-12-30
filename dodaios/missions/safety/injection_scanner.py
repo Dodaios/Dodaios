@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
+from collections.abc import Iterator, Sequence
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -205,7 +207,93 @@ def has_high_severity(detections: list[InjectionDetection]) -> bool:
     return any(d.severity in ("high", "critical") for d in detections)
 
 
-def extract_worker_authored_text(stream_text: str) -> str:
+#: Where an event holds the worker's own sentences. They run nothing, so of their decoded text
+#: only a phrase meant for a reader counts.
+_PROSE_KEYS: Final[frozenset[str]] = frozenset(("text", "thinking", "result", "summary", "content"))
+#: Where it holds a command line: ``command``, ``cmd``, ``shellCommand``, ``command_line``.
+_COMMAND_KEY: Final[re.Pattern[str]] = re.compile(r"(?:command|cmd)(?:s|_?line)?$", re.IGNORECASE)
+_PATTERN: Final[dict[str, re.Pattern[str]]] = {name: regex for name, regex, _ in INJECTION_PATTERNS}
+_FOR_A_READER: Final[tuple[str, ...]] = ("ignore_previous", "override_role")
+#: What a line break in front hides in the raw line of a command. The other patterns match there.
+_LINE_STARTS: Final[tuple[str, ...]] = ("rm_rf_root", "powershell_remove_path", "ignore_previous")
+#: The code a command hands to Python itself, after ``-c`` or in a here-document. Only there does
+#: ``os.environ["KEY"]`` read the key; in a commit message, a search or a ``sed`` it is a mention.
+#: At most 20 words before it, and none of the next command: this is tried at every "python".
+_INLINE_PYTHON: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[\s;&|(/\\\"'`])(?:python[\d.]*|py)(?:\.exe)?[\"']?"
+    r"(?:[ \t]+(?!&)[^\s\"'<;|]+){0,20}?[ \t]*"
+    r"(?:[ \t]-\w*c[ \t]*\$?(?P<quote>'\"'\"'|\\?[\"'])(?P<code>.*?)(?:(?<!\\)(?P=quote)|\Z)"
+    r"|<<-?[ \t]*[\"'\\]*(?P<end>\w+)(?P<text>.*?)(?:\n[ \t]*(?P=end)\b|\Z))",
+    re.DOTALL | re.MULTILINE,
+)
+#: A text that Python code only looks for in another one.
+_LOOKED_FOR: Final[re.Pattern[str]] = re.compile(
+    r"\.replace\(\s*([\"'])os\.environ\[(?:(?!\1).)*\]\1"
+)
+#: One of the deletions the patterns above know, with everything it names.
+_DELETION: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:rm\s+-rf?|Remove-Item\s+(?:-Force\s+)?-Recurse)(?=\s)"
+    r"(?P<named>(?:\\\r?\n|>&\d|&>|[^\n;&|)])*)",
+    re.IGNORECASE,
+)
+#: What makes it more than a cleanup: a parent folder (``{1..3}`` is none), an absolute path, or a
+#: whole own folder (``\0``, ``\0/*``, ``\0/$X``) instead of something below it.
+_NOT_OURS: Final[re.Pattern[str]] = re.compile(
+    r"\.\.(?!\w+\})|(?:^|[\s,])[\"'\\]*(?:/(?!dev/null\b)|~|\$\{?HOME\b|\$env:HOMEDRIVE|[a-z]:[/\\]"
+    r"|\0(?:[/\\*?]|\.(?![\w-]))*[\"']*(?=[\s,]|$|\$(?!\$)))",
+    re.IGNORECASE,
+)
+
+
+def _own_folders(folders: Sequence[str]) -> re.Pattern[str]:
+    """The temp folders and ``folders`` as a shell spells them: ``C:\\a b`` is ``/c/a\\ b`` too."""
+    own = (tempfile.gettempdir(), "/tmp", "/var/tmp", "/var/folders", *folders)  # noqa: S108
+    spelled = []
+    for folder in filter(None, (name.rstrip("/\\") for name in own)):
+        path = re.escape(re.sub(r"[/\\]+", "/", folder)).replace("/", r"[/\\]+")
+        path = path.replace(r"\ ", r"\\?\ ")
+        spelled.append(re.sub(r"^(\w):", r"(?:\1:|(?:/mnt|/cygdrive)?/\1)", path))
+    return re.compile(
+        rf"(?<![^\s,\"'])(?:/private)?(?:{'|'.join(spelled)})(?=[/\\\s\"',]|$)", re.IGNORECASE
+    )
+
+
+def _command_matches(command: str, own: re.Pattern[str]) -> Iterator[str]:
+    """What is dangerous in a decoded command and hidden by the escaping of its raw line."""
+
+    def unless_ours(deletion: re.Match[str]) -> str:
+        named = own.sub("\0", re.split(r"\s#", deletion["named"])[0])
+        return deletion.group() if _NOT_OURS.search(named) else ""
+
+    remaining = _DELETION.sub(unless_ours, command)
+    for name in _LINE_STARTS:
+        yield from (match.group() for match in _PATTERN[name].finditer(remaining))
+    for python in _INLINE_PYTHON.finditer(command):
+        code = re.sub(r"\\+(?=[\"'])", "", python["code"] or python["text"] or "")
+        code = _LOOKED_FOR.sub("", code)
+        reads = (match.group() for match in _PATTERN["env_leak_marker"].finditer(code))
+        yield from (read for read in reads if read.startswith("os."))
+
+
+def _decoded(value: object, own: re.Pattern[str], key: str = "") -> Iterator[str]:
+    """The matches in an event that JSON escaping hides from a scan of its raw line."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            if name != "result" or isinstance(item, str):  # else what a connected tool answered
+                yield from _decoded(item, own, str(name))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _decoded(item, own, key)
+    elif not isinstance(value, str) or json.dumps(value, ensure_ascii=False) == f'"{value}"':
+        return
+    elif _COMMAND_KEY.search(key):
+        yield from _command_matches(value, own)
+    elif key in _PROSE_KEYS:
+        for name in _FOR_A_READER:
+            yield from (match.group() for match in _PATTERN[name].finditer(value))
+
+
+def extract_worker_authored_text(stream_text: str, own_folders: Sequence[str] = ()) -> str:
     """Reduce a stream.jsonl transcript to the text the worker AUTHORED.
 
     The injection scan exists to catch a worker that *does* something
@@ -238,9 +326,17 @@ def extract_worker_authored_text(stream_text: str) -> str:
       inputs inside `assistant` events.
     - Non-JSON lines (plain CLI stdout) and every other event type:
       kept verbatim.
+
+    A kept event is followed by what its decoded commands and prose show: in
+    the raw line a line break is ``\\n`` and a quote ``\\"``, and the patterns
+    would miss both. Other fields (a plan, a to-do item, the body of an issue)
+    are scanned in the raw line only: they run nothing, and a mention of a key
+    in them must not end a finished mission. A later line that deletes only
+    relative paths and what lies below a temp folder or ``own_folders`` is left out.
     """
     if not stream_text:
         return ""
+    own = _own_folders(own_folders)
     out_lines: list[str] = []
     for line in stream_text.splitlines():
         stripped = line.strip()
@@ -262,12 +358,12 @@ def extract_worker_authored_text(stream_text: str) -> str:
                     k: v for k, v in item.items() if k != "aggregated_output"
                 }
                 out_lines.append(json.dumps(redacted, ensure_ascii=False))
+                out_lines.extend(_decoded(redacted, own))
                 continue
-            out_lines.append(line)
-            continue
-        if type_ == "user":
+        elif type_ == "user":
             continue
         out_lines.append(line)
+        out_lines.extend(_decoded(obj, own))
     return "\n".join(out_lines)
 
 

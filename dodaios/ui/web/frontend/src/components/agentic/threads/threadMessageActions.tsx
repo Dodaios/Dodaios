@@ -11,6 +11,7 @@ import { ThreadPopover } from "./ThreadPopover";
 import {
   fetchSessionCheckpoints,
   fetchTurnCheckpointDiff,
+  nameFiles,
   revertSessionCheckpoint,
   type RevertCheckpointResult,
   type TurnCheckpointDiff,
@@ -245,6 +246,9 @@ export function RevertTurnButton({
           : t("thread_turn.reverted_code_unchanged")
         : t("thread_turn.reverted_chat_only");
       useEventStore.getState().pushToast("success", toastMsg);
+      if (result.not_restored?.length) {
+        useEventStore.getState().pushToast("warning", fill(t("ide_threads.not_restored"), { files: nameFiles(result.not_restored) }));
+      }
       setOpen(false);
       onReverted?.(result);
     } catch (error) {
@@ -492,6 +496,10 @@ export function TurnDiffButton({
               <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
               </p>
+            )}
+
+            {!loading && !error && !!diff?.left_out?.length && (
+              <p role="note" className="break-words text-sm text-muted-foreground">{fill(t("ide_threads.not_shown"), { files: nameFiles(diff.left_out) })}</p>
             )}
 
             {!loading && !error && diff && diff.files.length === 0 && !diff.patch.trim() && (

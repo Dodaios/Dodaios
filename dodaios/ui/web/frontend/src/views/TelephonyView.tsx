@@ -14,7 +14,7 @@ import {
   Volume2,
   ShieldQuestion,
 } from "lucide-react";
-import { ViewHeader } from "@/views/ChatsView";
+import { ViewHeader } from "@/components/layout/ViewHeader";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SettingsField, settingsInputCls } from "@/views/settings/SettingsBlock";

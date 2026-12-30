@@ -22,6 +22,11 @@ describe("the started-by mark on a thread's logo", () => {
     render(<StartedByBadge startedBy="scout" testId="badge" />);
     expect(screen.getByTestId("badge").getAttribute("aria-label")).toBe("Started by a Dodaios agent");
   });
+
+  it("leaves a thread another coding agent opened without a mark", () => {
+    render(<StartedByBadge startedBy="thread:41dd6eaef5e647f8" testId="badge" />);
+    expect(screen.queryByTestId("badge")).toBeNull();
+  });
 });
 
 describe("the forked mark on a thread's logo", () => {

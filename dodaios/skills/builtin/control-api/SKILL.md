@@ -28,6 +28,10 @@ anything the user can do in the desktop app — without Computer-Use. This skill
 is the recipe a coding agent (Codex CLI, Claude Code) follows when the user
 asks it to change a Dodaios setting on this machine.
 
+It is for a coding agent in the user's own terminal. In a shell the Dodaios app itself
+started for its assistant or an agent, these calls are refused, because `/api/control`
+is the person's alone there: use the app's own tools instead, or ask the person.
+
 ## 1. Get the key and base URL
 
 Every install generates its own per-user key (prefix `jctl_`).
@@ -42,7 +46,10 @@ curl -s http://127.0.0.1:<port>/api/control/api-key
 # => {"key":"jctl_...","masked":"jctl_…1234"}
 ```
 
-Send the key as a Bearer header on every other call:
+Send the key as a Bearer header on every other call, and next to it the name of
+the chat you work in, exactly as the examples do. The variable is set in the shell
+of a team agent, which has its own limits; everywhere else it is empty and `curl`
+drops the header.
 
 ```
 Authorization: Bearer jctl_...
@@ -52,6 +59,7 @@ Verify it works:
 
 ```bash
 curl -s -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   http://127.0.0.1:<port>/api/control/auth/probe        # => {"ok":true}
 ```
 
@@ -59,6 +67,7 @@ curl -s -H "Authorization: Bearer $JARVIS_KEY" \
 
 ```bash
 curl -s -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   http://127.0.0.1:<port>/api/control/allowlist
 ```
 
@@ -71,10 +80,12 @@ write — a path that is not listed (or is a protected secret) is refused.
 ```bash
 # read
 curl -s -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   "http://127.0.0.1:<port>/api/control/config?path=brain.reply_language"
 
 # write
 curl -s -X PUT -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   -H "Content-Type: application/json" \
   -d '{"path":"brain.reply_language","value":"en","reason":"user asked"}' \
   http://127.0.0.1:<port>/api/control/config
@@ -91,6 +102,7 @@ requires_restart, backup_path, risk_tier, ...}`.
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   -H "Content-Type: application/json" \
   -d '{"pending_id":"<id>"}' \
   http://127.0.0.1:<port>/api/control/config/confirm
@@ -109,6 +121,7 @@ to X", switch BOTH — the `/language` verb does that for a concrete code:
 
 ```bash
 curl -s -X PUT -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   -H "Content-Type: application/json" \
   -d '{"reply_language":"en"}' \
   http://127.0.0.1:<port>/api/control/language        # auto | de | en | es
@@ -124,18 +137,22 @@ Or set just one explicitly via /config (`ui.language` = en/de/es,
 ```bash
 # snapshot of all providers + settings
 curl -s -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   http://127.0.0.1:<port>/api/control/providers
 
 # switch a tier (brain | tts | stt | subagent)
 curl -s -X PUT -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   -H "Content-Type: application/json" \
   -d '{"provider":"gemini"}' \
   http://127.0.0.1:<port>/api/control/providers/brain
 
 # list secret slots (masked) / set / delete a provider key
 curl -s -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   http://127.0.0.1:<port>/api/control/secrets
 curl -s -X PUT -H "Authorization: Bearer $JARVIS_KEY" \
+  -H "X-Jarvis-Chat-Session: $JARVIS_CHAT_SESSION" \
   -H "Content-Type: application/json" \
   -d '{"value":"sk-..."}' \
   http://127.0.0.1:<port>/api/control/secrets/openai_api_key

@@ -93,8 +93,48 @@ _MAGIC: dict[str, tuple[bytes, ...]] = {
     ".jpg": (b"\xff\xd8\xff",),
     ".jpeg": (b"\xff\xd8\xff",),
     ".gif": (b"GIF87a", b"GIF89a"),
-    ".webp": (b"RIFF",),
 }
+#: One item of what comes before the root element of an SVG: a comment, the XML
+#: declaration, a doctype. Matched one at a time, so a long run of them stays cheap.
+_SVG_PROLOGUE = re.compile(
+    rb"\s+|<\?.*?\?>|<!--.*?-->|<!doctype[^>\[]*(?:\[.*?\]\s*)?>", re.DOTALL | re.IGNORECASE
+)
+_SVG_ROOT = re.compile(rb"<(?:[a-z_][\w.-]*:)?svg[\s/>]", re.IGNORECASE)
+
+#: Programs that read typed lines as commands.
+_SHELLS = frozenset(
+    "sh ash bash rbash zsh fish dash ksh mksh csh tcsh nu xonsh elvish pwsh powershell cmd "
+    "ssh mosh wsl su sudo doas tmux screen nix-shell".split()
+)
+#: Programs that run the word after their options: a script, or code after ``-c`` or ``-e``.
+_INTERPRETERS = frozenset("python pypy node nodejs bun deno perl ruby php lua osascript".split())
+#: The option of a shell that names a command or a script to run instead.
+_RUNS_COMMAND = re.compile(
+    r"-[a-z]*c|/[ck]|--?(?:command|file|run|encodedcommand)", re.IGNORECASE
+)
+#: Options that take the next word as their value; ``""`` holds the local shells'.
+_TAKES_VALUE = {
+    "": re.compile(r"--(?:rcfile|init-file)|-(?:[oO]|executionpolicy|ep|version)", re.IGNORECASE),
+    "ssh": re.compile(r"-[BbcDEeFIiJLlmOoPpQRSWw]"),
+    "mosh": re.compile(r"-p"),
+    "wsl": re.compile(r"-[du]|--(?:distribution|user|cd|shell-type)"),
+    "su": re.compile(r"-[sgGw]|--(?:shell|group)"),
+    "sudo": re.compile(r"-[A-Za-z]*[ughpCrtUDRT]|--(?:user|group|host|prompt|chdir)"),
+    "doas": re.compile(r"-[A-Za-z]*[uC]"),
+    "tmux": re.compile(r"-[cefFLnsStxy]"),
+    "screen": re.compile(r"-[cehpstT]|-[a-zA-Z]*S"),
+}
+#: What a line does before it starts its program: ``cd app && agent``.
+_PREPARES = frozenset({"", "cd", "pushd", "source", ".", "export", "set", "clear", "echo"})
+#: Whose options hold no command: what they start stands in the words that follow.
+_LAUNCHERS = frozenset({"ssh", "mosh", "wsl", "sudo", "doas", "tmux", "screen"})
+#: Other programs that start the one they are given, also right behind an option of theirs.
+_STARTERS = frozenset(
+    "arch caffeinate chroot docker env exec ionice kubectl nerdctl nice nohup oc podman script "
+    "setsid stdbuf systemd-run time timeout winpty".split()
+)
+#: A word behind such an option is the name of a shell or of an agent's tool.
+_NAMES_ONE = re.compile(r"-[\w-]*(?:shell|tools?)", re.IGNORECASE)
 
 #: Shell characters that mean the command cannot be exec'd as a single process.
 #: Their presence is not an error — it decides HOW the entry is started, see
@@ -234,15 +274,143 @@ def needs_shell(command: str) -> bool:
     return bool(words) and _is_assignment(words[0])
 
 
+def _name(word: str) -> str:
+    """The bare name of the program a word of a command starts."""
+    return re.split(r"[\\/]", word)[-1].lower().removesuffix(".exe")
+
+
+def _started(command: str) -> tuple[str, ...]:
+    """The first command of a line that does more than prepare."""
+    part: list[str] = []
+    for word in (*split_command(command), ";"):
+        bare = word.rstrip(";&|")
+        part += [bare] if bare else []
+        if bare != word:
+            name = next((_name(w) for w in part if not _is_assignment(w)), "")
+            if name not in _PREPARES:
+                break
+            part = []
+    return tuple(part)
+
+
+def is_shell(command: str) -> bool:
+    """Does this command open a shell, here or on another machine, and nothing in it?
+
+    A line typed into one is run, not read. ``bash -lc agent`` or ``ssh box agent``
+    starts something else, which then answers for itself. The shell can stand behind
+    a program that starts another (``env``, ``sudo``, ``docker exec``), so every word
+    that names one is asked. Behind an option it is mostly just that option's value.
+    """
+    words = _started(command.replace("--entrypoint=", "--entrypoint "))
+    plain = [word for word in words if word[0] != "-" and not _is_assignment(word)]
+    if plain[1:] == ["shell"] and words[words.index("shell") - 1][0] != "-":
+        return True  # ``poetry shell`` and its likes
+    return any(
+        _opens_shell(words, at)
+        or (
+            at
+            and " " in words[at]
+            and _RUNS_COMMAND.fullmatch(words[at - 1]) is not None
+            and is_shell(words[at])
+        )
+        for at in range(len(words))
+    )
+
+
+def _opens_shell(words: tuple[str, ...], at: int) -> bool:
+    program, before = _name(words[at]), words[:at]
+    if program not in _SHELLS or any(map(_NAMES_ONE.match, before)):
+        return False  # ``--shell zsh`` and ``--allowedTools Read Bash`` only name one
+    behind_option = re.match(r"-+\w", words[at - 1]) if at else None
+    if (
+        behind_option
+        and not _RUNS_COMMAND.fullmatch(words[at - 1])
+        and (_SHELLS | _STARTERS).isdisjoint(map(_name, before))
+    ):
+        return False  # ``--test-cmd bash`` as well
+    takes_value = _TAKES_VALUE.get(program, _TAKES_VALUE[""])
+    operands: list[str] = []
+    for i in range(at + 1, len(words)):
+        if i > at + 1 and takes_value.fullmatch(words[i - 1]):
+            continue
+        if program not in _LAUNCHERS and _RUNS_COMMAND.fullmatch(words[i]):
+            return i == len(words) - 1  # ``cmd /k`` with nothing to run
+        if not words[i].startswith("-"):
+            operands.append(words[i])
+    if program == "tmux":
+        attached = operands in (["a"], ["attach"], ["attach-session"]) and "-t" not in words
+        return attached or operands in ([], ["new"], ["new-session"])
+    if program == "nix-shell":  # its operands are packages
+        return True
+    named = program in ("ssh", "mosh", "su") or words[at - 1 : at] == ("--entrypoint",)
+    return len(operands) <= (1 if named else 0)  # a host, a user or an image
+
+
+def check_prompt_slot(template: str) -> None:
+    """Refuse a template that would make the message part of a shell's own source."""
+    words = split_command(template)
+    slot = next((i for i, word in enumerate(words) if "{prompt}" in word), 0)
+    if not slot:
+        return
+    option, equals, value = words[slot].partition("=")
+    if not (equals and option.startswith("--")):
+        option, value = words[slot - 1], words[slot]
+    # ``su -c "agent {prompt}"``: text after such an option is source, whoever takes it.
+    inside = value != "{prompt}" and re.fullmatch(
+        r"-[a-z]*c|-[a-z]{0,2}e|-S|--(?:eval|command|run|split-string)", option
+    )
+    if inside or any(_parses(words, at, slot) for at in range(slot)):
+        raise CustomCliError(
+            "The message would run as a command. Leave {prompt} out of the command: "
+            "the message is then handed over on stdin."
+        )
+
+
+def _powershell_parses(program: str, between: tuple[str, ...]) -> bool:
+    # An option can be cut short: -Com, -f.
+    modes = [re.match(r"^[-/](?:(f)|c(?:om?.*)?$|e(?:c|n.*)?$)", word.lower()) for word in between]
+    first = next((mode for mode in modes if mode), None)
+    return program == "powershell" if first is None else first[1] is None
+
+
+def _parses(words: tuple[str, ...], at: int, slot: int) -> bool:
+    """Would the program at ``at`` read the word at ``slot`` as source?"""
+    program, between = _name(words[at]), words[at + 1 : slot]
+    if re.sub(r"[\d.]+$", "", program) in _INTERPRETERS:
+        return all(word.startswith("-") for word in between)
+    if program in ("su", "script", "nix-shell"):  # what they take may stand in any order
+        taken = (word.partition("=")[0] for word in words[at + 1 : slot + 1])
+        return any(_RUNS_COMMAND.fullmatch(word) for word in taken)
+    if program in ("ssh", "mosh", "cmd", "tmux", "watch", "eval"):
+        return True
+    if program == "wsl":  # its -e starts the program that follows without a shell
+        return not {"-e", "--exec"}.intersection(between)
+    if program in ("pwsh", "powershell"):
+        return _powershell_parses(program, between)
+    if program not in _SHELLS or program in _LAUNCHERS:
+        return False
+    source = False
+    for before, word in zip(words[at:slot], words[at + 1 : slot + 1], strict=True):
+        if _RUNS_COMMAND.fullmatch(word.partition("=")[0]):
+            source = True
+        elif not word.startswith(("-", "+")) and not _TAKES_VALUE[""].fullmatch(before):
+            return source and "{prompt}" in word  # the first operand is the script
+    return source and words[slot].startswith("-")
+
+
 def expand_template(template: str, *, prompt: str, session: str = "") -> tuple[list[str], bool]:
     """Turn a headless template into ``(argv, prompt_on_stdin)``.
 
     Words are split like the grid command (:func:`split_command`) and the
     placeholders substituted PER WORD after splitting, so a prompt with spaces,
     quotes or shell characters stays exactly one argument and is never parsed
-    by anything. No ``{prompt}`` anywhere means the prompt goes to stdin.
+    by anything (:func:`check_prompt_slot`). A prompt that starts with a dash,
+    such as a list, gets a space in front, or the CLI reads it as an option.
+    No ``{prompt}`` anywhere means the prompt goes to stdin.
     """
     words = split_command(template)
+    if prompt.startswith("-") and "{prompt}" in words:
+        prompt = f" {prompt}"
     on_stdin = not any("{prompt}" in word for word in words)
     argv = [word.replace("{session}", session).replace("{prompt}", prompt) for word in words]
     return argv, on_stdin
@@ -376,6 +544,7 @@ def _clean_template(value: str | None, label: str) -> str:
         raise CustomCliError(f"The {label} has to be a single line.")
     if len(text) > MAX_COMMAND_LEN:
         raise CustomCliError(f"Keep the {label} under {MAX_COMMAND_LEN} characters.")
+    check_prompt_slot(text)
     return text
 
 
@@ -477,7 +646,9 @@ def update_custom_cli(
     if file_reference is not None:
         entry = replace(entry, file_reference="at" if file_reference == "at" else "quoted")
     if headless_command is not None:
-        entry = replace(entry, headless_command=_clean_template(headless_command, "headless command"))
+        entry = replace(
+            entry, headless_command=_clean_template(headless_command, "headless command")
+        )
     if headless_resume is not None:
         entry = replace(entry, headless_resume=_clean_template(headless_resume, "resume command"))
     entries[index] = entry
@@ -536,15 +707,16 @@ def _looks_like(suffix: str, data: bytes) -> bool:
 
     The store hands this file back out over HTTP, so "the user said it was a
     PNG" is not enough to serve it as one. SVG is text and has no magic number,
-    so it is checked for the one tag that has to be in it.
+    so it is checked for its root element. A RIFF file says its kind at byte 8.
     """
     if suffix == ".svg":
-        head = data[:4096].lstrip()
-        try:
-            text = head.decode("utf-8", errors="ignore").lower()
-        except Exception:  # noqa: BLE001 - undecodable is simply not an SVG
-            return False
-        return "<svg" in text
+        head = data[:65536]
+        at = 3 if head.startswith(b"\xef\xbb\xbf") else 0
+        while item := _SVG_PROLOGUE.match(head, at):
+            at = item.end()
+        return _SVG_ROOT.match(head, at) is not None
+    if suffix == ".webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     return any(data.startswith(magic) for magic in _MAGIC.get(suffix, ()))
 
 

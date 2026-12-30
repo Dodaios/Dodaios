@@ -48,7 +48,7 @@ PRODUCT_NAME = "Dodaios"
 _USAGE_DESCRIPTIONS: dict[str, str] = {
     "NSMicrophoneUsageDescription": (
         f"{PRODUCT_NAME} uses the microphone when you dictate, talk to it, "
-        "or switch on the wake word."
+        "switch on the wake word, or record your screen with sound."
     ),
     # Kept for parity between the two bundles. Apple's documentation index has
     # no page for this key, so its effect on macOS is UNVERIFIED; Screen
@@ -134,7 +134,7 @@ _LOCALIZED_USAGE_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "de": {
         "NSMicrophoneUsageDescription": (
             f"{PRODUCT_NAME} verwendet das Mikrofon, wenn du diktierst, mit Dodaios "
-            "sprichst oder das Wake-Word einschaltest."
+            "sprichst, das Wake-Word einschaltest oder den Bildschirm mit Ton aufnimmst."
         ),
         "NSScreenCaptureUsageDescription": (
             f"{PRODUCT_NAME} erfasst den Bildschirm, wenn du Dodaios bittest, ihn "
@@ -173,8 +173,8 @@ _LOCALIZED_USAGE_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "es": {
         "NSMicrophoneUsageDescription": (
-            f"{PRODUCT_NAME} usa el micrófono cuando dictas, hablas con Dodaios "
-            "o activas la palabra de activación."
+            f"{PRODUCT_NAME} usa el micrófono cuando dictas, hablas con Dodaios, "
+            "activas la palabra de activación o grabas la pantalla con sonido."
         ),
         "NSScreenCaptureUsageDescription": (
             f"{PRODUCT_NAME} captura la pantalla cuando le pides que mire lo "
@@ -209,8 +209,8 @@ _LOCALIZED_USAGE_DESCRIPTIONS: dict[str, dict[str, str]] = {
     # (``pt-PT.lproj``); a bare ``pt`` would be read as Brazilian Portuguese.
     "pt-PT": {
         "NSMicrophoneUsageDescription": (
-            f"{PRODUCT_NAME} usa o microfone quando ditas, falas com o Dodaios "
-            "ou ativas a palavra de ativação."
+            f"{PRODUCT_NAME} usa o microfone quando ditas, falas com o Dodaios, "
+            "ativas a palavra de ativação ou gravas o ecrã com som."
         ),
         "NSScreenCaptureUsageDescription": (
             f"{PRODUCT_NAME} captura o ecrã quando lhe pedes para ver o que lá "

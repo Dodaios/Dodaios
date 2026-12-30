@@ -617,6 +617,8 @@ def normalize_scene(raw: Any) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise NodeError(f"elements[{position}] must be an object with an 'id' and a 'type'.")
         kind = entry.get("type")
+        if not isinstance(kind, str):
+            kind = None  # a list or an object cannot even be looked up
         if kind in DROPPED_TYPES:
             continue
         if kind not in ELEMENT_TYPES:

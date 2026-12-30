@@ -117,6 +117,7 @@ async def test_a_proposal_waits_for_the_owner_and_posts_one_notice(society) -> N
     }
     assert notice["goal"] == ADS["goal"] and notice["limits"] == ""
     assert notice["reason"] == "You check it by hand each day."
+    assert notice["how"] == "Check Ads Manager.", "a yes stands for this too"
     assert "Meta ads campaign" in notice["text"] and "\n" not in notice["text"]
 
 

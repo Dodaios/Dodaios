@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.secret_files import is_own_secret_file
+
 from . import change_authors
 from .git_changes import (
     MAX_CHANGED_FILES,
@@ -44,6 +46,8 @@ from .git_changes import (
     _has_head,
     _parse_unified,
     _repo_prefix,
+    _unchecked,
+    _untouched,
     file_diff,
     normalize_workspace_path,
     untracked_diff,
@@ -137,7 +141,8 @@ def _raw_counts(
 ) -> tuple[dict[str, str], dict[str, tuple[int | None, int | None]]]:
     """Status word and line counts of each file in ``chunk`` that differs from ``base``.
 
-    Compared is the file on disk, or its state in the commit or tree ``after``.
+    Compared is the file on disk, or its state in the commit or tree ``after``. With
+    ``--cached`` as ``base`` it is the staged state, against ``after`` or HEAD.
     """
     sides = [base, after] if after else [base]
     result = _git(
@@ -164,10 +169,11 @@ def _raw_counts(
     return status, counts
 
 
-def _patches(root: Path, base: str, chunk: list[str]) -> dict[str, str]:
-    """``{path: its unified diff against base}`` for the files in ``chunk``, from one git call."""
+def _patches(root: Path, base: str, chunk: list[str], after: str = "") -> dict[str, str]:
+    """``{path: its unified diff}`` for the files :func:`_raw_counts` compares, from one call."""
+    sides = [base, after] if after else [base]
     result = _git(
-        ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--relative", "-U3", base]
+        ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--relative", "-U3", *sides]
         + ["--", *chunk],
         root,
     )
@@ -191,7 +197,7 @@ def pane_changes(folder: str | Path, paths: set[str], base: str) -> PaneListing:
     one git round trip however many files the agent touched.
     """
     root = Path(folder).expanduser()
-    wanted = sorted(paths)
+    wanted = sorted(path for path in paths if not is_own_secret_file(root / path))
     _is_repo, prefix, _reason = _repo_prefix(root)
     pending: set[str] = set()
     untracked: set[str] = set()
@@ -216,11 +222,26 @@ def pane_changes(folder: str | Path, paths: set[str], base: str) -> PaneListing:
             counts.update(chunk_counts)
             patches.update(patch.result())
 
+    unchecked = _unchecked(root)
+    # Nobody wrote these since they were staged, so the index has what git would store.
+    untouched = _untouched(root, unchecked)
+    for chunk in _chunks([path for path in wanted if prefix + path in untouched]):
+        pending -= set(chunk) - _raw_counts(root, "--cached", chunk)[0].keys()
+        for path in chunk:
+            status.pop(path, None)
+        chunk_status, chunk_counts = _raw_counts(root, "--cached", chunk, base)
+        status.update(chunk_status)
+        counts.update(chunk_counts)
+        patches.update(_patches(root, "--cached", chunk, base))
+    unchecked -= untouched
     listing = PaneListing(pending=set())
     budget = MAX_INLINE_DIFF_LINES
     for path in wanted:
         if path in untracked:
             word, added, removed = "untracked", _count_lines(root / path), 0
+        elif status.get(path) == "modified" and prefix + path in unchecked:
+            word, added, removed = "unchecked", None, None
+            patches.pop(path, None)
         elif path in status:
             word = status[path]
             added, removed = counts.get(path, (None, None))
@@ -258,21 +279,24 @@ def pane_file_diff(folder: str | Path, path: str, base: str) -> FileDiff:
     root = Path(folder).expanduser()
     if not BASE_PATTERN.match(base):
         raise ValueError("That is not a commit id.")
-    is_repo, _prefix, _reason = _repo_prefix(root)
+    is_repo, prefix, _reason = _repo_prefix(root)
     if not is_repo:
         return FileDiff(path=rel, status="unchanged")
     others = _git(["ls-files", "--others", "--exclude-standard", "-z", "--", rel], root)
     if others is not None and others.returncode == 0 and others.stdout.strip("\0"):
         return file_diff(root, rel)
     diff = _git(
-        ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--relative", "-U3"]
-        + [base, "--", rel],
+        ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-renames"]
+        + ["--relative", "-U3", base, "--", rel],
         root,
     )
     if diff is None or diff.returncode != 0:
         return FileDiff(path=rel, status="unchanged")
     named = _git(["diff", "--name-status", "--no-renames", "--relative", base, "--", rel], root)
     letter = named.stdout.strip()[:1] if named is not None and named.returncode == 0 else ""
+    if letter == "M" and prefix + rel in _unchecked(root):
+        listed = pane_changes(root, {rel}, base).diffs
+        return listed.get(rel) or FileDiff(path=rel, status="unchanged")
     hunks, added, removed, binary, truncated = _parse_unified(diff.stdout)
     return FileDiff(
         path=rel,

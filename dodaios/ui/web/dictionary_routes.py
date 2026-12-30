@@ -73,7 +73,7 @@ def list_entries() -> dict[str, Any]:
     return {"entries": [e.to_dict() for e in entries]}
 
 
-@router.post("", status_code=201)
+@router.post("", summary="Add a word to the dictation dictionary", status_code=201)
 def create_entry(body: EntryCreate) -> dict[str, Any]:
     try:
         with _LOCK:
@@ -84,7 +84,7 @@ def create_entry(body: EntryCreate) -> dict[str, Any]:
     return entry.to_dict()
 
 
-@router.patch("/{entry_id}")
+@router.patch("/{entry_id}", summary="Change a word in the dictation dictionary")
 def update_entry(entry_id: str, body: EntryUpdate) -> dict[str, Any]:
     fields = body.model_dump(exclude_unset=True)
     try:
@@ -104,7 +104,7 @@ def update_entry(entry_id: str, body: EntryUpdate) -> dict[str, Any]:
     return entry.to_dict()
 
 
-@router.delete("/{entry_id}")
+@router.delete("/{entry_id}", summary="Remove a word from the dictation dictionary")
 def delete_entry(entry_id: str) -> dict[str, Any]:
     with _LOCK:
         removed = _store().delete(entry_id)

@@ -174,6 +174,10 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
   setRinging: (ringing) => set({ ringing }),
   liveConversationId: null,
   ingest: (name, payload, tsMs) => {
+    // A phone call runs beside the desk's call and never shows in its window.
+    // The prefix is PHONE_SESSION_PREFIX in dodaios/core/events.py.
+    const callId = (payload as { session_id?: unknown } | null)?.session_id;
+    if (typeof callId === "string" && callId.startsWith("phone-")) return;
     if (name === "UrgentCallRinging") {
       const ring = (payload ?? {}) as Record<string, unknown>;
       const refId = typeof ring.ref_id === "string" ? ring.ref_id : "";

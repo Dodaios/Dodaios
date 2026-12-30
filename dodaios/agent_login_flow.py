@@ -110,6 +110,8 @@ class _Flow:
     tree: Any = None
     stop: threading.Event = field(default_factory=threading.Event)
     _raw: str = ""
+    #: Matches the code the person pasted, for hiding what the CLI repeats of it.
+    _code: re.Pattern[str] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         with self.lock:
@@ -250,6 +252,8 @@ def _ingest(flow: _Flow, data: str) -> None:
     with flow.lock:
         flow._raw = (flow._raw + data)[-_SCAN_CHARS:]
         cleaned = _strip(flow._raw)
+        if flow._code is not None:
+            cleaned = flow._code.sub("[code]", cleaned)
         # Only complete links are published. A sign-in link can replace an
         # earlier documentation fallback, but never another sign-in link.
         candidate = _scan_for_url(cleaned)
@@ -421,6 +425,13 @@ def submit_code(flow_id: str, code: str) -> dict[str, Any] | None:
         if flow.status in _FINISHED:
             return flow.to_dict()
         handle = flow.handle
+        # The whole code or either half of ``code#state``; a terminal may wrap it.
+        parts = {value, *(part for part in value.split("#") if len(part) >= 6)}
+        flow._code = re.compile(
+            "|".join(
+                r"\s*".join(map(re.escape, part)) for part in sorted(parts, key=len, reverse=True)
+            )
+        )
     try:
         handle.write(value + "\r")
     except Exception as exc:  # noqa: BLE001 — the child died under the write

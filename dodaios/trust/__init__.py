@@ -2,9 +2,10 @@
 
 Four small pieces, each with one job:
 
-``hard_limits``   the actions no standing rule, whitelist or bypass can lift —
-                  moving money, handling credentials, deleting for good, writing
-                  to someone the person never wrote to before. They always ask.
+``hard_limits``   the actions no standing rule or whitelist can lift — moving
+                  money, handling credentials, deleting for good, writing to
+                  someone the person never wrote to before. They ask each time
+                  in every permission mode but Bypass, which asks nothing.
 ``rules``         the person's standing "always allow" rules, persisted and
                   listed on the Trust page, revocable there.
 ``outbound``      the second look before anything leaves in the person's name:

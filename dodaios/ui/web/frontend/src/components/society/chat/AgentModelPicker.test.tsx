@@ -27,8 +27,6 @@ let extraProviders: AgentChatProvider[];
 let liveModels: Record<string, { id: string; label: string }[]>;
 let providerRows: unknown[];
 let accessWays: Record<string, string[]>;
-let supportedProviders: string[];
-let runtimeGate: Promise<void> | undefined;
 let failedModelProvider: string;
 let catalogCalls: number;
 let saving: Mock<(saving: boolean) => void>;
@@ -48,7 +46,6 @@ beforeEach(async () => {
   posts = []; failSave = false; saving = vi.fn<(saving: boolean) => void>();
   extraProviders = []; liveModels = {}; providerRows = []; catalogCalls = 0;
   accessWays = {};
-  supportedProviders = []; runtimeGate = undefined;
   failedModelProvider = "";
   catalogGate = undefined; connectionsGate = undefined; accountsGate = undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -56,10 +53,7 @@ beforeEach(async () => {
     if (url.endsWith("/status")) await connectionsGate;
     if (url.endsWith("/providers")) await accountsGate;
     const response = (data: unknown, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data }) as Response;
-    if (url === "/api/agent-runtimes") {
-      await runtimeGate;
-      return response({ runtimes: [], supported_providers: supportedProviders, access: accessWays });
-    }
+    if (url === "/api/society/model-access") return response({ access: accessWays });
     if (url.endsWith("/model")) {
       const choice = JSON.parse(String(init?.body));
       posts.push(choice);
@@ -79,23 +73,6 @@ beforeEach(async () => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-
-test.each(["hermes", "openclaw"] as const)("%s never offers unapproved providers while runtime metadata loads or is empty", async (runtime) => {
-  row = { ...row, runtime };
-  let release!: () => void;
-  runtimeGate = new Promise<void>((resolve) => { release = resolve; });
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "Model" }));
-  expect(screen.queryByTitle("openai-small")).toBeNull();
-  await act(async () => { release(); await runtimeGate; });
-  await screen.findByText("No matching models. Connect a provider or refresh the list.");
-  expect(screen.queryByTitle("openai-small")).toBeNull();
-  supportedProviders = ["gemini"];
-  fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
-  await screen.findByTitle("gemini-small");
-  expect(screen.queryByTitle("openai-small")).toBeNull();
-  expect(posts).toEqual([]);
-});
 
 test("a failed OpenRouter catalog reports its error without hiding another provider", async () => {
   extraProviders = [provider("openrouter", { models_source: "live" })];

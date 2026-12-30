@@ -26,8 +26,9 @@
 # need and changes nothing: the release bot can still push to this repository
 # (a `git push --dry-run` with its token; v4.2.0's first cut failed on exactly
 # that, after it had computed the version), main is green, and the version and
-# notes the cut would write. Run it alone with `-f dry_run=true`: the summary
-# shows the result and no job after it runs. It does not look at the signing
+# notes the cut would write. The `audit` job beside it checks the dependency
+# lock. Run both alone with `-f dry_run=true`: the summary shows the result and
+# no job after them runs. It does not look at the signing
 # keys: they belong to the `release-signing` environment, which no run on main
 # may read (scripts/ci/check_workflow_policy.py). The signing jobs check them
 # on the tag, and a publisher that stops leaves the release a draft.
@@ -158,9 +159,32 @@ jobs:
           # This checkout is thrown away; the cut job bumps its own.
           git checkout -- .
 
+  # sign-installer.yml audits the lock on the tag, when the version can no
+  # longer change: v7.4.0 was tagged and then stopped there. The same check
+  # comes first here. A job of its own, without the release bot's environment,
+  # because pip-audit is installed from PyPI.
+  audit:
+    name: dependency audit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: The lock must pass the audit the signing workflow runs
+        run: |
+          python -m pip install --disable-pip-version-check --quiet "pip-audit==2.10.0"
+          python scripts/ci/audit_requirements.py
+
   cut:
     name: cut release
-    needs: preflight
+    needs: [preflight, audit]
     if: github.ref == 'refs/heads/main' && !inputs.dry_run
     # Holds the release bot key; its deployment policy admits main only.
     environment: release-cut

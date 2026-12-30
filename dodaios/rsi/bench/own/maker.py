@@ -32,6 +32,7 @@ from typing import Any, Final, NamedTuple
 
 from dodaios.memory.vault import runtime as vault_runtime
 from dodaios.memory.vault.models import Memory
+from dodaios.memory.vault.reconcile import MIN_EVIDENCE_CHARS, normal_quote
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.rsi.bench.model import Domain, Source, Task
 from dodaios.rsi.bench.store import BenchStore
@@ -112,6 +113,8 @@ class OwnRecallMaker:
         return {
             "asked_memories": list(found.get("asked_memories") or []),
             "seen_messages": list(found.get("seen_messages") or []),
+            # Task id -> ids of the memories its text says too (:meth:`_note_said`).
+            "says": dict(found.get("says") or {}),
         }
 
     def _save(self, state: dict[str, Any]) -> None:
@@ -127,16 +130,48 @@ class OwnRecallMaker:
 
     # ---------------------------------------------------------------- steps
 
-    def _forget(self, current: set[str]) -> int:
-        """Retire and erase the tasks whose memories are gone."""
+    def _forget(self, current: set[str], says: dict[str, list[str]], hidden: set[str]) -> int:
+        """Retire and erase the tasks whose memories are gone, and those of ``hidden`` messages."""
         gone = [
             task.id
             for task in self._own_tasks()
-            if any(str(memory_id) not in current for memory_id in task.check.get("gold") or ())
+            if messages.key_of(str(task.payload.get("query") or "")) in hidden
+            or not current.issuperset(
+                [str(m) for m in task.check.get("gold") or ()] + says.get(task.id, [])
+            )
         ]
         if gone:
             self._bench.scrub(gone)
         return len(gone)
+
+    def _note_said(
+        self, memories: list[Memory], says: dict[str, list[str]]
+    ) -> dict[str, list[str]]:
+        """Which stored memories the text of each task says too, also one it does not need.
+
+        "Please remember that I ..." needs no memory, but it is the memory. A learned memory
+        holds a quote of its message; any other one is found by its words. Only the ids are
+        kept: when one is forgotten its text is gone, and the task could not be found by it.
+        """
+        spoken = {
+            m.id: (
+                vault_runtime.content_words(m.text),
+                normal_quote(str(m.source.get("evidence") or "")),
+            )
+            for m in memories
+        }
+        found: dict[str, list[str]] = {}
+        for task in self._own_tasks():
+            text = normal_quote(str(task.payload.get("query") or ""))
+            words = vault_runtime.content_words(text)
+            near = {
+                i
+                for i, (own, quote) in spoken.items()
+                if (len(quote) >= MIN_EVIDENCE_CHARS and quote in text)
+                or (own and 2 * len(own & words) > len(own))
+            }
+            found[task.id] = sorted(near.union(says.get(task.id, [])))
+        return found
 
     def _questions(
         self, memories: list[Memory], texts: list[str], state: dict[str, Any], budget: _Budget
@@ -230,20 +265,27 @@ class OwnRecallMaker:
         if vault is None or self._bench.readonly:
             return report
         memories = vault.list()
-        report["forgotten"] = self._forget({m.id for m in memories})
+        gone = vault.forgotten_places()
+        hidden = {
+            messages.key_of(text)
+            for text in (chat.person_messages(self._chat_db, gone) if gone else [])
+        }
+        said = chat.person_messages(self._chat_db)
         material = _Material(
             vault,
             memories,
-            chat.person_messages(self._chat_db),
+            [text for text in said if messages.key_of(text) not in hidden],
             vault_runtime.in_mind_ids(vault),
             self._state(),
         )
+        report["forgotten"] = self._forget({m.id for m in memories}, material.state["says"], hidden)
         allowance = allowance if isinstance(allowance, Budget) else Budget(allowance)
         want = wants or (lambda: "build until the allowance ends")
         budget = _Budget(self._ask, allowance)
         try:
             more, dry = self._build(material, budget, want, report)
         finally:
+            material.state["says"] = self._note_said(memories, material.state["says"])
             self._save(material.state)
         report["calls"] = budget.calls
         report["deferred"] = budget.deferred

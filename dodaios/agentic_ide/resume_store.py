@@ -49,6 +49,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from loguru import logger
 
 from dodaios.core import view_invalidation
+from dodaios.core.calling_program import told_by
 
 from .agent_sessions import ResumeHandle, has_conversation
 from .library import project_id_for
@@ -116,6 +117,9 @@ class SnapshotTerminal:
     model: str = ""
     effort: str = ""
     permission_mode: str = ""
+    # That an agent opened the pane (``Terminal.told``). Empty on the person's own
+    # and on older snapshots.
+    told: dict[str, str] = field(default_factory=dict)
     # Where this pane runs when it is not the workspace folder — a git worktree
     # a fork was opened in — and that worktree's branch. Empty on older
     # snapshots and on every ordinary pane: the workspace folder, as before.
@@ -125,6 +129,10 @@ class SnapshotTerminal:
     # process started; kept here so a fork that never got to start before a
     # restart still starts as the copy it was opened as.
     fork_from: ResumeHandle | None = None
+    # The chat thread whose conversation this pane carries on, and since when
+    # (``Terminal.thread_id``). Empty on older snapshots and ordinary panes.
+    thread_id: str = ""
+    thread_since_ms: int = 0
     # A pane placed on a connected computer (Computers): that computer's id,
     # the folder its agent runs in there, and the snapshot commit the code
     # left this machine as (what "bring back" compares against). Empty on
@@ -158,9 +166,12 @@ class SnapshotTerminal:
             "model": self.model,
             "effort": self.effort,
             "permission_mode": self.permission_mode,
+            "told": self.told,
             "folder": self.folder,
             "branch": self.branch,
             "fork_from": self.fork_from.to_dict() if self.fork_from else None,
+            "thread_id": self.thread_id,
+            "thread_since_ms": self.thread_since_ms,
             "computer_id": self.computer_id,
             "remote_folder": self.remote_folder,
             "offload_snapshot": self.offload_snapshot,
@@ -197,9 +208,12 @@ class SnapshotTerminal:
             model=str(data.get("model") or "").strip(),
             effort=str(data.get("effort") or "").strip(),
             permission_mode=str(data.get("permission_mode") or "").strip(),
+            told=told_by(data.get("told")),
             folder=str(data.get("folder") or "").strip(),
             branch=str(data.get("branch") or "").strip(),
             fork_from=ResumeHandle.from_dict(data.get("fork_from")),
+            thread_id=str(data.get("thread_id", "")),
+            thread_since_ms=_as_int(data.get("thread_since_ms")),
             computer_id=str(data.get("computer_id") or "").strip(),
             remote_folder=str(data.get("remote_folder") or "").strip(),
             offload_snapshot=str(data.get("offload_snapshot") or "").strip(),
@@ -248,6 +262,7 @@ class SnapshotWorkspace:
     # and the merge in `save` has to know which record is the newer one.
     saved_at: float = 0.0
     project_id: str = ""
+    folder_id: str = ""
     # The pane that had the focus, by name, so a reopened workspace lands on
     # it instead of on its first pane. Empty on older snapshots.
     focused: str = ""
@@ -256,6 +271,7 @@ class SnapshotWorkspace:
         return {
             "session_id": self.session_id,
             "project_id": self.project_id or project_id_for(self.folder),
+            "folder_id": self.folder_id,
             "folder": self.folder,
             "name": self.name,
             "saved_at": self.saved_at,
@@ -291,6 +307,7 @@ class SnapshotWorkspace:
             session_id=str(data.get("session_id") or "")
             or "ide_" + uuid5(NAMESPACE_URL, folder_key(folder)).hex[:12],
             project_id=str(data.get("project_id") or "") or project_id_for(folder),
+            folder_id=str(data.get("folder_id") or ""),
             folder=folder,
             name=str(data.get("name") or "").strip(),
             terminals=terminals,
@@ -744,6 +761,7 @@ def _restamp(workspace: SnapshotWorkspace, when: float) -> SnapshotWorkspace:
         session_id=workspace.session_id,
         folder=workspace.folder,
         project_id=workspace.project_id or project_id_for(workspace.folder),
+        folder_id=workspace.folder_id,
         name=workspace.name,
         terminals=workspace.terminals,
         layout=workspace.layout,

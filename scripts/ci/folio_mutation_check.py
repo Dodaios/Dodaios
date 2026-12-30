@@ -28,10 +28,12 @@ Usage::
     python scripts/ci/folio_mutation_check.py                  # when Folio or the harness changed
     python scripts/ci/folio_mutation_check.py --base origin/main
     python scripts/ci/folio_mutation_check.py --always --only met-strictly
+    python scripts/ci/folio_mutation_check.py --always --shard 2/4      # as one CI shard
     python scripts/ci/folio_mutation_check.py --list
 
 Exit 0 when every mutant was killed (or nothing the check guards changed), 1
-otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``.
+otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``; CI runs
+it in the ``folio-mutants`` job instead, one ``--shard`` per runner.
 """
 
 from __future__ import annotations
@@ -69,6 +71,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_decisions.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +88,16 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
+_DECISIONS = "tests/unit/folio/test_folio_decisions.py"
+#: A rule that draws the logged lot again is judged without the seed (#2347).
+_REDRAW = "test_a_rule_that_draws_the_logged_lot_again_is_judged_by_what_it_picks_without_it"
+#: Folio's own rule, replayed, makes every choice again, each reason of it (#2347).
+_CURRENT = "test_replay_of_the_current_rule_agrees_with_itself_on_every_decision"
+#: A stored decision gives the rule all it read, over generated choices (#2347).
+_HOLDS = f"{_DECISIONS}::test_a_stored_decision_gives_the_rule_all_it_read"
+#: The scenario that replays the decision log (#2347).
+_REPLAY = f"{_SCENARIOS}::test_replaying_the_decision_log_reproduces_every_recorded_choice"
 
 
 @dataclass(frozen=True)
@@ -125,22 +138,444 @@ MUTANTS: tuple[Mutant, ...] = (
         "work above the project's level waits for the person",
     ),
     Mutant(
-        "mastered-not-skipped",
+        "resting-cell-starts",
         "choice",
-        "choice.py",
-        "    pool = open_cells or candidates\n",
-        "    pool = candidates\n",
-        (f"{_HARNESS}::test_the_frozen_rule_is_the_rule_on_main",),
-        "a mastered cell is skipped while any other choice exists",
+        "loop.py",
+        "        if record.cell_of(proposal) in resting_cells:\n            return True\n",
+        "        if record.cell_of(proposal) in resting_cells:\n            return False\n",
+        (
+            f"{_SCENARIOS}::test_a_resting_kind_of_work_is_never_chosen",
+            f"{_LEARNING}::test_a_kind_of_work_that_never_merges_rests_until_the_person_seals_it",
+        ),
+        "nothing of a resting kind of work starts by itself",
     ),
     Mutant(
-        "most-settled-first",
+        "lot-one-in-ten",
         "choice",
         "choice.py",
-        "best = min(pool, key=Candidate.rank)",
-        "best = max(pool, key=Candidate.rank)",
-        (f"{_HARNESS}::test_the_frozen_rule_is_the_rule_on_main",),
-        "the cell with the fewest settled runs first",
+        "LOT_ONE_IN: Final[int] = 5",
+        "LOT_ONE_IN: Final[int] = 10",
+        (f"{_SCENARIOS}::test_about_one_start_in_five_is_drawn_by_lot",),
+        "one start in five is drawn by lot",
+    ),
+    Mutant(
+        "lot-one-in-four",
+        "choice",
+        "choice.py",
+        "LOT_ONE_IN: Final[int] = 5",
+        "LOT_ONE_IN: Final[int] = 4",
+        (f"{_LEARNING}::test_one_start_in_five_is_drawn_by_lot_among_all_and_marked",),
+        "one start in five is drawn by lot, not one in four",
+    ),
+    Mutant(
+        "lot-one-in-six",
+        "choice",
+        "choice.py",
+        "LOT_ONE_IN: Final[int] = 5",
+        "LOT_ONE_IN: Final[int] = 6",
+        (f"{_LEARNING}::test_one_start_in_five_is_drawn_by_lot_among_all_and_marked",),
+        "one start in five is drawn by lot, not one in six",
+    ),
+    Mutant(
+        "lot-not-marked",
+        "choice",
+        "choice.py",
+        '"lot", {"n": len(candidates)}, explored=True)',
+        '"lot", {"n": len(candidates)}, explored=False)',
+        (f"{_SCENARIOS}::test_about_one_start_in_five_is_drawn_by_lot",),
+        "a run drawn by lot is marked explored",
+    ),
+    Mutant(
+        "lot-not-even",
+        "choice",
+        "choice.py",
+        "return ordered[luck.randrange(len(ordered))]",
+        "return ordered[0]",
+        (f"{_LEARNING}::test_one_start_in_five_is_drawn_by_lot_among_all_and_marked",),
+        "the lot draws every proposal that may start with the same chance",
+    ),
+    Mutant(
+        "goal-ignored",
+        "choice",
+        "choice.py",
+        "    pool = counting or candidates\n",
+        "    pool = candidates\n",
+        (f"{_LEARNING}::test_a_proposal_that_counts_toward_an_open_goal_goes_first",),
+        "a proposal that counts toward an open goal goes first",
+    ),
+    Mutant(
+        "goal-passes-over-flat-work",
+        "choice",
+        "choice.py",
+        "counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)]",
+        "counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)"
+        ' and standing(c, now) != "flat"]',
+        (f"{_LEARNING}::test_a_proposal_that_counts_toward_an_open_goal_goes_first",),
+        "flat work that counts toward an open goal goes first too, not only by lot",
+    ),
+    Mutant(
+        "progress-one-way",
+        "choice",
+        "choice.py",
+        "return abs(gained) / span, DOUBT",
+        "return gained / span, DOUBT",
+        (f"{_LEARNING}::test_the_kind_of_work_whose_record_moves_the_most_comes_first",),
+        "learning progress counts in either direction: a fall like a rise",
+    ),
+    Mutant(
+        "no-doubt",
+        "choice",
+        "choice.py",
+        "span, DOUBT / math.sqrt(cell.settled),",
+        "span, 0 * DOUBT / math.sqrt(cell.settled),",
+        (f"{_LEARNING}::test_the_kind_of_work_whose_record_moves_the_most_comes_first",),
+        "of two with the same progress, the one with fewer runs first",
+    ),
+    Mutant(
+        "no-wait-weight",
+        "choice",
+        "choice.py",
+        "settled), WAIT_WEIGHT * waited",
+        "settled), 0 * WAIT_WEIGHT * waited",
+        (f"{_LEARNING}::test_work_still_being_learned_gains_weight_while_it_waits",),
+        "a kind of work still being learned gains weight while it waits",
+    ),
+    Mutant(
+        "losing-not-first",
+        "choice",
+        "choice.py",
+        '("new", "losing", "due", "learning", "mastered", "flat")',
+        '("new", "due", "learning", "losing", "mastered", "flat")',
+        (
+            f"{_LEARNING}::test_mastered_work_that_slips_comes_before_work_still_being_learned",
+            f"{_SCENARIOS}::test_decaying_work_is_returned_to",
+        ),
+        "a kind of work losing ground comes before one still being learned",
+    ),
+    Mutant(
+        "never-looked-at-again",
+        "choice",
+        "choice.py",
+        'return "due" if _waited(cell, now) >= LOOK_AGAIN_MS else "mastered"',
+        'return "mastered"',
+        (f"{_LEARNING}::test_mastered_work_is_looked_at_again_after_twelve_days",),
+        "mastered work is looked at again after twelve days without a run",
+    ),
+    Mutant(
+        "never-flat",
+        "choice",
+        "choice.py",
+        'and abs(gained) < FLAT_GAIN:\n        return "flat"\n',
+        'and abs(gained) < FLAT_GAIN:\n        return "learning"\n',
+        (
+            f"{_LEARNING}::test_work_that_shows_no_learning_progress_comes_last",
+            f"{_SCENARIOS}::test_runs_go_to_learnable_cells_and_leave_noise_alone",
+        ),
+        "a kind of work that shows no learning progress comes last",
+    ),
+    Mutant(
+        "flat-one-way",
+        "choice",
+        "choice.py",
+        "if cell.settled >= FLAT_AFTER and abs(gained) < FLAT_GAIN:",
+        "if cell.settled >= FLAT_AFTER and gained < FLAT_GAIN:",
+        (
+            f"{_LEARNING}::test_from_ten_runs_a_change_of_two_clean_merges_either_way_keeps_work_learning",
+        ),
+        "from ten runs on, a fall in clean merges keeps a kind of work learning like a rise",
+    ),
+    Mutant(
+        "flat-gain-one",
+        "choice",
+        "choice.py",
+        "FLAT_GAIN: Final[int] = 2",
+        "FLAT_GAIN: Final[int] = 1",
+        (
+            f"{_LEARNING}::test_from_ten_runs_a_change_of_two_clean_merges_either_way_keeps_work_learning",
+        ),
+        "from ten runs on, a change of one clean merge is flat; it takes two",
+    ),
+    Mutant(
+        "lot-among-goal-work",
+        "choice",
+        "choice.py",
+        "drawn = draw(seed, candidates) if seed",
+        "drawn = draw(seed, [c for c in candidates"
+        " if any(counts_toward(g, c.proposal) for g in goals)] or candidates) if seed",
+        (f"{_LEARNING}::test_one_start_in_five_is_drawn_by_lot_among_all_and_marked",),
+        "the lot draws among all proposals that may start, an open goal or not",
+    ),
+    Mutant(
+        "counts-toward-every-goal",
+        "choice",
+        "choice.py",
+        "if any(counts_toward(g, c.proposal) for g in goals)]",
+        "if goals and all(counts_toward(g, c.proposal) for g in goals)]",
+        (f"{_LEARNING}::test_a_proposal_that_counts_toward_an_open_goal_goes_first",),
+        "a proposal that counts toward one of the open goals goes first",
+    ),
+    Mutant(
+        "goals-of-the-first-project",
+        "choice",
+        "loop.py",
+        "for key in dict.fromkeys(c.project.key for c in free)",
+        "for key in list(dict.fromkeys(c.project.key for c in free))[:1]",
+        (f"{_LEARNING}::test_folio_reads_the_open_goals_of_every_project_that_may_start",),
+        "an open goal of any project with work that may start counts",
+    ),
+    Mutant(
+        "goals-not-read",
+        "choice",
+        "loop.py",
+        "choose(free, goals=open_goals,",
+        "choose(free, goals=(),",
+        (f"{_LEARNING}::test_folio_starts_what_an_open_goal_of_the_project_needs",),
+        "a proposal that counts toward an open goal of its project goes first",
+    ),
+    Mutant(
+        "choice-clock-stopped",
+        "choice",
+        "loop.py",
+        "now=stamp, seed=seed)",
+        "now=0, seed=seed)",
+        (f"{_LEARNING}::test_folio_looks_at_mastered_work_again_by_the_clock_of_the_choice",),
+        "mastered work is looked at again after twelve days without a run",
+    ),
+    Mutant(
+        "declined-still-learned",
+        "choice",
+        "choice.py",
+        'in cell.outcomes):\n        return "flat"\n',
+        'in cell.outcomes):\n        return "learning"\n',
+        (f"{_LEARNING}::test_work_that_shows_no_learning_progress_comes_last",),
+        "a kind of work the coding agent declined every time is no learning field",
+    ),
+    Mutant(
+        "progress-not-a-share",
+        "choice",
+        "choice.py",
+        "return abs(gained) / span, DOUBT",
+        "return abs(gained), DOUBT",
+        (f"{_LEARNING}::test_learning_progress_is_the_change_divided_by_the_runs_compared",),
+        "the progress of a kind still being learned is its change divided by the runs compared",
+    ),
+    Mutant(
+        "progress-over-four",
+        "choice",
+        "choice.py",
+        "return abs(gained) / span, DOUBT",
+        "return abs(gained) / 4, DOUBT",
+        (f"{_LEARNING}::test_learning_progress_is_the_change_divided_by_the_runs_compared",),
+        "the change is divided by the runs compared: 4, or half the runs while there are fewer",
+    ),
+    Mutant(
+        "doubt-two",
+        "choice",
+        "choice.py",
+        "DOUBT: Final[float] = 1.0",
+        "DOUBT: Final[float] = 2.0",
+        (f"{_LEARNING}::test_the_doubt_is_one_over_the_square_root_of_the_runs",),
+        "a doubt of 1 divided by the square root of the runs",
+    ),
+    Mutant(
+        "doubt-half",
+        "choice",
+        "choice.py",
+        "DOUBT: Final[float] = 1.0",
+        "DOUBT: Final[float] = 0.5",
+        (f"{_LEARNING}::test_the_doubt_is_one_over_the_square_root_of_the_runs",),
+        "a doubt of 1 divided by the square root of the runs",
+    ),
+    Mutant(
+        "wait-weight-two",
+        "choice",
+        "choice.py",
+        "WAIT_WEIGHT: Final[float] = 0.5",
+        "WAIT_WEIGHT: Final[float] = 2.0",
+        (f"{_LEARNING}::test_a_wait_weighs_a_half_for_every_twelve_days",),
+        "0.5 for every 12 days a kind still being learned waited",
+    ),
+    Mutant(
+        "wait-weight-quarter",
+        "choice",
+        "choice.py",
+        "WAIT_WEIGHT: Final[float] = 0.5",
+        "WAIT_WEIGHT: Final[float] = 0.25",
+        (f"{_LEARNING}::test_a_wait_weighs_a_half_for_every_twelve_days",),
+        "0.5 for every 12 days a kind still being learned waited",
+    ),
+    Mutant(
+        "any-declined-flat",
+        "choice",
+        "choice.py",
+        'if all(outcome == "declined" for outcome in cell.outcomes):',
+        'if any(outcome == "declined" for outcome in cell.outcomes):',
+        (f"{_LEARNING}::test_one_declined_run_among_merges_leaves_a_kind_of_work_learning",),
+        "only a kind of work declined every time is flat for it; one declined run is not",
+    ),
+    Mutant(
+        "due-before-losing",
+        "choice",
+        "choice.py",
+        '("new", "losing", "due", "learning", "mastered", "flat")',
+        '("new", "due", "losing", "learning", "mastered", "flat")',
+        (f"{_LEARNING}::test_the_standings_go_in_the_order_the_doc_gives",),
+        "a kind of work losing ground comes before mastered work that is due",
+    ),
+    Mutant(
+        "reason-always-progress",
+        "choice",
+        "choice.py",
+        "    return LEARNING_REASONS[decided], fields\n",
+        '    return "learning", fields\n',
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_work_still_being_learned_gains_weight_while_it_waits",
+        ),
+        "the journal names the part of the score that chose, not always the progress",
+    ),
+    Mutant(
+        "reason-claims-any-lead",
+        "choice",
+        "choice.py",
+        'for rival in learning):\n        return "learning_weighed"',
+        'for rival in [runner_up]):\n        return "learning_weighed"',
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the journal names a part only when it is the highest of every rival",
+    ),
+    Mutant(
+        "reason-own-kind-a-rival",
+        "choice",
+        "choice.py",
+        "rivals = [other for other in pool if _kind_of(other) != _kind_of(best)]",
+        "rivals = [other for other in pool if other is not best]",
+        (f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",),
+        "another proposal of the winner's own kind of work is no rival in the journal's reason",
+    ),
+    Mutant(
+        "reason-against-the-weakest",
+        "choice",
+        "choice.py",
+        "runner_up = max(learning, key=lambda rival: sum(terms(rival, now)))",
+        "runner_up = min(learning, key=lambda rival: sum(terms(rival, now)))",
+        (f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",),
+        "the journal names the part of the score that made the difference against the runner-up",
+    ),
+    Mutant(
+        "kind-ignores-project",
+        "choice",
+        "choice.py",
+        "return candidate.project.key, cell_of(candidate.proposal)",
+        'return "", cell_of(candidate.proposal)',
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the same kind of work in another project is a kind of its own there, and a rival",
+    ),
+    Mutant(
+        "kind-ignores-level",
+        "choice",
+        "choice.py",
+        "return candidate.project.key, cell_of(candidate.proposal)",
+        "return candidate.project.key, cell_of(candidate.proposal)[:2]",
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the same kind at another level is a kind of work of its own, and a rival",
+    ),
+    Mutant(
+        "kind-ignores-source",
+        "choice",
+        "choice.py",
+        "return candidate.project.key, cell_of(candidate.proposal)",
+        "return candidate.project.key, cell_of(candidate.proposal)[1:]",
+        (
+            f"{_LEARNING}::test_the_journal_names_the_part_of_the_score_that_chose",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the same kind from another source is a kind of work of its own, and a rival",
+    ),
+    Mutant(
+        "order-only-when-all-tie",
+        "choice",
+        "choice.py",
+        "if not rivals or any(\n",
+        "if not rivals or all(\n",
+        (
+            f"{_LEARNING}::test_the_journal_names_the_old_order_only_when_a_rival_stands_as_high",
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "when a rival stands as high, the old order decided and the journal says so",
+    ),
+    Mutant(
+        "order-claims-a-tie",
+        "choice",
+        "choice.py",
+        "standing(other, now) == kind and _worth(other, kind, now) == worth for other",
+        "standing(other, now) == kind for other",
+        (
+            f"{_LEARNING}::test_every_reason_the_journal_gives_is_true_of_the_proposals_that_may_start",
+        ),
+        "the journal names the old order only when a rival is worth as much in its standing",
+    ),
+    Mutant(
+        "project-after-source",
+        "choice",
+        "choice.py",
+        "        candidate.place,\n        SOURCE_ORDER.get(candidate.proposal.source, 9),\n",
+        "        SOURCE_ORDER.get(candidate.proposal.source, 9),\n        candidate.place,\n",
+        (f"{_LEARNING}::test_when_nothing_tells_them_apart_the_old_order_decides",),
+        "the old order: the project, then the source, then the oldest first",
+    ),
+    Mutant(
+        "oldest-last",
+        "choice",
+        "choice.py",
+        "        candidate.proposal.created_ms,\n    )",
+        "        -candidate.proposal.created_ms,\n    )",
+        (f"{_LEARNING}::test_when_nothing_tells_them_apart_the_old_order_decides",),
+        "the old order: the oldest first",
+    ),
+    Mutant(
+        "nudges-goal-ignored",
+        "choice",
+        "choice.py",
+        'return goal.kind == "nudges"',
+        "return False",
+        (f"{_LEARNING}::test_a_proposal_that_counts_toward_an_open_goal_goes_first",),
+        "a goal for fewer follow-up orders counts every run of its project",
+    ),
+    Mutant(
+        "flat-lowest-share-first",
+        "choice",
+        "choice.py",
+        "        return cell.clean / cell.settled\n",
+        "        return -cell.clean / cell.settled\n",
+        (f"{_LEARNING}::test_work_that_shows_no_learning_progress_comes_last",),
+        "of the flat kinds of work, the largest share of clean merges first",
+    ),
+    Mutant(
+        "due-not-longest-first",
+        "choice",
+        "choice.py",
+        'if kind in ("due", "mastered"):\n        return float(_waited(cell, now))',
+        'if kind == "mastered":\n        return float(_waited(cell, now))',
+        (f"{_LEARNING}::test_mastered_work_is_looked_at_again_after_twelve_days",),
+        "of the mastered kinds of work that are due, the one left alone the longest first",
+    ),
+    Mutant(
+        "reason-learning-everywhere",
+        "choice",
+        "choice.py",
+        '        return "learning_only", fields\n',
+        '        return "learning", fields\n',
+        (f"{_LEARNING}::test_work_that_shows_no_learning_progress_comes_last",),
+        "the only kind still being learned says so, not that it moves the most",
     ),
     # ------------------------------------------------------------ record
     Mutant(
@@ -151,6 +586,69 @@ MUTANTS: tuple[Mutant, ...] = (
         "MASTERED_CLEAN: Final[int] = 3",
         (f"{_PROPERTIES}::test_mastered_and_progress_over_any_outcomes",),
         "a cell is mastered once 4 of its last 5 settled runs merged unchanged",
+    ),
+    Mutant(
+        "mastered-without-the-newest",
+        "record",
+        "record.py",
+        '            and last[0] == "clean"\n',
+        "",
+        (f"{_PROPERTIES}::test_mastered_and_progress_over_any_outcomes",),
+        "a cell is mastered only while the newest of its last 5 merged unchanged",
+    ),
+    Mutant(
+        "losing-one-run-only",
+        "record",
+        "record.py",
+        "for skip in range(1, MASTERED_SPAN + 1)",
+        "for skip in range(1, 2)",
+        (
+            f"{_PROPERTIES}::test_losing_ground_and_resting_over_any_outcomes",
+            f"{_LEARNING}::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests",
+        ),
+        "a cell mastered before one of its last 5 runs and not now is losing ground",
+    ),
+    Mutant(
+        "cell-rest-after-3",
+        "record",
+        "record.py",
+        "CELL_REST_AFTER: Final[int] = 6",
+        "CELL_REST_AFTER: Final[int] = 3",
+        (f"{_PROPERTIES}::test_losing_ground_and_resting_over_any_outcomes",),
+        "a cell rests after 6 settled runs without a clean merge",
+    ),
+    Mutant(
+        "cell-rest-never-ends",
+        "record",
+        "record.py",
+        "            and now < self.ended_ms[0] + REST_MS\n",
+        "",
+        (
+            f"{_PROPERTIES}::test_losing_ground_and_resting_over_any_outcomes",
+            f"{_LEARNING}::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests",
+        ),
+        "a cell's rest ends 14 days after its newest settled run",
+    ),
+    Mutant(
+        "standing-not-sent",
+        "record",
+        "record.py",
+        '"standing": self.standing(now),',
+        '"standing": "",',
+        (
+            f"{_PROPERTIES}::test_losing_ground_and_resting_over_any_outcomes",
+            f"{_LEARNING}::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests",
+        ),
+        "the page is told which cell is losing ground or resting",
+    ),
+    Mutant(
+        "page-rest-at-time-zero",
+        "record",
+        "loop.py",
+        "record.to_json(runs, proposals, rests, stamp)",
+        "record.to_json(runs, proposals, rests, 0)",
+        (f"{_LEARNING}::test_a_kind_of_work_that_never_merges_rests_until_the_person_seals_it",),
+        "a cell's rest ends 14 days after its newest settled run, on the page too",
     ),
     Mutant(
         "corrected-counted-clean",
@@ -522,6 +1020,399 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
     ),
+    # ------------------------------------------------------------ the decision log (#2347)
+    Mutant(
+        "sealed-run-logged",
+        "choice",
+        "decisions.py",
+        'if choice.reason == "sealed":',
+        "if False:",
+        (_REPLAY,),
+        "a run the person sealed is not Folio's choice and leaves no decision",
+    ),
+    Mutant(
+        "decision-forgets-alternatives",
+        "choice",
+        "loop.py",
+        "among=tuple(free),",
+        "among=tuple(free[:1]),",
+        (_REPLAY,),
+        "a decision holds every proposal Folio could have started",
+    ),
+    Mutant(
+        "decision-forgets-the-project-order",
+        "choice",
+        "decisions.py",
+        "place=candidate.place,",
+        "place=0,",
+        (_REPLAY,),
+        "replaying the log with Folio's rule reproduces every recorded choice",
+    ),
+    Mutant(
+        "decision-reverses-the-record",
+        "choice",
+        "decisions.py",
+        '"newest": "".join(_LETTERS[name] for name in self.newest),',
+        '"newest": "".join(_LETTERS[name] for name in reversed(self.newest)),',
+        (_REPLAY, _HOLDS),
+        "a decision holds the record of each kind of work as it was, the newest run first",
+    ),
+    Mutant(
+        "decision-outcome-is-the-state",
+        "choice",
+        "decisions.py",
+        "        return record.outcome(run)\n",
+        "        return run.state\n",
+        (_REPLAY,),
+        "once its run settles, a decision holds how it ended, as the record counts it",
+    ),
+    Mutant(
+        "decision-ends-when-its-run-started",
+        "choice",
+        "decisions.py",
+        "(end, run.updated_ms, int(n)),",
+        "(end, run.started_ms, int(n)),",
+        (f"{_DECISIONS}::test_how_a_run_ended_is_attached_once_it_has", _REPLAY),
+        "once its run settles, a decision holds when it ended",
+    ),
+    Mutant(
+        "held-run-logged-as-failed",
+        "choice",
+        "decisions.py",
+        'return STOPPED if run.state == STOPPED else ""',
+        'return "failed" if run.state == STOPPED else ""',
+        (_REPLAY,),
+        "a stopped or held run is not an end and is never counted as one",
+    ),
+    Mutant(
+        "replay-mixes-the-lot-in",
+        "choice",
+        "decisions.py",
+        'part = parts["lot" if decision.lot else "rule"]',
+        'part = parts["rule"]',
+        (
+            f"{_DECISIONS}::test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart",
+        ),
+        "a replay counts the runs drawn by lot apart",
+    ),
+    Mutant(
+        "log-drops-the-newest",
+        "choice",
+        "decisions.py",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n DESC LIMIT ?)",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n ASC LIMIT ?)",
+        (f"{_DECISIONS}::test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest",),
+        "the log keeps the newest decisions of a project and drops the oldest",
+    ),
+    Mutant(
+        "log-caps-across-projects",
+        "choice",
+        "decisions.py",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n DESC LIMIT ?)",
+        "(SELECT n FROM decisions WHERE ? != '' ORDER BY n DESC LIMIT ?)",
+        (
+            f"{_DECISIONS}::"
+            "test_the_log_keeps_each_projects_newest_however_their_decisions_interleave",
+        ),
+        "a choice drops its own project's oldest beyond the newest 500, never another's",
+    ),
+    Mutant(
+        "decision-forgets-the-seed",
+        "choice",
+        "decisions.py",
+        "                    int(lot),\n                    choice.seed,\n",
+        "                    int(lot),\n                    0,\n",
+        (f"{_DECISIONS}::test_a_decision_holds_its_reason_and_the_seed_of_its_lot", _REPLAY),
+        "a decision holds the seed its lot was drawn with: the runs Folio had opened before",
+    ),
+    Mutant(
+        "loop-hands-the-log-no-seed",
+        "choice",
+        "loop.py",
+        "at_ms=stamp, seed=seed)",
+        "at_ms=stamp, seed=None)",
+        (f"{_DECISIONS}::test_a_run_the_pass_draws_by_lot_is_logged_as_drawn", _REPLAY),
+        "the pass hands the log the seed the rule's lot was given",
+    ),
+    Mutant(
+        "loop-hands-the-log-no-goals",
+        "choice",
+        "loop.py",
+        "goals=tuple(open_goals),",
+        "goals=(),",
+        (
+            f"{_DECISIONS}::test_the_pass_writes_down_the_run_it_starts_before_a_coding_agent_is_asked",
+            _REPLAY,
+        ),
+        "a decision holds the open goals the rule was given",
+    ),
+    Mutant(
+        "decision-goal-not-open",
+        "choice",
+        "decisions.py",
+        '"state": goal.state,',
+        '"state": "met",',
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a decision holds each goal as the rule read it, open",
+    ),
+    Mutant(
+        "decision-goal-loses-its-subject",
+        "choice",
+        "decisions.py",
+        'subject=str(row.get("subject", "")),',
+        'subject="",',
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a goal is rebuilt with what counts toward it: its kind and subject",
+    ),
+    Mutant(
+        "decision-drops-the-reasons-fields",
+        "choice",
+        "decisions.py",
+        "json.dumps(choice.fields, sort_keys=True),",
+        '"{}",',
+        (f"{_DECISIONS}::test_a_decision_holds_its_reason_and_the_seed_of_its_lot", _REPLAY),
+        "a decision holds the reason as the run's first journal line says it, with its fields",
+    ),
+    Mutant(
+        "decision-forgets-the-size",
+        "choice",
+        "decisions.py",
+        "size=proposal.size,",
+        'size="small",',
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given",),
+        "a decision holds every proposal as the rule was given it",
+    ),
+    Mutant(
+        "decision-made-when-the-run-opened",
+        "choice",
+        "decisions.py",
+        "                    project,\n                    choice.at_ms,\n",
+        "                    project,\n                    run.started_ms,\n",
+        (f"{_DECISIONS}::test_a_decision_rebuilds_the_candidates_the_rule_was_given", _REPLAY),
+        "a decision holds the moment of the choice, the now the rule read",
+    ),
+    Mutant(
+        "record-without-older-runs",
+        "choice",
+        "decisions.py",
+        "for _ in range(self.counts.get(name, 0) - self.newest.count(name))",
+        "for _ in range(0)",
+        (_HOLDS, _REPLAY),
+        "a kind of work's runs beyond the window are counted: the rule reads all its runs",
+    ),
+    Mutant(
+        "record-window-too-short",
+        "choice",
+        "decisions.py",
+        "max(2 * record.MASTERED_SPAN, 2 * record.PROGRESS_SPAN, record.CELL_REST_AFTER)",
+        "max(record.MASTERED_SPAN, 2 * record.PROGRESS_SPAN, record.CELL_REST_AFTER)",
+        (_HOLDS, _REPLAY),
+        "a decision keeps in order as many of the newest runs as the rule reads in order",
+    ),
+    Mutant(
+        "record-forgets-the-last-end",
+        "choice",
+        "decisions.py",
+        "last_ms=cell.ended_ms[0] if cell is not None and cell.ended_ms else 0,",
+        "last_ms=0,",
+        (_HOLDS, _REPLAY),
+        "a decision holds when each kind of work's newest run ended: the waits, a due skill",
+    ),
+    Mutant(
+        "decision-forgets-the-lot",
+        "choice",
+        "decisions.py",
+        'lot = bool(run.data.get("explored"))',
+        "lot = False",
+        (f"{_DECISIONS}::test_a_run_the_pass_draws_by_lot_is_logged_as_drawn", _REPLAY),
+        "a decision says it was drawn by lot as its run is marked explored",
+    ),
+    Mutant(
+        "replay-without-the-goals",
+        "choice",
+        "decisions.py",
+        "goals=decision.open_goals(),",
+        "goals=(),",
+        (f"{_DECISIONS}::{_CURRENT}", _REPLAY),
+        "Folio's rule is replayed with the open goals it read",
+    ),
+    Mutant(
+        "replay-at-another-moment",
+        "choice",
+        "decisions.py",
+        "now=decision.at_ms,",
+        "now=0,",
+        (f"{_DECISIONS}::{_CURRENT}", _REPLAY),
+        "Folio's rule is replayed at the moment of the choice",
+    ),
+    Mutant(
+        "replay-never-draws",
+        "choice",
+        "decisions.py",
+        "seed=decision.seed,",
+        "seed=None,",
+        (f"{_DECISIONS}::{_CURRENT}", _REPLAY),
+        "given the seed, Folio's rule replayed draws the logged lot again",
+    ),
+    Mutant(
+        "damaged-counts-below-the-window",
+        "choice",
+        "decisions.py",
+        "name: max(int(counts.get(name, 0)), newest.count(name))",
+        "name: int(counts.get(name, 0))",
+        (f"{_DECISIONS}::test_reading_an_empty_or_damaged_log",),
+        "a damaged count never holds fewer runs than the stored window",
+    ),
+    Mutant(
+        "keep-fewer-than-the-record-reads",
+        "choice",
+        "decisions.py",
+        "KEEP: Final[int] = 500",
+        "KEEP: Final[int] = 300",
+        (f"{_DECISIONS}::test_the_bound_folio_keeps_is_more_than_the_record_reads",),
+        "the log keeps more decisions per project than the record reads runs",
+    ),
+    Mutant(
+        "log-keeps-499",
+        "choice",
+        "decisions.py",
+        "KEEP: Final[int] = 500",
+        "KEEP: Final[int] = 499",
+        (f"{_DECISIONS}::test_the_log_keeps_the_newest_500_decisions_of_a_project",),
+        "a choice drops its project's oldest beyond the newest 500",
+    ),
+    Mutant(
+        "log-keeps-1000",
+        "choice",
+        "decisions.py",
+        "KEEP: Final[int] = 500",
+        "KEEP: Final[int] = 1000",
+        (f"{_DECISIONS}::test_the_log_keeps_the_newest_500_decisions_of_a_project",),
+        "a choice drops its project's oldest beyond the newest 500",
+    ),
+    Mutant(
+        "settled-only-in-an-active-pass",
+        "choice",
+        "loop.py",
+        "        self.decisions.settle()\n"
+        "        for project in self.store.projects(include_gone=True):\n"
+        '            if project.gone or project.choice == "off":\n'
+        "                changed = self._give_up(project, stamp) or changed\n"
+        "            elif project.enabled and not project.blocked:\n",
+        "        for project in self.store.projects(include_gone=True):\n"
+        '            if project.gone or project.choice == "off":\n'
+        "                changed = self._give_up(project, stamp) or changed\n"
+        "            elif project.enabled and not project.blocked:\n"
+        "                self.decisions.settle()\n",
+        (
+            f"{_DECISIONS}::"
+            "test_a_pass_settles_every_waiting_decision_whatever_became_of_its_project",
+        ),
+        "once the run has ended, the pass attaches how, whatever became of its project",
+    ),
+    Mutant(
+        "record-call-removed",
+        "choice",
+        "loop.py",
+        "        self.decisions.record(chosen, run)\n",
+        "",
+        (
+            f"{_DECISIONS}::"
+            "test_the_pass_writes_down_the_run_it_starts_before_a_coding_agent_is_asked",
+        ),
+        "every run Folio starts by itself is written into its decision log",
+    ),
+    Mutant(
+        "lot-unweighted",
+        "choice",
+        "decisions.py",
+        "return max(1, len(decision.offered)) if decision.lot else 1",
+        "return 1",
+        (f"{_DECISIONS}::test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among",),
+        "a run drawn by lot among k counts k times, so the lot's counts are a fair sample",
+    ),
+    Mutant(
+        "too-few-counts-agreeing",
+        "choice",
+        "decisions.py",
+        '"too_few": self.runs < KNOWN_FROM,',
+        '"too_few": self.agree < KNOWN_FROM,',
+        (f"{_DECISIONS}::test_a_replay_says_too_few_until_enough_runs_it_agrees_with_have_ended",),
+        "below 10 known ends a replay says it has too few to go by",
+    ),
+    Mutant(
+        "too-few-counts-weighted",
+        "choice",
+        "decisions.py",
+        '"too_few": self.runs < KNOWN_FROM,',
+        '"too_few": sum(self.ended.values()) < KNOWN_FROM,',
+        (f"{_DECISIONS}::test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among",),
+        "below 10 runs of known end a replay says it has too few, however they are weighted",
+    ),
+    Mutant(
+        "enough-from-9-runs",
+        "choice",
+        "decisions.py",
+        "KNOWN_FROM: Final[int] = 10",
+        "KNOWN_FROM: Final[int] = 9",
+        (f"{_DECISIONS}::test_a_replay_has_too_few_to_go_by_below_ten_runs_of_known_end",),
+        "below 10 runs of known end a replay says it has too few to go by",
+    ),
+    Mutant(
+        "too-few-at-10-runs",
+        "choice",
+        "decisions.py",
+        "KNOWN_FROM: Final[int] = 10",
+        "KNOWN_FROM: Final[int] = 11",
+        (f"{_DECISIONS}::test_a_replay_has_too_few_to_go_by_below_ten_runs_of_known_end",),
+        "below 10 runs of known end a replay says it has too few to go by",
+    ),
+    Mutant(
+        "decision-holds-a-title",
+        "choice",
+        "decisions.py",
+        "kind=proposal.kind,",
+        "kind=proposal.title,",
+        (f"{_DECISIONS}::test_no_private_text_is_stored",),
+        "the log holds ids, kinds of work, counts and times, never a title, prompt or note",
+    ),
+    Mutant(
+        "decision-holds-a-goals-baseline",
+        "choice",
+        "decisions.py",
+        '"unit": goal.unit,',
+        '"unit": goal.unit, "baseline": goal.baseline,',
+        (f"{_DECISIONS}::test_no_private_text_is_stored",),
+        "the log holds ids, kinds of work, counts and times, never a title, prompt or note",
+    ),
+    Mutant(
+        "lot-judged-with-its-seed",
+        "choice",
+        "decisions.py",
+        "if rule(replace(decision, seedless=True)) != decision.proposal:",
+        "if rule(decision) != decision.proposal:",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "a replay judges the choice a rule makes without a lot: the seed is withheld",
+    ),
+    Mutant(
+        "seed-never-withheld",
+        "choice",
+        "decisions.py",
+        "return None if self.seedless else self.seeded",
+        "return self.seeded",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "a decision handed over without its seed gives a rule no seed to draw the logged lot",
+    ),
+    Mutant(
+        "same-counted-without-the-seed",
+        "choice",
+        "decisions.py",
+        "        if rule(decision) == decision.proposal:\n            part.same += 1\n",
+        "        if rule(replace(decision, seedless=True)) == decision.proposal:\n"
+        "            part.same += 1\n",
+        (f"{_DECISIONS}::{_REDRAW}",),
+        "whether a rule reproduces each decision is counted with the seed it drew with",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.
@@ -714,6 +1605,13 @@ def watched(paths: Sequence[str]) -> list[str]:
     return [p for p in paths if p.replace("\\", "/").startswith(WATCHED)]
 
 
+def shard(mutants: Sequence[Mutant], index: int, count: int) -> list[Mutant]:
+    """Part ``index`` of ``count`` (from 1): every ``count``-th mutant in the order of their
+    names. Each mutant is in exactly one part, parts differ by one mutant at most, and the
+    split follows the names alone, not the order of :data:`MUTANTS`."""
+    return sorted(mutants, key=lambda mutant: mutant.name)[index - 1 :: count]
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -740,6 +1638,13 @@ def _report(outcomes: list[Outcome], mutants: Sequence[Mutant]) -> bool:
     return ok
 
 
+def _shard_arg(text: str) -> tuple[int, int]:
+    found = re.fullmatch(r"([0-9]+)/([0-9]+)", text)
+    if not found or not 1 <= int(found[1]) <= int(found[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not I/N with 1 <= I <= N")
+    return int(found[1]), int(found[2])
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--worker" in argv:
@@ -755,6 +1660,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="Comma-separated mutant names.")
     parser.add_argument("--jobs", type=int, default=JOBS, help="Mutants at once.")
     parser.add_argument("--list", action="store_true", help="List the mutants and exit.")
+    parser.add_argument(
+        "--shard", type=_shard_arg, metavar="I/N", help="Only part I of N, split by name."
+    )
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -775,6 +1683,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no such mutant: {', '.join(sorted(unknown))}")
         return 1
     chosen = [m for m in MUTANTS if not only or m.name in only]
+    if args.shard:
+        part = shard(chosen, *args.shard)
+        print(f"shard {args.shard[0]}/{args.shard[1]}: {len(part)} of {len(chosen)} mutants")
+        if not part:
+            print("an empty shard proves nothing: run fewer shards")
+            return 1
+        chosen = part
 
     same, detail = fingerprints_agree()
     if not same:

@@ -260,8 +260,8 @@ available** for a newer **published GitHub Release**. **Update & restart** stage
 that exact release and restarts Dodaios to refresh dependencies and desktop
 files. It never offers unpublished `main` changes. A failed post-restart installation rolls back and reports the result.
 
-Finish important work first. Restarting interrupts live terminal panes, which
-reattach or resume where supported. Dodaios asks before interrupting missions.
+Coding agents keep working during the restart, and their terminals reconnect.
+Dodaios asks before interrupting missions.
 
 Rerun the original one-line command to repair the managed checkout, Python
 environment, models, or launcher. It keeps completed onboarding and installs

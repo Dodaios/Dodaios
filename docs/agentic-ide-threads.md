@@ -5,11 +5,12 @@ Coding work shows in the main area in one of two layouts:
 - **Threads** — one conversation with a coding agent at a time.
 - **Terminal grid** — workspaces of terminal panes, each running a coding CLI.
 
-There is no switch between them, and none between the assistant and the
-coding agents. The app has one sidebar, the same on every page, and what is
+The top bar switches between them (**Chat** and **Grid**, `layout/TopBar.tsx`).
+There is no switch between the assistant and the coding agents. The app has one
+sidebar, the same on every page, and what is
 clicked in it decides what the main area shows: the assistant's row opens its
-conversation, a thread row opens that thread, a workspace row in the
-**Terminals** group opens the grid. Nothing stops when the main area changes:
+conversation, a thread row opens that thread, and a workspace row, listed while the
+grid is on screen, opens its panes. Nothing stops when the main area changes:
 the grid stays mounted behind the thread view, both stay mounted behind the
 assistant's conversation, so terminals, running turns and a call go on and
 come back exactly as they were. What was typed and not sent is kept per
@@ -111,15 +112,35 @@ quiet heading, with no lines between them. Top to bottom:
   row menu. A folder ordered by hand shows no day lines, and "Sort project by
   recent activity" in the row menu returns it to newest first. A shut
   project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
-- **Terminals:** the terminal grid's workspaces, under the projects that have
-  one, folded until opened (the heading then says how many are open). Its `⋯`
-  opens the options of the workspace on screen.
+- **Chat groups:** inside a project, chats of one task can stand under a name
+  of their own. A group is not a folder: it creates nothing on disk and changes
+  nothing about where its chats run. Groups stand above the chats in none.
+  Their heading folds them, shows how many chats they hold and, folded, what
+  the most pressing one needs. A group starts from the project's menu ("New
+  chat group") or from a chat's ("Add to group…", which finds a group by typing
+  or creates one). Chats are dragged onto a heading or between a group's rows,
+  and out again beside a chat in no group. The heading's menu starts a new chat
+  in the group, renames, moves and dissolves it; dissolving keeps the chats.
+  "Icon and color…" there offers forty icons and takes any emoji. A new group
+  starts with the stacked layers in a colour its project does not use yet. Dragging a heading, or Alt with an arrow key on it, moves the group.
+  A pinned or archived chat keeps its group and returns to it. A fork, a
+  handover into a new chat and the same first message for one more model join
+  the group of their source.
+- **Workspaces:** while the grid is on screen, the list shows its workspaces under
+  their projects instead of the threads (`IdeProjectTree.tsx`).
 
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
-Pins, the archive and a folder's manual order are kept in this browser
-profile (`localStorage`), like the flags.
+Groups, pins, the archive, flags and a folder's manual order are stored with
+the chats (`dodaios/agent_chat/thread_groups.py`, `thread_marks.py`), so every
+window and every agent sees the same ones. `GET /api/agent-chat/thread-groups`
+and `GET /api/agent-chat/thread-marks` list them; a change is announced to open
+windows under the topics `thread_groups` and `thread_marks`. The window keeps a
+copy of the marks in `localStorage` to draw the list before the backend
+answered, and hands over once what it kept there before they moved. Which
+folders and groups are folded, what is unread and the flags' names stay in the
+browser profile. A group decides which project its chats are listed in.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
@@ -612,7 +633,7 @@ Every coding agent gets the same cards at the top of the composer
 |---|---|---|
 | The agent has a question | Its own `AskUserQuestion` opens the question card mid-turn; the answers go back on the control protocol and it keeps working | It ends its reply with a `jarvis-ask` block (the protocol rides in front of every prompt); the card opens when the turn ends and the answers are the next message |
 | The plan is ready | `ExitPlanMode` opens a plan card with the plan itself; **Build it** switches the thread back to the access mode its permission pill names and the same turn starts building | A turn that finished in plan mode opens a plan card; **Build it** switches the thread back to the access mode its permission pill names and sends the go-ahead |
-| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says. Devin is the exception: it asks over ACP and the approval card opens. In Plan every request is declined, in Auto-accept edits a command waits for the card, and in Bypass only what the organisation's Devin rules require asks |
+| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says. Devin and, in a thread on this computer, Antigravity are the exceptions: they ask over ACP and the approval card opens. In Plan every request is declined, in Auto-accept edits a command waits for the card, and in Bypass nothing asks: what the organisation's Devin rules would ask about is answered with yes |
 
 While Plan Mode is on, the permission pill names the access mode **Build it**
 returns to: the mode the thread had when Plan Mode was switched on, or the one
@@ -622,7 +643,9 @@ window. After **Build it** the thread works in exactly that mode: a thread on
 "Bypass permissions" asks nothing more in the building turn, one on "Ask
 before edits" asks as it did before the plan. When the agent enters plan mode
 on its own, in a thread the person never switched to Plan Mode, approving its
-plan leaves the thread's access mode as it is.
+plan leaves the thread's access mode as it is. In a thread on "Bypass
+permissions" nothing asks, so such a plan is approved at once and the thread
+goes on building.
 
 A thread in Plan Mode that kept no mode to return to (one from before the
 field existed) shows and returns to the lowest rung of its ladder ("Ask before
@@ -631,7 +654,67 @@ fork keeps its source's mode. **Build it** sends the mode the pill shows, so
 the button's words are what runs. "Always allow" on the plan card approves
 the plan only: the CLI's own suggestion to switch the session to another
 mode is not kept. No card switches a session to "Bypass permissions"; only
-the pill does.
+the pill does, and it answers the approval cards that are open then. Dodaios' own
+tools read the pill for each call: a switch to "Bypass permissions" or away from it
+counts at once, also in the middle of a turn. The CLI's own shell and file tools take
+a stricter mode from the next turn on. In a thread you opened, a turn that an agent
+in an asking chat ordered goes on asking, also after you approve its plan. A turn that
+only reads goes on planning then. When a usage limit moves such a turn to another coding
+agent, it keeps that limit there, and an agent that cannot be held to it is passed over;
+the thread itself keeps the mode its pill names.
+
+A CLI can keep a limit of its own in its top mode. Codex refuses `rm -f` and
+`rm -rf` by itself, also in "Full access" and also when it runs without Dodaios.
+
+A change of agent can still give a thread more access than the person picked:
+Kimi, for example, has no mode that asks, so a thread in "Ask before edits" goes
+on there in full access. The thread shows a line that says so, and going back
+to an agent that knows the picked mode restores it. Dodaios' own tools go on asking
+there until the person picks that mode on the pill. The same holds for a further
+model that gets the first message in a thread of its own. Only the person makes such a
+change, and only they put a thread in Plan Mode on an agent that nothing holds to a plan
+(Kimi): an agent, or work that asks, is refused it.
+
+In Plan Mode an earlier "Always allow" answers no change. A tool of the person's
+own connector keeps its rule there only when its name says that it reads
+(`list_issues`, `slack_read_channel`). The name is all Dodaios knows about such a
+tool: one that changes something under a reading name is not held back.
+
+### Changing the app from a thread
+
+Asked in a thread, a coding agent changes the app itself: it pins, renames or
+archives a chat, groups chats in the sidebar, changes the theme or a setting.
+It searches the app's actions (`find-app-action`) and runs one
+(`run-app-action`). Every call runs through the app's own gate, so the
+person's choice per action, the action's class
+([risky-actions.md](risky-actions.md)) and the audit log apply, and an
+action that asks first shows its card in this thread. `this_chat` stands for
+the id of the chat the call comes from.
+
+The route differs per runner where the CLI leaves no choice
+(`ROUTES` in `dodaios/agent_chat/app_tools.py`; a test fails when a runner has
+none):
+
+| Runner | Route |
+|---|---|
+| `claude-cli`, `glm-cli`, `codex-cli` | The app's tool server, in the turn's own MCP config. |
+| `opencode-cli`, `kimi-cli` | The same, through an environment variable or a private file removed after the turn. Only the two tools are offered: the whole set would cost about 22,000 tokens on every turn. In place of the app's control key the CLI gets a key that opens these two and ends with the turn. |
+| `agy-cli`, `devin-cli` | The same, handed over when the ACP session opens, if the agent takes HTTP tool servers. |
+| `grok-cli`, `cursor-cli`, `dsh-cli`, `custom-cli` | `dodaios actions find` and `dodaios actions run` in the agent's own shell, when the `dodaios` command is on the PATH. Nothing is written into the project folder. |
+| API and local models | The runner's own tool loop. |
+
+`runner_cli.turn.app_actions_bound` names the thread to the tools and arms its
+approval card in one step, and does so again when the app picks a running turn
+up after a restart. The thread's access mode decides who is asked: Plan refuses
+every app action, the top mode asks nothing, every other mode shows a card for an
+`ask` action. A turn that work from outside ordered asks in every mode. This holds for
+all of the app's tools a thread can reach, not only for these two.
+
+Left out: a thread on another computer and one in a vendor's cloud, which
+cannot reach this app's tool server and are not told about the tools, and a thread
+that a team agent opened. Terminal
+panes, society agents, mission workers, Hermes and OpenClaw do not have them on
+purpose (ADR-0011).
 
 ### Reviewing a plan
 
@@ -697,11 +780,61 @@ The agent's own chat shows a line that opens the thread. When a turn the
 agent started finishes, asks a question, presents a plan or waits for an
 approval, the agent is woken with the result: it checks the work, answers the
 question or plan card, sends a follow-up, and tells the person the outcome.
-A thread an agent opens runs with full access (bypass permissions), so it does
-not stop for approvals; the person can lower that in the composer. A turn the
-person types into the thread is theirs and wakes no agent. After 25 automatic
-updates for one thread the agent stops following it until the person writes
-in the agent's chat again.
+The thread runs in that coding agent's own default access mode, whatever mode
+the agent's chat is in
+([below](#the-access-mode-of-an-agent-that-dodaios-starts)); the person can
+change that in the composer. A turn the person types into the thread is theirs
+and wakes no agent. After 25 automatic updates for one thread the agent stops
+following it until the person writes in the agent's chat again.
+
+## Threads a coding agent opens
+
+A coding agent can open other coding agents. Tell one thread "fix the parser
+and let a Gemini agent write the tests", and it opens the second agent with a
+task it wrote itself. The new agent starts at once; nobody has to prompt it.
+
+It is an ordinary thread. It stands at the top of the project like one you
+opened, without the Dodaios mark on its logo, runs on its own and stays when the
+first thread is done. Its first message carries the name of the agent that wrote
+it. It does not report back to the thread that opened it. A **sub-agent** is
+something else: it belongs to the thread that called it and is listed under that
+thread, never as a row of its own.
+
+- **Where:** the folder of the thread that opens it, a worktree included, so
+  both work on the same files. Another folder only when you name one.
+- **Which agent:** the one you named, by its CLI or its brand ("Gemini" is
+  Antigravity, "OpenAI" is Codex). When you name none, the same agent and model
+  as the thread that opens it.
+- **Access:** that coding agent's own default access mode, whatever mode the
+  opening thread is in ([below](#the-access-mode-of-an-agent-that-dodaios-starts)).
+  A thread in Plan opens agents in Plan. When a thread cannot keep that mode, none
+  opens, and the opening agent is told why in a sentence it can pass on to you.
+- **Effort:** a level the opening agent names is folded onto the levels the
+  chosen model has. When it names none, the size of the task decides: a small
+  change gets a lower level than a bug hunt ([agent briefs](agent-briefs.md)). A
+  model that has its level in its name, or a CLI without the setting, keeps its
+  own.
+- **When you are asked:** once, on a card in the opening thread, when the new
+  agent could do more without asking than the thread itself, when its folder
+  is not a connected project, or when the call names a folder that holds the
+  settings of a coding agent. A yes on the card Claude Code shows for the call
+  itself ("Ask before edits") counts. In Bypass permissions nothing asks, unless
+  work that asks ordered the turn.
+- **Limits:** at most eight agents per call. An agent that a coding agent opened
+  opens none itself until you or Dodaios write to it, so a chain ends after one
+  step. A thread that a team agent opened opens none: that agent does it itself. A
+  mistake in one entry opens nothing, and the same call again in one turn returns
+  the first receipt.
+
+Every agent can be opened this way. Claude Code, GLM, Codex, Antigravity,
+OpenCode and Devin can also open others. Cursor, Grok Build and Kimi Code cannot:
+they read their tool servers only from a file in the project or the home folder,
+which threads in one folder would overwrite for each other. The DeepSeek harness
+and a CLI you added take no tool server. Threads on another computer or in a
+provider's cloud do not reach this app and cannot open agents either.
+
+The tool is `create_agent_threads` (`dodaios/society/thread_spawn.py`) on a
+surface of its own, `/api/control/mcp/threads` ([agent MCP](agent-mcp.md)).
 
 ## Coding agents Dodaios starts for you
 
@@ -733,9 +866,9 @@ only when you ask for one: a terminal, a pane, or the grid.
   not a second thread. The same brief or agent name with other details is
   refused unless the call carries a new `request_id` of its own
   (`dodaios/agentic_ide/creation_claims.py`).
-- **Access:** the app's default access mode, the one a grid pane opens in
-  too: the one that asks (Ask before edits on Claude Code), or a sandboxed one
-  (Auto on Codex). You can change it in the thread's composer.
+- **Access:** that coding agent's own default access mode, in a thread and in
+  a grid pane ([below](#the-access-mode-of-an-agent-that-dodaios-starts)). You
+  can change it in the thread's composer. Dodaios can tell you which mode it is.
 - **What you see:** after a spoken request the IDE comes forward in Chat on
   the new thread. Dodaios's chat adds no line for the start: you asked for it,
   and the thread is in the IDE.
@@ -760,6 +893,88 @@ The code is `dodaios/agentic_ide/chat_threads.py`. The tool is
 `coding_agent`. The app's own routes that open a grid workspace or grid
 terminals are not offered as app actions, so a model cannot open a grid for a
 new agent by another way.
+
+### The access mode of an agent that Dodaios starts
+
+A coding agent that an agent starts on your order runs in the access mode that
+coding agent has by default: the one you set in its own settings, else the one
+it starts a fresh session in by itself. The mode of the chat you ask in changes
+nothing about it, and no agent can choose it. This holds for a thread and a
+terminal, for several at once, for a thread a team agent or another coding thread
+opens, a coding plan, a team thread Dodaios starts, an app action, and a copy an
+agent makes of a thread or a terminal. What you open yourself keeps the app's own
+default.
+
+| Coding agent | Your setting | Nothing set |
+|---|---|---|
+| Claude Code | `permissions.defaultMode` in `~/.claude/settings.json` | Auto; Ask before edits when one of its settings switches Auto off |
+| GLM on that binary | the same | Ask before edits: Auto needs Anthropic's models |
+| Codex | `sandbox_mode` with `approval_policy` in `~/.codex/config.toml`, only as a pair | Auto, its workspace sandbox |
+| Antigravity | `agentMode` and `toolPermission` in `~/.gemini/antigravity-cli/settings.json` | the app's default: Auto-accept edits, where commands ask |
+| Grok | `ui.permission_mode` in `~/.grok/config.toml` | the app's default: a thread runs without asking, a terminal asks |
+| Kimi | `default_permission_mode` in `~/.kimi-code/config.toml` | the app's default: a thread runs without asking, a terminal reads its own settings |
+| Cursor | `approvalMode` in `~/.cursor/cli-config.json` | Ask, which only reads and changes nothing |
+| Devin | `permission_mode` in `~/.config/devin/config.json` | the app's default: a thread asks for commands, not for edits; a terminal reads its own settings |
+| OpenCode, DeepSeek Harness, your own CLI | none: it applies its own rules to every run | |
+
+- **Only your own file counts**, in the folder of the login the agent runs on.
+  A file of the project it works in never does, so a cloned project gives
+  itself no rights. An added login has what you set for it, else what you set in
+  the main folder, from the next agent on. One limit: in a Codex terminal in
+  Auto, the `.codex/config.toml` of a project still adds folders and the network
+  to the sandbox, as when you start Codex there yourself. A thread names both.
+- **These files are yours.** Outside Bypass, Dodaios' own file tools, a shell
+  command and the editor's routes ask before they change one, and no "Always
+  allow" covers it. So does the list of your logins, which says whose settings
+  count, and opening a coding agent in the folder that holds one or in a folder
+  above it, such as your home folder: what it does there with its own tools is up
+  to its own mode ([risky-actions.md](risky-actions.md)). Dodaios asks that
+  once per order; the card says why and offers no "Always allow".
+- **Never more than you set.** A mode the app's menu does not offer goes to the
+  coding agent as it is (Claude Code's `acceptEdits`), or the next lower one
+  counts. A file that is broken, or a word Dodaios does not know, gives the mode
+  that asks, and the log says so. For Codex that is its read-only sandbox, and a
+  permission profile of your own counts as such a word.
+- **A mode a thread cannot keep.** Some coding agents cannot ask back in a chat
+  (Kimi, Grok, Cursor, and Devin before an edit). When yours has to ask, no
+  thread opens. Dodaios opens a terminal instead, where it asks, and opens the
+  folder in the grid when no terminal is open there yet. Agents asked for in the
+  same request then open as terminals too. A team agent has no tool for
+  terminals, and a coding thread that opens agents only opens threads: they say so.
+- **A mode that is switched off.** When a policy or your login does not allow
+  the mode, the thread runs in the next lower one and shows a line about it.
+- **On a connected computer** the settings there count for a terminal. They are
+  read over the open connection; without one, and for a thread, the agent asks.
+- **When an organisation lays down a mode** for Claude Code, the last of its files
+  that names one counts, and the lower of that mode and yours.
+- **Work from outside** (a stranger's message, a webhook) still asks, whatever
+  the setting is: it gets the lower of your mode and the one that asks. In Codex
+  that one is "Ask (auto-review)", where Codex's own reviewer decides what leaves
+  the sandbox, so Auto and the sandbox alone stay as they are. Its message waits
+  for the next turn of a thread that does more unasked, a question of that thread
+  waits for you, and a terminal that would act on the message without asking does
+  not get it.
+- **A terminal you put in Bypass** although your setting says less: from a chat
+  that is not in Bypass, Dodaios asks before it types an order or an answer there,
+  whichever of its tools it uses. The card names the terminal and says that it is
+  in Bypass.
+- **A terminal an agent opened** stays the assistant's: what calls Dodaios' command line
+  there counts as the assistant, also when you type it ([dodaios-cli.md](dodaios-cli.md)).
+- **Afterwards** the thread's own mode counts, also for follow-ups. You can
+  change it in the composer; an agent can only lower it. When an agent, or a used
+  up limit, puts such a thread on another coding agent, it gets no more than you
+  set for that one, also when the agent names a mode; when an agent moves a thread
+  or a terminal to a connected computer, it does no more there than one the agent
+  opens there. A running terminal that follows a switch of login keeps its mode.
+- **Missions** run with nobody there to answer. The Claude Code worker uses your
+  mode when you set Auto, `acceptEdits` or Bypass; otherwise, and for every
+  other coding agent, missions keep their own fixed mode in their worktree.
+
+Every runner declares its setting in `OWN_MODES`
+(`agent_chat/runner_cli/plans.py`);
+`tests/contract/test_agent_own_mode.py` fails for one that does not, and for a new
+way to open a coding agent that picks its mode elsewhere. The code is
+`dodaios/agent_own_mode.py`.
 
 ## Pointing Dodaios at a coding agent
 
@@ -801,6 +1016,130 @@ The people icon on a project row gives one task to several coding agents on
 different models. They plan alone, challenge each other, agree on one plan,
 and one builds while the others review, all in one shared thread:
 [`agentic-ide-team-threads.md`](agentic-ide-team-threads.md).
+
+## Talking to the agent itself
+
+Some coding CLIs ship a voice mode of their own. The wave button beside the
+dictation microphone starts it, in a thread and in the title bar of a grid
+pane. Dodaios adds no speech engine there: the CLI opens the microphone,
+transcribes or speaks, and does it on the person's own subscription. An agent
+without a voice mode shows no button. Dictation next to it is Dodaios' own and
+works with every agent.
+
+No CLI offers its voice mode to the headless runs a thread is made of. So the
+button opens the thread's conversation in the CLI's own terminal and turns
+voice on there (`agentic_ide/thread_voice.py`). The person stays in the thread:
+
+- The terminal continues the thread's conversation by its id, on the thread's
+  account, model and access mode. It has a workspace of its own, so the grid
+  keeps its layout.
+- The message box shows the call (`ThreadCallBar.tsx`, parts in
+  `components/agentic/threads/call/`). What it shows is read off the terminal's
+  screen (`agentic_ide/voice_call.py`) and pushed to the open thread as
+  `voice_call`, an event that is never stored. "What the call looks like" below
+  has the details.
+- What both sides say arrives in the thread while the call runs, read from the
+  CLI's own transcript as it grows. A call that ended by itself, or a restart of
+  the app, brings the rest afterwards.
+- The terminal button opens the CLI's screen over the thread. Approvals are
+  answered there, and a button above the box says when one waits.
+- A message typed into the box goes to the call's terminal and joins what is
+  spoken. While the agent takes dictation, the words are sent first. The stop
+  button presses Escape there, like the pane's own.
+- A call is the person's own: the assistant and coding agents cannot start one,
+  press its buttons or type into it, in any mode (`app_actions/catalog.py`).
+- The thread takes no other turn meanwhile. A message sent to it from elsewhere
+  waits in its queue, because two processes must not write one conversation.
+
+### What the call looks like
+
+The layout stays calm: messages and scrolling are instant, only light, dots and
+labels move. Until the first words the start page stays as it is, then the box
+glides to the foot of the chat.
+
+- **Light.** The message box's own edge lights up (`edgeLight.ts`, a canvas over
+  the box that is measured from its size and round corners): a bright line on the
+  border and a soft light that stays close to it. Blue (`--accent`) is the
+  person, the warm pair (`--call-agent`, `--call-agent-edge`) is the agent. The
+  brightness follows the voice (`callLight.ts`): each syllable sets out in the
+  middle of the top edge and runs around the box, the same on both sides, and so
+  does the change of colour. While the call connects or the agent works a glint
+  takes that way now and then. While nobody speaks the edge is a thin, still
+  line, and with the microphone muted it is dark.
+- **Bars.** The three bars in "End call" show the microphone and nothing else.
+  They are three dots while the call connects.
+- **Words.** What a dictation takes down stands in the box in italics, on one
+  line that keeps its end in view, until it stands in the chat as a message.
+  What the agent says runs above the box as a caption (`SpokenCaption.tsx`);
+  each word blurs in and out on its own clock. That line, like the topic and the
+  button for an approval, stands on a tab that slides out from behind the box,
+  the same shape as the strip below it.
+- **Work.** The line of work names the step under way, with a glyph for the kind
+  of work (`CallWork.tsx`: thinking or running, reading or searching,
+  sub-agents) and the turn's seconds. Once the agent speaks again it folds into
+  its summary. The thread's title stands on the tab meanwhile.
+- **Spoken or written.** An answer said aloud has a small wave in the margin.
+  Its turn's id starts with `call-`; a turn that was dictated, whose answer is
+  only written, starts with `voice-`.
+
+Two things are estimates, because no CLI tells them. How loud the agent speaks
+is not known, so its light swells at the pace of speech. Which word it is at is
+not known either, so the caption runs at the pace of speech from the moment the
+terminal says that the agent speaks. How loud the person speaks is the CLI's own
+meter where the terminal draws one (the dictation of Claude Code and Grok
+Build). For the others Dodaios passes on the level of the microphone it already
+holds open for its wake word (`mic_level.watch`); it opens none for this. With
+the wake word off or muted the light stays faint and the bars rest.
+
+With reduced motion the light, the bars and the glyphs stand still.
+
+What starts it is declared per CLI (`CliVoice` in `workspace/cli_voice.py`,
+values in `workspace/agents.py`) and pressed by `agentic_ide/pane_voice.py`.
+The start keys are toggles, so the pane's screen decides whether to press one.
+A typed command goes into an empty prompt box only: behind an unsent draft it
+would be sent as part of a message. When the CLI refuses, the person reads the
+CLI's own sentence.
+
+| CLI | Its voice mode | Started with |
+|---|---|---|
+| Claude Code | Spoken call, where Anthropic has switched it on for the account | `/voice call` |
+| Claude Code, otherwise | Dictation. A tap of the space bar records, a second one sends | `/voice tap`, then space |
+| Codex | Spoken conversation, on a ChatGPT login, 0.156 or later | F8 |
+| Antigravity | Spoken conversation, 1.5 or later, not with an API key | `/voice live` |
+| Grok Build | Dictation. Escape ends it and keeps the text | F8 |
+| GLM, Cursor CLI, OpenCode, Kimi, Devin | None | |
+| DeepSeek Harness | Dictation in its browser page only | |
+
+`/voice call` is not in the vendor's documentation yet. An account without it
+gets "Unknown mode", and Dodaios goes on with dictation. In a spoken call a
+second agent of the vendor's talks for Claude Code and passes requests on; the
+thread shows what reaches the coding session, not every spoken sentence.
+`/voice tap` is saved in the person's own Claude Code settings, as when they
+type it, and listens in the language set there. A thread or pane on another computer has no button: its CLI would
+listen there. A thread that runs on an API key says that voice needs the
+subscription.
+
+## The same thread in the vendor's own app
+
+A thread is the vendor's own conversation, so it should show in the vendor's
+desktop app under the same folder. Whether it does is up to that app
+(`runner_cli/vendor_listing.py`):
+
+| CLI | In its desktop app |
+|---|---|
+| Codex | Listed under the thread's folder. Codex leaves `codex exec` conversations out of its list, so a new thread is opened and named through `codex app-server` and its turns resume it. Codex allows one writer: while the app has the thread loaded, a turn here says so |
+| Claude Code | "Open in the Claude app" in the thread's menu, through `claude --desktop --resume`. The app lists only its own chats and there is no supported way to add one silently |
+| Kimi | Imported for the app after the first turn, through Kimi's own local server, 2.10 or later |
+| OpenCode | Listed when the CLI and the app are the same major version |
+| Devin | Read from the same session store, by a user's report; not checked |
+| Antigravity | Not listed. The app keeps chats of the CLI out of its list, and the vendor has open requests for it |
+| Grok Build, Cursor CLI | Not listed. The CLI and the app keep separate stores |
+| DeepSeek Harness | Listed without the folder |
+
+Dodaios writes to no app's private storage and never records another program
+as a conversation's author, even where that would make it show up. Only a
+person's own coding threads are listed, not the assistant's helper tasks. When
+listing fails the thread runs as before.
 
 ## Restarts do not stop a thread
 

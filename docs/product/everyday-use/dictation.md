@@ -178,8 +178,9 @@ healthy — it only decides what happens when it is not.
 An on-device recognizer (Parakeet, Whisper or Nemotron) keeps recognition
 audio on this computer; the stand-in behind it is on-device too and never
 uploads it. Automatic wording also stays local and uses the
-unpolished text if no local model answers. Choosing a cloud wording model is an
-explicit exception.
+unpolished text if no local model answers. The same holds while no hosted
+recognizer has a key, because every dictation is then read on this computer.
+Choosing a cloud wording model is an explicit exception.
 
 ## Retention and Deletion
 

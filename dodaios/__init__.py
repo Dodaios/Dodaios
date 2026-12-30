@@ -1,6 +1,6 @@
 """Dodaios — a voice-driven, cross-platform meta-orchestrator."""
 
-__version__ = "7.4.0"
+__version__ = "7.4.1"
 
 # Helpers for a package's PEP 562 lazy exports (``dodaios/<pkg>/__init__.py``).
 # They live here, not in a module of their own, because ``dodaios`` is always
@@ -48,6 +48,10 @@ del _os
 # dodaios/core/env_prefix.py for the precedence.
 from dodaios.core.env_prefix import adopt_environment as _adopt_environment  # noqa: E402
 
+# What loguru and stdlib logging write and what an uncaught exception prints is
+# masked for credentials; each hook is set the moment its library is first imported.
+from dodaios.core.log_masking import install as _install_log_masking  # noqa: E402
+
 # Every httpx client in the process shares one parsed CA bundle instead of
 # re-parsing it (~200 ms of CPU) per client. Patches httpx lazily, the moment
 # it is first imported; importing ``jarvis`` itself still loads nothing heavy.
@@ -55,7 +59,8 @@ from dodaios.core.shared_tls import install_when_imported as _install_shared_tls
 
 _adopt_environment()
 _install_shared_tls()
-del _adopt_environment, _install_shared_tls
+_install_log_masking()
+del _adopt_environment, _install_shared_tls, _install_log_masking
 
 # numpy and scipy each start one BLAS thread per CPU core and commit 32 MB for
 # every one (~1 GB per process on a 16-thread Windows box). Cap that pool the

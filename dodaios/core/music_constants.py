@@ -4,9 +4,8 @@ Two music connectors (Spotify, YouTube Music) share one domain, so two
 settings arbitrate them: which service a request that names no service goes
 to, and where YouTube Music playback happens. Every layer imports THESE
 symbols — the config ``Literal`` is asserted against them at import time, the
-REST route derives its accepted set from them, the frontend mirrors them as a
-TypeScript union (``src/lib/musicSettings.ts``) pinned by a parity test — so a
-value can never be spelled differently in one place than in another (BUG-008).
+REST route derives its accepted set from them — so a value can never be
+spelled differently in one place than in another (BUG-008).
 """
 from __future__ import annotations
 

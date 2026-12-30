@@ -18,6 +18,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from dodaios.brain.artifact_gate import wants_artifact
+from dodaios.safety.bypass import ORDER, OUTSIDE, asks_kind, started_outside
+from dodaios.safety.reversibility import unattended_origin
 from dodaios.tasks.schema import (
     AgentAction,
     PluginGrant,
@@ -36,6 +38,9 @@ from dodaios.tasks.schema import (
 
 from .display_name import display_name
 from .roster import AgentRecord
+
+#: On a routine an outside event started, or whose work set it up (``lead_triggers/wiring.py``).
+TRIGGER_TAG: Final[str] = "lead-trigger"
 
 #: Appended to a routine whose prompt asks for an artifact. The build runs in
 #: the background; the routine's own reply only says it was started.
@@ -229,7 +234,7 @@ def _routine_prompt(agent: AgentRecord, prompt: str) -> str:
     if agent.focus:
         lines += ["", "Reach for these capabilities first: " + ", ".join(agent.focus)]
     lines += ["", "Routine:", prompt.strip()]
-    if wants_artifact(prompt):
+    if wants_artifact(prompt.partition("EVENT_DATA:")[0]):  # an event asks for nothing
         # The person asked for the result as an artifact. Naming the tool pins
         # it through the artifact gate (rule 0) even when the standing
         # instructions above read like a question.
@@ -395,8 +400,24 @@ async def list_routines(task_store: Any, agent_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def event_tags() -> tuple[str, ...]:
+    """The mark of a routine that work without the owner's Bypass sets up: an outside event's,
+    or one ordered by a chat that asks or by somebody else. Empty for anybody else's."""
+    from .autonomous_routines import ORIGIN_PERMISSION_TAG
+
+    if unattended_origin(None) == "trigger":
+        return (TRIGGER_TAG,)
+    word = OUTSIDE if started_outside() else "ask" if asks_kind() == ORDER else ""
+    return (ORIGIN_PERMISSION_TAG + word,) if word else ()
+
+
 async def create_routine(task_store: Any, scheduler: Any | None, spec: TaskSpec) -> str:
-    """Schedule through the live scheduler when there is one, else insert."""
+    """Schedule through the live scheduler when there is one, else insert.
+
+    Every tool that sets up a routine ends here, so this is where the work of an outside event
+    marks it: what the event says would otherwise come back later without its limits.
+    """
+    spec = spec.model_copy(update={"tags": tuple(dict.fromkeys((*spec.tags, *event_tags())))})
     if scheduler is not None:
         return str(await scheduler.schedule(spec))
     return str(await task_store.insert(spec))
@@ -462,9 +483,18 @@ async def retire_agent_routines(task_store: Any, scheduler: Any | None, agent_id
 
 
 async def manage_routine(
-    agent: AgentRecord, payload: dict[str, Any], task_store: Any, scheduler: Any
+    agent: AgentRecord,
+    payload: dict[str, Any],
+    task_store: Any,
+    scheduler: Any,
+    *,
+    origin: tuple[str, ...] = (),
 ) -> str:
-    """Modify an owned routine through the existing scheduler, preserving its id."""
+    """Modify an owned routine through the existing scheduler, preserving its id.
+
+    ``origin`` (``autonomous_routines.origin_tags``) names the chat an agent changes it from.
+    An update adds it, so the routine does no more than each of its chats may.
+    """
     tid = str(payload["task_id"])
     row = await task_store.get(tid)
     if row is None or not is_agent_routine(row, agent.agent_id):
@@ -516,6 +546,7 @@ async def manage_routine(
             }
         if "announce_on_success" in payload:
             changes["announce_on_success"] = payload["announce_on_success"]
+        changes["tags"] = tuple(dict.fromkeys((*old.tags, *origin)))
         await scheduler.update_task(tid, old.model_copy(update=changes))
     elif operation == "pause":
         await scheduler.pause(tid)

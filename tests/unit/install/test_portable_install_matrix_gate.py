@@ -300,6 +300,8 @@ def test_cell_projects_full_pylock_before_target_dry_run(
         ["uv", "pip", "install"],
         ["uv", "pip", "install"],
     ]
+    # The full profile is resolved at the versions the installer installs.
+    assert str(gate.REQUIREMENTS_FULL_TXT) in commands[1]
     assert "--require-hashes" in commands[2]
     assert "--require-hashes" in commands[3]
     full_requirements = Path(commands[3][commands[3].index("--requirements") + 1])
@@ -437,6 +439,8 @@ def test_bump_helper_reuses_the_gate_compile_command(
     assert commands[1] == helper.matrix.requirements_compile_command(*upgrade)
     no_upgrade = gate.requirements_compile_command()
     assert [part for part in commands[1] if part not in upgrade] == no_upgrade
+    full = helper.matrix.requirements_compile_command(*upgrade, output="requirements-full.txt")
+    assert commands[2:] == [full] and "--constraint=requirements.txt" in full
     assert helper.main([]) == 2
 
 

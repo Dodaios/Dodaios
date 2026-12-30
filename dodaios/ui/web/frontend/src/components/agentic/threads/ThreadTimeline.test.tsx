@@ -884,6 +884,27 @@ describe("runner switched divider", () => {
     expect(pill.getAttribute("role")).toBe("note");
     expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
   });
+
+  it("says that the new agent gives more access than was picked", () => {
+    const raised: NoticeItem = {
+      type: "notice", id: "n-raised", kind: "access_raised", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "", data: {},
+    };
+    render(<ThreadTimeline items={[raised]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByRole("alert").textContent).toContain("no access mode like the one you picked");
+  });
+
+  it("names the mode a thread runs in when its agent does not start in its default one", () => {
+    const lowered: NoticeItem = {
+      type: "notice", id: "n-lowered", kind: "access_lowered", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "",
+      data: { refused: "Auto", mode: "Ask before edits" },
+    };
+    render(<ThreadTimeline items={[lowered]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("thread-access-lowered").textContent).toBe(
+      "This agent's default mode is Auto, but it does not start in it here. The thread runs in Ask before edits.",
+    );
+  });
 });
 
 describe("turn checkpoint diff viewer", () => {
@@ -974,5 +995,29 @@ describe("failed queued prompt rendering", () => {
     expect(row.className).toContain("items-end");
     expect(row.textContent).toContain("Verification addendum to the current work.");
     expect(screen.getByRole("alert").textContent).toBe("Failed");
+  });
+});
+
+describe("a turn spoken in a voice call", () => {
+  const spoken = (id: string, blocks: TurnBlock[], status: TurnStatus = "running") => ({ ...turn(blocks, status), id });
+
+  it("names the step under way with its glyph and clock, and folds into the summary", () => {
+    const steps = [tool("c1", "npm run build"), tool("c2", "npm test", { output: null, durationMs: null })];
+    const { container, rerender } = show(spoken("call-1", steps));
+    expect(screen.getByRole("button", { name: /steps so far/ }).textContent).toMatch(/^Ran tests\d+s/);
+    expect(container.querySelector(".call-glyph-slot")?.hasAttribute("data-live")).toBe(true);
+    expect(screen.queryByTestId("thread-working")).toBeNull();
+    rerender(<ThreadTimeline items={[spoken("call-1", [steps[0], tool("c2", "npm test"), { kind: "text", id: "n1", text: "Done." }])]} sessionId="s1" bottomInset={0} />);
+    expect(container.querySelector(".call-label")?.textContent).toBe("Ran 2 commands");
+    expect(container.querySelector(".call-glyph-slot")?.hasAttribute("data-live")).toBe(false);
+    expect(screen.getByTestId("thread-call-thinking")).toBeTruthy();
+  });
+
+  it("marks what the agent said aloud, not what it wrote", () => {
+    const said: TurnBlock[] = [{ kind: "text", id: "n1", text: "All green." }];
+    const { rerender } = show(spoken("call-1", said, "done"));
+    expect(screen.getAllByTestId("thread-spoken")).toHaveLength(1);
+    rerender(<ThreadTimeline items={[spoken("voice-1", said, "done")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.queryByTestId("thread-spoken")).toBeNull();
   });
 });

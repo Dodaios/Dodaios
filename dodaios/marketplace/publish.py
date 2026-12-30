@@ -42,6 +42,7 @@ from typing import Any
 import httpx
 
 from dodaios.core.branding import HTTP_USER_AGENT
+from dodaios.core.plugin_token_store import PUBLISHER_TOKEN_ID, delete_tokens
 from dodaios.marketplace.agent_plugins_loader import (
     MAX_SKILL_MD_BYTES,
     AgentPluginError,
@@ -58,11 +59,6 @@ from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHa
 from dodaios.marketplace.token_store import Tokens, TokenStore
 
 log = logging.getLogger(__name__)
-
-# TokenStore key for the publisher identity. Not a valid package name (those
-# never carry this prefix in the seed catalog), so it cannot collide with a
-# plugin's own connect tokens.
-PUBLISHER_TOKEN_ID = "marketplace-publisher"  # noqa: S105 - keyring key name, not a secret
 
 _GITHUB_DEVICE_URL = "https://github.com/login/device/code"
 _GITHUB_VERIFY_URL = "https://github.com/login/device"
@@ -219,6 +215,14 @@ def _name_error(raw: str) -> FieldError | None:
     return None
 
 
+def _typed_names(draft: dict[str, Any]) -> list[str]:
+    """The names as they were typed: the id made from one is lower case, which no
+    longer looks like a key and still spells it."""
+    skills = draft.get("skills")
+    items = [draft, *(skills if isinstance(skills, list) else [])]
+    return [str(item.get("name") or "") for item in items if isinstance(item, dict)]
+
+
 def validate_draft(draft: dict[str, Any]) -> tuple[dict[str, Any] | None, list[FieldError]]:
     """Normalize and check a submission draft.
 
@@ -348,16 +352,15 @@ def validate_draft(draft: dict[str, Any]) -> tuple[dict[str, Any] | None, list[F
     serialized = json.dumps(value, ensure_ascii=False)
     if len(serialized.encode("utf-8")) > MAX_FILE_BYTES:
         errors.append(FieldError(f"submission larger than {MAX_FILE_BYTES} bytes", None))
-    for pattern in _SECRET_PATTERNS:
-        if pattern.search(serialized):
-            errors.append(
-                FieldError(
-                    "submission appears to contain a credential — remove it "
-                    "and use $plugin_… placeholders",
-                    None,
-                )
+    scanned = "\n".join([serialized, *_typed_names(draft)])
+    if any(pattern.search(scanned) for pattern in _SECRET_PATTERNS):
+        errors.append(
+            FieldError(
+                "submission appears to contain a credential — remove it "
+                "and use $plugin_… placeholders",
+                None,
             )
-            break
+        )
     if errors:
         return None, errors
     return value, []
@@ -379,6 +382,8 @@ def _validate_agent_draft(
         "name": value["name"],
         "version": value["version"],
         "description": str(draft.get("description") or "").strip(),
+        "title": draft.get("title"),
+        "categories": draft.get("categories"),
     }
     for problem in validate_template(template, listing):
         # The listing name and version carry their own field errors above.
@@ -627,12 +632,12 @@ async def current_identity(
         # Expected lifecycle (revoked at GitHub, refresh token aged out) —
         # log it so "I keep getting signed out" is diagnosable.
         log.info("publish: token refresh failed, signing out: %s", exc)
-        await asyncio.to_thread(store.delete, PUBLISHER_TOKEN_ID)
+        await asyncio.to_thread(delete_tokens, store, PUBLISHER_TOKEN_ID)
         return {"signed_in": False}
     await asyncio.to_thread(store.save, PUBLISHER_TOKEN_ID, refreshed)
     identity = await fetch_identity(refreshed, transport)
     if identity is None:
-        await asyncio.to_thread(store.delete, PUBLISHER_TOKEN_ID)
+        await asyncio.to_thread(delete_tokens, store, PUBLISHER_TOKEN_ID)
         return {"signed_in": False}
     return {"signed_in": True, **identity}
 

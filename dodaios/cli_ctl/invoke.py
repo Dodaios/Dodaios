@@ -43,6 +43,9 @@ def run(
 
     json_out = as_json()
     client = make_client()
+    # Query values travel in ``params``: a "?" or "#" here is part of an id, and
+    # left as it is it would cut the rest of the route off.
+    path = path.replace("?", "%3F").replace("#", "%23")
     try:
         proceed = safety.gate_request(
             method,

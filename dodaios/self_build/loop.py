@@ -115,6 +115,8 @@ TYPED_KEEP: Final[int] = 32
 TYPED_MIN_STEMS: Final[int] = 3
 #: A prompt Jarvis or an agent sent to the pane is recognised within this long.
 INJECTED_MATCH_S: Final[float] = 10 * 60.0
+#: ... and once within this long: a busy pane reports it when its turn starts.
+INJECTED_WAIT_S: Final[float] = 24 * 3_600.0
 
 _current: SelfBuildLoop | None = None
 
@@ -157,6 +159,8 @@ class SelfBuildLoop:
         self._pane_lock = asyncio.Lock()
         #: pane history id -> times the person pressed Enter in its window.
         self._keyboard: dict[str, list[float]] = {}
+        #: pane history id -> when the IDE sent each prompt its CLI has reported since.
+        self._reported: dict[str, set[float]] = {}
         #: Model calls made by the decide step (diagnostics and tests).
         self.decide_calls = 0
 
@@ -281,7 +285,8 @@ class SelfBuildLoop:
         except (TypeError, ValueError):  # an unreadable completion holds nothing to count
             return
         typed = [user_evidence(e) for e in events if e.get("kind") == "user_message"]
-        text = typed[-1] if typed else user_evidence({"payload": {"text": turn.user_text}})
+        typed = typed or [user_evidence({"payload": {"text": turn.user_text}})]
+        text = next(filter(None, reversed(typed)), "")
         tools = tuple(
             str((e.get("payload") or {}).get("name") or "")
             for e in events
@@ -331,6 +336,8 @@ class SelfBuildLoop:
 
         # The person spoke or typed to Dodaios: background work waits for quiet.
         presence.note(presence.TURN, at=obs.ts_ms / 1000 if obs.ts_ms else None)
+        if time.monotonic() - self._maintained >= MAINTAIN_EVERY_S:
+            self._spawn(self.maintain(), "maintain")
         if not self._active():
             return
         from dodaios.memory.learning.signals import is_correction
@@ -357,8 +364,6 @@ class SelfBuildLoop:
                 self._queue[need.signature] = need
         if self._queue:
             self._arm()
-        if time.monotonic() - self._maintained >= MAINTAIN_EVERY_S:
-            self._spawn(self.maintain(), "maintain")
 
     def _arm(self) -> None:
         """Look again after :data:`QUIET_S`, never later than the queue's deadline."""
@@ -859,10 +864,7 @@ class SelfBuildLoop:
                     continue  # no Enter of the person came before it
                 if not text or text[0] in "/!<" or int(at * 1000) < cutoff:
                     continue  # a command, a shell line, machine-made, or too old
-                if any(
-                    abs(at - when) <= INJECTED_MATCH_S and _same_text(text, other)
-                    for when, other in sent
-                ):
+                if self._was_sent(history_id, at, text, sent):
                     continue  # the prompt bar, Jarvis or an agent sent it
                 if len(stems(text)) < TYPED_MIN_STEMS:
                     continue
@@ -876,6 +878,18 @@ class SelfBuildLoop:
                     )
                 )
         return found
+
+    def _was_sent(
+        self, history_id: str, at: float, text: str, sent: list[tuple[float, str]]
+    ) -> bool:
+        """Did the IDE send this prompt? One that waited in a busy pane is reported late, once."""
+        answered = self._reported.setdefault(history_id, set())
+        for when, other in sent:
+            late = when not in answered and 0 <= at - when <= INJECTED_WAIT_S
+            if (late or abs(at - when) <= INJECTED_MATCH_S) and _same_text(text, other):
+                answered.add(when)
+                return True
+        return False
 
     def _confirmed(self, history_id: str, at: float) -> bool:
         """Take the newest Enter press that came before ``at`` (and every older one)."""
@@ -985,10 +999,10 @@ class SelfBuildLoop:
     async def maintain(self, *, now: int | None = None) -> None:
         """Prune old turns, retire unused kept builds, retry waiting ones. No model."""
         self._maintained = time.monotonic()
+        stamp = now if now is not None else now_ms()
+        await asyncio.to_thread(self.store.prune, now=stamp)  # also while paused
         if not self._active():
             return
-        stamp = now if now is not None else now_ms()
-        await asyncio.to_thread(self.store.prune, now=stamp)
         # Turns filed while no zone could be named get their clock now.
         await asyncio.to_thread(self.store.fill_clocks)
         # Move the offsets past rows no notice announced (written elsewhere).

@@ -259,6 +259,35 @@ def test_windows_private_copies_are_pinned_and_checksum_verified() -> None:
     )
 
 
+@pytest.mark.skipif(BASH is None or sys.platform == "win32", reason="needs a POSIX shell")
+def test_a_uv_download_with_another_checksum_is_not_installed(tmp_path: Path) -> None:
+    source = INSTALL_SH.read_text(encoding="utf-8")
+    begin, end = "# --- bundled-uv begin", "# --- bundled-uv end"
+    block = source[source.index(begin) : source.index(end)]
+    # The stand-in delivers a well-formed archive, and says when it was asked.
+    driver = tmp_path / "driver.sh"
+    driver.write_text(
+        f"""set -eu
+HOME='{tmp_path / "home"}'
+curl() {{
+    printf 'asked for %s\\n' "${{@: -1}}"
+    mkdir -p '{tmp_path}/uv-x' && printf 'echo canary\\n' > '{tmp_path}/uv-x/uv'
+    tar -czf "$3" -C '{tmp_path}' uv-x
+}}
+{block}
+if fetch_bundled_uv; then printf 'installed\\n'; else printf 'refused\\n'; fi
+""".replace("\\\\n", "\\n"),
+        encoding="utf-8",
+    )
+    assert BASH is not None
+    done = subprocess.run(  # noqa: S603 - extracted installer block with a stand-in download
+        [BASH, str(driver)], capture_output=True, text=True, timeout=60, check=True
+    )
+    assert "asked for https://github.com/astral-sh/uv/releases/download/" in done.stdout
+    assert done.stdout.splitlines()[-1] == "refused"
+    assert not (tmp_path / "home" / ".local" / "bin" / "uv").exists()
+
+
 @pytest.mark.parametrize("powershell", POWERSHELLS or (None,))
 def test_powershell_probes_a_real_python_without_nested_quote_breakage(
     tmp_path: Path, powershell: str | None

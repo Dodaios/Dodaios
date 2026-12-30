@@ -498,3 +498,23 @@ def test_is_program_like_refuses_an_executable_bit_on_posix(tmp_path: Path) -> N
     doc.chmod(0o755)
     assert op.is_program_like(prog) is True
     assert op.is_program_like(doc) is False
+
+
+@pytest.mark.parametrize(
+    "name",
+    [".bat", ".cmd", ".exe", ".hta", ".lnk", ".js", ".BAT", "a.appinstaller", "a.xltm", "a.potm"],
+)
+def test_program_types_are_refused_by_their_last_extension(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    target.write_text("echo canary", encoding="utf-8")
+    assert op.is_program_like(target) is True
+    with pytest.raises(op.ChatOpenRejected) as caught:
+        op.prepare_chat_open(str(target), roots=(tmp_path.resolve(),))
+    assert caught.value.reason == "refused-program"
+
+
+@pytest.mark.parametrize("name", [".gitignore", ".env", "notes.md"])
+def test_plain_dot_files_still_open(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    target.write_text("x", encoding="utf-8")
+    assert op.is_program_like(target) is False

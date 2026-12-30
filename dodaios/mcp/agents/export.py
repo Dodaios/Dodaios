@@ -33,7 +33,7 @@ ENTRY_NAME: Final[str] = MCP_AGENTS_SERVER_NAME
 
 #: Names this module wrote the entry under before. An entry found under one of
 #: them keeps working untouched until the next write here, which replaces it
-#: (see :func:`_is_own_entry`) so a client never holds the same server twice.
+#: (see :func:`is_own_entry`) so a client never holds the same server twice.
 LEGACY_ENTRY_NAMES: Final[tuple[str, ...]] = LEGACY_MCP_AGENTS_SERVER_NAMES
 
 #: The module the stdio entry launches. Also how an entry is recognised as ours.
@@ -181,7 +181,7 @@ def http_entry(*, token: str | None = None, base_url: str | None = None) -> dict
     }
 
 
-def _is_own_entry(entry: Any) -> bool:
+def is_own_entry(entry: Any) -> bool:
     """Whether a config entry points at this app's agent surface.
 
     Decided by the entry's target and never by its name: the stdio shape
@@ -293,7 +293,7 @@ def install(
     if not isinstance(servers, dict):
         return {"ok": False, "error": f"{path} has an mcpServers key that is not an object."}
     replaced = ENTRY_NAME in servers
-    renamed_from = [name for name in LEGACY_ENTRY_NAMES if _is_own_entry(servers.get(name))]
+    renamed_from = [name for name in LEGACY_ENTRY_NAMES if is_own_entry(servers.get(name))]
     for name in renamed_from:
         del servers[name]
     servers[ENTRY_NAME] = entry
@@ -321,6 +321,7 @@ __all__ = [
     "entry_for",
     "http_entry",
     "install",
+    "is_own_entry",
     "snippet",
     "stdio_entry",
     "targets",

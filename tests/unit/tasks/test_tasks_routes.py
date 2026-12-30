@@ -184,3 +184,48 @@ async def test_paused_task_can_be_cancelled_then_deleted(harness: Harness) -> No
         assert (await c.delete(f"/api/tasks/{tid}")).status_code == 409
         assert (await c.post(f"/api/tasks/{tid}/cancel")).status_code == 200
         assert (await c.delete(f"/api/tasks/{tid}")).status_code == 200
+
+
+async def test_the_assistant_resumes_its_own_pause_but_not_the_owners(harness: Harness) -> None:
+    from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
+    from dodaios.safety.stop_hold import stop_holds
+
+    assistant = {ASSISTANT_CALL_HEADER: "1"}  # what run-app-action and the commands send
+    async with harness.client() as c:
+        tid = (await c.post("/api/tasks", json=_every_body())).json()["id"]
+
+        async def switch(enabled: bool, headers: dict[str, str] | None = None) -> int:
+            answer = await c.patch(f"/api/tasks/{tid}", json={"enabled": enabled}, headers=headers)
+            return answer.status_code
+
+        # "Pause it" and "go on" by voice work as before.
+        assert await switch(False, assistant) == 200
+        assert await switch(True, assistant) == 200
+        assert stop_holds().get("routine", tid) is None
+
+        # The owner's own pause is theirs to lift, also after a second pause on top.
+        assert await switch(False) == 200
+        assert await switch(True, assistant) == 409
+        assert await switch(False, assistant) == 200
+        assert await switch(True, assistant) == 409
+        assert stop_holds().get("routine", tid) is not None
+        assert await switch(True) == 200
+    assert stop_holds().get("routine", tid) is None
+
+
+async def test_the_assistants_tools_say_who_calls() -> None:
+    from dodaios.commands.registry import get_command
+    from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
+    from dodaios.plugins.tool.app_action import RunAppActionTool
+    from dodaios.plugins.tool.app_command import RegistryCommandTool, _Runtime
+
+    seen: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get(ASSISTANT_CALL_HEADER))
+        return httpx.Response(200, json={})
+
+    runtime = _Runtime(transport=httpx.MockTransport(answer), control_key_resolver=lambda: None)
+    await RunAppActionTool(runtime)._request("GET", "/api/tasks", {}, None)
+    await RegistryCommandTool(get_command("skills-list"), runtime).execute({}, None)
+    assert seen == ["1", "1"]

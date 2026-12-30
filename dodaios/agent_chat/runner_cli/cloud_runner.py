@@ -71,6 +71,7 @@ from dodaios.agent_chat.runner_cli.codex_cloud_ws import (
     read_ws_turn,
     run_codex_cloud_ws_turn,
 )
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.turn_language import resolve_output_language
 from dodaios.i18n import t
@@ -176,8 +177,10 @@ def _linked_folder_for_repo(repo: str) -> Path | None:
 def _run_git(cwd: Path, *args: str) -> tuple[int, str]:
     """Run a short read-only git query in ``cwd``."""
     try:
+        argv, env = passive_git(cwd, args)
         proc = subprocess.run(  # noqa: S603 — fixed git argv, no shell
-            ["git", *args],
+            argv,
+            env=env,
             cwd=str(cwd),
             capture_output=True,
             text=True,

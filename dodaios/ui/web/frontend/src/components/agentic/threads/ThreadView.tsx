@@ -2,7 +2,7 @@ import { ImageEditContext } from "@/components/agentchat/MediaPreview";
 import { useQuestionPreview } from "./useQuestionPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2, X } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
@@ -17,17 +17,22 @@ import { useThreadOverviewStore } from "@/store/threadOverview";
 import { threadPanelWorkspace } from "@/store/panelWorkspace";
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
+import { useThreadGroupsStore } from "@/store/threadGroups";
+import { ThreadGroupIcon } from "./threadGroupIcons";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadHandoff } from "./ThreadHandoff";
+import { ThreadCallBar, useThreadCall } from "./ThreadCallBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { useAlsoModels } from "./AlsoModels";
 import { ThreadHandoverChip } from "./ThreadHandoverChip";
+import { ThreadVoiceButton } from "./ThreadVoiceButton";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
 import { ThreadOverview } from "./ThreadOverview";
 import { overviewFit } from "./threadOverviewModel";
+import { cn } from "@/lib/utils";
 import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { ThreadImageFolder } from "./threadPictures";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
@@ -35,7 +40,7 @@ import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
 import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
-import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
+import { compactTitle, isThreadTitlePending, projectIdFor, startingSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
 import { IdeEmptyState } from "../IdeEmptyState";
@@ -146,9 +151,14 @@ export function ThreadView({ onScreen, column }: {
   const originatingProject = project?.id;
   const also = useAlsoModels({ enabled: isDraft && inRepo && !draft.computerId, project, base });
   const ownWorktree = also.count > 0 || checkout === "worktree";
+  const draftGroup = isDraft ? selection.groupId : undefined;
+  // The click on the voice button shows at once; the agent's terminal needs a moment to be there.
+  const [dialing, setDialing] = useState<{ agent: string; from: string | null; thread?: string } | null>(null);
   const rememberCreated = useCallback((created: AgentChatSession) => {
+    setDialing((agent) => agent && { ...agent, thread: created.session_id });
     if (originatingProject) useIdeThreadsStore.getState().rememberProject(created.session_id, originatingProject);
-  }, [originatingProject]);
+    if (draftGroup) void useThreadGroupsStore.getState().assign(created.session_id, draftGroup);
+  }, [originatingProject, draftGroup]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
   useEffect(() => { if (!column && !covered && onScreen) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, onScreen, folder]);
@@ -207,16 +217,10 @@ export function ThreadView({ onScreen, column }: {
     if (!isDraft) return;
     setCheckout("current");
     setBase("");
-    // Never picked here yet: the seat of the newest thread is the last choice made.
-    const store = chatStore.getState();
-    const cli = new Set((store.catalog?.providers ?? []).filter((row) => row.agent || row.harness).map((row) => row.id));
-    const newest = [...store.sessions].filter((row) => cli.has(row.provider)).sort((x, y) => y.created_ms - x.created_ms)[0];
-    const seat = rememberedSeat() ?? (newest
-      ? { provider: newest.provider, model: newest.model, effort: newest.effort, permissionMode: newest.permission_mode }
-      : null);
     const draftNow = chatStore.getState().draft;
-    if (seat && (seat.provider !== draftNow.provider || seat.model !== draftNow.model
-      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode)) {
+    const seat = startingSeat(chatStore.getState());
+    if (seat.provider !== draftNow.provider || seat.model !== draftNow.model
+      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode) {
       void chatStore.getState().setDraft(seat);
     }
   }, [isDraft, selection.projectId, sessions.length > 0, Boolean(catalog)]);
@@ -345,6 +349,11 @@ export function ThreadView({ onScreen, column }: {
   // Before its thread exists it belongs to the draft it was sent from only.
   const outboxId = selection.sessionId ?? activeSessionId;
   const items = useMemo(() => withOutbox(recordedItems, outbox, outboxId), [recordedItems, outbox, outboxId]);
+  const call = useThreadCall(selection.sessionId, dialing && (dialing.from === selection.sessionId || dialing.thread === selection.sessionId) ? dialing.agent : null);
+  const named = listedSession ?? session;
+  const callTitle = named && !isThreadTitlePending(named) ? compactTitle(named.cli_title || named.title || "") : "";
+  const voice = <ThreadVoiceButton prepareDraft={prepareDraft} onSessionCreated={rememberCreated}
+    onDialing={(name) => setDialing(name === null ? null : { agent: name, from: selection.sessionId })} />;
   const draftItems = isDraft && (outboxId || startingIn.current === project?.id) ? items : NO_ITEMS;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
@@ -458,7 +467,9 @@ export function ThreadView({ onScreen, column }: {
 
   const memberOf = selection.fromTeam || session?.team_id || "";
   const [buildBefore, buildAfter = ""] = t("ide_threads.build_in").split("{project}");
-  const empty = isDraft && timeline.items.length === 0;
+  // A call that nobody has spoken in yet still stands on the start page.
+  const calling = call !== null && items.length === 0;
+  const empty = (isDraft && timeline.items.length === 0) || calling;
   // The first message is on its way: the draft already reads as its conversation.
   const sendingFirst = empty && draftItems.length > 0;
 
@@ -532,7 +543,7 @@ export function ThreadView({ onScreen, column }: {
     {empty && project
       // One tree for both looks: the composer keeps its words, files and errors if the send fails.
       ? <div className={sendingFirst ? "flex min-h-0 flex-1 flex-col pt-9" : "flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16"}>
-        {sendingFirst ? <ThreadTimeline items={draftItems} sessionId={null} bottomInset={0} folder={folder} /> : <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
+        {sendingFirst ? <ThreadTimeline items={draftItems} sessionId={null} bottomInset={0} folder={folder} /> : <h2 className={cn("font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong transition-transform duration-300 ease-out motion-reduce:transition-none sm:text-[38px]", calling && "-translate-y-12")}>
           {buildBefore}
           <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 font-normal text-foreground-strong underline decoration-border-strong underline-offset-4 transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -548,8 +559,10 @@ export function ThreadView({ onScreen, column }: {
             <ThreadMenuItem icon={<FolderPlus className="h-3.5 w-3.5" />} label={t("ide_threads.connect_another")} onSelect={() => { setProjectMenu(false); connectProject(); }} />
           </div>
         </ThreadPopover>
+        {!sendingFirst && !calling && draftGroup && <DraftGroup groupId={draftGroup} projectId={project.id} />}
         <div className={sendingFirst ? "selection-text-only w-full px-5 pb-4 pt-6" : "selection-text-only mt-7 w-full"}>
-          <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} />
+          {calling ? <ThreadCallBar {...call} threadId={selection.sessionId ?? ""} title={callTitle} draftKey={threadKey} strip={strip} opening />
+            : <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} tray={also.tray} fanOut={also} onScreen={onScreen} handover={voice} />}
         </div>
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
@@ -577,16 +590,33 @@ export function ThreadView({ onScreen, column }: {
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
-            <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
+            {call ? <ThreadCallBar {...call} threadId={selection.sessionId ?? ""} title={callTitle} draftKey={threadKey} strip={strip} />
+            : <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
-              handover={session && project ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
-              tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
+              handover={<>{voice}{session && project && <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} />}</>}
+              tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />}
             </ThreadHandoff>
           </div>
         </div>
       </CurrentSubagents.Provider>
       </PrepareSubagent.Provider></OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
   </div>;
+}
+
+/** The sidebar group a new chat starts in, and the way out of it. */
+function DraftGroup({ groupId, projectId }: { groupId: string; projectId: string }) {
+  const t = useT();
+  const group = useThreadGroupsStore((state) => state.groups.find((entry) => entry.group_id === groupId));
+  if (!group) return null;
+  return <p data-testid="thread-draft-group" className="mt-3 flex max-w-full items-center gap-1.5 text-sm text-muted-foreground">
+    <ThreadGroupIcon group={group} />
+    <span className="truncate">{fill(t("ide_threads.groups.in_group"), { group: group.name })}</span>
+    <button type="button" aria-label={t("ide_threads.groups.leave_draft")} title={t("ide_threads.groups.leave_draft")}
+      onClick={() => useIdeThreadsStore.getState().newThread(projectId)}
+      className="rounded p-0.5 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <X aria-hidden className="h-3.5 w-3.5" />
+    </button>
+  </p>;
 }
 
 /**

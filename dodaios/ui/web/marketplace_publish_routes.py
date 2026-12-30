@@ -22,6 +22,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
+from dodaios.core.plugin_token_store import UnverifiedDeletion
 from dodaios.marketplace.token_store import TokenStore
 from dodaios.ui.web.error_text import internal_error
 
@@ -147,6 +148,8 @@ async def sign_out() -> dict[str, Any]:
         # credential is gone — surface that as a structured error, never as
         # a bare 500 the view cannot explain.
         await asyncio.to_thread(TokenStore().delete, PUBLISHER_TOKEN_ID)
+    except UnverifiedDeletion as exc:  # signed out all the same
+        return {"ok": True, "unreadable_copy": exc.copy}
     except RuntimeError as exc:
         raise HTTPException(
             status_code=502, detail=f"sign-out could not be verified: {exc}"

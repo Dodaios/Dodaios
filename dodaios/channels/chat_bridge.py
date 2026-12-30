@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from dodaios.channels.base import ChannelMessage
+from dodaios.channels.chat_text import REQUEST_KEY
 from dodaios.channels.manager import ChannelManager
 from dodaios.channels.output_contract import enforce
 from dodaios.core.bus import EventBus
@@ -16,6 +19,15 @@ from dodaios.core.events import MessageSent
 from dodaios.core.protocols import ChannelAdapter
 
 log = logging.getLogger(__name__)
+
+#: Per channel: the mark it puts on a message of the owner in their own chat.
+#: (WhatsApp admits nobody but the owner.)
+_OWNER_FLAGS = {
+    "telegram": "telegram_owner",
+    "discord": "discord_owner",
+    "slack": "slack_owner",
+    "whatsapp": "whatsapp_private",
+}
 
 #: The same line is not sent to the same chat twice within this many seconds.
 _DEDUPE_S = 600.0
@@ -245,33 +257,18 @@ class ChannelChatBridge:
     def _lead_service(self, name: str, msg: ChannelMessage) -> Any | None:
         """The chat service when this message belongs in the lead conversation.
 
-        Only the owner's private chats qualify: a Telegram private chat, a
-        Discord direct message, the owner's own WhatsApp chat (the channel
-        admits nobody else), or the owner's direct message to their Slack app
-        and their mention of it (the Slack channel passes nobody else on). A
-        friend (``friend_id``), a group chat or a server channel never reaches
-        the owner's personal conversation, and other channels keep their own
-        threads.
+        Only a message the channel marked as the owner's qualifies
+        (:data:`_OWNER_FLAGS`): the private chat of the one owner, the first
+        allowed user, and on Slack also their mention of the app. A friend
+        (``friend_id``), a second allowed user, a group chat or a server
+        channel never reaches the owner's personal conversation, and other
+        channels keep their own threads.
         """
-        if self._get_chat_service is None or name not in (
-            "telegram", "discord", "whatsapp", "slack"
-        ):
+        if self._get_chat_service is None or name not in _OWNER_FLAGS:
+            return None
+        if msg.metadata.get(_OWNER_FLAGS[name]) is not True:
             return None
         if _metadata_value(msg.metadata, "friend_id"):
-            return None
-        if name == "telegram":
-            try:
-                if int(_metadata_value(msg.metadata, "telegram_chat_id") or "0") <= 0:
-                    return None
-            except ValueError:  # an unreadable chat id is not the owner's private chat
-                return None
-        elif name == "whatsapp":
-            if msg.metadata.get("whatsapp_private") is not True:
-                return None
-        elif name == "slack":
-            if msg.metadata.get("slack_owner") is not True:
-                return None
-        elif msg.metadata.get("discord_dm") is not True:
             return None
         try:
             return self._get_chat_service()
@@ -319,7 +316,8 @@ class ChannelChatBridge:
         pictures = [(item.name, item.data) for item in msg.media if item.kind == "image"]
 
         async def on_card(card: LeadCard) -> None:
-            await self._update(name, msg, "decisions", _card_line(card, language))
+            asked = replace(msg, metadata={**msg.metadata, REQUEST_KEY: card.kind == "approval"})
+            await self._update(name, asked, "decisions", _card_line(card, language))
 
         try:
             answer = await answer_in_lead(
@@ -333,7 +331,10 @@ class ChannelChatBridge:
         # owner's routing choice). The phone copy is short; the full answer
         # stays in the lead conversation.
         if answer:
-            await self._update(name, msg, "results", enforce(answer, language=language).text)
+            content = enforce(answer, language=language).text
+            if report.status == "error":
+                content += "\n\n" + _failure_line("error", language)
+            await self._update(name, msg, "results", content)
         else:
             await self._update(name, msg, "failures", _failure_line(report.status, language))
 
@@ -400,12 +401,14 @@ class ChannelChatBridge:
 _YES: frozenset[str] = frozenset(
     {"yes", "y", "ok", "okay", "allow", "approve", "approved", "sure", "go",  # i18n-allow
      "ja", "j", "klar", "erlaubt", "genehmigt", "freigeben",  # i18n-allow
-     "si", "sí", "sim", "claro", "permitir"}  # i18n-allow
+     "si", "sí", "sim", "claro", "permitir",  # i18n-allow
+     "是", "是的", "好", "好的", "可以", "同意", "允许", "允許", "批准"}  # i18n-allow
 )
 _NO: frozenset[str] = frozenset(
     {"no", "n", "nope", "deny", "denied", "stop", "cancel",  # i18n-allow
      "nein", "ablehnen", "abbrechen",  # i18n-allow
-     "nao", "não", "cancelar", "negar"}  # i18n-allow
+     "nao", "não", "cancelar", "negar",  # i18n-allow
+     "不", "否", "不要", "不行", "不可以", "不同意", "拒绝", "拒絕", "取消"}  # i18n-allow
 )
 
 _LANGS: tuple[str, ...] = ("en", "de", "es", "pt")
@@ -515,6 +518,18 @@ def _sender_language(msg: ChannelMessage) -> str:
     return code if code in _LANGS else "en"
 
 
+def outside_failure(source_layer: str, asked: str, detail: str) -> dict[str, Any]:
+    """``text`` and ``language`` that answer a turn whose brain failed.
+
+    The app shows ``detail``. A message from a chat outside it, a group or a
+    friend, gets the fixed line: ``detail`` can name accounts, hosts and folders.
+    """
+    if not source_layer.startswith("channel."):
+        return {"text": detail, "language": "en"}
+    language = _language_of(asked)
+    return {"text": _failure_line("error", language), "language": language}
+
+
 def _failure_line(status: str, language: str) -> str:
     lines = _FAILURES.get(language) or _FAILURES["en"]
     return lines.get(status) or lines["empty"]
@@ -541,11 +556,15 @@ def _card_line(card: Any, language: str) -> str:
 
 
 def _decision_of(text: str) -> str:
-    """``allow`` / ``deny`` for a message that is only a yes or a no, else ""."""
-    word = "".join(ch for ch in text.lower() if ch.isalpha() or ch.isspace()).strip()
-    if word in _YES:
+    """``allow`` / ``deny`` for a message that is only a yes or a no, else "".
+
+    A yes is one listed word and nothing else but full stops or exclamation
+    marks: "ok?" or an ok with a thumbs-down is no consent.
+    """
+    said = unicodedata.normalize("NFC", text.lower()).strip()
+    if said.removeprefix("\u00a1").rstrip(".!\u2026\u3002\uff01").strip() in _YES:
         return "allow"
-    if word in _NO:
+    if "".join(ch for ch in said if ch.isalpha() or ch.isspace()).strip() in _NO:
         return "deny"
     return ""
 

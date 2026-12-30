@@ -33,6 +33,7 @@ def _cfg(users: list[int] | None = None, chat_id: str = "") -> Any:
 def test_owner_chat_id_prefers_the_first_allowed_user() -> None:
     assert owner_chat_id(_cfg([42, 7])) == 42
     assert owner_chat_id(_cfg([], "99")) == 99
+    assert owner_chat_id(_cfg([], "-100123")) is None, "a group is not the owner"
     assert owner_chat_id(_cfg()) is None
     assert owner_chat_id(SimpleNamespace()) is None
 
@@ -73,7 +74,9 @@ class _Channel:
 
 def _service(tmp_path: Path) -> tuple[AgentChatService, str]:
     svc = AgentChatService(AgentChatStore(":memory:"), assistant_name=lambda: "Dodaios")
-    sid = svc.store.create_session(provider="p", model="m", effort="", cwd=str(tmp_path)).session_id
+    sid = svc.store.create_session(
+        provider="p", model="m", effort="", permission_mode="ask", cwd=str(tmp_path)
+    ).session_id
     return svc, sid
 
 
@@ -375,3 +378,55 @@ def test_the_owners_words_count_however_long_the_thread_is(tmp_path: Path) -> No
     for i in range(400):  # a busy coding thread: tool events after the person's words
         svc.store.append_event(sid, make_event("tool_result", {"output": f"ok {i} done"}))
     assert _bridge(svc)._owner_language(sid, None) == "de"  # noqa: SLF001
+
+
+#: Made up, as long as GitHub's.
+_KEY = "ghp_" + "CANARY" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5"
+
+
+def _telegram_wire() -> tuple[Any, Any]:
+    from unittest.mock import AsyncMock
+
+    from dodaios.channels.telegram import TelegramChannel
+
+    channel = TelegramChannel(EventBus(), TelegramConfig(enabled=True, allowed_user_ids=[42]))
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=7)),
+        edit_message_text=AsyncMock(),
+    )
+    channel._app = SimpleNamespace(bot=bot)  # noqa: SLF001
+    return channel, lambda: [
+        str(bot.send_message.await_args.kwargs), str(bot.edit_message_text.await_args.kwargs)
+    ]
+
+
+def _slack_wire() -> tuple[Any, Any]:
+    from unittest.mock import AsyncMock
+
+    from dodaios.channels.slack import SlackChannel
+    from dodaios.core.config import SlackChannelConfig
+
+    api = SimpleNamespace(call=AsyncMock(return_value={"ok": True, "channel": "D1", "ts": "1.0"}))
+    channel = SlackChannel(
+        EventBus(), SlackChannelConfig(enabled=True, allowed_user_ids=["U0OWNER001"]), api=api
+    )
+    channel.active = True
+    return channel, lambda: [str(call.kwargs) for call in api.call.await_args_list]
+
+
+@pytest.mark.parametrize(("source", "wire"), [("telegram", _telegram_wire), ("slack", _slack_wire)])
+async def test_a_settled_approval_is_masked_like_the_first_message(
+    source: str, wire: Any, tmp_path: Path
+) -> None:
+    """Settling sends the first line, with the thread's title in it, a second time."""
+    svc, sid = _thread(tmp_path, title=f"use {_KEY}")
+    channel, sent = wire()
+    bridge = TelegramApprovalBridge(
+        svc, channel=lambda: channel, config=lambda: _cfg([42]), settings=NotifySettings,
+        source=source,
+    )
+    preview = {"class": "shell", "fields": [{"key": "command", "value": "ls"}]}
+    await bridge._send(sid, {"approval_id": "a1", "name": "Bash", "preview": preview})  # noqa: SLF001
+    await bridge._settle("a1", {"decision": "deny"})  # noqa: SLF001
+    first, settled = sent()
+    assert _KEY not in first and _KEY not in settled

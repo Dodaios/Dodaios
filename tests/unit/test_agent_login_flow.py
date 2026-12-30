@@ -316,3 +316,31 @@ def test_a_command_that_shows_its_own_code_is_left_to_finish(
     assert state["finished"] is False and not handle.terminated
     handle.alive = False
     _wait_for(lambda: _state(flow_id)["status"] == "success")
+
+
+def test_a_code_the_cli_repeats_reaches_neither_the_flow_state_nor_the_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from loguru import logger
+
+    code = "canaryCODE123#canarySTATE456"
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        handle, _backend, state = _start(monkeypatch, tmp_path, ["Paste code here if prompted > "])
+        flow_id = state["flow_id"]
+        _wait_for(lambda: _state(flow_id)["code_expected"])
+        agent_login_flow.submit_code(flow_id, code)
+        assert handle.writes == [code + "\r"]
+        # The terminal echoes and wraps the line, then the CLI names what it refused.
+        handle.feed(f"canaryCO\r\nDE123#canarySTATE456\r\nOAuth error: Invalid code {code}\r\n")
+        _wait_for(lambda: "Invalid code" in _state(flow_id)["tail"])
+        handle.alive = False
+        _wait_for(lambda: _state(flow_id)["finished"])
+        shown = str(_state(flow_id))
+    finally:
+        logger.remove(sink)
+    assert "Invalid code" in shown, "the reason stays readable"
+    for part in ("canaryCO", "DE123", "canarySTATE456"):
+        assert part not in shown
+        assert not any(part in line for line in lines)

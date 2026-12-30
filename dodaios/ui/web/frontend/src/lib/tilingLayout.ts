@@ -1,4 +1,4 @@
-import type { SectionId } from "@/store/events";
+import { RETIRED_SECTIONS, type SectionId } from "@/store/events";
 import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { sectionWindow } from "@/lib/sectionWindows";
 
@@ -59,8 +59,9 @@ export function isOverlaySection(section: string): boolean {
   );
 }
 
+/** A retired section in a stored layout loses its tile, like one that no longer exists. */
 export function isTileable(section: SectionId): boolean {
-  return !isOverlaySection(section);
+  return !isOverlaySection(section) && !(section in RETIRED_SECTIONS);
 }
 
 export function leaf(section: SectionId): TileLeaf {
@@ -220,7 +221,7 @@ export const PRESETS: readonly TilePreset[] = [
 
 /** Sections offered to fill new tiles, after the ones already on screen. */
 export const FILL_ORDER: readonly SectionId[] = [
-  "agentic-ide", "agents", "chats", "memory", "docs", "sessions", "board", "clis",
+  "agentic-ide", "chats", "memory", "docs", "sessions", "board", "clis",
   "visualization", "marketplace", "self-build",
 ];
 

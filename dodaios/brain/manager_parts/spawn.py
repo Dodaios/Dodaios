@@ -695,6 +695,8 @@ class _SpawnMixin(_HostBase):
         """
         if not self._should_force_spawn(user_text, source_layer=source_layer):
             return None
+        if not self._shortcut_allowed("spawn_worker"):
+            return None
 
         tool = self._tools.get("spawn_worker")
         if tool is None or self._tool_executor is None:

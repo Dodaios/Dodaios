@@ -17,8 +17,8 @@ each agent's reason, and the window title carries the count.
 * **Chat gates** are folded from the very events the chat timeline folds
   (``approval_required`` / ``question_required`` / ``credential_required`` and
   their resolutions), through the service's event listener. One listener sees
-  every runner (our brain, the provider API loop, every CLI seat, Hermes and
-  OpenClaw over ACP), because each of them ends in ``AgentChatService._emit``.
+  every runner (our brain, the provider API loop, every CLI seat, ACP
+  included), because each of them ends in ``AgentChatService._emit``.
   After a restart the list is rebuilt from the tail of each chat's log, the
   same way a reopened chat rebuilds its cards.
 * **Society items** are read from the society's approvals table: configuration

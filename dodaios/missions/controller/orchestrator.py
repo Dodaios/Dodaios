@@ -26,6 +26,7 @@ from __future__ import annotations
 # time, and tests patch them here. An import written `X as X` is used only by a mixin.
 import asyncio
 import logging
+import os as os
 import re
 import shutil as shutil
 import subprocess
@@ -38,7 +39,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from ...core.git_safe import keep_whole as keep_whole
+from ...core.git_safe import person_git_prefix as person_git_prefix
+from ...core.git_safe import unchecked_files as unchecked_files
 from ...core.process_utils import NO_WINDOW_CREATIONFLAGS as NO_WINDOW_CREATIONFLAGS
+from ...safety.bypass import as_ordered as as_ordered
+from ...safety.bypass import handed_on as handed_on
+from ...safety.bypass import joined as joined
+from ...safety.bypass import mark_asks_first as mark_asks_first
+from ...safety.stop_hold import stop_holds as stop_holds
 from ..budget import BudgetExceeded, BudgetTracker
 from ..capacity import CAPACITY_WAIT_REASON_VALUES as CAPACITY_WAIT_REASON_VALUES
 from ..capacity import MAX_REVIEW_RETRIES as MAX_REVIEW_RETRIES
@@ -94,13 +103,19 @@ from ..isolation.worktree import (
     SourceCheckoutUnavailableError,
     WorktreeManager,
 )
+from ..isolation.worktree import edits_no_diff_has as edits_no_diff_has
+from ..isolation.worktree import is_replaced_by_link as is_replaced_by_link
+from ..isolation.worktree import own_files as own_files
 from ..isolation.worktree import read_worktree_base_sha as read_worktree_base_sha
+from ..isolation.worktree import worktree_diff as worktree_diff
+from ..isolation.worktree import worktree_git as worktree_git
 from ..manager import MissionManager
 from ..safety import (
     extract_worker_authored_text,
     filter_diff_paths,
     has_high_severity,
 )
+from ..safety import is_blocked as is_blocked
 from ..safety import (
     scan as injection_scan,
 )
@@ -638,7 +653,7 @@ def _strip_managed_persona_hunks(diff_text: str) -> str:
 
     kept: list[str] = []
     in_managed = False
-    for line in diff_text.splitlines():
+    for line in diff_text.splitlines(keepends=True):
         if line.startswith("diff --git "):
             parts = line.split(" b/", 1)
             target = parts[1].strip() if len(parts) == 2 else None
@@ -657,7 +672,7 @@ def _strip_managed_persona_hunks(diff_text: str) -> str:
         if not in_managed:
             kept.append(line)
 
-    return "\n".join(kept)
+    return "".join(kept)  # `git apply` refuses a patch without its last line end
 
 
 _NEW_FILE_DIFF_HEADER_RE: re.Pattern[str] = re.compile(
@@ -1014,6 +1029,14 @@ class Controller(
 
     # --- Per-Task-Loop -----------------------------------------------------
 
+    @staticmethod
+    async def _take_corrections(inbox: CorrectionInbox) -> list[Correction]:
+        """What the next attempt is corrected by. From here on this step asks as the work
+        that gave the corrections does."""
+        handed = await asyncio.to_thread(inbox.read)
+        mark_asks_first(joined(*(item.order for item in handed)))
+        return handed
+
     async def _run_iterations(
         self,
         *,
@@ -1066,7 +1089,7 @@ class Controller(
             if not (review_only and iteration == 0):
                 # A restored result that only waits for its review was made
                 # before these corrections; they count as not yet handed.
-                handed = await asyncio.to_thread(inbox.read)
+                handed = await self._take_corrections(inbox)
                 prior_block = "\n\n".join(
                     b for b in (prior_block, render_corrections(handed)) if b
                 )
@@ -1139,10 +1162,11 @@ class Controller(
                     session_id=None,
                 )
             else:
-                # Worker spawn (real or fake depending on the factory). A factory
-                # that refuses to switch to a billing fallback parks the task.
+                # A factory that refuses to switch to a billing fallback parks the task.
                 try:
-                    worker, paid_gate = self._make_worker(mission_id, step)
+                    worker, paid_gate = await asyncio.to_thread(
+                        self._make_worker, mission_id, step
+                    )
                 except WorkerCapacityUnavailable as exc:
                     logger.warning(
                         "Task %s iter %d: no worker capacity (%s) — parking the "
@@ -1510,7 +1534,7 @@ class Controller(
                     mission_id=mission_id,
                     worker_id=spawn_result.worker_id,
                     diff_text=diff_text,
-                    log_text=log_text,
+                    log_text=log_text, worktree=worktree,
                 )
                 if safety_kill_reason is not None:
                     return TaskOutcome.ERROR
@@ -1531,10 +1555,9 @@ class Controller(
                     "# supervisor-tool refusals (observed by the worker)\n"
                     f"{spawn_result.supervisor_tool_refusals}\n"
                 )
-            env = self._env_builder(mission_dir)
-            # A paid critic call is possible only on consent (setting or an
-            # approval of this run); the gate re-checks it per call. Off the
-            # loop: it reads the config and the key store.
+            # Both off the loop: they read the config and the key store, or ask a CLI. A
+            # paid critic call needs consent (setting or approval), re-checked per call.
+            env = await asyncio.to_thread(self._env_builder, mission_dir)
             critic_gate = await asyncio.to_thread(self._critic_gate, mission_id)
             critic_kwargs: dict[str, Any] = (
                 {"paid_gate": critic_gate} if critic_gate is not None else {}
@@ -1786,6 +1809,7 @@ class Controller(
         worker_id: str,
         diff_text: str,
         log_text: str,
+        worktree: Path | None = None,
     ) -> str | None:
         """Scans worker output against injection + path-guard.
 
@@ -1804,10 +1828,12 @@ class Controller(
         # discarded via WorkerKilled(injection_detected) on rm -rf / from
         # dodaios.toml.example). Authored channels (assistant prose,
         # commands, tool_use inputs) stay fully scanned.
-        detections = injection_scan(diff_text, where="diff")
-        detections += injection_scan(
-            extract_worker_authored_text(log_text), where="log"
+        # Off the loop: a long log takes seconds.
+        detections = await asyncio.to_thread(injection_scan, diff_text, where="diff")
+        authored = await asyncio.to_thread(
+            extract_worker_authored_text, log_text, [str(worktree)] if worktree else []
         )
+        detections += await asyncio.to_thread(injection_scan, authored, where="log")
         if has_high_severity(detections):
             top = next(
                 (d for d in detections if d.severity in ("critical", "high")),

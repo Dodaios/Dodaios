@@ -1,4 +1,4 @@
-"""An agent's own shell: commands run in ITS workspace folder, nowhere else.
+"""An agent's own shell: commands start in ITS workspace folder.
 
 Sandbox stance (maintainer decision 2026-09-02, after checking the field):
 Hermes Agent's default terminal backend is local and OpenClaw ships with its
@@ -7,9 +7,10 @@ containment and the existing risk tiers, no container by default. The
 ``ShellBackend`` protocol is the seam for an optional container backend
 later (capability-probed, one class); it is deliberately not built now.
 
-Containment is the one thing the ordinary folder tools do not do: every path
-the agent names is resolved and must stay under the workspace, and the
-command itself always starts there. Output is capped, stdin is closed, the
+Containment is the one thing the ordinary folder tools do not do: a path the
+agent names in an argument (``cwd``, a file tool's path) is resolved and must
+stay under the workspace. The command itself runs as the person and can reach
+other paths; only the sandbox (``sandbox.py``) keeps it in. Output is capped, stdin is closed, the
 child gets ``CI=1`` / ``NO_COLOR`` so tools drop prompts and colours, and no
 console window is ever created (AP-1).
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import subprocess
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ __all__ = [
     "OUTPUT_CAP_CHARS",
     "ShellBackend",
     "ShellResult",
+    "cap_output",
     "resolve_contained",
 ]
 
@@ -74,6 +77,8 @@ class ShellResult:
     seconds: float
     timed_out: bool = False
     failed_to_start: bool = False
+    #: The whole output, for the caller that masks stored credentials in it.
+    uncut: str = ""
 
     @property
     def ok(self) -> bool:
@@ -89,7 +94,7 @@ class ShellBackend(Protocol):
     async def run(self, command: str, *, cwd: Path, timeout_s: float) -> ShellResult: ...
 
 
-def _cap(text: str, limit: int) -> str:
+def cap_output(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     head = text[: limit // 2]
@@ -104,6 +109,9 @@ class LocalBackend:
     name: str = "local"
     #: ``run`` takes ``extra_env``: the agent's stored credentials (credentials.py).
     accepts_env: bool = True
+    #: A plain git reading runs without the shell and starts nothing the folder's own config
+    #: names (``shell_git``); it gets none of ``extra_env``.
+    passive_git: bool = True
 
     async def run(
         self,
@@ -114,17 +122,21 @@ class LocalBackend:
         extra_env: Mapping[str, str] | None = None,
     ) -> ShellResult:
         from dodaios.agent_chat.tools import shell_argv
+        from dodaios.cli_ctl.client import as_assistant
+        from dodaios.safety.bypass import started_outside
+        from dodaios.safety.shell_git import passive_call
 
         timeout = max(1.0, min(float(timeout_s or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S))
-        env = dict(os.environ)
-        if extra_env:
-            env.update(extra_env)
+        # Whoever knows more about the line says so in ``extra_env`` (``tool_executor.shell_env``).
+        env = {**as_assistant(os.environ, outside=started_outside()), **(extra_env or {})}
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env["CI"] = env.get("CI", "1")
         env.setdefault("NO_COLOR", "1")
-        argv = [*shell_argv(), command]
+        argv, note = [*shell_argv(), command], ""
         started = time.perf_counter()
         try:
+            if git_call := await asyncio.to_thread(passive_call, command, str(cwd)):
+                argv, env, note = git_call
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=str(cwd),
@@ -134,7 +146,7 @@ class LocalBackend:
                 stderr=asyncio.subprocess.STDOUT,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return ShellResult(
                 output=f"Could not start the shell: {exc}",
                 exit_code=None,
@@ -158,9 +170,10 @@ class LocalBackend:
             with contextlib.suppress(OSError, ProcessLookupError):
                 proc.kill()
             raise
-        text = raw.decode("utf-8", errors="replace").rstrip()
+        text = f"{raw.decode('utf-8', errors='replace').rstrip()}\n{note}".rstrip()
         return ShellResult(
-            output=_cap(text, OUTPUT_CAP_CHARS),
+            output=cap_output(text, OUTPUT_CAP_CHARS),
+            uncut=text,
             exit_code=proc.returncode,
             seconds=time.perf_counter() - started,
         )

@@ -37,6 +37,7 @@ from dodaios.core.branding import (  # noqa: E402 - bootstrap source path above
     MACOS_APP_DIR_NAME,
     MACOS_BUNDLE_ID,
 )
+from dodaios.core.git_safe import passive_git  # noqa: E402 - bootstrap source path above
 from dodaios.core.update_contract import (  # noqa: E402 - bootstrap source path above
     CONTRACT_PATH,
     parse_update_contract,
@@ -50,9 +51,11 @@ GitShow = Callable[[Path, str], str | None]
 def _git_show(root: Path, spec: str) -> str | None:
     """``git show <spec>`` in ``root``; ``None`` when git has no such file."""
     try:
+        argv, env = passive_git(root, ["show", spec])
         result = subprocess.run(
-            ["git", "show", spec],
+            argv,
             cwd=str(root),
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",

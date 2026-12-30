@@ -10,7 +10,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from dodaios.agent_chat.app_service import service_from_state
 from dodaios.agent_chat.events import make_event
@@ -19,9 +19,11 @@ from dodaios.agentic_ide.turn_checkpoints import (
     checkpoint_ref_for,
     diff_checkpoint_to_head,
     get_turn_checkpoint_diff,
+    left_out_files,
     list_checkpoints,
     restore_checkpoint,
 )
+from dodaios.core.git_safe import printable
 
 if TYPE_CHECKING:
     from dodaios.agentic_ide.change_history import History
@@ -128,6 +130,7 @@ async def revert_session_checkpoint(
     ref = checkpoint_ref_for(session_id, body.turn_id)
     safety_ref: str | None = None
     files_restored: list[str] = []
+    not_restored: list[str] = []
 
     if body.restore_code:
         cwd = str(getattr(session, "cwd", "") or "").strip()
@@ -140,6 +143,7 @@ async def revert_session_checkpoint(
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
         safety_ref = result.safety_ref
         files_restored = result.files_restored
+        not_restored = result.not_restored
 
     payload = {
         "turn_id": body.turn_id,
@@ -148,6 +152,7 @@ async def revert_session_checkpoint(
         "safety_ref": safety_ref,
         "files_restored": files_restored,
         "restored_count": len(files_restored),
+        "not_restored": not_restored,
     }
     await svc._emit(session_id, make_event("checkpoint_reverted", payload))
     return {"ok": True, "session_id": session_id, **payload}
@@ -161,7 +166,12 @@ class Selection(BaseModel, extra="forbid"):
 
 
 class ApplySelection(Selection):
-    token: str = Field(pattern=r"^[a-f0-9]{64}$")
+    # Not called a token: the app-action catalog leaves out whatever carries one.
+    preview_id: str = Field(
+        pattern=r"^[a-f0-9]{64}$",
+        validation_alias=AliasChoices("preview_id", "token"),
+        description="The token the preview returned for the same selection.",
+    )
 
 
 @contextmanager
@@ -192,7 +202,7 @@ def _changes(
         raise HTTPException(409, str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(403, "readonly") from exc
-    except (OSError, ValueError, GitError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, GitError, subprocess.SubprocessError) as exc:
         raise HTTPException(409, "unsupported") from exc
 
 
@@ -207,7 +217,12 @@ def turn_changes(
     from dodaios.agentic_ide.turn_changes import describe
 
     with _changes(request, session_id, turn_id, source) as book:
-        return {"files": describe(book.changes), "actions": book.actions, "redo": book.redo}
+        return {
+            "files": describe(book.changes),
+            "actions": book.actions,
+            "redo": book.redo,
+            "left_out": printable(left_out_files(book.root, book.commit)),
+        }
 
 
 @router.post(_CHANGES + "/preview")
@@ -230,7 +245,7 @@ def apply_changes(
 
     with _changes(request, session_id, turn_id, body.source, writing=True) as book:
         review = plan(book, body.selected, body.decisions, body.state)
-        return {"action": review.apply(book, body.token)}
+        return {"action": review.apply(book, body.preview_id)}
 
 
 @router.get(

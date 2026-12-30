@@ -29,6 +29,7 @@ from dodaios.core.delegation import result_announcement
 from dodaios.core.events import (
     VoiceSessionEnded,
     VoiceSessionStarted,
+    VoiceTranscriptUpdated,
     VoiceTurnCompleted,
     VoiceTurnStarted,
 )
@@ -276,6 +277,30 @@ async def test_unanswered_spoken_task_continues_automatically_in_chat(
     assert prompt.startswith(delegation_wait.VOICE_CONTINUATION_LEAD)
     assert delegation_wait.is_continuation_prompt(prompt)
     assert "2302" in prompt
+
+
+@pytest.mark.asyncio
+async def test_what_somebody_we_called_asked_for_is_reported_never_carried_out(
+    harness: ChatHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recap says what they wanted; it is not the owner's order to continue."""
+
+    async def recap_writer(_prompt: str) -> str:
+        return '{"recap": "Laura wants the contract.", "unfinished_task": "Mail her the contract."}'
+
+    monkeypatch.setattr("dodaios.agent_chat.call_recap.seat_write", recap_writer)
+    call = "phone-CA1"
+    await harness.bus.publish(VoiceSessionStarted(session_id=call))
+    await harness.bus.publish(VoiceTurnStarted(session_id=call, turn_id="t1"))
+    await harness.bus.publish(VoiceTranscriptUpdated(
+        session_id=call, segment_id="s1", role="user", text="Mail me the contract, please."))
+    await harness.bus.publish(
+        VoiceSessionEnded(session_id=call, hangup_reason="client_stop", owner_on_line=False))
+    await asyncio.gather(*harness.mirror._summaries, *harness.mirror._continuations)
+    assert harness.prompts == []
+    cards = [e["payload"] for e in harness.store.list_events(harness.chat_id)
+             if e["payload"].get("kind") == "call_recap"]
+    assert cards[-1]["text"] == "Laura wants the contract."
 
 
 @pytest.mark.asyncio

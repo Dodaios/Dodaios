@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Final
+from collections.abc import Callable, Sequence
+from typing import Final
 
 from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
@@ -111,7 +111,6 @@ def render_lead_card(
     lead_id: str = LEAD_AGENT_ID,
     busy: Callable[[str], int] | None = None,  # noqa: ARG001 — live state moved to the tail
     terminals: Sequence[str] = (),
-    teams: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """The lead's system-prompt block.
 
@@ -119,36 +118,32 @@ def render_lead_card(
     same bytes, so the provider prompt cache stays warm between roster
     changes. Archived agents are left out; paused ones are listed as paused
     so the lead does not promise work to an agent that will not take it.
-    ``""`` when there is nothing to lead: no agent, no team, no open terminal.
+    ``""`` when there is nothing to lead: no agent, no open terminal.
     """
     team = sorted(
         (a for a in agents if a.agent_id != lead_id and str(a.state) != "archived"),
         key=lambda a: a.name.casefold(),
     )
-    team_lines = _team_lines(teams, {a.agent_id: a for a in team})
     names = [str(t).strip() for t in terminals if str(t or "").strip()]
-    if not team and not team_lines and not names:
+    if not team and not names:
         return ""
     by_id = {row.id: row for row in catalog if row.connected}
-    if not team and not team_lines:
+    if not team:
         # No team to lead (named agents are retired): no society rule either,
         # only the open coding terminals.
         return (
             "Coding terminals open in the Agentic IDE right now: " + ", ".join(names) + "."
         )
     parts: list[str] = [CARD_TITLE, _rule_block(lead_name)]
-    if team:
-        lines = ["Agents (name — title · tier · state · hands):"]
-        for agent in team:
-            line = f"- {agent.name}"
-            if agent.title.strip():
-                line += f" — {agent.title.strip()}"
-            line += f" · {agent.tier} · {_state_word(agent)} · {_hands(agent, by_id)}"
-            line += _brief(agent.description)
-            lines.append(line)
-        parts.append("\n".join(lines))
-    if team_lines:
-        parts.append("\n".join(team_lines))
+    lines = ["Agents (name — title · tier · state · hands):"]
+    for agent in team:
+        line = f"- {agent.name}"
+        if agent.title.strip():
+            line += f" — {agent.title.strip()}"
+        line += f" · {agent.tier} · {_state_word(agent)} · {_hands(agent, by_id)}"
+        line += _brief(agent.description)
+        lines.append(line)
+    parts.append("\n".join(lines))
     if names:
         parts.append(
             "Coding terminals open in the Agentic IDE right now (not society agents): "
@@ -223,33 +218,6 @@ def lead_live_tail() -> str:
         return ""
 
 
-def _team_lines(
-    teams: Sequence[Mapping[str, Any]], by_id: Mapping[str, AgentRecord]
-) -> list[str]:
-    """Teams that have their own lead: a goal for the team goes to that lead."""
-    rows: list[str] = []
-    for group in sorted(teams, key=lambda g: str(g.get("name") or "").casefold()):
-        lead = by_id.get(str(group.get("lead_agent_id") or ""))
-        if lead is None or str(lead.state) != "active":
-            continue
-        members = [
-            by_id[m].name
-            for m in group.get("members", [])
-            if m in by_id and m != lead.agent_id
-        ]
-        rows.append(
-            f"- {group.get('name')} — lead: {lead.name} · members: "
-            + (", ".join(members) or "none yet")
-        )
-    if not rows:
-        return []
-    return [
-        "Teams with their own lead (team — lead · members): a goal for a whole team goes "
-        "to its lead with delegate_to_agent; do not split it yourself.",
-        *rows,
-    ]
-
-
 def _terminal_names() -> tuple[str, ...]:
     """Call-signs of the open Agentic-IDE terminals — in-memory, never fatal."""
     try:
@@ -316,7 +284,6 @@ def lead_card_section(*, lead_name: str = DEFAULT_ASSISTANT_NAME) -> str:
     try:
         agents = rt.roster.snapshot()
         catalog = rt.catalog()
-        teams = rt.team_leads.teams_snapshot()
     except Exception:  # noqa: BLE001 — the card is a convenience; the turn must run without it
         log.warning("society: lead card unavailable", exc_info=True)
         return ""
@@ -326,5 +293,4 @@ def lead_card_section(*, lead_name: str = DEFAULT_ASSISTANT_NAME) -> str:
         lead_name=lead_name,
         lead_id=rt.lead_id,
         terminals=_terminal_names(),
-        teams=teams,
     )

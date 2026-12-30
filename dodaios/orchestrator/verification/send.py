@@ -16,6 +16,7 @@ recorder nor the result hand-back reads it as the person stepping in.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from . import prompts
@@ -64,25 +65,31 @@ async def follow_up(
 ) -> str:
     """Send one follow-up order into ``session_id``. Returns the id of the turn it started."""
     from dodaios.agent_chat.service import NoSuchSession, SessionBusy
+    from dodaios.safety.bypass import as_ordered
 
     reason = _why_not(service, session_id)
     if reason:
         raise Refused(reason)
+    last = service.store.latest_turn_event(session_id) or {}
+    checked = str((last.get("payload") or {}).get("turn_id") or "")
+    # It goes on with the work it checked, so it asks as whoever ordered that does.
+    order = await asyncio.to_thread(service.turn_order, session_id, checked)
     try:
-        return str(
-            await service.send(
-                session_id,
-                prompt,
-                # The app wrote this, not the person: no steering, no
-                # end-of-turn question card.
-                direct_user=False,
-                author={
-                    "agent_id": prompts.AUTHOR_ID,
-                    "name": prompts.AUTHOR_NAME,
-                    "run": run_id,
-                    "iteration": str(iteration),
-                },
+        with as_ordered(order):
+            return str(
+                await service.send(
+                    session_id,
+                    prompt,
+                    # The app wrote this, not the person: no steering, no
+                    # end-of-turn question card.
+                    direct_user=False,
+                    author={
+                        "agent_id": prompts.AUTHOR_ID,
+                        "name": prompts.AUTHOR_NAME,
+                        "run": run_id,
+                        "iteration": str(iteration),
+                    },
+                )
             )
-        )
     except (NoSuchSession, SessionBusy, ValueError) as exc:
         raise Refused(str(exc) or type(exc).__name__) from exc

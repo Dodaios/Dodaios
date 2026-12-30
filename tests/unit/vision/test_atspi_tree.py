@@ -114,10 +114,9 @@ async def test_password_role_never_queries_its_text() -> None:
         states={"STATE_ENABLED"},
     )
 
-    def _secret_getter():
-        raise AssertionError("secure text must never be queried")
-
-    password.queryText = _secret_getter
+    # Recorded, not raised: the walk swallows exceptions.
+    reads: list[str] = []
+    password.queryText = lambda: reads.append("text")
     tree = FakeAtspiAccessible(
         role_token="ROLE_FRAME",
         name="win",
@@ -135,27 +134,26 @@ async def test_password_role_never_queries_its_text() -> None:
 
     node = next(item for item in observation.nodes if item.name == "pass")
     assert node.is_password is True
-    assert node.value == ""
+    assert node.value == "" and reads == []
 
 
-def test_unknown_role_never_queries_text_value() -> None:
+@pytest.mark.parametrize("role", ["", "ROLE_INVALID", "ROLE_UNKNOWN"])
+def test_unknown_role_never_queries_text_value(role) -> None:
     element = FakeAtspiAccessible(
-        role_token="",
+        role_token=role,
         name="unknown",
         text="must-not-be-read",
     )
 
-    def _secret_getter():
-        raise AssertionError("unknown secure state must block the Text interface")
-
-    element.queryText = _secret_getter
+    reads: list[str] = []
+    element.queryText = lambda: reads.append("text")
     out: list[RawNode] = []
 
     _atspi_flatten(
         element, depth=0, max_depth=0, parent_index=-1, out=out
     )
 
-    assert out[0].value == ""
+    assert out[0].value == "" and reads == []
 
 
 @pytest.mark.asyncio

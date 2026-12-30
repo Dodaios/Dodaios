@@ -45,6 +45,12 @@ describe("GitPanelDialog", () => {
     expect(screen.getByText("+12")).toBeTruthy();
   });
 
+  it("names a file Git cannot check", async () => {
+    git.inspectGit.mockResolvedValue({ ...info, changes: [{ path: "a.key", index: ".", worktree: "!" }] });
+    panel();
+    expect(await screen.findByText("not checked")).toBeTruthy();
+  });
+
   it("commits everything with the typed message", async () => {
     git.commitAll.mockResolvedValue({ commit: "1234abc" });
     panel();

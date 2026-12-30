@@ -69,6 +69,15 @@ def _slot(server_id: str) -> str:
     return f"paired_server_{server_id}"
 
 
+def _ascii_host(host: str) -> str:
+    """The name a browser would ask for; Python's own codec turns a sharp s into "ss"."""
+    if host.isascii():
+        return host
+    import idna
+
+    return idna.encode(host, uts46=True).decode("ascii")
+
+
 def normalize_server(value: str) -> str:
     value = value.strip()
     if "://" not in value:
@@ -90,7 +99,7 @@ def normalize_server(value: str) -> str:
         port = url.port
         if port is not None and port < 1:
             raise ValueError("The server port must be between 1 and 65535.")
-        host = url.hostname.encode("idna").decode("ascii")
+        host = _ascii_host(url.hostname)
         try:
             address = ipaddress.ip_address(host)
         except ValueError:

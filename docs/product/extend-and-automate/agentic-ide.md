@@ -1,271 +1,251 @@
 ---
 title: "Agentic IDE"
 slug: agentic-ide
-summary: "Open a project workspace, coordinate coding agents in live terminal panes, and keep every instruction and result visible."
+summary: "Give coding agents work in your own projects, follow every step in a chat, and review the changes before you merge them."
 section: "Extend and automate"
 section_order: 5
 order: 8
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-30
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
-tags: [agentic-ide, coding-agents, terminals, workspaces, cli, voice]
-related: [cli-connections, jarvis-agents, cli-reference, safety-and-approvals]
+tags: [agentic-ide, coding-agents, chats, pull-requests, worktrees, cloud]
+related: [terminal-grid, providers-and-api-keys, safety-and-approvals, jarvis-agents]
 ---
 
-The Agentic IDE places local coding command-line programs in live project
-panes. You can watch their work, assign tasks, and keep several projects open.
+The Agentic IDE is where coding agents work on your projects. Each task is a
+**coding chat**: you write what you want, the agent works in the project folder,
+and the chat shows its answers, steps, and changed files.
 
-Four terms make the rest of this guide easier:
-
-| Term | Meaning |
-|---|---|
-| **Workspace** | One project folder, its pane layout, and its coding mode |
-| **Pane** | One live terminal in the workspace, identified by a call-sign such as **T1** |
-| **Coding agent** | An installed coding CLI running inside a pane; a plain terminal is a shell, not a coding agent |
-| **Dodaios-Agent** | A separate background mission worker with an isolated worktree and review flow |
+The agents are the coding command-line programs (CLIs) you already use, with their
+own sign-in, skills, and settings. The switch at the top of the window changes
+between **Chat**, described here, and **Grid**, the same programs as live terminals.
+See [Terminal Grid](terminal-grid).
 
 ## Before You Start
 
-- Install and sign in to at least one supported coding CLI on the same computer
-  as Dodaios. The Agentic IDE enables only programs it can actually launch.
-- Open **Settings > API Keys > Agents** when you have more than one
-  subscription. An account choice applies to new panes; a running pane keeps its
-  original one.
-- Choose a folder you trust. Opening a workspace marks that folder as trusted
-  in supported coding CLIs so their own trust question does not block a hidden
-  pane.
-- Review the coding CLI's own permission mode. Agentic IDE panes run as your
-  operating-system user; they are not the isolated, reviewed Dodaios-Agent
-  mission environment.
+- Install and sign in to at least one coding CLI, or connect a provider under
+  **Settings > API Keys**. The agent list says what is not installed or connected.
+- Install Git for branches, separate worktrees, and undo.
+- Connect GitHub under **Plugins** if you want to clone your repositories or work
+  with pull requests.
 
-> [!warning]
-> Never put passwords, API keys, recovery codes, or private tokens in a prompt,
-> terminal screenshot, or dropped document. Exact pane prompts are kept in
-> local history.
+> [!warning] Never put passwords, API keys, or recovery codes in a coding chat.
+> The text goes to the agent's provider and stays in the chat's history.
 
-## Open Your First Workspace
+## Connect a Project
 
-1. In the sidebar, open your project's menu and choose **New terminal workspace**.
-2. Select or paste the project folder, or pick a GitHub repository under
-   **GitHub**. Agent briefs use this folder as context.
-3. Choose the workspace shape and number of panes.
-4. Assign an available coding CLI, optional account, and call-sign to each
-   pane, or choose a plain terminal to type commands yourself.
-5. Review the plan, then choose **Open workspace**. Nothing starts before this
-   confirmation.
+A project is a folder on your computer. Select the folder button beside
+**Projects** in the sidebar, then choose a source:
 
-Opening a workspace turns on focused coding mode, so Dodaios can use the active
-folder and pane activity. Turning it off does not stop the panes.
+| Source | What it does |
+|---|---|
+| **New project** | Starts a Git repository from a name |
+| **Local folder** | Uses a folder you already have |
+| **Git URL** | Clones a public HTTPS repository |
+| **GitHub repository** | Clones one by owner and name |
+| **Playground repo (safe demo)** | Opens an offline sample with one failing test, so you can try an agent without risk |
 
-Use the workspace bar to add, switch, rename, or close workspaces. Switching
-tabs or app sections leaves panes running. Closing a workspace stops its panes;
-files they wrote remain.
+## Start a Coding Chat
 
-### Every Coding CLI, as a Chat
+1. Select **New chat** in the sidebar. It opens in the project you are looking at.
+   For another project, use **New thread** in that project's menu. The app calls a
+   coding chat a *thread* in several places; both words mean the same.
+2. In the toolbar under the message box, choose the **agent and model**, how hard
+   it thinks, and what it **may do without asking**.
+3. In the strip below, choose **where it works**: the computer, the folder, and the
+   branch. Select **New worktree** to give the chat its own copy of the folder on
+   its own branch, so it cannot collide with other agents.
+4. Describe the task and press **Enter**. Type `@` to name a file, `$` for a skill,
+   or `/` for a command, where the agent offers them. You can also paste, drop, or
+   attach files and pictures.
 
-A coding chat's agent picker lists the same coding CLIs the pane step does —
-Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build,
-Antigravity, DeepSeek Harness and Devin — under **Coding CLIs**, each with the
-models, effort levels and permission modes that CLI actually takes. Each
-answers in the chat itself: the reply, the model's reasoning where the
-CLI shares it, and each tool call with its result appear as rows in the
-conversation, never as a terminal. A CLI that keeps its own login (OpenCode,
-Kimi Code, DeepSeek Harness) shows as available once it is installed; GLM
-Coding Plan needs the Z.ai key from the API Keys page. A CLI you added
-yourself opens in a pane — it has no headless mode this app could read.
+The app keeps your last choices for the next chat.
 
-### Add a Coding CLI of Your Own
+### Decide What the Agent May Do
 
-The pane step lists the coding CLIs Dodaios ships with. If yours is not among
-them, choose **Add a CLI** at the bottom of that list and give it:
+Each agent offers its own access modes. Read the line under a mode before you pick it.
 
-- a **name** — what you will see in the pickers and say out loud;
-- the **command** — exactly what you would type in a terminal to start it;
-- an optional **description** and **logo**.
+- **Claude Code** can wait for your approval before every edit and command
+  (**Ask before edits**), approve routine actions itself (**Auto**), or ask nothing
+  (**Bypass permissions**).
+- **Codex** works inside a sandbox in **Auto**, and without one in **Full access**.
+- An agent your assistant opens starts in the default mode of that agent's own settings.
+- Most other CLIs cannot ask you in a chat. Their mode decides alone, even where its
+  name contains "Ask".
 
-It then appears everywhere the built-in ones do: the pane step, the "open a
-terminal" menu, the pane split menu, and the voice catalogue. Editing or
-removing it later is on its own row in the same list.
+**Plan Mode** makes the agent read and plan first. Kimi Code does not enforce it.
 
-Two things to know about a CLI you added:
+### Ask Several Models at Once
 
-- Dodaios checks only that the command's program is installed, and reports no
-  version number for it. It never runs your command to ask, because that would
-  start an unknown program every time the app checks what this machine can run.
-- Trust pre-seeding, several subscriptions, and reopening earlier conversations
-  are not available for it. Each of those needs knowledge of one specific
-  vendor's own files. Everything else — prompts, drops, recaps, call-signs —
-  works as it does for a built-in CLI.
+The plus beside the model of a new chat adds up to three more models. Each gets the
+same message in a chat and a worktree of its own, so you can compare the results.
+This needs a Git repository on this computer.
 
-If your command is more than one program (a pipeline, a `VAR=value` prefix, or
-two commands chained), the pane runs it through this computer's shell and
-closes when the whole line is done. The dialog says so while you type.
+### Run It Somewhere Else
 
-## Arrange and Address Panes
+Open the computer button in the strip below the message box:
 
-- Split a pane right or down, optionally with another installed coding CLI.
-- Drag a pane by its header. Drop it on another pane to swap them, or near an
-  edge to place it left, right, above, or below.
-- Rename a pane without restarting it or losing its conversation. Call-signs
-  must be unique across open workspaces.
-- Close one pane, a selection, or all panes of one coding-agent type only after
-  reviewing the confirmation. Closing stops those processes.
-- Scroll back in a pane: it keeps its last 10,000 rows across view switches,
-  resizes and app restarts.
+- **This computer** is the default.
+- **Computers** lists machines you connected in **Settings > Computers**.
+- **Cloud** appears for Claude Code, Codex, and Devin and runs the work in your
+  subscription's own cloud.
 
-### Keyboard: the Key Menu
+You can switch while the agent works; the move happens after its current answer. In a
+chat that runs on this computer, **Continue in Cloud** hands over the work with a
+summary and files that you review first.
 
-Press **Ctrl+B** (also on a Mac), then one more key, the way tmux and herdr
-work. A bar at the bottom of the window turns on and says **PREFIX** with the
-keys you can press next; `?` shows all of them, Esc or any other key goes
-back to typing. The chord is taken before the focused pane sees it, so it
-works while you type in an agent. To send Ctrl+B itself to the agent (Claude
-Code's "run in background"), press it twice. Holding Ctrl alone for a moment
-shows a small reminder of the chord.
+## Work with the Agent
 
-| Keys after Ctrl+B | What happens |
-| --- | --- |
-| Agent letter, then an arrow | Open that agent beside the focused pane, in the arrow's direction. Enter puts it in the even grid instead. |
-| `C` · `X` · `O` · `K` · `L` · `G` · `A` · `U` | Claude Code · Codex · OpenCode · Kimi Code · GLM · Grok Build · Antigravity · Cursor CLI (only installed ones are listed) |
-| `V` · `-` | Split the focused pane right · below, with the same agent |
-| `+` | Open the full Add coding agent dialog |
-| Arrows / Shift+arrows | Focus the neighboring pane / swap with it |
-| `Z` · `R` · `F` · `Q` · `E` | Maximize · rename · fork · close the focused pane · even out the layout |
-| `1`–`9` · `N` · `P` | Go to workspace 1–9 · next · previous workspace |
-| `Shift+N` · `Shift+W` · `Shift+D` | New · rename · close workspace |
-| `W`, then `N` · `T` · `R` · `Q` · `G` · `O` · `P` | New workspace · new worktree workspace · rename · close · Git panel · options · connect a project folder |
-| `M` · `?` | Show or hide the voice bubble · show every key |
+- **While it works**, you can keep writing. Claude Code and GLM read the message right
+  away. Other agents get it when they are done; until then it waits above the message
+  box, where you can edit, remove, or send it now.
+- **Questions, approvals, and plans** appear as a card above the message box. On a
+  plan, choose **Build it** or **Keep planning**. **Open plan** lets you edit the plan
+  and comment on passages first.
+- **Side questions:** with Claude Code and GLM, `/btw` and a question gets an answer
+  without disturbing the work.
+- **Quote:** select text in an answer, then **Quote** it in your next message or choose
+  **Ask in side chat**. The side chat is a plain chat in the side panel that does not
+  touch your project.
+- **Find:** **Ctrl+F** (**Cmd+F** on a Mac) searches the open chat. **Search** in the
+  sidebar searches all chats and their messages.
 
-Escape closes the menu and Backspace goes back one step. Example:
-**Ctrl+B, C, →** opens Claude Code to the right of the focused pane.
+### Talk to the Agent
 
-For voice, name the pane and action: “Tell T2 to review the failing tests” or
-“What is terminal three doing?” Near matches trigger a confirmation instead of
-a guess. An explicit background-mission request still goes to Dodaios-Agents.
+Some coding CLIs have a voice mode of their own. For those, the sound-wave button beside
+the microphone starts a call in the chat. The CLI itself listens, on your own
+subscription; an API key is not enough.
 
-## Send Clear Work
+1. Select the sound-wave button. The edge of the message box lights up for whoever
+   speaks: blue is you, orange is the agent.
+2. Talk, or type into the box at the same time. What you said and the answers appear as
+   messages in the chat; a small sound wave marks what the agent said aloud. While it works
+   you see its current step, and the square button stops it.
+3. Select **End call** when you are done. Call again at any time: the same conversation
+   goes on, and you can type in between.
 
-Every pane is a live coding-agent CLI with a cursor of its own, so the direct
-way to send work is to type into the pane, exactly as you would in a terminal.
+| Agent | What it can do |
+|---|---|
+| **Codex**, **Antigravity** | A spoken conversation. The agent answers aloud, and you can mute your microphone |
+| **Claude Code** | A spoken call if Anthropic has switched it on for your account. Otherwise it writes down what you say, you send it with the button, and you read the answer |
+| **Grok Build** | Writes down what you say; you send it with the button and read the answer |
 
-Dodaios's own path is spoken. Name the pane and the work, and Dodaios prepares a
-fuller project-aware brief and types that into the pane for you.
+Other agents have no voice mode, so the button is missing. The microphone beside it is the
+app's own dictation and works with every agent.
 
-For several panes, say whether they should receive the same work or divide it:
+Approvals are answered in the agent's own window: a blue button above the message box opens
+it when one waits, and the terminal button in the box opens it at any time. Claude Code
+listens in the language set in its own settings; change it there with `/config`.
 
-- “Tell T1 and T2 to run the same checks” sends one shared instruction.
-- “Have T1 and T2 split the accessibility audit” creates separate assignments.
+### Find the Chat in the Agent's Own App
 
-When you ask Dodaios for a new coding agent ("start a Claude Code agent in this
-project and let it fix the tests"), the agent opens as a coding chat in
-that project's folder. Say that you want a terminal, a pane, or the grid to get
-a pane instead. Dodaios tells you when the agent finishes or needs you.
+- **Codex:** a new coding chat also appears in the ChatGPT desktop app, under the same
+  folder.
+- **Kimi Code:** the chat appears in its desktop app after the first answer.
+- **Claude Code:** choose **Open in the Claude app** in the chat's menu.
 
-Voice and API fan-out can open and brief new panes. Existing panes are untouched
-unless named. Read **delivered** and **undelivered**; opening a pane does not
-prove it received the work.
+Write in one of the two apps at a time.
 
-Each pane shows a receipt. **Prompt sent** means the agent took it and started.
-**Prompt typed, not started** means the text is waiting in the input box; press
-Enter there. If the start **could not be confirmed**, inspect before retrying.
-The history button shows exact prompts and their recorded delivery states.
+### Branch Off, Go Back, or Hand Over
 
-### Add Files and Screenshots
-
-Drop a project file directly on a pane to type its path without submitting it;
-add your instruction, then press Enter. Drag it either from your computer's own
-file manager or from the workspace explorer beside the grid — a folder works the
-same way as a file.
-
-External files and clipboard images are copied into the Git-ignored
-`.jarvis/drops` folder; project files stay where they are. Later drops clean up
-old copies. This is local working data, not a secure or permanent archive.
-
-## Closing the App, Rebooting, Stopping
-
-Coding agents do not run inside the app window. They run in a small background
-process, the terminal host, which the app starts and reconnects to. What happens
-to them depends on what ended:
-
-| What happened | What the agents do | What you see next time |
+| Goal | Where | What happens |
 |---|---|---|
-| You closed the app, or it crashed or restarted | They keep working | The last open workspaces come back by themselves in the same layout, with the same focused pane, and each pane shows what its agent printed meanwhile |
-| The computer was turned off or restarted | They stopped with the machine | After you sign in, Dodaios starts again (login autostart is on by default) and brings every agent that was running back on its own conversation. A Claude Code agent that was cut off in the middle of a task finishes it by itself (the CLI's own interrupted-turn resume); a finished one stays finished. Other CLIs come back holding their conversation at their prompt. Dodaios never types anything into a pane. If you ran `/clear` or `/resume` inside a Claude Code pane, it is the conversation you switched to that comes back, not the one the pane started with |
-| An agent ended by itself (for example `/exit`) | It stays ended | The pane comes back and starts when you open it |
-| You closed every workspace before quitting | Nothing runs | Nothing reopens by itself; the workspaces stay in the sidebar |
-| You pressed **Stop all agents** in the Agents panel | Every agent in every workspace ends | Same as closing every workspace |
-| The terminal host itself crashed while the app was open | They stopped with it | The app starts a new host and brings each of them back the same way as after a restart |
+| Try another direction | **Fork chat** under an answer | A new chat continues from that answer, in the same folder or in a new worktree |
+| Return to an earlier state | **Revert to this turn** | The conversation goes back and, if you choose, the files do too; a safety snapshot is saved first |
+| Undo part of one answer | **Undo** on the card with the changed files | You pick the changes and see a preview before anything is written |
+| Switch to another agent | Pick it in the model list | The same chat continues, and the new agent gets the context |
+| Continue in a new chat | **Hand over context…** in the chat's menu | Another agent or a fresh session takes over with the context |
 
-The terminal host exits on its own about a minute after its last agent ends.
-If it cannot run on an install, agents run inside the app as before and end
-with it. A host that is running but slow to answer is waited for; the app
-never starts a second copy of an agent beside one that is still alive. On
-Windows the host is started outside every job object of the app (through WMI
-when the app's job refuses to let it go), so it survives the app even when the
-app was launched from a terminal or an IDE.
+## Review and Merge the Result
 
-## Restore or Start Fresh
+1. Under a finished answer, a card lists the changed files. Select one, or **View
+   changes**, to see them.
+2. **Review changes** in the title bar opens the **Changes** tab. Compare the last
+   answer, the entire thread, or everything uncommitted. Comments you leave on lines go
+   into your next message.
+3. Use the Git button at the top right to commit, push, and open a pull request.
+4. A pull request opens in a side panel tab with **Summary**, **Timeline**, **Code**,
+   and **Artifacts**. There you can comment, review, resolve conflicts with an agent,
+   and merge.
 
-The local restore point records folders, tab names, pane positions, the focused
-pane, call-signs, account choices, conversation handles, and whether each agent
-was running. **Restore** reopens only the most recent session; older remembered
-folders are not silently reopened. A damaged restore point is kept aside as
-`last_session.damaged-<time>.json` instead of being overwritten.
+> [!warning] **Merge now** and **Enable auto-merge** change the repository on GitHub.
+> The repository's own rules for reviews and checks still apply.
 
-A pane is **available** when its folder and CLI can open. It is **resumable**
-only when that account's CLI history proves the conversation exists. Otherwise
-it opens fresh in the same layout.
+## Keep Many Chats in Order
 
-**Discard and start fresh** removes only the restore point. It does not stop running agents,
-delete project changes, clear prompt-history files, remove dropped files, or
-erase a coding CLI's own conversation history.
+- **Pin** a chat to keep it above the projects, or set a flag on it.
+- **New chat group** in a project's menu collects the chats of one task under a name.
+  Drag chats in and out. A group changes nothing on disk.
+- **Open side by side** shows several chats next to each other.
+- The **Agents** tab in the side panel sorts all agents into **Building**, **Waiting**,
+  **Needs you**, and **Ready**.
+- **Archive** hides a finished chat. You can restore it from the archive at the end of
+  its project.
+
+## Let Agents Work Together
+
+- **Ask your assistant** by voice or chat: "Start two Claude Code agents in the website
+  project and let them fix the tests." Each opens as a coding chat, and your assistant
+  reports the result.
+- **Ask a coding agent:** "Fix the parser and let a Codex agent write the tests." The
+  second agent opens as a chat of its own in the same folder. Claude Code, GLM, Codex,
+  Antigravity, OpenCode, and Devin can do this. You are asked first when the new agent
+  could do more without asking than the chat that opens it.
+- **New team thread** in a project's menu gives one task to two to eight agents. As
+  **Peers**, each plans alone, they agree on one plan, one builds, and the others review.
+  As **Planner and builder**, every member has a fixed role. A team uses many more turns
+  than one agent.
+
+## When a Usage Limit Is Reached
+
+Open the **Subscriptions** tab in the side panel to see how much is left. Four switches
+there decide what happens at a limit:
+
+| Switch | Effect |
+|---|---|
+| **Switch automatically** | Running agents move to another of your subscriptions for the same tool |
+| **Switch models at a limit** | The chat continues on the next model of the same agent; on by default |
+| **Switch providers at a limit** | Another signed-in provider takes over with the context; off by default |
+| **Continue after a limit resets** | The chat goes on by itself after the reset; off by default |
+
+Without the last switch, a stopped answer offers **Continue at** the reset time when the
+provider names one.
 
 ## How It Fits Together
 
-| Related feature | Relationship to Agentic IDE |
-|---|---|
-| [CLI Connections](cli-connections) | General CLI connections expose cataloged command tools to the assistant. Agentic IDE launches supported coding CLIs as interactive panes. |
-| [Dodaios-Agents](jarvis-agents) | Dodaios-Agents run reviewed background missions in isolated worktrees. Agentic IDE panes work interactively in the folder you opened. |
-| [Safety and Approvals](safety-and-approvals) | Dodaios safety governs assistant tools. A coding pane also follows its external CLI's own permission and approval settings. |
-| [CLI Reference](cli-reference) | The Dodaios CLI controls the same local Agentic IDE routes. Curated `dodaios ide` commands cover common pane actions; `dodaios api agentic-ide ...` exposes the full API while the app server is running. |
-
-The desktop installation includes terminal backends for Windows, macOS, and
-Linux. A minimal or headless installation may have none. Native folder browsing
-and voice also need desktop capabilities; the API cannot replace a missing
-terminal backend.
+1. You, your assistant, or another agent starts a coding chat.
+2. The coding CLI does the work in your project folder with its own account and rules.
+   [Safety and Approvals](safety-and-approvals) covers the assistant's own tools.
+3. The agent runs in the background. Closing or restarting the app does not stop it; the
+   next start shows what it did.
+4. Changes stay in your folder or worktree until you commit and push them.
+5. [Dodaios-Agents](jarvis-agents) are different: they are background missions in an
+   isolated workspace, not agents in your project.
 
 ## Check That It Works
 
-1. Open a non-sensitive project with one installed coding CLI.
-2. Send: “Summarize the purpose of this project from its top-level README. Do
-   not edit files.”
-3. Confirm that the receipt says **Prompt sent** and that the pane begins
-   showing output.
-4. Open that pane's prompt history and confirm the exact instruction appears.
-5. When a completion notice appears, inspect the output yourself. **Finished**
-   means the terminal went quiet; it does not mean the answer or code is correct.
+1. Connect the **Playground repo (safe demo)**. A first message is filled in for you.
+2. Read it, choose an agent, and press **Enter**.
+3. Watch the steps appear, then open the changed files under the answer.
 
 ## Troubleshooting
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| No coding CLI is available | Dodaios cannot resolve an installed program on its process path | Install or sign in with the CLI's official instructions, restart Dodaios if the process path changed, then recheck |
-| A pane says the account is not signed in | That pane's selected subscription has no usable CLI login | Open the account controls, test the intended account, and create a new pane with it |
-| A spoken instruction reaches no pane | The call-sign was missing, ambiguous, or referred to a pane that no longer exists | Read the current header, use its exact call-sign such as **T2**, and answer any clarification question |
-| The receipt says **not started** or **could not be confirmed** | The terminal did not visibly accept the prompt | Inspect the pane; press Enter only when the text is waiting, or retry after confirming it was missed |
-| The restore page marks a pane as **fresh** | The folder or CLI is unavailable, or the selected CLI/account no longer has that conversation | Restore the folder or login, or continue in the fresh pane with the needed context |
-| **Finished** appears but work is incomplete | The pane stopped drawing its busy state; correctness was not evaluated | Read the recap and terminal output, inspect changed files, and run the appropriate checks |
+| An agent is marked **not installed** or **connect** | Its program or sign-in is missing on this computer | Install it or sign in, then open the agent list again |
+| The chat shows **Needs answer**, **Needs approval**, or **Plan ready** | The agent waits for you | Open the chat and answer the card above the message box |
+| **Queue paused after the agent stopped.** | You stopped the agent while messages were waiting | Select **Send next**, or remove the messages |
+| **This turn failed** with a usage limit | The model or subscription is used up | Pick another model, or use **Continue at** the reset time |
+| **Voice did not start** with a reason | The agent's CLI refused, for example because it is not signed in with a subscription | Follow the reason, then select the sound-wave button again |
+| A chat's working folder no longer exists | The folder or worktree was moved or deleted | Start a new chat in an existing folder |
 
 ## Next Steps
 
-- Read [Dodaios-Agents](jarvis-agents) when a task needs isolation, background
-  execution, and a review verdict.
-- Read [CLI Connections](cli-connections) for ordinary non-interactive command
-  tools rather than live coding panes.
-- Review [Safety and Approvals](safety-and-approvals) before giving a coding CLI
-  broader write, execution, or network permissions.
-- Use the [CLI Reference](cli-reference) to control Agentic IDE routes from a
-  terminal or automation.
+- Read [Terminal Grid](terminal-grid) to work in live terminals instead of chats.
+- Open [Providers and API Keys](providers-and-api-keys) to connect more agents or a
+  second subscription.
+- Review [Safety and Approvals](safety-and-approvals) before you give an agent full
+  access.

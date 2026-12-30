@@ -140,7 +140,8 @@ class LifecycleManager:
             return None
         try:
             self._repo.index.add([str(rel).replace("\\", "/")])
-            commit = self._repo.index.commit(message)
+            # The app commits this by itself, so nothing the folder names may start.
+            commit = self._repo.index.commit(message, skip_hooks=True)
             return commit.hexsha
         except Exception as exc:  # noqa: BLE001
             log.warning("git commit failed: %s", exc)

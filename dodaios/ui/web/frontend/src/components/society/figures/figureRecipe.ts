@@ -10,7 +10,7 @@
  * runtime repaints exactly those cells to recolour a figure.
  */
 
-import { basesForStyle, catalogBaseFor } from "./figureRegistry";
+import { catalogBaseFor } from "./figureRegistry";
 import type { CompanionAppearance } from "../companion/appearance";
 
 export const PALETTE_CELLS = [
@@ -83,16 +83,6 @@ export const BIPED_DEFAULT_PALETTE: Palette = {
   eye_white: "#e6ecef",
   emissive: "#ffd166",
 };
-
-/** The cells a person edits by hand; the shades derive from them. */
-export const EDITABLE_CELLS: readonly PaletteCell[] = [
-  "skin",
-  "hair",
-  "primary",
-  "secondary",
-  "accent",
-  "shoes",
-];
 
 export interface PalettePreset {
   id: string;
@@ -206,61 +196,4 @@ export function resolvePalette(
   }
   if (!explicit.fur_shade && explicit.fur) out.fur_shade = shade(explicit.fur, 0.2);
   return out;
-}
-
-/** The toy wardrobe's part of the key; empty for a recipe without one, so older keys stay unchanged. */
-function wardrobeKey(recipe: FigureRecipe): string {
-  const fields = [recipe.outfit, recipe.inner, recipe.eyewear];
-  return fields.some(Boolean) ? `|${fields.map((v) => v ?? "").join("|")}` : "";
-}
-
-/** A stable key for caching painted sheets and face crops per look. */
-export function recipeKey(recipe: FigureRecipe): string {
-  const palette = PALETTE_CELLS.map((c) => recipe.palette?.[c] ?? "").join(",");
-  const parts = Object.entries(recipe.parts ?? {})
-    .filter(([, v]) => Boolean(v))
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${v}`)
-    .join(";");
-  return `${recipe.archetype}/${recipe.base}|${recipe.model ?? ""}|${parts}|${palette}|${recipe.heightM ?? ""}|${recipe.hairStyle ?? ""}${wardrobeKey(recipe)}`;
-}
-
-/**
- * The recipe a brand-new figure starts from: the first base of `style`, that
- * base's own default palette, no parts.
- *
- * The base is LOOKED UP from the style rather than named here. Hard-coding
- * one meant that when the ranger stopped being a `modern` body the creator
- * opened on "Modern" with a fantasy ranger in the preview and no build
- * selected — a contradiction that only a person clicking around would find.
- */
-export function defaultRecipe(style = "modern"): FigureRecipe {
-  const base = basesForStyle(style)[0] ?? null;
-  return {
-    contract: 1,
-    archetype: base?.archetype ?? "biped",
-    base: base?.base ?? "rogue",
-    style,
-    parts: {},
-    palette: base ? { ...base.palette } : { ...PALETTE_PRESETS[0].palette },
-    heightM: base?.heightM,
-  };
-}
-
-/** The three legacy roster colours (primary/secondary/accent) as recipe cells. */
-export function paletteFromLegacy(p: { primary: string; secondary: string; accent: string }): Partial<Palette> {
-  return { primary: p.primary, secondary: p.secondary, accent: p.accent };
-}
-
-/** A different but plausible look — for the "shuffle" button in the creator. */
-export function shufflePalette(seed = Math.random()): Partial<Palette> {
-  const pick = (list: readonly string[], k: number) => list[Math.floor(((seed * 9301 + k * 49297) % 233280) / 233280 * list.length)];
-  return {
-    skin: pick(["#f4b68f", "#e9c3a3", "#d8a37c", "#b87556", "#8d5b3f", "#f1c4a0"], 1),
-    hair: pick(["#3b2a20", "#9e5d47", "#252124", "#6b6b6b", "#e0b989", "#c0392b"], 2),
-    primary: pick(["#1f2a44", "#096153", "#5a7a4f", "#c05b3c", "#4a4673", "#7d3620", "#2f6f8f"], 3),
-    secondary: pick(["#f2f2ee", "#b16f51", "#e8dcc4", "#efe0cd", "#b25729", "#8fd0a0"], 4),
-    accent: pick(["#c9a227", "#e8c46b", "#8fd0a0", "#ffd166", "#54b56b", "#d22227"], 5),
-    shoes: pick(["#1a1a1a", "#4a2e22", "#3a2a1e", "#2b2b2b", "#201e3c"], 6),
-  };
 }
