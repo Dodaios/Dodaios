@@ -19,6 +19,7 @@ as if nobody had looked; a host refuses the second.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import logging
 import os
@@ -67,6 +68,8 @@ GONE: Final[int] = 0
 #: asking one program is much cheaper than asking all.
 _CALLED: list[int] = []
 _MAX_CALLED: Final[int] = 8
+#: What a process runs short of, while the system still has its list of connections.
+_SHORT_OF: Final = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOBUFS})
 
 _End = tuple[str, int]
 
@@ -248,7 +251,8 @@ def an_agents(line: Any) -> bool:
     Only a program that is found, whose start and the start of those above it are read, and
     that still holds its end of the line open after that, is taken for the person's. One that
     did not stay to be looked at, that the system lists without naming, or that cannot be read
-    while the host looks, is not. On a system that lists no connections (:func:`can_look`),
+    while the host looks, is not; what belongs to another account or to the system is left
+    unread. On a system that lists no connections (:func:`can_look`),
     nobody is looked at. Blocking.
     """
     import psutil
@@ -280,7 +284,14 @@ def can_look() -> bool:
     import psutil
 
     try:
-        psutil.Process().net_connections("tcp")
+        psutil.net_connections("tcp")
+    except psutil.AccessDenied:  # macOS shows an ordinary account its own programs, one by one
+        return True
+    except OSError as failed:
+        if failed.errno in _SHORT_OF:  # this process is, not the system: the look refuses
+            return True
+        logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
+        return False
     except Exception:  # broad-except: a system nobody tried must not lock the app out
         logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
         return False

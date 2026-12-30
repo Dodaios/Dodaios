@@ -50,6 +50,7 @@ print("let in" if said and json.loads(said)["ok"] else "refused")
 async def host(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[Any]:
     rest = (tmp_path / "spool",) if request.param is TurnHost else ()
     running, state = request.param(TOKEN, *rest), tmp_path / "state.json"
+    calling_program.can_look.cache_clear()  # each host decides when it starts, as in its process
     task = asyncio.create_task(running.serve(state))
     while not state.exists():
         assert not task.done()
@@ -58,6 +59,7 @@ async def host(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[
     yield running
     running._stop.set()
     await asyncio.wait_for(task, 10)
+    calling_program.can_look.cache_clear()
 
 
 async def _run(host: Any, code: str = _HELLO, **told: str) -> str:
@@ -120,11 +122,12 @@ async def _until(done: Callable[[], object]) -> None:
         await asyncio.sleep(0.01)
 
 
-@pytest.mark.usefixtures("environments_are_shown")
 @pytest.mark.parametrize("looks", ["at once", "once it has gone"])
 async def test_one_that_does_not_wait_gets_nothing_done(
-    host: Any, monkeypatch: pytest.MonkeyPatch, looks: str
+    host: Any, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, looks: str
 ) -> None:
+    if looks == "at once":  # it may still be there, and is known by what it was started with
+        request.getfixturevalue("environments_are_shown")
     hasty = _HELLO.replace("said = line.makefile().readline()", """
     line.sendall(b'{"op": "list"}\\n'); said = ""
 """.strip())
@@ -154,6 +157,10 @@ def _no_files(*_: Any) -> list[Any]:
     raise OSError(errno.EMFILE, "Too many open files")
 
 
+def _no_memory(*_: Any) -> list[Any]:
+    raise MemoryError
+
+
 def _denied(*_: Any) -> list[Any]:
     raise psutil.AccessDenied()
 
@@ -165,6 +172,7 @@ def _denied(*_: Any) -> list[Any]:
         "before it is named",
         "before it is asked, program by program",
         "while the host has no files left",
+        "while the host has no memory left",
     ],
 )
 async def test_one_the_host_cannot_find_gets_nothing_done(
@@ -172,7 +180,8 @@ async def test_one_the_host_cannot_find_gets_nothing_done(
 ) -> None:
     """The system lists the line as closed, or as open under a program that has ended, or
     shows this account its own programs one by one (macOS) and none holds it any more, or
-    cannot be read because the host has run out of files."""
+    cannot be read because the host has run out of files or memory: it decided when it started
+    that this system lists connections."""
     handled, decided = _handled_by(host), _decided_by(host, monkeypatch)
     monkeypatch.setattr(calling_program, "_CALLED", [])
     with _waits() as ended:
@@ -182,12 +191,14 @@ async def test_one_the_host_cannot_find_gets_nothing_done(
 
         def listed(here: tuple[str, int], there: tuple[str, int]) -> None:
             line = SimpleNamespace(laddr=here, raddr=there, status=status, pid=ended.pid)
-            if leaves == "while the host has no files left":
-                monkeypatch.setattr(psutil.Process, "net_connections", _no_files)
-                monkeypatch.setattr(psutil, "net_connections", _no_files)
+            if leaves.startswith("while the host has no"):
+                short = _no_files if leaves.endswith("files left") else _no_memory
+                monkeypatch.setattr(psutil.Process, "net_connections", short)
+                monkeypatch.setattr(psutil, "net_connections", short)
             elif leaves.endswith("program by program"):
                 monkeypatch.setattr(psutil, "net_connections", _denied)
                 monkeypatch.setattr(psutil, "pids", lambda: [ended.pid])
+                calling_program.can_look.cache_clear()  # a host that starts there looks too
             else:
                 monkeypatch.setattr(psutil, "net_connections", lambda kind: [line])
 
@@ -205,6 +216,7 @@ _ASKS = _HELLO.replace('b"\\n")', 'b"\\n" + b\'{"op": "list"}\\n\')')
         "away while its start is read",
         "unread while the host has no files left",
         "off the line once it is read",
+        "closed once it is read",
         "away once it is read",
     ],
 )
@@ -228,7 +240,7 @@ async def test_one_the_host_cannot_read_to_the_end_gets_nothing_done(
             found = listed(self, kind)
             if self.pid == program.pid and goes == "off the line once it is read":
                 return [line._replace(status=psutil.CONN_FIN_WAIT2) for line in found]
-            return found
+            return [] if self.pid == program.pid and goes == "closed once it is read" else found
 
         def then_away(pid: int, **how: Any) -> list[Any]:
             found = read(pid, **how)
@@ -263,6 +275,31 @@ async def test_where_the_system_lists_no_connections_nobody_is_looked_at(
     finally:
         calling_program.can_look.cache_clear()
     assert (said["ok"], decided) == (True, [False])
+
+
+@pytest.mark.parametrize(
+    ("fails", "looks"),
+    [
+        (psutil.AccessDenied(), True),  # macOS: program by program
+        (OSError(errno.EMFILE, "Too many open files"), True),
+        (FileNotFoundError(errno.ENOENT, "No such file or directory", "/proc/net/tcp"), False),
+        (NotImplementedError("no such table"), False),
+    ],
+)
+def test_only_a_system_without_the_list_has_a_host_look_at_nobody(
+    monkeypatch: pytest.MonkeyPatch, fails: Exception, looks: bool
+) -> None:
+    """A host that starts short of files still looks, and refuses whom it cannot read."""
+
+    def table(kind: str) -> list[Any]:
+        raise fails
+
+    monkeypatch.setattr(psutil, "net_connections", table)
+    calling_program.can_look.cache_clear()
+    try:
+        assert calling_program.can_look() is looks
+    finally:
+        calling_program.can_look.cache_clear()
 
 
 @contextmanager

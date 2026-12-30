@@ -394,8 +394,9 @@ the genuinely consequential:
   program that hides on Linux while one of the person's hides under the same account in the
   same control group, and on macOS for one under another account (`sudo`). Those two processes
   refuse such a program, any other that the system does not name for the connection, and one
-  they cannot read to the end while they look; only on a system that lists no connections at
-  all, as they find when they start, do they look at nobody. After a restart the
+  they cannot read to the end while they look, unless what they cannot read belongs to another
+  account or to the system; only on a system that lists no connections at all, as they find
+  when they start, do they look at nobody. After a restart the
   app still knows what runs in its terminals and coding threads. Of any other program that is
   left from before it sees what that program and those above it show: nothing for a shell
   without the marker, and nothing for the system's own programs on macOS (`/bin/sh`). A
