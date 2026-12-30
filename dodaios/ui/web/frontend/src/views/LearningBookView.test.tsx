@@ -1097,4 +1097,80 @@ describe("LearningBookView numbers", () => {
     }
     expectNoRawKeys();
   });
+
+  it("words a value of Folio's rules by its title, and its proof in decisions drawn by lot", async () => {
+    const counts = {
+      decisions: 24,
+      learned: { agree: 12, clean: 9 },
+      fixed: { agree: 10, clean: 6 },
+      mastered: { learned: 0, fixed: 0, of: 26 },
+      need: 20,
+      too_few: false,
+    };
+    const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.125, low: 0.02, high: 0.23, cost_diff: 0, domain: "folio", counts };
+    const change = {
+      id: "f1",
+      surface: "folio_policy",
+      target: "choice.sources",
+      state: "trial",
+      before: ["issue", "scout", "signal", "idea"],
+      after: ["scout", "issue", "signal", "idea"],
+      default: ["issue", "scout", "signal", "idea"],
+      doc: "Among equal kinds of work, whose proposal starts first.",
+    };
+    const folio = { ...changeEntry("f1", change, admitted), kind: "folio_policy" };
+    installFetch(book({ changed: { entries: [folio], total: 1, next_before_ms: null } }));
+    show();
+    await rows();
+    const detail = await openDetail(folio.id);
+    expect(detail.getByTestId("lb-detail-what").textContent).toBe(
+      "Whose proposals start first among equal work: open issues, then found in the code, then team talk, then ideas → found in the code, then open issues, then team talk, then ideas",
+    );
+    expect(detail.getByTestId("lb-expected").textContent).toBe(
+      "To keep what let it in: merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24.",
+    );
+    expect(detail.getByTestId("lb-from").textContent).toContain("measured on 24 decisions drawn by lot");
+    // Kept on its trial: on the decisions drawn by lot since it went in.
+    expect(detail.getByTestId("lb-seen").textContent).toBe("Held on 41 new decisions drawn by lot.");
+    for (const part of ["lb-from", "lb-expected", "lb-seen"]) {
+      expect(detail.getByTestId(part).textContent ?? "").not.toMatch(/[%％]|points|tasks|\d[.,]\d|[+−]\d/);
+    }
+    expectNoRawKeys();
+  });
+
+  it("words the first learned value of a setting from its shipped value, as the backend sends it", async () => {
+    const counts = { decisions: 24, learned: { agree: 12, clean: 9 }, fixed: { agree: 10, clean: 6 }, mastered: { learned: 0, fixed: 0, of: 26 }, need: 20, too_few: false };
+    const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.1, low: 0.02, high: 0.2, cost_diff: 0, domain: "folio", split: "gate", counts };
+    // The overview sends `before: null` for a value learned on top of nothing.
+    const change = { id: "f4", surface: "folio_policy", target: "cell.mastered_span", state: "trial", before: null, after: 4, default: 5, doc: "" };
+    const first = { ...changeEntry("f4", change, admitted), kind: "folio_policy" };
+    installFetch(book({ changed: { entries: [first], total: 1, next_before_ms: null } }));
+    show();
+    await rows();
+    const detail = await openDetail(first.id);
+    expect(detail.getByTestId("lb-detail-what").textContent).toBe("Last runs a kind of work is judged mastered over: 5 → 4");
+    expectNoRawKeys();
+  });
+
+  it("says what a recheck of a value of Folio's rules was measured on, and a take-back without a replay", async () => {
+    const counts = { decisions: 48, learned: { agree: 20, clean: 30 }, fixed: { agree: 20, clean: 12 }, mastered: { learned: 0, fixed: 0, of: 48 }, need: 0, too_few: false };
+    const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.1, low: 0.02, high: 0.2, cost_diff: 0, domain: "folio", split: "gate", counts };
+    const base = { surface: "folio_policy", target: "choice.sources", state: "live", before: null, after: ["scout", "issue", "signal", "idea"], default: ["issue", "scout", "signal", "idea"] };
+    const recheck = { ...admitted, step: "settle", n: 48, split: "recheck" };
+    const rechecked = { ...changeEntry("f2", { ...base, id: "f2", last_check: recheck }, admitted), kind: "folio_policy" };
+    rechecked.observed = { measured: true, kind: "check", verdict: "accept", n: 48 };
+    const gone = { ...admitted, step: "settle", verdict: "reject", n: 0, split: "check" };
+    const restless = { ...changeEntry("f3", { ...base, id: "f3", last_check: gone }, admitted), kind: "folio_policy" };
+    restless.observed = { measured: true, kind: "check", verdict: "reject", n: 0 };
+    installFetch(book({ changed: { entries: [rechecked, restless], total: 2, next_before_ms: null } }));
+    show();
+    await rows();
+    let detail = await openDetail(rechecked.id);
+    expect(detail.getByTestId("lb-seen").textContent).toBe(
+      "Held again on 48 decisions drawn by lot from the half the learner never sees, across the whole log.",
+    );
+    detail = await openDetail(restless.id);
+    expect(detail.getByTestId("lb-seen").textContent).toBe("Taken back: it had no effect in this version.");
+    expectNoRawKeys();
+  });
 });

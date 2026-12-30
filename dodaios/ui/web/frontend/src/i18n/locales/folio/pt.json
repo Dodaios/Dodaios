@@ -483,6 +483,7 @@
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações, incluindo a mais recente.",
+      "mastered_title_at": "Pelo menos {clean} das suas últimas {of} execuções foram integradas sem alterações, incluindo a mais recente.",
       "sources": "De onde vêm as propostas",
       "source": {
         "proposed": "propostas: {n}",
@@ -511,7 +512,8 @@
       },
       "standing": {
         "losing": "A perder terreno: estava dominado antes de uma das suas últimas cinco execuções, e já não está.",
-        "resting": "Em pausa: por agora {name} não começa este trabalho por si."
+        "resting": "Em pausa: por agora {name} não começa este trabalho por si.",
+        "losing_at": "A perder terreno: estava dominado antes de uma das suas últimas {n} execuções, e já não está."
       },
       "last_one": "A sua última execução",
       "last": "As suas últimas {n} execuções, a mais recente primeiro"

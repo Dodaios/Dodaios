@@ -79,18 +79,21 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, Final
 
-from . import autopsy, capability, record, worth
+from . import autopsy, capability, policy, record, worth
 from .store import FolioStore, Goal, Run
 
 MAX_OPEN: Final[int] = 2
-SOURCE_LOOK: Final[int] = 4
-SOURCE_OPEN_AT: Final[int] = 2
-SOURCE_TARGET: Final[int] = 1
-SOURCE_SPAN: Final[int] = 4
-NUDGES_LOOK: Final[int] = 5
-NUDGES_OPEN_ABOVE: Final[int] = 2
-NUDGES_TARGET: Final[int] = 1
-NUDGES_SPAN: Final[int] = 5
+#: When a source goal and a follow-up goal open, and the band they ask for, as shipped.
+#: Each is a value of Folio's policy, declared once with its limits in :mod:`.policy`;
+#: what is in effect is read from :func:`.policy.current`.
+SOURCE_LOOK: Final[int] = int(policy.default("goal.source_look"))
+SOURCE_OPEN_AT: Final[int] = int(policy.default("goal.source_open_at"))
+SOURCE_TARGET: Final[int] = int(policy.default("goal.source_target"))
+SOURCE_SPAN: Final[int] = int(policy.default("goal.source_span"))
+NUDGES_LOOK: Final[int] = int(policy.default("goal.nudges_look"))
+NUDGES_OPEN_ABOVE: Final[int] = int(policy.default("goal.nudges_open_above"))
+NUDGES_TARGET: Final[int] = int(policy.default("goal.nudges_target"))
+NUDGES_SPAN: Final[int] = int(policy.default("goal.nudges_span"))
 #: Goals of one project the page gets: the open ones and the newest settled.
 PAGE_GOALS: Final[int] = 12
 #: A prediction needs this many runs or proposals in the record; below it, one more
@@ -115,13 +118,6 @@ TRIGGERS: Final[dict[str, str]] = {
     "level": "below_top_level",
     "source": "unwanted_proposals",
     "nudges": "many_follow_ups",
-}
-#: How many of the last runs or proposals before it the rule that asks for each kind of
-#: goal looks at: the goal's baseline.
-LOOK: Final[dict[str, int]] = {
-    "level": capability.WINDOW,
-    "source": SOURCE_LOOK,
-    "nudges": NUDGES_LOOK,
 }
 
 
@@ -286,19 +282,20 @@ def _bet(
     )
 
 
-def _last(store: FolioStore, goal: Goal, until_ms: int) -> list[Any]:
+def _last(store: FolioStore, goal: Goal, until_ms: int, look: int) -> list[Any]:
     """The last of what a goal of this kind counts that had ended by ``until_ms``, the newest
-    first: as many as its rule looks at (:data:`LOOK`) and its guardrail's baseline counts
-    (``span``), read from ``folio.db``. Blocking."""
-    return _rows(store, goal, until_ms=until_ms, limit=max(LOOK[goal.kind], goal.span))
+    first: as many as its rule looks at (``look``, the policy's) and its guardrail's
+    baseline counts (``span``), read from ``folio.db``. Blocking."""
+    return _rows(store, goal, until_ms=until_ms, limit=max(look, goal.span))
 
 
-def _looked(goal: Goal, last: Sequence[Any]) -> Goal:
+def _looked(goal: Goal, last: Sequence[Any], look: int = capability.WINDOW) -> Goal:
     """What a goal holds from the moment it opens of the rows the rule that asks for it
-    looked at (``last``, the newest first): its baseline over the first :data:`LOOK`, the
-    ids behind its trigger (those, or for a source the ones among them that were declined or
-    discarded), and its guardrail's baseline over the first ``span``."""
-    looked, rail, spanned = last[: LOOK[goal.kind]], GUARDS[goal.kind], last[: goal.span]
+    looked at (``last``, the newest first): its baseline over the first ``look`` (a level
+    goal's: :data:`.capability.WINDOW`), the ids behind its trigger (those, or for a source
+    the ones among them that were declined or discarded), and its guardrail's baseline over
+    the first ``span``."""
+    looked, rail, spanned = last[:look], GUARDS[goal.kind], last[: goal.span]
     behind = [p for p in looked if p.state in record.UNWANTED] if goal.kind == "source" else looked
     ids = [str(item.id) for item in behind]
     goal.baseline = {"counted": len(looked), "value": _read(goal.metric, looked)}
@@ -331,34 +328,41 @@ def _wanted(store: FolioStore, project: str, levels: list[Run], until_ms: int) -
             unit="runs",
         )
         wanted.append(_looked(goal, [run for run in levels if run.level == level_now]))
+    rules = policy.current()
+
+    def value(name: str) -> int:
+        return int(rules.get(name))
+
+    source_look, nudges_look = value("goal.source_look"), value("goal.nudges_look")
+    nudges_open_above = value("goal.nudges_open_above")
     for source in record.OWN_SOURCES:
         goal = _bet(
             project,
             "source",
             source,
             metric="bad_proposals",
-            target=SOURCE_TARGET,
-            span=SOURCE_SPAN,
+            target=value("goal.source_target"),
+            span=value("goal.source_span"),
             unit="proposals",
         )
-        last = _last(store, goal, until_ms)
-        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]
-        if len(unwanted) >= SOURCE_OPEN_AT:
-            wanted.append(_looked(goal, last))
+        last = _last(store, goal, until_ms, source_look)
+        unwanted = [p for p in last[:source_look] if p.state in record.UNWANTED]
+        if len(unwanted) >= value("goal.source_open_at"):
+            wanted.append(_looked(goal, last, source_look))
     goal = _bet(
         project,
         "nudges",
         "",
         metric="median_nudges",
-        target=NUDGES_TARGET,
-        span=NUDGES_SPAN,
+        target=value("goal.nudges_target"),
+        span=value("goal.nudges_span"),
         unit="runs",
     )
-    last = _last(store, goal, until_ms)
-    ended = last[:NUDGES_LOOK]
+    last = _last(store, goal, until_ms, nudges_look)
+    ended = last[:nudges_look]
     middle = record.median([record.nudges_of(r) for r in ended])
-    if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:
-        wanted.append(_looked(goal, last))
+    if len(ended) >= nudges_look and middle > nudges_open_above:
+        wanted.append(_looked(goal, last, nudges_look))
     return wanted
 
 
