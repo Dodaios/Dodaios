@@ -483,7 +483,7 @@
         "same": "Keine Veränderung: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor."
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
-      "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
+      "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt, auch der jüngste.",
       "sources": "Woher die Vorschläge kommen",
       "source": {
         "proposed": "vorgeschlagen: {n}",
@@ -511,7 +511,7 @@
         "declined": "Vom Agenten abgelehnt"
       },
       "standing": {
-        "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
+        "losing": "Lässt nach: Vor einem der letzten fünf Läufe war sie beherrscht, jetzt nicht mehr.",
         "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
       },
       "last_one": "Der letzte Lauf",
