@@ -151,7 +151,18 @@ well, which it has mastered or is losing ground on, which kinds of work and
 sources of ideas it is resting, and the lessons it gives the next coding agent.
 When it misses a goal it set itself, it first looks for the cause; a miss by
 chance, or while the project, its checks or the coding agent's tools were
-broken, leaves no lesson.
+broken, leaves no lesson. A lesson goes first to work of the same kind. If the
+work it was given to is merged as built less often than the same kind of work
+without it, by more than chance, your assistant stops giving it and it leaves this
+list. It is archived, not deleted. Your assistant checks this on the first 8, 16,
+32 and more runs given the lesson, in the order they started, and only once all
+of them have ended, so quick failures are not counted before work still waiting
+for your review. Runs that were stopped, or failed before a coding agent was
+asked, count for no lesson: a lesson is judged on the runs it lets finish, so one
+that turns runs that would be stopped into failures looks worse than it is. Over
+its whole life, a lesson that makes no difference is dropped less than once in
+10, as long as that kind of work does not get easier or harder over time; in
+simulated runs, less than once in 20.
 
 ## Answer the Weekly Question
 

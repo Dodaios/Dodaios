@@ -377,6 +377,10 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
             return ""
     _note(deps, run, "stage", deps.say("journal.worktree", branch=branch))
     tests = list(getattr(brief, "test_commands", []) or [])
+    # The lessons of the kind of work the run was started in first (``lesson_worth.py``);
+    # what they were is written down once the prompt was sent.
+    warnings = store.offer(project.key, goal_of(proposal), cell=run.cell)
+    found = store.offer(project.key, goal_of(proposal), cell=run.cell, kind=established.KIND)
     prompt = compose_prompt(
         proposal=proposal,
         project=project,
@@ -386,8 +390,8 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         host=host,
         mode=run.mode,
         brief_text=brief.render(),
-        lessons=store.recall(project.key, goal_of(proposal)),
-        facts=store.recall(project.key, goal_of(proposal), kind=established.KIND),
+        lessons=[lesson.text for lesson in warnings],
+        facts=[fact.text for fact in found],
         known_checks=[c.command for c in store.checks(project.key, states=("active",))[:5]],
         tests=[commands.runnable(cmd) for cmd in tests],
     )
@@ -399,6 +403,7 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
     )
     store.save_run(run, stage="coding", session_id=session_id)
     turn_id = str(await deps.thread.send(session_id, prompt))
+    store.offered(run, [lesson.id for lesson in (*warnings, *found)])
     _note(deps, run, "stage", deps.say("journal.coding", agent=str(run.data["agent"])))
     return turn_id
 

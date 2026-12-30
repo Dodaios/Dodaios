@@ -50,6 +50,9 @@ _BUILD_ROWS: Final = 200
 _CHANGE_ROWS: Final = 200
 #: Lessons read from ``folio.db``. Folio's page shows 40; the book pages further.
 _LESSON_ROWS: Final = 200
+#: And the lessons Folio archived last, however old: a lesson is archived only after many
+#: runs with it, so the newest lessons seldom hold one.
+_ARCHIVED_LESSON_ROWS: Final = 50
 
 #: Vault audit actions that write a memory, and the one that ends it in place.
 _WRITES: Final = frozenset({"add", "supersede"})
@@ -287,7 +290,7 @@ def _folio(request: Request) -> Reader | None:
             {
                 "paused": folio.paused(),
                 "first_visit": not folio.confirmed(),
-                "lessons": store.lessons(limit=_LESSON_ROWS),
+                "lessons": store.lessons(limit=_LESSON_ROWS, archived=_ARCHIVED_LESSON_ROWS),
                 "checks": [
                     {**checks.to_json(check), "created_ms": getattr(check, "created_ms", 0)}
                     for check in store.checks()

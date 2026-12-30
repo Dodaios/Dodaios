@@ -2186,12 +2186,13 @@ _OLD_RUNS = (
 
 
 def _old_file(path: Path) -> Path:
-    """A ``folio.db`` as origin/main wrote it, before runs held their cell, their level and
-    how they ended in columns: one proposal ``q`` at level 3, and :data:`_OLD_RUNS`."""
+    """A ``folio.db`` as origin/main wrote it, before runs held their cell, their level, how
+    they ended and whether this version opened them in columns: one proposal ``q`` at level
+    3, and :data:`_OLD_RUNS`."""
     added = (
         ",\n    cell       TEXT NOT NULL DEFAULT '',\n    level      INTEGER NOT NULL DEFAULT 1,"
-        "\n    corrected  INTEGER NOT NULL DEFAULT 0,\n    nudges     INTEGER NOT NULL DEFAULT 0"
-        "\n);\nCREATE INDEX IF NOT EXISTS runs_state"
+        "\n    corrected  INTEGER NOT NULL DEFAULT 0,\n    nudges     INTEGER NOT NULL DEFAULT 0,"
+        "\n    keeps_record INTEGER NOT NULL DEFAULT 0\n);\nCREATE INDEX IF NOT EXISTS runs_state"
     )
     assert added in store_mod._SCHEMA
     old = store_mod._SCHEMA.replace(added, "\n);\nCREATE INDEX IF NOT EXISTS runs_state")
@@ -2249,9 +2250,10 @@ def test_a_file_whose_opening_stopped_midway_is_brought_up_to_date_when_it_opens
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, column: str, after: int
 ) -> None:
     """Opening a file from before is stopped (as a crash, a full disk or a locked file stop
-    it) right after the column is added, or while it is filled. Each column is added and
-    filled in one transaction, so the file keeps neither or both, and the next opening
-    gives every run the cell and the level a first opening that went through gives."""
+    it) right after the column is added, or while it is filled. Every column is added and
+    filled in the one transaction that brings the file up to date (``FolioStore._migrate``),
+    so the file keeps none of them, and the next opening gives every run the cell and the
+    level a first opening that went through gives."""
     clean = FolioStore(_old_file(tmp_path / "clean.db"))
     wanted = {run.id: (run.cell, run.level) for run in clean.runs(project="k")}
     clean.close()
@@ -2274,9 +2276,7 @@ def test_a_file_whose_opening_stopped_midway_is_brought_up_to_date_when_it_opens
     raw = sqlite3.connect(path)
     have = {str(row[1]) for row in raw.execute("PRAGMA table_info(runs)")}
     raw.close()
-    added = ("cell", "level", "corrected")
-    before = added[: added.index(column)]
-    assert [name in have for name in added] == [name in before for name in added], have
+    assert not have & {"cell", "level", "corrected", "nudges", "keeps_record"}, have
     again = FolioStore(path)
     assert {run.id: (run.cell, run.level) for run in again.runs(project="k")} == wanted
     assert wanted["of-q"] == ("idea/feature/3", 3)

@@ -281,7 +281,9 @@ A failing check on the pull request goes back to the agent too, at most twice.
 
 ## What Folio keeps (`folio.db`)
 
-One SQLite file in the data directory; no embeddings, no vector index.
+One SQLite file in the data directory; no embeddings, no vector index. Its tables
+and the rows read from them are declared in `tables.py`; `store.py` writes and reads
+them.
 
 | Table | Holds |
 | --- | --- |
@@ -291,10 +293,11 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
-| `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
+| `runs` | branch, thread, checks, critic verdict, pull request, and the kind of work it was started in; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a goal missed for a cause other than chance or the surroundings says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a goal missed for a cause other than chance or the surroundings says; per lesson the kind of work it was learned in, the run it came from, how many prompts held it and the kinds of work of their runs, how many runs its prompts were sent to, the verdict of its last look and how many of those its next one takes, and whether it is active or archived |
+| `cell_ends`, `lesson_ends`, `run_ends`, `lesson_runs` | what a lesson is judged by, counted as runs end: per kind of work its settled runs; per lesson and kind of work the runs that held it, the runs from before it with no record of their prompt, and the run it came from; per ended run, in the order runs were opened, its kind of work and whether it merged as built; per lesson the runs its prompts were sent to, in the order they were opened (`lesson_worth.py`) |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 | `worth` | the weekly question "was it worth it?": what was asked about, when, until when, and the answer and sentence if the person gave them (`worth.py` owns this table) |
@@ -314,8 +317,9 @@ check that keeps failing is archived: the failure that puts its failures 3
 above its passes archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
-front of the next agent that works on something similar in that project.
-There are two kinds, and the prompt lists them under two headings:
+front of the next agent that works on something similar in that project,
+those of its own kind of work first (below, "A lesson earns its place"). There
+are two kinds, and the prompt lists them under two headings:
 
 - a **warning** says what went wrong ("What earlier runs in this project
   taught");
@@ -341,19 +345,37 @@ types in is never dropped this way. Only a declined run settles a finding: a
 check that passed on a failed or rejected change says nothing about whether
 the idea was right.
 
-**Runs from earlier versions.** When the file opens, a run an earlier version
-wrote down as failed because the agent changed nothing is read as declined.
-One written down as failed because the coding CLI kept failing is read as
-stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`). A run from before runs held their
-cell and level gets the cell of its proposal and that cell's level; one whose
-proposal is gone keeps no cell and gets the level it kept, else 1; and each
-run's `corrected` and follow-up orders are read from its data into columns
-(`_add_run_cells`, `_add_run_level`, `_add_run_ends`). Each is done once, in <!-- rule: store.old-run-cell --> <!-- rule: store.old-run-level --> <!-- rule: store.old-run-ends -->
-one transaction with the column it fills, so a file whose opening was stopped
-midway (a crash, a full disk, a locked file) is brought up to date the next
-time it opens. Lessons written before there were two kinds are warnings; <!-- rule: store.migration-in-one-transaction -->
-nothing is derived for runs that ended before.
+An archived lesson still settles its finding: archiving takes a lesson out of
+the prompts, it does not say the finding was wrong.
+
+**Runs from earlier versions.** As a file this version has not counted opens (a
+file from before, or one an earlier version wrote since), a run an earlier
+version wrote down as failed because the agent changed nothing is read as
+declined. One written down as failed because the coding CLI kept failing is
+read as stopped: its proposal is offered again and its lesson is dropped
+(`store.py`, `_adopt_declined` and `_adopt_crashed`). Only an earlier version's
+runs (`runs.keeps_record` 0), and only then, before the counts: this version
+still writes that note for a standstill whose last turn alone ended in an error
+of the coding CLI, a failure it keeps as one. (`origin/main` reads such
+failures of its own as stopped on every open; that is left to main.) When an
+earlier version wrote runs since this one counted the file (a downgrade), what
+that version may not have kept is filled in first (a file counted for the first
+time gets it from the steps that add the columns, below): a run it opened gets the cell
+of its proposal where it has none and that cell's level, and every run, since it
+may have ended one this version opened, how it ended from its data
+(`_fill_earlier_runs`). A run from <!-- rule: lessons.earlier-runs-refilled -->
+before runs held their cell and level gets the cell of its proposal and that
+cell's level; one whose proposal is gone keeps no cell and gets the level it
+kept, else 1; and each run's `corrected` and follow-up orders are read from its
+data into columns (`_add_run_cells`, `_add_run_level`, `_add_run_ends`). Each is <!-- rule: store.old-run-cell --> <!-- rule: store.old-run-level --> <!-- rule: store.old-run-ends -->
+done once, inside the one transaction that brings the file up to date
+(`_migrate`), so a file whose opening was stopped midway (a crash, a full
+disk, a locked file) is brought up to date the next time it opens. Lessons <!-- rule: store.migration-in-one-transaction -->
+written before there were two kinds are warnings; nothing is derived for runs
+that ended before. A lesson written before lessons had a kind of work takes it
+from the run it came from (one without a run applies to the whole project), and
+starts active with no uses, shown nowhere: what earlier prompts held was never
+written down.
 
 ## The level
 
@@ -402,7 +424,10 @@ part of the yardstick, and the 2 goals a project may have open at once
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
-level of a proposal; a run is in the cell it was started in (`runs.cell`).
+level of a proposal; a run is in the cell it was started in (`runs.cell`): a
+counter-check that changes the proposal's kind or level after that changes the
+proposal, not the run. The record, the choice of the next run, the level and
+the lessons all file a run by that cell.
 Per cell the record counts all the runs that came to an end, however far back
 they lie: merged unchanged ("clean"), merged after the person changed it,
 closed or rejected, failed, declined, and the median number of follow-up
@@ -1021,6 +1046,289 @@ rendered page). Here each names the test that shows it and the mutants of
 | `goals.yardstick-as-shipped` | `tests/unit/folio/test_folio_learning.py::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with[in-effect]` | `goal-target-from-the-policy`, `goal-look-from-the-policy` |
 | `goals.unmeasured-values-rest` | `tests/unit/folio/test_folio_policy_rules.py::test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one[rest.after-4]` | `unmeasured-value-in-effect` |
 | `check.ruff-runs-or-the-check-stops` | `tests/unit/ci/test_folio_mutation_check.py::test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names[ruff-not-installed]` | `ruff-failure-reads-as-no-names` |
+
+### A lesson earns its place (`lesson_worth.py`)
+
+A lesson stays in front of coding agents only while its runs do not end worse
+with it than without it. Each lesson carries: <!-- rule: lessons.place -->
+
+- its **kind of work**: the cell (`source/kind/level`) of the proposal whose
+  run taught it. A lesson no run taught (a missed goal's) applies to the whole
+  project; <!-- rule: lessons.cell-of-its-run -->
+- the **run** it came from;
+- its **uses**: how many prompts sent to a coding agent held it, and the kinds
+  of work of their runs (`shown_in`). These rise, and the run writes down which <!-- rule: lessons.uses -->
+  lessons its prompt held, only once the prompt was sent; a prompt that never
+  reached an agent counts nothing. The idea step reads lessons too, but starts <!-- rule: lessons.uses-after-send --> <!-- rule: lessons.prompt-written -->
+  no run and counts no use; <!-- rule: lessons.idea-step-no-use -->
+- its **state**: active, or archived with the counts that archived it.
+
+**Its own kind of work first.** A run is offered the active lessons of its own
+cell that share words with its task, best first, at most 4 of each kind. <!-- rule: lessons.offered-by-words --> <!-- rule: lessons.four-a-kind -->
+Lessons from the rest of the project (other cells, and those of the whole
+project) are offered only when none of its own cell matches. <!-- rule: lessons.own-cell-first --> <!-- rule: lessons.established-own-cell-first -->
+
+**Where it applies.** A lesson applies in its own cell and in every cell whose
+runs it was put in front of (offered there because none of that cell's own
+lessons matched); a lesson without a cell applies in every cell of the project. <!-- rule: lessons.applies-in --> <!-- rule: lessons.project-wide -->
+A run's cell is the one it was started in, kept with the run: the cell it is
+offered lessons for, the one a lesson it taught is of, and the one it is counted
+in, even when its proposal's kind or level changes later. <!-- rule: lessons.run-cell --> <!-- rule: lessons.offered-by-run-cell -->
+
+**Worth, in counts.** Among the settled runs of the cells it applies in, leaving
+out the run it came from: *with it* are the runs whose first prompt held it;
+*without it* are the runs whose first prompt Folio wrote down without it, and an
+earlier version's runs that started before it existed. An earlier version kept <!-- rule: lessons.with-without -->
+no record of what a prompt held; its runs are those this version did not open
+(`runs.keeps_record`, written 1 by `open_run` and left 0 by every other version,
+so no clock decides it). On neither side: a run of <!-- rule: lessons.earlier-version -->
+this version that ended before its prompt was sent (its worktree could not be
+made, its proposal was gone, no coding CLI started), as a stopped run, and an
+earlier version's run that started after the lesson. A lesson written in the <!-- rule: lessons.pre-prompt-neither --> <!-- rule: lessons.earlier-after-neither -->
+millisecond a run started counts as written first. A later prompt to a run <!-- rule: lessons.tie-run-end --> <!-- rule: lessons.tie-new-lesson --> <!-- rule: lessons.tie-look -->
+that starts its coding agent again (its chat was lost) counts as a use of the
+lessons it holds, not as a run with them, and so does every prompt this version
+sends to an earlier version's run. Each side reads "x of n merged as <!-- rule: lessons.first-prompt --> <!-- rule: lessons.earlier-no-record -->
+built", in all and cell by cell. The
+counts are kept as runs end (`cell_ends`, `lesson_ends`, and `run_ends`, one
+narrow row per ended run in the order runs were opened): `FolioStore.save_run`
+counts a run when it reaches an end, or no longer when it leaves one, in the
+same transaction, and a new lesson takes the runs from before it at once. Nothing <!-- rule: lessons.kept-as-runs-end --> <!-- rule: lessons.new-lesson-takes-before -->
+else changes a run this version counted: what an earlier version wrote down is
+read anew (below, "Runs from earlier versions") only as a file is counted. <!-- rule: lessons.one-write-path --> <!-- rule: lessons.read-anew-once -->
+Reading them costs the cells a
+lesson applies in and what changed, never the history: every run however old
+counts, not only the newest 400 runs a page of the record once held, nor the
+newest 800 proposals the page lists (`record.PROPOSALS_READ`). The page reads no run; a <!-- rule: lessons.d3-caps -->
+look reads the kept ends of its own runs and of the runs opened after the last
+of them, and the rows of the runs still under way, all under one hold of the
+store's lock (`FolioStore.look_counts`), and the page reads a lesson's counts <!-- rule: lessons.reads-no-history -->
+under one hold too (`kept_counts`): a run that ends meanwhile, Folio's pass
+running in a worker thread while the event loop ends runs, is in all of what
+they read or in none. A run's end reads the lessons it counts for by index <!-- rule: lessons.one-moment --> <!-- rule: lessons.page-one-moment -->
+(`lessons(run)`, `lessons(project, ts_ms)`), never the whole table. <!-- rule: lessons.run-end-by-index -->
+A look reads the runs under way by `runs_project` (`runs(project, state, ...)`), at the cost of those
+runs: what a pass, the page, a lesson and a run's end take is the same at ten
+times the history (`tests/unit/perf/test_folio_lessons_follow_change.py`). <!-- rule: lessons.under-way-by-index -->
+A file from before is counted when it opens, by the same
+rule, in one transaction: broken off at any point, nothing of it is kept, and
+the next open counts it whole. It is counted again when an earlier version <!-- rule: lessons.old-file-counted --> <!-- rule: lessons.atomic-migration -->
+wrote runs since (a downgrade, then this version again): triggers in the file
+count every write to `runs` (`meta` `runs_written`), whatever version writes,
+and the count is past the one the counts were kept through
+(`lessons_counted_through`), whatever the clocks said. Runs that earlier version <!-- rule: lessons.downgrade -->
+ran are an earlier version's runs: an ended one counts without a lesson written
+after it started, and one still open two weeks after it opened counts at a look
+as a failure without such a lesson, as the lesson would most like it. <!-- rule: lessons.downgrade-runs -->
+
+**Judged at fixed looks.** Look 1 takes the first 8 runs whose first prompt held
+the lesson, in the order they were opened (`lesson_runs`, by `started_ms`, then
+id); look 2 the first 16, look 3 the first 32, and so on (`MIN_RUNS`, then
+doubling; `look_at`). Which runs a look takes is fixed when their first prompt <!-- rule: lessons.looks -->
+is sent, before anything is known of how they end. It compares them with the <!-- rule: lessons.open-order -->
+runs of the same cells opened before the last of them, and it is taken only
+once every one of these runs has ended: a failure ends at once while a change
+that will merge waits for the person, so counting runs as they ended would put
+the failures first. A lesson is judged on the runs it leaves to end: a run stopped before it <!-- rule: lessons.wait-ended --> <!-- rule: lessons.before-the-last -->
+ended, or one that ended before its prompt was sent, counts on neither side. So <!-- rule: lessons.stopped-neither -->
+a lesson that turns runs that would be stopped into failures reads worse than
+it is, and one that turns failures into stops reads better. A run still open
+two weeks after it was opened (`WAIT_MS`) no longer holds the look back: it
+counts as merged as built when its first prompt held the lesson; as not merged
+when that prompt was written down without it, or was not sent yet; and an
+earlier version's run, which kept no record, as not merged when it started
+before the lesson and on neither side when it started after. A side needs 8 <!-- rule: lessons.wait-ms --> <!-- rule: lessons.wait-ms-with --> <!-- rule: lessons.wait-ms-before-prompt --> <!-- rule: lessons.wait-ms-earlier -->
+runs that ended, or
+the look is spent. So whatever such a run turns out to be (merged, corrected, <!-- rule: lessons.side-needs-8-ended -->
+closed, failed, stopped, or failed before its prompt), the look archives a
+lesson only if the look on how it really ended would, but for a run whose
+first prompt, sent more than two weeks after it opened, holds the lesson: that
+changes which runs the look takes. A look that counted such a run never reads
+"better" (`open` in its counts says how many). <!-- rule: lessons.never-better-open -->
+
+Each look holds the split to a bar of its own (`bar`): 1 in 40 at 8 runs with
+it, 1 in 20 at 16 (`CHANCE`), then half the one before, 1 in 80 at 32, 1 in 160
+at 64, and so on. The first look, 8 runs a side, is the noisiest; by the second <!-- rule: lessons.bars -->
+the runs with it have doubled, so the second gets the largest share. Added up
+over every look of a life, however long, the bars are 1 in 10: a lesson that
+makes no difference is archived less than once in 10 over its whole life, not
+once per look, whatever order its runs end in. That holds as long as a cell's <!-- rule: lessons.bars-tenth --> <!-- rule: lessons.life-bound -->
+chance of merging as built is the same for the runs before the lesson as for the
+runs with it. Folio does not check it: in a cell that grows harder or easier
+over time (stricter tests, a codebase that settles), the runs before a lesson
+are not a fair comparison, and a lesson can be archived, or kept, for what the
+cell did. In the simulated lives below, where the chance does not move, it was
+archived less than once in 20. A look with fewer than 8 runs that ended on
+either side (too few runs without it, or runs with it stopped or still open) is
+spent: it reads "too few runs to say", and the next look takes twice the runs. Between looks a lesson <!-- rule: lessons.too-few --> <!-- rule: lessons.eight-a-side -->
+keeps the verdict of its last look and the counts it was taken on; more runs
+move its counts, not its verdict. Folio's pass (`Folio.learn()`) takes every <!-- rule: lessons.verdict-kept -->
+look whose runs have all ended, in order: a file from before can owe a lesson
+several at once, each taken on its own runs. <!-- rule: lessons.owed-looks --> <!-- rule: lessons.pass-takes-looks -->
+
+**Archived.** At a look, a lesson is archived when its runs merged as built
+less often with it than without it, rarer than the look's bar were the lesson
+no different from its absence. Runs with it are compared only with runs of <!-- rule: lessons.archived-worse --> <!-- rule: lessons.within-chance-kept -->
+their own cell: in one cell this is Fisher's exact test, one-sided, over the two
+counts; over several, each cell's count is added up exactly (the exact form of
+the Mantel-Haenszel test). A chance this close to a bar (within a billionth of <!-- rule: lessons.inside-each-cell --> <!-- rule: lessons.exact-tail -->
+it) is worked out again in whole numbers, so a chance of exactly the bar is not
+rarer than it. At the first look, "1 of 8 against 7 of 8" archives a lesson <!-- rule: lessons.exact-bar -->
+(about 1 in 200), and so does "1 of 8 against 6 of 8" (about 1 in 49); "1 of 8
+against 5 of 8" (about 1 in 17) and "3 of 8 against 5 of 8" do not. At the <!-- rule: lessons.first-look-examples -->
+second, "1 of 16 against 5 of 12" (about 1 in 28) archives it; the same split
+at the first look or the third would not. A lesson <!-- rule: lessons.second-look-example -->
+shown mostly where runs seldom merge, and absent mostly where they usually do,
+is not blamed for that: "6 of 8 against 16 of 20" in one cell and "3 of 30
+against 0 of 2" in another add up to "9 of 38 against 16 of 22", but in
+neither cell did it do worse. An archived lesson is never deleted and never <!-- rule: lessons.not-blamed -->
+offered again, to a coding agent or to the idea step. <!-- rule: lessons.archived-not-offered --> <!-- rule: lessons.archived-not-for-ideas -->
+
+Measured with the real verdict over lives of one lesson (1000 lives per
+setting; 10 runs of its cell before it, then *L* runs, each holding it with
+chance *q* and merging as built with chance *p*): a lesson that makes no
+difference was archived in at most 43 of 1000 lives, for *L* = 60, 150, 400 and
+1000, *q* = 0.3, 0.6 and 0.9 and *p* = 0.2, 0.5 and 0.8, and at most 40 with
+8, 12 or 30 runs before it, *q* = 0.5 and 0.75 and *p* = 0.35 and 0.65. Judged
+after every run against 1 in 20 it was archived in 43 to 282; with 1 in 20 at
+every look, in up to 147. Through the store and the review after every run
+(*q* = 0.6, *p* = 0.5, 150 runs) it was archived in 11 of 300 lives. When a
+change that will merge waits for the person while a failure ends at once (40
+runs of its cell before it, 150 runs, *q* = 0.9, *p* = 0.5, the merge waiting 8
+or 20 runs on average), it was archived in 25 and 23 of 600 lives, against 19
+with no wait; counted as runs ended, as before the looks took the runs in the
+order they opened, it was 73 and 188 of 600. A note
+that drops its cell from 1 in 2 to 1 in 5 (*q* = 0.6) is archived in 595 of
+1000 lives within 60 runs, 846 within 150, 981 within 400 and all 1000 within
+1000, after a median of 26 to 51 runs (through the store, 81 of 100 within
+150 runs); a lesson that lifts its cell from 1 in 2 to 11 in 20 is archived in
+at most 17 of 1000. #2350 asks for a lesson with a worse record "at the stated
+count" to be archived. Read against the counts after every run, that archived
+a lesson that makes no difference 3 to 6 times as often as 1 in 20. So the
+stated count stays 8 runs on each side, the first look, the later looks share
+the bar, and a lesson's whole life is held to 1 in 10 while its cells' chance
+does not drift, measured under 1 in 20. A lesson's yardstick is no value of
+Folio's policy: the look sizes, the bars, `CHANCE`, `MIN_RUNS` and `WAIT_MS` are
+written in `lesson_worth.py`, and a lesson's counts and looks read none of the
+policy's settings (`choice.*`, `cell.*`, `rest.*`, `goal.*`), so a learned value
+changes no look and no verdict. <!-- rule: lessons.yardstick-not-learnable -->
+
+What a lesson is measured with is kernel (`EVIDENCE_PATHS` in
+`dodaios/self_change/surfaces.py`: all of `dodaios/folio/`, which records and
+judges Folio's own work, and `dodaios/core/redact.py`, the mask a run's record
+is written through): `lesson_worth.py` (`MIN_RUNS`, written out there, `CHANCE`,
+the looks, the counts and the review), the modules it reads them through
+(`record.py`, `capability.py`, `store.py`, `tables.py`, the shapes of the
+rows it reads, and `old_counts.py`, the counts a file from before gets) and
+those that write the facts it
+counts and run the review (`builder.py`, `review.py`, `loop.py`). A self-change
+that edits one is refused; a coding run the person sends may still edit them. A
+test walks every import of `lesson_worth.py` and what it reads through, also
+the ones inside a function, so that it reads through nothing outside the
+kernel. <!-- rule: lessons.kernel -->
+
+**Never written.** A missed goal whose cause was judged `chance` or
+`surroundings` leaves no lesson: nothing about the work explains it. The
+autopsy keeps that rule (above, "Why a goal was missed"): it writes the goal's
+lesson only for the other causes.
+
+`GET /api/folio` carries the newest 40 lessons and, apart from them, the 20
+archived last however old (`LISTED`, `ARCHIVED_LISTED`): a lesson is archived
+only after 8 prompts and 8 settled runs with it, so by then it is seldom among
+the newest. Each comes with `cell`, `runs` (the run it came from), `uses`, <!-- rule: lessons.api-listed --> <!-- rule: lessons.archived-listed-by-age -->
+`shown_in`, `state`, `archived_ms` and `worth`, the verdict of its last look
+and the counts it was taken on: `{"verdict", "look", "judged_at", "open",
+"with": {"clean", "of"}, "without": {"clean", "of"}, "cells": [{"cell",
+"with", "without"}], "needed", "now", "next"}`. `verdict` is `too_few`,
+`worse`, `better` (the same rule the other way) or `unclear`; `look` is which
+look it was (0 before the first, when the verdict is `too_few` and the counts
+are those as they stand), `judged_at` the runs opened with it that it took, so
+the page can say "judged at 16 runs", and `open` how many runs it counted
+though they had not ended after two weeks; `now` holds `with`, `without` and
+`cells` as they stand; `next` is how many runs opened with it the next look
+takes (0 once archived). The page lists only active lessons. <!-- rule: lessons.api-worth --> <!-- rule: lessons.page-active-only -->
+
+#### Rules and their guards
+
+Each rule line above ends with an invisible marker; its row names the test that checks
+it and the mutants of `scripts/ci/folio_mutation_check.py` that test kills
+(`tests/unit/folio/test_folio_rule_map.py` holds the two to each other).
+
+| Rule | Test | Mutant |
+|---|---|---|
+| lessons.place | `tests/unit/folio/test_lesson_worth.py::test_a_worse_record_at_the_stated_count_archives_the_lesson` | worse-is-never-archived |
+| lessons.cell-of-its-run | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_takes_the_cell_of_the_run_it_came_from` | lesson-cell-not-its-runs |
+| lessons.uses | `tests/unit/folio/test_folio_world_scenarios.py::test_a_use_is_counted_for_each_prompt_that_held_the_lesson` | uses-not-counted |
+| lessons.uses-after-send | `tests/unit/folio/test_lesson_worth.py::test_no_use_is_counted_when_the_prompt_never_reached_the_agent` | use-counted-before-the-send |
+| lessons.prompt-written | `tests/unit/folio/test_lesson_worth.py::test_offered_counts_each_prompt_and_the_run_keeps_what_it_held` | prompt-not-written-down |
+| lessons.idea-step-no-use | `tests/unit/folio/test_lesson_worth.py::test_the_idea_step_is_never_given_an_archived_lesson` | reading-counts-a-use |
+| lessons.offered-by-words | `tests/unit/folio/test_folio_world_scenarios.py::test_a_lesson_reaches_the_cell_it_is_about` | recall-finds-nothing, prompt-without-lessons |
+| lessons.four-a-kind | `tests/unit/folio/test_lesson_worth.py::test_a_run_is_offered_at_most_four_lessons_of_each_kind[warning]` | five-lessons-of-a-kind |
+| lessons.own-cell-first | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_preferred_inside_its_cell` | lesson-outside-its-cell |
+| lessons.established-own-cell-first | `tests/unit/folio/test_lesson_worth.py::test_what_earlier_runs_established_is_offered_inside_its_cell_too` | established-outside-its-cell |
+| lessons.applies-in | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of` | lesson-judged-only-in-its-own-cell, shown-in-not-kept |
+| lessons.project-wide | `tests/unit/folio/test_lesson_worth.py::test_the_page_counts_a_lesson_in_every_cell_it_was_shown_in_not_its_origin_run` | lesson-of-the-project-counted-nowhere |
+| lessons.run-cell | `tests/unit/folio/test_lesson_worth.py::test_a_run_keeps_the_cell_it_was_started_in` | shown-in-from-the-proposals-cell |
+| lessons.offered-by-run-cell | `tests/unit/folio/test_lesson_worth.py::test_a_run_is_offered_the_lessons_of_the_cell_it_was_started_in` | offered-by-the-proposals-cell |
+| lessons.with-without | `tests/unit/folio/test_lesson_worth.py::test_worth_counts_runs_with_it_and_without_it` | origin-opened-with-its-lesson, origin-held-its-own-lesson, origin-counted-when-it-ends, clean-runs-without-it-not-counted, earlier-version-runs-dropped |
+| lessons.earlier-version | `tests/unit/folio/test_lesson_worth.py::test_which_runs_are_an_earlier_versions_needs_no_clock[1000000000]` | run-opened-unmarked |
+| lessons.pre-prompt-neither | `tests/unit/folio/test_lesson_worth.py::test_a_run_that_failed_before_its_prompt_was_sent_counts_on_neither_side` | prompt-failure-counted-without |
+| lessons.earlier-after-neither | `tests/unit/folio/test_lesson_worth.py::test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say` | later-runs-with-no-record-counted, old-file-counts-later-runs |
+| lessons.tie-run-end | `tests/unit/folio/test_lesson_worth.py::test_a_run_that_started_as_its_lesson_was_written_counts_the_same_kept_and_counted_again` | tie-counted-as-before, old-file-tie-counted-as-before |
+| lessons.tie-new-lesson | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_written_as_an_earlier_versions_run_started_counts_it_on_neither_side` | lesson-takes-a-late-run |
+| lessons.tie-look | `tests/unit/folio/test_lesson_worth.py::test_a_look_counts_an_earlier_versions_run_of_its_lessons_millisecond_on_neither_side` | later-tie-counted-as-before |
+| lessons.first-prompt | `tests/unit/folio/test_lesson_worth.py::test_a_run_counts_for_the_lessons_of_its_first_prompt_only` | later-prompt-joins-its-lessons, later-prompt-rewrites-the-record |
+| lessons.earlier-no-record | `tests/unit/folio/test_lesson_worth.py::test_an_earlier_versions_run_keeps_no_record_of_a_prompt_this_version_sends` | earlier-versions-run-recorded-late |
+| lessons.kept-as-runs-end | `tests/unit/folio/test_lesson_worth.py::test_the_counts_kept_as_runs_end_are_those_the_table_holds` | run-end-not-taken-back, a-changed-end-counted-twice, bare-run-counted-for-later-lessons, origin-counted-when-it-ended-before |
+| lessons.new-lesson-takes-before | `tests/unit/folio/test_lesson_worth.py::test_worth_counts_runs_with_it_and_without_it` | runs-from-before-not-counted |
+| lessons.one-write-path | `tests/unit/folio/test_lesson_worth.py::test_the_kept_counts_are_a_recount_of_the_table_after_every_step` | adoption-reads-this-versions-runs, run-of-an-earlier-version-unseen, write-of-an-earlier-version-unseen |
+| lessons.read-anew-once | `tests/unit/folio/test_lesson_worth.py::test_opening_a_file_this_version_counted_writes_no_run` | adoption-on-every-open |
+| lessons.d3-caps | `tests/unit/folio/test_lesson_worth.py::test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_reads` | review-reads-the-newest-lessons, runs-from-before-not-counted |
+| lessons.reads-no-history | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_shown_and_judged_without_reading_a_run_that_ended` | judged-on-every-pass |
+| lessons.one-moment | `tests/unit/folio/test_lesson_worth.py::test_a_look_reads_its_counts_at_one_moment_while_runs_end` | look-reads-at-two-moments |
+| lessons.page-one-moment | `tests/unit/folio/test_lesson_worth.py::test_the_page_reads_a_lessons_counts_at_one_moment_while_runs_end` | page-reads-at-two-moments |
+| lessons.run-end-by-index | `tests/unit/perf/test_folio_lessons_follow_change.py::test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_history` | run-end-scans-the-lessons, run-end-scans-lessons-by-time |
+| lessons.under-way-by-index | `tests/unit/perf/test_folio_lessons_follow_change.py::test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_history` | runs-under-way-read-by-start |
+| lessons.earlier-runs-refilled | `tests/unit/folio/test_lesson_worth.py::test_the_kept_counts_are_a_recount_of_the_table_after_every_step` | earlier-runs-not-refilled, earlier-ends-not-refilled |
+| lessons.old-file-counted | `tests/unit/folio/test_lesson_worth.py::test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say` | old-file-not-counted, old-file-loses-the-order, old-file-counts-the-origin |
+| lessons.atomic-migration | `tests/unit/folio/test_lesson_worth.py::test_a_migration_broken_off_anywhere_is_done_whole_on_the_next_open` | migration-not-in-one-transaction, migration-commits-between-steps |
+| lessons.downgrade | `tests/unit/folio/test_lesson_worth.py::test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_again` | downgrade-not-counted-again, every-open-counts-again, write-of-an-earlier-version-unseen |
+| lessons.downgrade-runs | `tests/unit/folio/test_lesson_worth.py::test_an_earlier_versions_run_open_two_weeks_counts_as_a_failure_without_a_later_lesson` | open-earlier-run-left-out |
+| lessons.looks | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_judged_only_when_its_runs_with_it_reach_8_16_32` | looks-not-doubling, no-look-ever-due |
+| lessons.open-order | `tests/unit/folio/test_lesson_worth.py::test_a_look_takes_the_first_runs_opened_with_it_once_every_one_has_ended` | look-by-end-order |
+| lessons.wait-ended | `tests/unit/folio/test_lesson_worth.py::test_a_look_takes_the_first_runs_opened_with_it_once_every_one_has_ended` | look-before-its-runs-ended |
+| lessons.before-the-last | `tests/unit/folio/test_lesson_worth.py::test_a_look_takes_the_first_runs_opened_with_it_once_every_one_has_ended` | later-runs-held-not-taken-back |
+| lessons.stopped-neither | `tests/unit/folio/test_lesson_worth.py::test_a_run_stopped_before_it_ended_counts_on_neither_side` | stopped-run-counted, stopped-run-waited-for |
+| lessons.wait-ms | `tests/unit/folio/test_lesson_worth.py::test_a_run_still_open_two_weeks_after_it_opened_counts_as_the_lesson_would_like_it` | a-look-waits-for-ever |
+| lessons.wait-ms-with | `tests/unit/folio/test_lesson_worth.py::test_a_run_still_open_two_weeks_after_it_opened_counts_as_the_lesson_would_like_it` | open-run-without-it-counted-merged |
+| lessons.wait-ms-before-prompt | `tests/unit/folio/test_lesson_worth.py::test_a_run_whose_prompt_was_not_sent_in_two_weeks_counts_as_a_failure_without_it` | open-run-before-its-prompt-left-out |
+| lessons.wait-ms-earlier | `tests/unit/folio/test_lesson_worth.py::test_an_earlier_versions_run_open_two_weeks_counts_as_a_failure_without_a_later_lesson` | open-earlier-run-left-out |
+| lessons.side-needs-8-ended | `tests/unit/folio/test_lesson_worth.py::test_a_look_whose_runs_that_ended_are_too_few_is_spent_whatever_the_open_ones_do` | open-runs-fill-a-side, open-runs-counted-against-it |
+| lessons.never-better-open | `tests/unit/folio/test_lesson_worth.py::test_a_run_still_open_two_weeks_after_it_opened_counts_as_the_lesson_would_like_it` | better-from-runs-not-ended |
+| lessons.bars | `tests/unit/folio/test_lesson_worth.py::test_the_looks_are_taken_at_8_16_32_runs_with_it_against_1_in_40_20_80_160` | looks-counted-wrong, second-look-at-the-first-looks-bar, first-look-at-the-second-looks-bar, later-looks-not-halved, chance-laxer |
+| lessons.bars-tenth | `tests/unit/folio/test_lesson_worth.py::test_the_looks_are_taken_at_8_16_32_runs_with_it_against_1_in_40_20_80_160` | bars-add-past-a-tenth |
+| lessons.yardstick-not-learnable | `tests/unit/folio/test_lesson_worth.py::test_no_learnable_value_of_folios_policy_moves_how_a_lesson_is_judged` | lesson-looks-from-the-policy |
+| lessons.life-bound | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_that_makes_no_difference_is_archived_less_than_once_in_20_in_its_life` | later-looks-not-halved |
+| lessons.too-few | `tests/unit/folio/test_lesson_worth.py::test_a_look_with_too_few_runs_without_it_is_spent` | too-few-decides |
+| lessons.eight-a-side | `tests/unit/folio/test_lesson_worth.py::test_a_verdict_needs_eight_settled_runs_on_each_side` | too-few-decides, min-runs-lowered, min-runs-raised |
+| lessons.verdict-kept | `tests/unit/folio/test_lesson_worth.py::test_get_api_folio_names_the_last_look_and_keeps_its_verdict_until_the_next` | page-forgets-the-last-look |
+| lessons.owed-looks | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_owed_several_looks_takes_them_in_order_in_one_pass` | owed-looks-one-a-pass |
+| lessons.pass-takes-looks | `tests/unit/folio/test_lesson_worth.py::test_folios_pass_takes_the_look_and_an_archive_tells_the_page` | archive-not-reported |
+| lessons.archived-worse | `tests/unit/folio/test_lesson_worth.py::test_a_worse_record_at_the_stated_count_archives_the_lesson` | worse-is-never-archived, runs-with-it-not-counted |
+| lessons.within-chance-kept | `tests/unit/folio/test_lesson_worth.py::test_a_worse_record_within_chance_keeps_the_lesson_with_its_verdict` | worse-by-any-margin |
+| lessons.inside-each-cell | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_compared_with_its_absence_inside_each_cell_never_across_them` | worth-added-up-over-cells |
+| lessons.exact-tail | `tests/unit/folio/test_lesson_worth.py::test_the_chance_over_several_cells_is_worked_out_exactly` | exact-chance-miscounted, chance-of-one-cell |
+| lessons.exact-bar | `tests/unit/folio/test_lesson_worth.py::test_exactly_the_bar_is_not_rarer_than_it` | boundary-in-floating-point |
+| lessons.first-look-examples | `tests/unit/folio/test_lesson_worth.py::test_the_verdict_at_the_first_look` | first-look-at-the-second-looks-bar |
+| lessons.second-look-example | `tests/unit/folio/test_lesson_worth.py::test_the_second_look_archives_what_chance_seldom_does` | second-look-at-the-first-looks-bar |
+| lessons.not-blamed | `tests/unit/folio/test_lesson_worth.py::test_a_lesson_is_compared_with_its_absence_inside_each_cell_never_across_them` | worth-added-up-over-cells |
+| lessons.archived-not-offered | `tests/unit/folio/test_lesson_worth.py::test_an_archived_lesson_is_not_offered` | archived-still-offered |
+| lessons.archived-not-for-ideas | `tests/unit/folio/test_lesson_worth.py::test_the_idea_step_is_never_given_an_archived_lesson` | idea-step-reads-archived |
+| lessons.kernel | `tests/unit/folio/test_lesson_worth.py::test_no_self_change_can_edit_anything_a_lesson_is_measured_with` | lesson-reads-outside-the-kernel |
+| lessons.api-listed | `tests/unit/folio/test_lesson_worth.py::test_get_api_folio_shows_an_archived_lesson_behind_more_newer_lessons_than_it_lists` | archived-lessons-not-listed |
+| lessons.archived-listed-by-age | `tests/unit/folio/test_lesson_worth.py::test_the_lessons_archived_last_are_listed_however_old` | archived-listed-by-age |
+| lessons.api-worth | `tests/unit/folio/test_lesson_worth.py::test_get_api_folio_names_the_last_look_and_keeps_its_verdict_until_the_next` | page-reads-no-cells |
+| lessons.page-active-only | none (the page's filter is TypeScript, `views/folio/words.ts`, checked by `FolioView.test.tsx`; the mutation check mutates Python only) | none |
 
 ### Was it worth it? (`worth.py`)
 
@@ -1842,7 +2150,23 @@ force for nothing.
 - No proof of improvement beyond the counts shown. "Getting better" compares
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
-  changed project).
+  changed project). A lesson's worth rules out chance but controls nothing
+  either: the other lessons in the same prompts, and a cell that got easier or
+  harder since the lesson was written, count for or against it.
+- An archived lesson stays archived. Nothing brings it back, and its counts
+  are shown only in `GET /api/folio`, for the 20 lessons archived last: the
+  page leaves them out, and the learning book marks them archived without the
+  counts (it reads the 50 archived last next to its newest 200).
+- A lesson whose runs are few is slow to judge: after the second look each
+  bar is half the one before, and a short world or a short history gives few
+  runs to pass it. In the world `planted_lessons` (seeds 1 to 20, with the
+  choice of #2346) the misleading note is archived in 9 of the 20, at its
+  first or second look, and the good note in none. In the other 11 the note
+  has 24 to 61 runs with it by the end and its runs without it are few, or
+  even after 16 runs with it the split is not rarer than the bar. When every
+  later run of a lesson's cell holds it, its *without* side stays the runs
+  from before it. Nothing yet holds a lesson back from some runs of its cell
+  to give it runs to be compared with.
 - The answers about worth steer nothing but the rest of a kind of goal: the
   choice of the next run does not read them, and no cell rests for them. While
   a kind of goal rests, no goal of that kind opens, so none puts its runs first.

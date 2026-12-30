@@ -28,6 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, the counts kept as runs end held to the runs over a random history (also a file from before), the looks at 8, 16 and 32 runs with it and their bars of 1 in 40, 20 and 80 (a life's bars add up to 1 in 10), each look taken on the first runs opened with the lesson once every one of them and every run before the last of them has ended (a stopped run on neither side, one open two weeks counted as the lesson would like it, several owed looks taken in order), a harmless lesson's lives through the store with merges waiting 8 and 20 runs for the person, a file from before migrated in one transaction and broken off at each of its steps, runs that failed before their prompt was sent counted on neither side (before, among and after a lesson's runs; the verifier's 3 of 16 against the 15 of 30 runs that reached an agent reads worse at the second look; 100 lives with one run in five failing so read as if none did), a look's reads and the page's taken at one moment while runs end, a run counting for the lessons of its first prompt only, a file counted again after a downgrade (an update alone, then inserts alone, with clocks behind), the kept counts a recount of the table after every step of a random history through the real store (open, offer, every end including the supervisor's no-progress note, reopen, a file `main` wrote, an earlier version writing runs, recounts), a failure this version saved with a crash-like note kept a failure, which runs are an earlier version's told with a clock a billion milliseconds ahead or behind, a lesson and a run of the same millisecond in one order (kept, counted again, written as an earlier version's run started, and in a look's later runs), at most 4 lessons of each kind offered, an earlier version's run open two weeks, a look short of 8 runs that ended spent, the seed-1 split of `planted_lessons` at its second look, a spent look, a verdict kept between looks, exactly the bar, a lesson that makes no difference archived less than once in 20 over its life in simulated lives (1000 per setting, and 40 through the store), a lesson judged in every cell it was shown in and compared inside each, its counts past the newest 400 runs and 800 proposals, a run filed in the cell it was started in by the lessons, the record and the level, the counts `GET /api/folio` shows (#2350). |
 | `tests/unit/folio/test_folio_autopsy.py` | Why a goal was missed (#2348): the causes the counts name, a scripted reviewer and listed seats, what each cause decides, and records past the page `Folio` reads for its lists. It judges the mutants of area `autopsy`. |
 | `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
 | `tests/unit/folio/test_folio_policy_rules.py` | Each rule of Folio's own rules (#2355) on a decision log written by hand (`policy_log.py`), with the stand-in `tests/fakes/fake_range.py` for the kernel's sequential test, which needs numpy: what the `policy` mutants are judged by. |
@@ -45,9 +46,11 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries), `tests/unit/folio/test_folio_autopsy.py` (it judges the mutants
-of why a goal was missed), `tests/unit/folio/test_folio_decisions.py` (it
-judges the mutants of the decision log that no world reaches),
+page carries), `tests/unit/folio/test_lesson_worth.py` and
+`tests/unit/perf/test_folio_lessons_follow_change.py` (they judge the lesson
+mutants no world shows), `tests/unit/folio/test_folio_autopsy.py` (it judges
+the mutants of why a goal was missed), `tests/unit/folio/test_folio_decisions.py`
+(it judges the mutants of the decision log that no world reaches),
 `tests/unit/folio/test_charter.py` or the check itself changed since the merge
 base (`origin/main` without `--base`), and skips otherwise.
 
@@ -85,7 +88,7 @@ explain (the world has no free seat for one, so such a goal ends as not
 examined), the choice is made (`Folio._next()`, or a baseline in its place),
 `Folio._begin` opens the run (and a run Folio chose by itself goes into its
 decision log), `builder._start` makes its worktree and sends the coding agent
-the prompt Folio composes (the lessons `store.recall` picks, what earlier runs
+the prompt Folio composes (the lessons `store.offer` picks, what earlier runs
 established, the checks Folio keeps; the world reads them back from that
 prompt), the planted truth decides what the agent leaves, `builder._check`
 judges it (`checks.judge_change` and the critic), and the run ends through
@@ -215,7 +218,9 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
-| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
+| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | passes |
+| A lesson is preferred inside its cell | #2350 | `planted_lessons` | passes |
+| A lesson's use count is the number of prompts that held it | #2350 | `planted_lessons`, `busy_life` | passes |
 | A missed goal gets the cause the world planted, chance as often as its bar allows | #2348 | `outage`, `missed_by_chance` | passes |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
@@ -350,7 +355,8 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   world's driver mirrors, and for the record a decision keeps, over generated
   choices of any record, goals, moment and seed: `test_folio_decisions.py`; for
   Folio's own rules, area `policy`, their rule tests `test_folio_policy_rules.py`
-  and the app's wiring `test_folio_policy_wiring.py`).
+  and the app's wiring `test_folio_policy_wiring.py`; for a lesson rule no world
+  shows, `test_lesson_worth.py`).
   The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
   `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
@@ -490,6 +496,19 @@ progress, up or down: a fall of two is a skill being lost and is learned from
 like a rise.
 
 ## What it found on `main`
+
+- With #2350 judged at fixed looks (the first 8, 16, 32, ... runs opened with a
+  lesson, once they and the runs before the last of them ended, against 1 in 40,
+  20, 80, 160, ...: a life's bars add up to 1 in 10) and the choice of #2346,
+  the `planted_lessons` world archives the misleading note in 9 of seeds
+  1 to 20 (1, 2, 6, 7, 11, 12, 14, 15 and 20, at 8 or 16 runs with it) and the
+  good note in none. Seed 1 archives it at its second look, 1 of 16 against 5
+  of 12 (about 1 in 28, under that look's 1 in 20). With the bars halving from 1
+  in 40 at every look it was archived in 6 and seed 1 kept it; judged after
+  every run against 1 in 20, in 13, but a lesson that makes no difference was
+  then archived 3 to 6 times as often as 1 in 20. In the 11 worlds that keep it
+  the note ends with 24 to 61 runs with it. Simulated lives of one lesson, with
+  the real verdict, are in `folio.md` ("A lesson earns its place").
 
 - On the `mixed` world, Folio's rule before #2346 reached a lower competence
   than the lot on every seed (0.538 to 0.546 against 0.554 to 0.564, before

@@ -837,6 +837,20 @@ def test_a_change_taken_back_stays_listed_however_many_rows_came_after_it(
     assert found[older["id"]]["state"] == "taken_back"
 
 
+def test_a_lesson_folio_archived_stays_listed_however_many_lessons_came_after_it(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Archived lessons are read apart from the newest: a lesson is old by the time Folio
+    archives it (#2350)."""
+    (old,) = world.store.lesson_rows("p1")
+    world.store.add_lesson("p1", "Keep a schema change and its migration in one commit.")
+    assert world.store.judge_lesson(old.id, {"verdict": "worse"}, due=0, archive_at=5)
+    monkeypatch.setattr(learning_book_routes, "_LESSON_ROWS", 1)  # the newest lesson alone
+    found = {r["what"]: r["state"] for r in book(world.http, loop="folio")["learned"]["entries"]}
+    assert found["Run the migration test before a schema change."] == "archived"
+    assert found["Keep a schema change and its migration in one commit."] == "in_effect"
+
+
 HOW_TO = "The calendar tool needs the date as 2026-03-14, not as 14 March."
 
 

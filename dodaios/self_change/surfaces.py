@@ -126,10 +126,10 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/folio/choice.py",
     "dodaios/folio/capability.py",
     ".github/workflows/*",
+    "dodaios/self_build/code/seat.py",  # the seat a Folio run bills: never its reviewer
     # What Folio is measured with: a learner never moves the bar it is judged by.
     # Every Folio module records or judges Folio's own work, so each one is kernel.
     "dodaios/folio/*",
-    "dodaios/self_build/code/seat.py",  # the seat a Folio run bills: never its reviewer
 )
 
 #: Settings that decide who is in charge or how the assistant is judged.

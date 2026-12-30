@@ -248,6 +248,7 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
                 state=state,
                 data=data,
                 updated_ms=stamps[index],
+                cell=f"issue/fix/{level}",
                 level=level,
             )
         )

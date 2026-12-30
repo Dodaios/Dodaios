@@ -55,6 +55,7 @@ from . import (
     decisions,
     explore,
     goals,
+    lesson_worth,
     library,
     policy,
     record,
@@ -300,7 +301,8 @@ class Folio:
     # ------------------------------------------------------------ learning
 
     def _learn(self, project: Project, stamp: int) -> bool:
-        """Blocking: bring one project's rests and goals up to date. True when one changed."""
+        """Blocking: bring one project's rests, goals and lessons up to date. True when one
+        changed."""
         rested = record.sync_rests(self.store, project.key, stamp)
         # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
         waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else None
@@ -313,7 +315,8 @@ class Folio:
                         result,
                         autopsy.case(self.store, goal, result, window),
                     )
-        return changed or rested
+        looked = lesson_worth.review(self.store, project.key, stamp)
+        return changed or rested or looked
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
@@ -1150,7 +1153,10 @@ class Folio:
             "runs": [self.run_json(r) for r in runs],
             "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
-            "lessons": store.lessons(limit=40),
+            "lessons": lesson_worth.page(
+                store,
+                store.lesson_rows(limit=lesson_worth.LISTED, archived=lesson_worth.ARCHIVED_LISTED),
+            ),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],

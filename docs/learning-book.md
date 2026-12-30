@@ -75,7 +75,9 @@ effect in this version".
   conversations, the how-tos the assistant wrote for itself after a tool failed,
   Folio's lessons and checks. They apply from the moment they are written. The
   book offers no button for them, except the one Self-improvement offers for a
-  how-to; forgetting a memory stays on the assistant's profile.
+  how-to; forgetting a memory stays on the assistant's profile. A Folio check or
+  lesson that Folio archived (a check that kept failing, a lesson whose runs ended
+  worse with it than without it) reads `archived`.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
   the self-change registry's learned changes (settings, coding rules, values of
   Folio's own rules). Each went through a record that keeps the earlier state.
@@ -225,8 +227,9 @@ case file in "Built for you"; the other entries open their loop's page.
   that writes a memory names it, and so does the row that ends or replaces it,
   so a memory learned long ago and ended lately is there; every how-to in
   effect is read wherever it lies, and one Self-improvement took back by its
-  id), 200 builds, 200 lessons, and the 200 changes taken back most recently
-  (by the time they were taken back, not when they were made).
+  id), 200 builds, 200 lessons and the 50 Folio archived last (however old: a
+  lesson is old by the time it is archived), and the 200 changes taken back most
+  recently (by the time they were taken back, not when they were made).
 - A notebook entry's state is the one its ledger lines leave it in: an add
   opens it under its notebook and its words' id (`society.notebook.identity`),
   a replace or a remove of that id in that notebook ends it. The id is the same

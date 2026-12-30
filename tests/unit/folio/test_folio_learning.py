@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import random
+import sqlite3
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import replace
@@ -160,11 +161,11 @@ def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Propos
             run.cell = cells.get(run.proposal, run.cell)
             conn.execute(
                 f"INSERT OR REPLACE INTO runs ({store_mod._RUN_COLS}, corrected, nudges)"  # noqa: S608 - fixed columns
-                f" VALUES ({', '.join('?' * 14)})",
+                f" VALUES ({', '.join('?' * 15)})",
                 (
                     *(run.id, run.proposal, run.project, run.mode, run.state, run.stage),
                     *(json.dumps(run.data), run.note, run.started_ms, run.updated_ms),
-                    *(run.cell, run.level),
+                    *(run.cell, run.level, int(run.keeps_record)),
                     *(int(store_mod.corrected(run.data)), store_mod.nudges(run.data)),
                 ),
             )
@@ -347,6 +348,15 @@ def test_a_declined_run_does_not_count_for_the_level() -> None:
     assert capability.level(declined) == nothing
 
 
+def _written_by_an_earlier_version(path: Path) -> None:
+    """Make ``path`` a file whose runs an earlier version wrote: one from before runs kept
+    ``keeps_record``. Only such runs are read anew when the file opens (``store.py``)."""
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE runs DROP COLUMN keeps_record")
+    db.commit()
+    db.close()
+
+
 def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
     tmp_path: Path,
 ) -> None:
@@ -359,6 +369,7 @@ def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
         store.save_run(run, state="failed", stage="done", note=note)
         store.update_proposal(ident, state="failed", note=note, run=run.id)
     store.close()
+    _written_by_an_earlier_version(tmp_path / "f.db")
 
     again = FolioStore(tmp_path / "f.db")
     states = {p.id: (p.state, p.note) for p in again.proposals()}
@@ -385,6 +396,7 @@ def test_a_run_once_failed_because_its_coding_cli_kept_failing_is_offered_again(
         store.update_proposal(ident, state="failed", note=note, run=run.id)
         store.add_lesson(added.project, f"{ident}: {note}", run=run.id)
     store.close()
+    _written_by_an_earlier_version(tmp_path / "f.db")
 
     again = FolioStore(tmp_path / "f.db")
     states = {p.id: p.state for p in again.proposals()}
