@@ -142,6 +142,23 @@ desktop app. To turn the work down, close the pull request on GitHub.
 - **Request changes** sends your words to the coding agent.
 - **Reject** deletes the branch after one confirmation.
 
+The prototype of a feature bet is there to be looked at and is never merged: its
+review says "A prototype is never merged." instead of offering an approval, and on
+GitHub its pull request shows **Never merged**. Your next decision about the bet,
+its trial or its end, takes it on, after a fresh look at GitHub (if GitHub does not
+answer, nothing moves and you can try again). A prototype merged on GitHub anyway
+ends its bet; take the change back in the repository.
+
+A feature bet that names a service (a database, a server, a hosted API) needs a
+confirmed charter. The charter can only stop it: a hard limit, or a line of what
+the project is not, that names the service or a word of its name ("Never Redis."
+stops "Redis server") stops the bet, and stops taking back its removal. The bet
+shows the line and the word that stop it, so you can reword the bet or the
+charter. No line of the charter allows a service, whatever it says; you do. Your
+go allows exactly the services the bet shows beside it, each with the charter's
+lines that name it, in every mode. A service added after your first go waits for
+your go before the trial.
+
 **History** keeps finished and abandoned work. A row with a pull request opens it
 in the side panel; any other row opens its entry. The entry says what a merge
 changed, or why the work ended without one, such as a merge that was refused.

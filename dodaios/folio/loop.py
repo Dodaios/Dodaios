@@ -41,6 +41,8 @@ from loguru import logger
 
 from . import (
     activity,
+    bet_steps,
+    bets,
     builder,
     capabilities,
     capability,
@@ -280,7 +282,7 @@ class Folio:
         """
         if proposal.state != "proposed":
             return False
-        if project.mode <= 1 or proposal.source in ("person", "signal"):
+        if project.mode <= 1 or proposal.source in ("person", "signal", bets.SOURCE):
             return True
         if proposal.level > level_now or proposal.size == "large":
             return True
@@ -310,6 +312,8 @@ class Folio:
                 changed = self._give_up(project, stamp) or changed
             elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
+                # A bet's prototype, trial and removal follow their runs (docs/folio.md).
+                changed = bets.review(self.store, project, say=self.deps.say) or changed
         changed = self._ask_worth(stamp) or changed
         changed = self._learn_rules(stamp) or changed
         if changed:
@@ -714,10 +718,15 @@ class Folio:
         return run
 
     def _follow_up(self, run: Run, order: str) -> None:
-        """An order for a run that is in review: back to the coding agent."""
+        """An order for a run that is in review: back to the coding agent. A run that left
+        review since the order was written (the person stopped, rejected or ended it)
+        gets none."""
         if run.id in self._runs:
             return
-        self.store.save_run(run, state="building", stage="coding", critic_done=False)
+        if not self.store.save_run_in(
+            run, ("review",), state="building", stage="coding", critic_done=False
+        ):
+            return
         self.store.update_proposal(run.proposal, state="running")
         self._launch(run, first=order)
         self.changed()
@@ -743,20 +752,25 @@ class Folio:
             and not self.needs_seal(p, project, level_now, rested, resting_cells)
         ]
 
+    def _still(self, proposal: Proposal) -> bool:
+        """Is ``proposal`` still as it was read, waiting to be started?"""
+        now = self.store.proposal(proposal.id)
+        return now is not None and now.state == proposal.state
+
     def _next(self) -> Choice | None:
-        """What to start now: what the person sealed, else by lot, else what an open goal
-        needs, else what Folio learns the most from (:mod:`.choice`)."""
+        """Blocking: what to start now: what the person sealed, else by lot, else what an
+        open goal needs, else what Folio learns the most from (:mod:`.choice`)."""
         store = self.store
         projects = {p.key: p for p in store.projects() if p.enabled and not p.blocked}
         for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
             project = projects.get(proposal.project)
             if project is not None:
-                return Choice(proposal, project, "sealed")
+                return Choice(proposal, bets.run_project(proposal, project), "sealed")
         stamp = now_ms()
         free = [
             candidate
             for place, project in enumerate(projects.values())
-            for candidate in self._free(project, place, stamp)
+            for candidate in bets.within_shares(store, self._free(project, place, stamp), stamp)
         ]
         if not free:
             return None
@@ -795,6 +809,7 @@ class Folio:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
+        await asyncio.to_thread(bets.refuse_merge, self.store, run)
         waits = await review.approve(self.deps, run, head)
         self.changed()
         return self.deps.say(f"note.{waits}") if waits else ""
@@ -865,6 +880,7 @@ class Folio:
             run = store.run(run_id)
             if run is not None:
                 self._follow_up(run, order)
+        await bet_steps.watch(deps)  # a prototype a step stopped, until its end is seen
         for run in store.runs(states=("building",), limit=20):
             if run.id not in self._runs:
                 self._launch(run)  # an app restart interrupted it: carry on
@@ -889,11 +905,21 @@ class Folio:
             await self.scout(min(due, key=lambda p: p.scouted_ms))
         if self._busy():
             return {"note": "a run is working", "key": ""}
-        chosen = self._next()
+        return await self._start_next()
+
+    async def _start_next(self) -> dict[str, Any]:
+        """Choose the next run off the event loop (it reads the projects' runs and proposals,
+        the shares of each among them), and start it only if no run began and the chosen
+        work did not move meanwhile."""
+        chosen = await asyncio.to_thread(self._next)
+        if self._busy():
+            return {"note": "a run is working", "key": ""}
+        if chosen is not None and not self._still(chosen.proposal):
+            return {"note": "its choice moved on: chosen again next pass", "key": ""}
         if chosen is None:
             self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}
-        why = deps.say(f"choice.{chosen.reason}", **chosen.fields)
+        why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
         run = self._begin(chosen.proposal, chosen.project, why, explored=chosen.explored)
         # Folio's own choice is written down with what it could have chosen; a seal is not.
         self.decisions.record(chosen, run)

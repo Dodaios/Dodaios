@@ -39,6 +39,24 @@ Repo = Annotated[str, Query(max_length=140)]
 Number = Annotated[int, Query(ge=1, le=2147483647)]
 Sha = Annotated[str, Query(pattern=r"^[a-f0-9]{40}$")]
 
+#: The decisions that merge a pull request, now or once its checks pass.
+_MERGING = ("MERGE", "ENABLE")
+
+
+def _never_merged(request: Request, repo: str, number: int, pull: dict[str, Any]) -> bool:
+    """Is ``repo#number`` (``pull``: its fields as GitHub has them) a feature bet's
+    prototype? A prototype is looked at and never merged (docs/folio.md, "Feature bets"):
+    Folio refuses its merge here as well. It is known by its own branch too, never by a
+    fork's of the same name (``bet_pulls.own_branch``), alike in the detail and at the merge.
+    Folio's file that cannot be read never fails the IDE: the pull request is then taken
+    for none (``bet_pulls.never_merged``)."""
+    from dodaios.folio import bet_pulls
+    from dodaios.folio import current as current_folio
+
+    folio = getattr(request.app.state, "folio", None) or current_folio()
+    branch = bet_pulls.own_branch(repo, pull)
+    return folio is not None and bet_pulls.never_merged(folio.store, repo, number, branch)
+
 
 def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: bool = False) -> None:
     from dodaios.agent_chat.catalog import provider_row
@@ -184,6 +202,8 @@ def detail(request: Request, token: Token, repo: Repo, number: Number, lean: boo
     checks, the main comparison and the search of thread history."""
     result = code_review.detail(token, repo, number, local=not lean)
     _attribute(request, [result], investigate=not lean)
+    # The screen offers no merge for a pull request that is never merged.
+    result["neverMerged"] = _never_merged(request, str(result.get("repo") or repo), number, result)
     return result
 
 
@@ -258,7 +278,12 @@ class Decision(BaseModel):
 def submit(request: Request, token: Token, body: Decision) -> dict:
     from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
 
-    result = code_review.submit(token, **body.model_dump())
+    def veto(pr: dict[str, Any]) -> None:
+        # Asked of the revision GitHub has, so a prototype is known by its own branch as well.
+        if body.action in _MERGING and _never_merged(request, body.repo, body.number, pr):
+            raise HTTPException(409, "never_merged")
+
+    result = code_review.submit(token, **body.model_dump(), veto=veto)
     # The thread list asks again at once; it must not get the answer from before.
     forget_status_answers(request)
     return {"ok": True, **result}

@@ -215,6 +215,71 @@ describe("the Pull request tab", () => {
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "DELETE_BRANCH" }));
   });
 
+  it("offers no merge for a feature bet's prototype, whatever its checks say", async () => {
+    const running = { nodes: [{ commit: { statusCheckRollup: { state: "PENDING", contexts: { totalCount: 1, nodes: [{ name: "test", status: "IN_PROGRESS" }] } } } }] };
+    for (const changes of [{}, { commits: running }]) {
+      current = detail({ ...changes, neverMerged: true });
+      mount();
+      expect((await screen.findByTestId("pr-state-never-merged")).textContent).toBe("Never merged");
+      expect(screen.queryByTestId("pr-primary")).toBeNull();
+      fireEvent.click(screen.getByTestId("pr-more"));
+      const menu = screen.getByTestId("pr-menu");
+      for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+      cleanup();
+    }
+    expect(posts).toEqual([]);
+  });
+
+  it("keeps the way out of the merge queue for a queued prototype, and nothing that merges", async () => {
+    current = detail({ neverMerged: true, isInMergeQueue: true, mergeQueueEntry: { position: 1 } });
+    mount();
+    const queued = await screen.findByTestId("pr-state-queued");
+    expect(queued.textContent).toBe("Merge queue #1");
+    expect(screen.queryByTestId("pr-state-never-merged")).toBeNull();
+    fireEvent.mouseEnter(queued.parentElement as HTMLElement);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("take it out with Remove from queue");
+    fireEvent.mouseLeave(queued.parentElement as HTMLElement);
+    fireEvent.click(screen.getByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+    fireEvent.click(within(menu).getByTestId("pr-menu-dequeue"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "DEQUEUE" }));
+  });
+
+  it("shows a prototype armed for auto-merge as armed, with the way to turn it off", async () => {
+    current = detail({ neverMerged: true, autoMergeRequest: { mergeMethod: "SQUASH" }, viewerCanDisableAutoMerge: true });
+    mount();
+    const armed = await screen.findByTestId("pr-state-armed");
+    expect(armed.textContent).toBe("Auto-merge on");
+    expect(screen.queryByTestId("pr-state-never-merged")).toBeNull();
+    fireEvent.mouseEnter(armed.parentElement as HTMLElement);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("turn auto-merge off with Disable auto-merge");
+    fireEvent.mouseLeave(armed.parentElement as HTMLElement);
+    fireEvent.click(screen.getByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+    fireEvent.click(within(menu).getByTestId("pr-menu-disable"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "DISABLE" }));
+  });
+
+  it("offers no auto-merge to a queued prototype, also to someone who cannot merge", async () => {
+    const reader = { ...detail().repository, viewerPermission: "READ" };
+    current = detail({ neverMerged: true, isInMergeQueue: true, repository: reader, viewerCanEnableAutoMerge: true });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+  });
+
+  it("says why the server refused to merge a prototype", async () => {
+    refusal = json({ detail: "never_merged" }, 409);
+    mount();
+    const merge = await screen.findByTestId("pr-primary");
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("This pull request is a feature bet's prototype: it is never merged."));
+  });
+
   it("updates a branch that fell behind from the warning beside its base", async () => {
     current = detail({ mergeStateStatus: "BEHIND" });
     mount();

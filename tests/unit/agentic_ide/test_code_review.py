@@ -457,3 +457,103 @@ def test_the_cli_token_is_reused_until_github_refuses_it(monkeypatch: pytest.Mon
     github_link.forget_gh_token()
     assert github_link._gh_token() == "token" and len(asked) == 2
     github_link.forget_gh_token()
+
+
+def test_the_detail_says_when_a_pull_request_is_never_merged(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A feature bet's prototype (Folio) is looked at, never merged: the tab offers no merge."""
+    from dodaios.folio import bets
+    from dodaios.folio.store import FolioStore
+
+    store = FolioStore(tmp_path / "folio.db")
+    client.app.state.folio = SimpleNamespace(store=store)  # type: ignore[attr-defined]
+    raw = {
+        "title": "Week export",
+        "problem": "p",
+        "audience": "a",
+        "why_now": "w",
+        "proof": "p",
+        "ends": "e",
+        "cost": "c",
+        "surface": "s",
+        "replaces": "r",
+        "new_place": False,
+        "switch": "week_export",
+        "measure": {"kind": "uses", "at_least": 2, "days": 7},
+    }
+    bet = bets.open_case(store, "p1", raw["title"], raw)
+    bets.go_prototype(store, bet.id, say=lambda key, **_: key, in_force=None)
+    proposal = next(p for p in store.proposals(project="p1") if p.kind == "prototype")
+    run = store.open_run(proposal, 1)
+    store.save_run(run, state="review", repo="org/project", pr={"number": 7})
+    store.update_proposal(proposal.id, state="review", run=run.id)
+    pr = {**PR, "number": 7, "createdAt": "2026-03-02T08:00:00Z", "mergeCommit": None}
+    monkeypatch.setattr(
+        github_link,
+        "graphql",
+        lambda *_: {
+            "data": {
+                "viewer": {"login": "me"},
+                "repository": {"nameWithOwner": "org/project", "pullRequest": dict(pr)},
+            }
+        },
+    )
+    shown = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 7, "lean": 1})
+    assert shown.json()["neverMerged"] is True
+    other = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 8, "lean": 1})
+    assert other.json()["neverMerged"] is False
+
+
+def test_the_detail_knows_a_building_prototype_by_its_branch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Before Folio adopted the pull request its coding agent opened, the run's branch says
+    it is a prototype; a fork's branch of the same name is somebody else's."""
+    from dodaios.folio import bets
+    from dodaios.folio.store import FolioStore
+
+    store = FolioStore(tmp_path / "folio.db")
+    client.app.state.folio = SimpleNamespace(store=store)  # type: ignore[attr-defined]
+    raw = {
+        "title": "Week export",
+        "problem": "p",
+        "audience": "a",
+        "why_now": "w",
+        "proof": "p",
+        "ends": "e",
+        "cost": "c",
+        "surface": "s",
+        "replaces": "r",
+        "new_place": False,
+        "switch": "week_export",
+        "measure": {"kind": "uses", "at_least": 2, "days": 7},
+    }
+    bet = bets.open_case(store, "p1", raw["title"], raw)
+    bets.go_prototype(store, bet.id, say=lambda key, **_: key, in_force=None)
+    proposal = next(p for p in store.proposals(project="p1") if p.kind == "prototype")
+    run = store.open_run(proposal, 1)
+    store.save_run(run, stage="coding", repo="org/project", branch="dodaios/proto-week")
+    pr = {
+        **PR,
+        "number": 9,
+        "createdAt": "2026-03-02T08:00:00Z",
+        "mergeCommit": None,
+        "headRefName": "dodaios/proto-week",
+    }
+    shown_pr: dict[str, Any] = dict(pr)
+    monkeypatch.setattr(
+        github_link,
+        "graphql",
+        lambda *_: {
+            "data": {
+                "viewer": {"login": "me"},
+                "repository": {"nameWithOwner": "org/project", "pullRequest": dict(shown_pr)},
+            }
+        },
+    )
+    shown = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 9, "lean": 1})
+    assert shown.json()["neverMerged"] is True
+    shown_pr["headRepository"] = {"nameWithOwner": "someone/fork"}
+    fork = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 9, "lean": 1})
+    assert fork.json()["neverMerged"] is False

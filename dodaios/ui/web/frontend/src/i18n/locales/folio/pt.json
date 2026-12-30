@@ -105,7 +105,8 @@
       "reject_confirm": "Rejeitar este trabalho? O pull request é fechado e o seu ramo é apagado.",
       "reject_confirm_local": "Rejeitar este trabalho? O seu ramo é apagado.",
       "reject_yes": "Sim, rejeitar",
-      "keep": "Manter"
+      "keep": "Manter",
+      "never_merged": "Um protótipo nunca é integrado."
     },
     "critic": {
       "title": "O crítico",
@@ -190,7 +191,8 @@
       "scout": "encontrado ao ler o código",
       "idea": "uma ideia de {name}",
       "person": "a sua própria ideia",
-      "signal": "da conversa da equipa"
+      "signal": "da conversa da equipa",
+      "bet": "de uma aposta que decidiu"
     },
     "size": {
       "small": "alteração pequena",

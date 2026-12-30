@@ -98,6 +98,12 @@ class FakeHost:
         self.set(pull.number, auto_merge=False)
         return self.pulls[pull.number]
 
+    def dequeue(self, pull: Pull) -> Pull:
+        if pull.queued:
+            self.calls.append(("dequeue", pull.number))
+            self.set(pull.number, queued=False)
+        return self.pulls[pull.number]
+
     def ready(self, pull: Pull) -> Pull:
         if pull.draft:
             self.calls.append(("ready", pull.number))

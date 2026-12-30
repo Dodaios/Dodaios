@@ -174,6 +174,15 @@ Write in one of the two apps at a time.
 > [!warning] **Merge now** and **Enable auto-merge** change the repository on GitHub.
 > The repository's own rules for reviews and checks still apply.
 
+The prototype of a feature bet from **Ideas & Implementation** is there to be looked
+at, never merged: its pull request shows **Never merged** instead of the merge button,
+and a merge of it is refused, also of one its coding agent opened while it works. Put
+into the merge queue on GitHub, it shows its place in the queue, with **Remove from
+queue** under **…**; Ideas & Implementation takes it out of the queue as well.
+With auto-merge turned on at GitHub, it shows **Auto-merge on**, because GitHub
+would merge it once its checks pass: turn it off with **Disable auto-merge** under
+**…**. Ideas & Implementation turns it off at its next look too.
+
 ## Keep Many Chats in Order
 
 - **Pin** a chat to keep it above the projects, or set a flag on it.

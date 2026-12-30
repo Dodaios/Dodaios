@@ -35,6 +35,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "policy",
         "charter",
         "worth",
+        "bets",
     }
     assert all(count >= 2 for count in areas.values())
     assert len({mutant.name for mutant in check.MUTANTS}) == len(check.MUTANTS)
@@ -213,3 +214,14 @@ def test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs(
         creationflags=NO_WINDOW_CREATIONFLAGS,
     )
     assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-2000:]
+
+
+def test_a_ci_runner_judges_as_many_mutants_at_once_as_it_has_cores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing else shares a CI runner, and the gates job has 20 minutes for every gate."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert check.default_jobs() == 4
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    assert check.default_jobs() == check.JOBS == 2, "a shared machine stays usable"

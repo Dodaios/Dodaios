@@ -20,10 +20,23 @@
     PUT    /projects/{key}/charter           The person's own version of its lines
     POST   /projects/{key}/charter/confirm   Put what the person read in force
     POST   /projects/{key}/charter/discard   Drop what waits; what is in force stays
+    GET    /projects/{key}/bets              The project's feature bets, guards and shares
+    POST   /projects/{key}/bets              A case for a new capability; it starts nothing
+    PUT    /projects/{key}/shares            The person's split of self-started work
+    PUT    /bets/{id}                        The person's words for a case, before its trial
+    POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
+                                             shelve, end (a trial) or restore (take a
+                                             removal back); a go carries the services
+                                             the page showed with it
+    POST   /bets/{id}/uses                   The person used a trial once
     POST   /worth                      The person's answer to "was it worth it?"
                                        (``{"question", "answer", "note"}``), or the switch
                                        for the question (``{"asking": false}``); a refused
                                        answer is 409 ``{"detail": {"code", "message"}}``
+
+A case, an edit, a go or an undo the charter bars answers 409 ``bet_crosses_limit``
+with ``barred``: the service, the line that bars it and the word of the service it
+names, so the person sees why and can reword the case or the charter.
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
@@ -34,6 +47,9 @@ A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
 draft, which is in force for nothing. Whether a piece of work was worth it is the
 person's judgement: only the person at the window answers, or switches the question off.
+A feature bet moves only by the person's word: every decision on it, its case's
+words, a reported use and the shares need the person at the window. Anyone who
+may read the page may write a case, which waits for the person.
 """
 
 from __future__ import annotations
@@ -42,10 +58,11 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
-from dodaios.folio import Folio, charter, worth
+from dodaios.folio import Folio, bet_steps, bets, charter, worth
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -285,6 +302,101 @@ async def charter_discard(request: Request, key: str, body: SeenBody) -> dict[st
     _person(request)
     try:
         return await charter.change(_folio(request), key, charter.discard, body.seen)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+class BetBody(BaseModel):
+    """A case. Its fields are checked by ``bets.check_case``: a missing one is refused
+    with a code that names it."""
+
+    title: str = Field(default="", max_length=400)
+    problem: str = Field(default="", max_length=4_000)
+    audience: str = Field(default="", max_length=4_000)
+    why_now: str = Field(default="", max_length=4_000)
+    proof: str = Field(default="", max_length=4_000)
+    ends: str = Field(default="", max_length=4_000)
+    cost: str = Field(default="", max_length=4_000)
+    services: list[str] = Field(default_factory=list, max_length=40)
+    surface: str = Field(default="", max_length=4_000)
+    replaces: str = Field(default="", max_length=4_000)
+    new_place: bool | None = None
+    switch: str = Field(default="", max_length=200)
+    measure: dict[str, Any] = Field(default_factory=dict)
+
+
+class GoBody(BaseModel):
+    """A step. A go (``prototype``, ``trial``) names the services its case needs as the page
+    showed them with it, in order: the person allows those (``bets.allow``)."""
+
+    services: list[str] = Field(default_factory=list, max_length=40)
+
+
+@router.get("/projects/{key}/bets")
+async def bets_page(request: Request, key: str) -> dict[str, Any]:
+    try:
+        return await bet_steps.read(_folio(request), key)
+    except BuildError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _barred(exc: bets.Barred) -> JSONResponse:
+    """409 ``bet_crosses_limit``, with the line that bars and the word it names."""
+    return JSONResponse(status_code=409, content={"detail": str(exc), "barred": exc.barred})
+
+
+@router.post("/projects/{key}/bets", response_model=None)
+async def bet_case(request: Request, key: str, body: BetBody) -> dict[str, Any] | JSONResponse:
+    try:
+        return await bet_steps.write_case(_folio(request), key, body.model_dump())
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
+        return _barred(exc)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/projects/{key}/shares")
+async def bet_shares(request: Request, key: str, body: dict[str, Any]) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bet_steps.change_shares(_folio(request), key, body)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/bets/{bet_id}", response_model=None)
+async def bet_edit(request: Request, bet_id: str, body: BetBody) -> dict[str, Any] | JSONResponse:
+    _person(request)
+    try:
+        return await bet_steps.change_case(_folio(request), bet_id, body.model_dump())
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
+        return _barred(exc)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/bets/{bet_id}/uses")
+async def bet_use(request: Request, bet_id: str) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await bet_steps.use(_folio(request), bet_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/bets/{bet_id}/{step}", response_model=None)
+async def bet_decide(
+    request: Request,
+    bet_id: str,
+    step: Literal["prototype", "trial", "drop", "shelve", "end", "restore"],
+    body: GoBody | None = None,
+) -> dict[str, Any] | JSONResponse:
+    _person(request)
+    seen = body.services if body is not None else []
+    try:
+        return await bet_steps.decide(_folio(request), bet_id, step, seen)
+    except bets.Barred as exc:  # answered: 409 with the line and the word that bar it
+        return _barred(exc)
     except BuildError as exc:
         raise _refused(exc) from exc
 

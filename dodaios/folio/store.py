@@ -28,7 +28,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
+CREATE INDEX IF NOT EXISTS runs_started ON runs(project, started_ms);
 CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms);
 CREATE TABLE IF NOT EXISTS journal (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -650,6 +651,20 @@ class FolioStore:
                 return None
             return self._insert_proposal(proposal)
 
+    def add_asked_proposal(
+        self, proposal: Proposal, write: Callable[[sqlite3.Connection], None]
+    ) -> Proposal | None:
+        """Store work the person asked for in so many words, and ``write`` on the same
+        transaction: both are stored or neither (``bets.py`` keeps its own row beside the
+        work it queues). ``write`` must not commit; when it raises, nothing is stored. A
+        declined run does not settle such work (:meth:`settled`); ``None`` when its
+        ``dedupe`` was used before, and then ``write`` is not called."""
+        with self._lock, self._conn:
+            added = self._insert_proposal(proposal)
+            if added is not None:
+                write(self._conn)
+            return added
+
     def _insert_proposal(self, proposal: Proposal) -> Proposal | None:
         stamp = now_ms()
         proposal.id = proposal.id or new_id()
@@ -972,6 +987,95 @@ class FolioStore:
             )
             self._conn.commit()
         return run
+
+    def save_run_in(
+        self,
+        run: Run,
+        states: Collection[str],
+        *,
+        state: str | None = None,
+        stage: str | None = None,
+        note: str | None = None,
+        **data: Any,
+    ) -> bool:
+        """:meth:`save_run`, only while the run is still in one of ``states`` here.
+
+        A writer that read the run before something else moved it on (the person stopped or
+        ended it, a pass settled it) writes nothing over that, and its changes go onto the
+        run as it is stored now, not onto the copy it read. True when written, and ``run``
+        is then the stored run; False when the run moved on, and nothing changed."""
+        with self._lock:
+            if not self._put_run_in(run, states, state, stage, note, data):
+                return False
+            self._conn.commit()
+        return True
+
+    def stop_run_in(self, run: Run, states: Collection[str], *, note: str, **data: Any) -> bool:
+        """End ``run`` as stopped while it is still in one of ``states``, with ``data`` on it,
+        and its work as superseded, on the transaction its caller holds: nothing is committed
+        here, so the caller's own rows and this stop are stored together or not at all
+        (``bets.py`` moves a bet and stops its prototype's run in one transaction). False when
+        the run moved on; the caller then writes nothing either."""
+        with self._lock:
+            if not self._put_run_in(run, states, "stopped", "done", note, data):
+                return False
+            self._conn.execute(
+                "UPDATE proposals SET state = 'superseded', updated_ms = ? WHERE id = ?",
+                (now_ms(), run.proposal),
+            )
+        return True
+
+    def _put_run_in(
+        self,
+        run: Run,
+        states: Collection[str],
+        state: str | None,
+        stage: str | None,
+        note: str | None,
+        data: dict[str, Any],
+    ) -> bool:
+        row = self._conn.execute(
+            "SELECT state, stage, note, data FROM runs WHERE id = ?", (run.id,)
+        ).fetchone()
+        if row is None or str(row[0]) not in states:
+            return False
+        run.state = state if state is not None else str(row[0])
+        run.stage = stage if stage is not None else str(row[1])
+        run.note = note if note is not None else str(row[2])
+        run.data = {**_loads(row[3], {}), **data}
+        run.updated_ms = now_ms()
+        self._conn.execute(
+            "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ? WHERE id = ?",
+            (run.state, run.stage, json.dumps(run.data), run.note, run.updated_ms, run.id),
+        )
+        return True
+
+    def runs_of(self, *, source: str, kind: str, states: Collection[str] = ()) -> list[Run]:
+        """Every run of the work of one ``source`` and ``kind``, in any state (or in one of
+        ``states``), newest first (``bets.py``: the runs of every feature bet's prototype, a
+        run stopped for another one included)."""
+        wanted = list(states)
+        among = f" AND state IN ({', '.join('?' for _ in wanted)})" if wanted else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RUN_COLS} FROM runs WHERE proposal IN"  # noqa: S608 - fixed columns, bound values
+                f" (SELECT id FROM proposals WHERE source = ? AND kind = ?){among}"
+                " ORDER BY started_ms DESC",
+                (source, kind, *wanted),
+            ).fetchall()
+        return [self._run(r) for r in rows]
+
+    def unsealed_since(self, since_ms: int, *, project: str) -> list[tuple[str, str]]:
+        """``(source, dedupe)`` of the work of each run of ``project`` started since
+        ``since_ms`` that nobody sealed: one read of that window only, by its index
+        (``bets.starts``, the shares of what Folio starts by itself)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT p.source, p.dedupe FROM runs r JOIN proposals p ON p.id = r.proposal"
+                " WHERE r.project = ? AND r.started_ms >= ? AND p.sealed = 0",
+                (project, int(since_ms)),
+            ).fetchall()
+        return [(str(row[0]), str(row[1])) for row in rows]
 
     def runs_since(self, since_ms: int, *, project: str = "") -> int:
         where = "started_ms >= ?" + (" AND project = ?" if project else "")

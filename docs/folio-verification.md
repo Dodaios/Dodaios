@@ -34,7 +34,7 @@ byte for byte.
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
+python scripts/ci/folio_mutation_check.py --always               # 2 jobs here, every core on CI
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
 python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
@@ -46,8 +46,10 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
 page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
 mutants of the decision log that no world reaches),
-`tests/unit/folio/test_charter.py` or the check itself changed
-since the merge base (`origin/main` without `--base`), and skips otherwise.
+`tests/unit/folio/test_charter.py`, `tests/unit/folio/test_bets.py` and
+`tests/unit/folio/test_folio_github.py` (they judge the mutants of the feature
+bets) or the check itself changed since the merge base (`origin/main` without
+`--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
 `detect` turns its lane on from the same `WATCHED` list (and for the nightly
@@ -297,7 +299,7 @@ and in the bound (the newest 500, each project's apart).
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
 - `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy`, `map`,
-  `charter` or `worth`), and
+  `charter`, `worth` or `bets`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
@@ -318,7 +320,12 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   world's driver mirrors, and for the record a decision keeps, over generated
   choices of any record, goals, moment and seed: `test_folio_decisions.py`; for
   Folio's own rules, area `policy`, their rule tests `test_folio_policy_rules.py`
-  and the app's wiring `test_folio_policy_wiring.py`).
+  and the app's wiring `test_folio_policy_wiring.py`;
+  for the feature bets, area `bets`: `test_bets.py`, on `folio.db` and once end
+  to end with real git and the scripted coding agent, and
+  `test_folio_github.py`, Folio's pull requests and the merge queue, which
+  alone judges `bet-merge-queue-unread`, `bet-merge-queue-unasked`,
+  `bet-dequeue-not-sent` and `bet-dequeue-misnamed`).
   The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
   `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
@@ -329,7 +336,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   tests among them that way). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
-  the run another way, fails the gate.
+  the run another way, fails the gate. The coding agent's event readers that
+  Folio's supervisor uses (`society/coding_threads.py`) load without the
+  society store, and so without `aiosqlite`, for that reason.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a
@@ -360,6 +369,12 @@ reason in the pull request).
   checked against what the backend returns; after changing an answer on
   purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
   page's test.
+- Feature bets are not part of a world either: a world proposes no bet, and
+  every proposal it makes is upkeep, so the shares of self-started work
+  (`bets.within_shares`, mirrored in `policies.admitted`) leave its choice as
+  it was. Their rules have mutants (area `bets`), judged by `test_bets.py`
+  and, for the four of a prototype in GitHub's merge queue,
+  `test_folio_github.py`.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What Folio's rule does (#2346)

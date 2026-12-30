@@ -671,6 +671,7 @@
       "pull_opened": "Pull request #{number} aberto.",
       "pull_adopted": "O agente abriu o pull request #{number} por conta própria; assumido.",
       "pull_held": "Merge automático desligado no pull request aberto, para que nada seja integrado sem ser visto.",
+      "pull_dequeued": "Pull request retirado da fila de merge: o protótipo de uma aposta nunca é integrado.",
       "pull_moved": "O pull request tem commits que não aprovaste. Espera pela tua aprovação.",
       "pull_left": "O pull request #{number} foi aberto durante esta execução. O Dodaios deixa-o como está e não o retém.",
       "pull_other": "O pull request #{number} também contém commits desta execução. O merge automático dele está agora desligado, para que nada seja integrado sem ser visto.",
@@ -685,7 +686,8 @@
       "failed": "A execução falhou: {reason}",
       "held": "A execução foi adiada: {reason}",
       "declined": "O agente não alterou nada e explicou porquê: {reason}",
-      "declined_silent": "O agente não alterou nada e não deu nenhum motivo."
+      "declined_silent": "O agente não alterou nada e não deu nenhum motivo.",
+      "prototype_kept": "O protótipo fica no branch {branch}. Nunca é integrado."
     },
     "unmerged": {
       "unread": "Não foi possível ler os ficheiros dos seus novos commits.",
@@ -722,6 +724,20 @@
     "note": {
       "refused": "Ainda não integrado. O motivo está escrito no diário desta execução.",
       "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
+    },
+    "bet": {
+      "prototype_title": "Protótipo: {title}",
+      "prototype_why": "Uma aposta que aprovaste no seu caso. É construída num branch próprio e nunca é integrada.",
+      "trial_title": "Teste: {title}",
+      "trial_why": "Uma aposta que levaste a teste. É integrada atrás do interruptor {switch}, desligado para todos menos para ti.",
+      "removal_title": "Remover: {title}",
+      "removal_why": "O teste alcançou {count} de {at_least} em {days} dias, então a remoção que ela traz desde o caso é executada agora.",
+      "restore_title": "Restaurar: {title}",
+      "restore_why": "Desfizeste a remoção desta aposta.",
+      "removal_why_ended": "Terminaste o teste no dia {day} de {days}, com {count} de {at_least}, então a remoção que ela traz desde o caso é executada agora.",
+      "shelved_note": "A aposta foi arquivada antes de isto correr.",
+      "ended_note": "O teste foi terminado antes de isto correr.",
+      "taken_back_note": "Desfizeste a remoção antes de ela correr."
     }
   },
   "proactive": {

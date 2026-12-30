@@ -26,6 +26,8 @@ const pr = {
 };
 const posts: unknown[] = [];
 let offline = false;
+/** What the detail of the pull request adds this time. */
+let detailExtra: object = {};
 vi.mock("@/components/agentic/useSessionGitHub", () => ({
   useThreadGitHub: () => ({ status: null, pending: false }),
   useSessionGitHubPane: () => ({ status: null, pending: false }),
@@ -39,6 +41,7 @@ beforeEach(async () => {
   await loadDeferredLocalePartition("ide", "en");
   await loadLocaleChunk("agent_reviews", "en");
   offline = false;
+  detailExtra = {};
   useThreadChatStore.setState({ catalog: {
     providers: [{ id: "local", label: "Studio", agent: "glm" }],
   } as AgentChatCatalog });
@@ -70,7 +73,7 @@ beforeEach(async () => {
       posts.push(JSON.parse(String(init?.body)));
       return json({ ok: true });
     }
-    return json({ ...pr, number: Number(url.searchParams.get("number")), localMain: false, githubMain: true,
+    return json({ ...pr, ...detailExtra, number: Number(url.searchParams.get("number")), localMain: false, githubMain: true,
       history: { totalCount: 1, nodes: [{ commit: { oid: "c".repeat(40), messageHeadline: "Test missing files", author: { name: "Alex" } } }] },
       commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: {
         nodes: [{ name: "Build", conclusion: "FAILURE" }], totalCount: 1 } } } }] } });
@@ -179,4 +182,15 @@ it("shows independent main facts and separate commit and check lists", async () 
   fireEvent.click(screen.getByRole("button", { name: /Checks/ }));
   expect(screen.getByText("Build")).toBeTruthy();
   expect(screen.getByText("Failed")).toBeTruthy();
+});
+
+it("offers no auto-merge for a feature bet's prototype, which is never merged", async () => {
+  detailExtra = { viewerCanEnableAutoMerge: true };
+  mount();
+  expect(await screen.findByRole("button", { name: "Enable auto-merge" })).toBeTruthy();
+  cleanup();
+  detailExtra = { viewerCanEnableAutoMerge: true, neverMerged: true };
+  mount();
+  await screen.findByText("Merge conflicts");
+  expect(screen.queryByRole("button", { name: "Enable auto-merge" })).toBeNull();
 });

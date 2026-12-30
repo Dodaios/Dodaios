@@ -671,6 +671,7 @@
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
       "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_dequeued": "Pull Request aus der Merge-Warteschlange genommen: Der Prototyp einer Wette wird nie gemergt.",
       "pull_moved": "Der Pull Request hat Commits, die du nicht freigegeben hast. Er wartet auf deine Freigabe.",
       "pull_left": "Pull Request #{number} wurde während dieses Laufs geöffnet. Dodaios lässt ihn, wie er ist, und hält ihn nicht zurück.",
       "pull_other": "Auch Pull Request #{number} enthält Commits dieses Laufs. Sein Auto-Merge ist jetzt aus, damit nichts ungesehen gemergt wird.",
@@ -685,7 +686,8 @@
       "failed": "Der Lauf ist gescheitert: {reason}",
       "held": "Der Lauf wurde zurückgestellt: {reason}",
       "declined": "Der Agent hat nichts geändert und gesagt, warum: {reason}",
-      "declined_silent": "Der Agent hat nichts geändert und keinen Grund genannt."
+      "declined_silent": "Der Agent hat nichts geändert und keinen Grund genannt.",
+      "prototype_kept": "Der Prototyp bleibt auf dem Branch {branch}. Er wird nie gemergt."
     },
     "unmerged": {
       "unread": "Die Dateien seiner neuen Commits konnten nicht gelesen werden.",
@@ -722,6 +724,20 @@
     "note": {
       "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
+    },
+    "bet": {
+      "prototype_title": "Prototyp: {title}",
+      "prototype_why": "Eine Wette, die du bei ihrem Fall freigegeben hast. Sie wird auf einem eigenen Branch gebaut und nie gemergt.",
+      "trial_title": "Erprobung: {title}",
+      "trial_why": "Eine Wette, die du in die Erprobung geschickt hast. Sie wird hinter dem Schalter {switch} gemergt, aus für alle außer dir.",
+      "removal_title": "Entfernen: {title}",
+      "removal_why": "Ihre Erprobung erreichte {count} von {at_least} in {days} Tagen, deshalb läuft jetzt die Entfernung, die sie seit ihrem Fall mitträgt.",
+      "restore_title": "Wiederherstellen: {title}",
+      "restore_why": "Du hast die Entfernung dieser Wette zurückgenommen.",
+      "removal_why_ended": "Du hast ihre Erprobung an Tag {day} von {days} beendet, bei {count} von {at_least}, deshalb läuft jetzt die Entfernung, die sie seit ihrem Fall mitträgt.",
+      "shelved_note": "Die Wette wurde zurückgelegt, bevor das lief.",
+      "ended_note": "Die Erprobung wurde beendet, bevor das lief.",
+      "taken_back_note": "Du hast die Entfernung zurückgenommen, bevor sie lief."
     }
   },
   "proactive": {

@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { DiffInlay } from "./DiffInlay";
 import { LocalPrView } from "./LocalPrView";
-import { ReviewActionButtons, ReviewActionPanels, useReviewDecision } from "./ReviewActions";
+import { ReviewActionButtons, ReviewActionPanels, neverMerged, useReviewDecision } from "./ReviewActions";
 import { Block, DetailHead, ErrorLine, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
 import { AgentBadge, PrBadge } from "./visual";
 import { inkTime, word } from "./words";
@@ -244,10 +244,22 @@ export function ReviewDetail({
   if (run.host === "local") {
     return <LocalPrView run={run} title={title} proposal={proposal} actions={actions} locale={locale} />;
   }
-  return <RemoteReviewDetail run={run} title={title} actions={actions} locale={locale} />;
+  return <RemoteReviewDetail run={run} title={title} proposal={proposal} actions={actions} locale={locale} />;
 }
 
-function RemoteReviewDetail({ run, title, actions, locale }: { run: FolioRun; title: string; actions: FolioActions; locale: string }) {
+function RemoteReviewDetail({
+  run,
+  title,
+  proposal,
+  actions,
+  locale,
+}: {
+  run: FolioRun;
+  title: string;
+  proposal?: FolioProposal;
+  actions: FolioActions;
+  locale: string;
+}) {
   const t = useT();
   const [journalOpen, setJournalOpen] = useState(false);
   const decision = useReviewDecision(run, actions);
@@ -274,6 +286,7 @@ function RemoteReviewDetail({ run, title, actions, locale }: { run: FolioRun; ti
         <ReviewActionButtons
           decision={decision}
           local={local}
+          merges={!neverMerged(proposal)}
           trailing={
             <span className="ml-auto">
               <ThreadLink run={run} />

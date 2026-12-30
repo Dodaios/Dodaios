@@ -26,7 +26,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import ValidationError
 
@@ -46,7 +46,11 @@ from .events import (
     now_ms,
 )
 from .failure_reasons import FailureReason
-from .store import SocietyStore
+
+if TYPE_CHECKING:
+    # Only the type: importing the store loads aiosqlite, and the readers of a coding
+    # thread's events (``coding_threads``) must load without it (Folio's supervisor).
+    from .store import SocietyStore
 
 log = logging.getLogger(__name__)
 

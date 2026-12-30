@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
@@ -85,7 +86,7 @@ query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
       id headRefName headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
-      headRef { id } labels(first:30) { nodes { name } }
+      headRef { id } headRepository { nameWithOwner } labels(first:30) { nodes { name } }
     }
   }
 }
@@ -390,11 +391,16 @@ def submit(
     method: str,
     comments: list[dict[str, Any]],
     thread: str = "",
+    veto: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """One user-confirmed decision, bound to the revision visible in the review."""
+    """One user-confirmed decision, bound to the revision visible in the review.
+    ``veto`` sees that revision as GitHub has it (its branch included) before anything is
+    sent, and raises to refuse the decision."""
     pr = _revision(token, repo, number, head, base)
     if pr["state"] not in _STATES.get(action, ("OPEN",)):
         raise GitHubError("This pull request changed state.", code="stale")
+    if veto is not None:
+        veto(pr)
     result = _decide(token, repo, number, head, pr, action, text, method, comments, thread)
     # The thread list and the pane headers show this pull request too.
     github_status.changed_here(repo, number, str(pr.get("headRefName") or ""))

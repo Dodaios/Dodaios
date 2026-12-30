@@ -13,7 +13,10 @@ Folio drafts them; the person confirms them (docs/folio.md, "The charter").
   are data and cannot change the rules of the call.
 * **In force.** Nothing is in force until the person confirms it at the app's
   window. :func:`in_force` is the one reading the rest of Folio may use, and it
-  answers ``None`` for everything short of a confirmation.
+  answers ``None`` for everything short of a confirmation. :func:`names` says
+  whether one of its lines names something, and :func:`bars_by` by which word a
+  hard limit or a "not" line bars it (a feature bet asks them of the services
+  its case needs; no line allows one, the person does).
 * **The person's lines.** They can edit every line, remove one and add their
   own; their lines need no quote. A later draft keeps what they wrote and does
   not bring back what they removed. Every line carries the time it got its
@@ -35,8 +38,10 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import re
 import sqlite3
-from collections.abc import Callable, Iterator
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
@@ -316,6 +321,122 @@ def in_force(path: Path, project: str) -> dict[str, list[str]] | None:
     if confirmed is None:
         return None
     return {section: [row["text"] for row in confirmed[section]] for section in SECTIONS}
+
+
+# ------------------------------------------------------------------ reading a line
+
+#: Chinese, Japanese and Korean, written without spaces: a word of them may stand right
+#: beside another ("任务队列运行在Redis上"), and a change between them and any other script
+#: ends a word ("阿里云OSS").
+_CJK: Final[re.Pattern[str]] = re.compile(
+    "[\u1100-\u11ff\u2e80-\u2fdf\u3005-\u3007\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\U00020000-\U0003134f]"
+)
+
+#: Words that say nothing of which service a name means: the articles, prepositions and
+#: conjunctions of the supported languages. A limit that names one of them names no
+#: service; one missing here only makes a limit bar more, never less.
+_FUNCTION_WORDS: Final[frozenset[str]] = frozenset(
+    " ".join(
+        (
+            "a an the and or nor but of for in on at to by with from via per as into onto over",
+            "der die das den dem des ein eine einer eines einem einen und oder",  # i18n-allow
+            "für von vom zu zum zur mit im am auf aus bei über unter nach",  # i18n-allow
+            "el la los las un una unos unas y e o u de del para por con en al sin sobre",
+            "os um uma uns umas ou do da dos das com em no na nos nas ao à sem",
+        )
+    ).split()
+)
+
+
+def _fold(text: str) -> str:
+    """NFKC, then casefold, whitespace made single: "ＲＥＤＩＳ", "REDIS" and "Redis" read
+    alike, and so do a composed "é" and an "e" with its accent apart."""
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def _letter(char: str) -> bool:
+    """A letter, digit or mark of a script written with spaces: one of a word."""
+    return unicodedata.category(char)[0] in "LNM" and not _CJK.match(char)
+
+
+def _words(folded: str) -> list[str]:
+    """The words of folded text: runs of letters, digits and marks of one kind of script.
+    Anything else ends a word, and so does a change between Chinese, Japanese or Korean and
+    any other script."""
+    words: list[str] = []
+    kind: bool | None = None
+    for char in folded:
+        family = unicodedata.category(char)[0]
+        if family not in "LNM":
+            kind = None
+            continue
+        here = kind if family == "M" and kind is not None else bool(_CJK.match(char))
+        if here is kind:
+            words[-1] += char
+        else:
+            words.append(char)
+        kind = here
+    return words
+
+
+def _whole(folded: str, name: str) -> bool:
+    """Does folded text hold ``name`` whole, as a word of its own: never inside a word of a
+    script written with spaces ("Redistribution" names no Redis, "Редиска" no "Редис",
+    "PostgreSQL" no "SQL")."""
+    at = folded.find(name) if name else -1
+    while at >= 0:
+        end = at + len(name)
+        before = _letter(name[0]) and at > 0 and _letter(folded[at - 1])
+        after = _letter(name[-1]) and end < len(folded) and _letter(folded[end])
+        if not before and not after:
+            return True
+        at = folded.find(name, at + 1)
+    return False
+
+
+def names(line: str, name: str) -> bool:
+    """Does ``line`` name ``name`` whole, as a word of its own, in any case, width or
+    composition?"""
+    return _whole(_fold(line), _fold(name))
+
+
+def bars_by(line: str, name: str) -> str:
+    """The word by which a hard limit or a "not" line bars ``name``, ``""`` when it does
+    not: the whole name (:func:`names`); else a word of the name that is no number and no
+    function word (:data:`_FUNCTION_WORDS`), as a word of the line ("Never Redis." bars
+    "Redis server", "Redis 7", "Amazon ElastiCache for Redis"); else a run of two or more
+    Chinese, Japanese or Korean characters of the name, anywhere in the line. A word may bar
+    more than its line meant ("Never Google Analytics." bars "Google Cloud Storage"): that
+    is the safe side, and the word is said with its line, so the person can reword it."""
+    folded, whole = _fold(line), _fold(name)
+    if _whole(folded, whole):
+        return whole
+    words = set(_words(folded))
+    for word in _words(whole):
+        if _CJK.match(word[0]):
+            if len(word) >= 2 and word in folded:
+                return word
+        elif not word.isnumeric() and word not in _FUNCTION_WORDS and word in words:
+            return word
+    return ""
+
+
+#: The lists of a charter whose whole meaning is a no: they bar what they name. No list
+#: allows anything: the person does.
+BARRING: Final[tuple[str, ...]] = ("limits", "not")
+
+
+def bar(services: Iterable[Any], in_force: Mapping[str, list[str]] | None) -> dict[str, str]:
+    """The first line of a hard limit or of the "not" list that bars one of ``services``,
+    ``{service, section, line, word}`` (``word``: :func:`bars_by`); ``{}`` when none does."""
+    barring = [(name, line) for name in BARRING for line in (in_force or {}).get(name) or []]
+    for service in map(str, services):
+        for section, line in barring:
+            word = bars_by(line, service)
+            if word:
+                return {"service": service, "section": section, "line": line, "word": word}
+    return {}
 
 
 # ------------------------------------------------------------------ the files
