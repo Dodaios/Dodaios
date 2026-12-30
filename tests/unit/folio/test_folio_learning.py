@@ -435,6 +435,17 @@ def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests(
     assert record.resting_cells(found, 6 + record.REST_MS) == frozenset()
 
 
+def test_declined_runs_count_in_neither_direction_of_the_level(tmp_path: Path) -> None:
+    """Level-1 runs, the oldest first: 4 clean, 1 failed, then 2 the coding agent declined.
+    The level is read from the last 5 counted runs of the level in folio.db, and a declined
+    run is not one: 4 clean and 1 failed, so the project is at level 2."""
+    store = FolioStore(tmp_path / "f.db")
+    keep(store, history("p", "ccccfdd"), [proposal("p")])
+    looked = capability.last_runs(store, "k")
+    assert [run.state for run in looked] == ["failed", *["merged"] * 4]
+    assert capability.level(looked)["now"] == 2
+
+
 def test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten() -> None:
     """Fifteen old runs that failed after 3 follow-up orders each, then ten clean runs without
     one: folio.db gives the kind of work its newest 10 one by one, and counts all 25, the

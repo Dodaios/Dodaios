@@ -377,8 +377,8 @@ itself, from the last 5 counted runs of each level however far back they lie
 (`capability.last_runs`, read by level and end time over an index), never from
 a page of them. The page shows it
 with the counts it was decided from, never a bare percentage: of the last 5
-runs of each level up to the project's, how many were merged and how many
-merged unchanged.
+runs of each level up to the project's (at level 4, of levels 1 to 3), how
+many were merged and how many merged unchanged.
 
 ## What Folio learns from its own work
 
@@ -663,8 +663,9 @@ stays open while the project is blocked.
 What a verdict reads is kernel code: all of `dodaios/folio/`, the secret mask
 every note and journal line is stored through (`dodaios/core/redact.py`), the
 seat that may be asked (`dodaios/self_build/brain.py`) and the seat a run
-bills (`dodaios/self_build/code/seat.py`). The modules these import from
-outside the kernel, and what each can change:
+bills (`dodaios/self_build/code/seat.py`). The modules outside the kernel that
+`autopsy.py` and `goals.py` reach through kernel modules, and the busy-seat
+getter `loop.install` hands the reviewer, and what each can change:
 
 - Which background seats exist and how one answers: `brain/background_policy.py`,
   `brain/resolver.py`, `brain/streaming.py`, `brain/task_seats.py`,
@@ -673,17 +674,20 @@ outside the kernel, and what each can change:
   away, or change what a seat replies.
 - Which seats the person is using (`capacity.occupied`) and which coding CLI a
   provider runs on (`resolve_runner`): `agent_chat/service.py` and
-  `agent_chat/catalog.py`. They can make a seat look busy or free. Which CLI
+  `agent_chat/catalog.py`, and the getter of that service `loop.install` wires
+  in (`_chat_from` in `self_build/code/loop.py`, which reads
+  `agent_chat/app_service.py`). They can make a seat look busy or free; a
+  getter that fails leaves the miss not examined (`no_answer`). Which CLI
   runs is read once, when the run starts and records its seat: the same answer
   decides which CLI runs and what it bills.
 - What a coding seat is signed in to and has left (read by `seat.py` when it
   picks the seat a run is started on): `agent_accounts.py`, `agent_usage.py`,
   `claude_auth_state.py`, `claude_quota_state.py`, `codex_auth_state.py`,
-  `codex_quota_state.py`, `workspace/agents.py` and `self_build/code/runner.py`.
-  They can change which seat a run starts on, not which seat it records.
+  `codex_quota_state.py` and `workspace/agents.py`. They can change which seat
+  a run starts on, not which seat it records.
 - The coding thread the supervisor drives: `agent_chat/events.py`,
-  `agent_chat/runner_cli/`, `society/coding_threads.py` (and
-  `self_build/code/runner.py`). They can change what a coding turn does and
+  `agent_chat/runner_cli/`, `society/coding_threads.py` and
+  `self_build/code/runner.py`. They can change what a coding turn does and
   reports, and so how a run goes, never how its end is counted.
 - `core/trigger_context.py`, the base class of `capacity.ForegroundActive`,
   which `capacity.answer` never raises, and `i18n/`, the language of the
@@ -694,16 +698,17 @@ from what the runs recorded and are passed over in kernel code before any seat
 is asked, an answer from one is refused, and the cause is the one Python
 accepts from the quotes in what kernel code stored. So whatever they say, a
 miss ends not examined at worst; its builder never reviews it and its cause
-never changes. A test walks every import of the verdict's modules, inside
-functions too, and fails on a module outside the kernel this list does not
-name.
+never changes. A test walks every import of `autopsy.py` and `goals.py`,
+inside functions too and on through the kernel modules they import, and fails
+on a module outside the kernel this list does not name.
 
 `Folio.learn` leaves each waiting goal with its case, once, however often the
 project is learned before `Folio.autopsies` runs (a discard learns it again):
 the goal is reviewed once. A review of a project's goals and the end of a
-missed goal never run at once: both take one lock, in the worker threads they
-run in, so a discard's review waits while a follow-up opens, and one goal of a
-kind is open at a time. With no goal waiting, `Folio.autopsies` reads
+reviewed miss never run at once: both take one lock, in the worker threads they
+run in, so a discard's review waits while a follow-up opens. A project switched
+off or gone ends its open goals without that lock (`goals.give_up`), but opens
+none, so one goal of a kind is open at a time. With no goal waiting, `Folio.autopsies` reads
 nothing and a pass costs nothing more. Ending a waiting goal reads nothing more
 either: only an execution's follow-up reads anything, from
 `folio.db`, what a new goal reads when it opens (the newest moment the record
@@ -714,9 +719,11 @@ knows, its prediction, and the missed window's ids for its trigger).
 
 What reaches the reviewer with today's three kinds of goal, each opened only
 after a poor record. A level goal does when its window falls far below its
-baseline: a project below a level has at best 3 clean of its last 5 runs
-there, and at that rate a window of 0 clean of 5 turns up once in 98 windows
-(reviewed), 1 of 5 once in 11 (chance). A source goal (4 proposals, at most 2
+baseline. With 5 runs before it, a project below a level has at best 3
+clean of them, and at that rate a window of 0 clean of 5 turns up once in 98
+windows (reviewed), 1 of 5 once in 11 (chance). With only 3 before it, at best
+2 of 3, the highest rate a baseline below a level can have: then 1 of 5 turns
+up once in 22 (11 in 243) and is reviewed too. A source goal (4 proposals, at most 2
 of 4 not declined before it) and a nudges goal (5 runs, at most 2 of 5 with at
 most 1 follow-up order before it) never do: even their worst window turns up
 once in 16 and once in 13 at their baseline's rate. With so few runs that is
@@ -727,9 +734,13 @@ What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 how the metric is counted.
 
 Every decision about Folio's own work is read from `folio.db` itself, never
-from a page of it. A page is read only for the overview's lists: its
-*History* (the newest 120 runs and 300 proposals) and the counts of each
-source (the project's 800 newest proposals, `record.PROPOSALS_READ`). Which
+from a page of it. A page is read only for what the overview shows: its
+*History* (the newest 120 runs and 300 proposals), the counts of each source
+(the project's 800 newest proposals, `record.PROPOSALS_READ`), a project's
+counts of proposals by state (its 400 newest), the newest 40 lessons and a
+project's goals (of its newest 60, the open ones and the newest settled, 12 in
+all, `goals.page`; an open goal's progress is read from `folio.db`). Research
+reads its own pages for the prompt it writes (60 proposals, 12 lessons). Which
 run starts next reads every proposal waiting in its project (by state, over
 an index), the project's level, the rests, and for each kind of work among
 the waiting proposals its counts and its newest 10 runs (`record.cells`); it

@@ -326,9 +326,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   `SyntaxError`; or when it ends in an `AttributeError` or a `TypeError`
   raised on a planted line itself (the innermost frame pytest prints is in the
   mutated file, on a line the replacement filled). What the guard cannot see:
-  an `AttributeError` or a `TypeError` raised on a planted line and caught by
-  code that turns it into a result, as `autopsy.examine` turns a failing
-  reviewer into `not_examined`; one raised in a function the planted text
+  an error raised on a planted line and caught by code that turns it into a
+  result, as `autopsy.examine` turns a failing reviewer into `not_examined`:
+  an `AttributeError` or a `TypeError`, and also one of the five errors named
+  above (an `ImportError`, say) when ruff does not find the name, all reported
+  killed; one raised in a function the planted text
   calls, not on the planted line; and a fault that runs as code but is not the
   one the mutant names. A mutant that survives, was never planted, or breaks
   the run another way, fails the gate.

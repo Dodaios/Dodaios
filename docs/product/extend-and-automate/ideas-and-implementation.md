@@ -83,7 +83,7 @@ shows them yet.
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the
 numbers it was counted from: the last five finished builds at each level up to
-the project's.
+the project's (at level 4, at levels 1 to 3).
 
 > [!warning] In **All the way to main** a change can reach your default branch
 > without you seeing it first. Use it only where automated checks would catch a

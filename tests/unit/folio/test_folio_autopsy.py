@@ -611,6 +611,49 @@ def test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_fa
     }
 
 
+def test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time(
+    tmp_path: Path,
+) -> None:
+    """A source goal opened at 50. The run of its window's first proposal failed at 30,
+    before the goal opened, and a merge got through at 40. After the goal opened a coding
+    CLI kept failing at 60, the window's second run failed at 61, a merge got through at 70,
+    and the other two failed at 80 and 81. The stretch read starts from the last run that got
+    through before the window's first run, not at the goal: the run at 30 is in the stretch
+    the merge at 40 ended, never in the one broken at 60. Only 1 of 4 is in a broken
+    stretch, so the counts name nothing and the reviewer is asked."""
+    store = FolioStore(tmp_path / "f.db")
+    before = [_scout(f"b{n}", "merged", 10 + n) for n in range(4)]
+    goal = store.open_goal(
+        Goal(
+            id="",
+            project="k",
+            kind="source",
+            subject="scout",
+            metric="bad_proposals",
+            target=1,
+            span=4,
+            unit="proposals",
+            baseline={"counted": 4, "value": 0},
+            after_ms=OPENED,
+            opened_ms=OPENED,
+        )
+    )
+    window = [_scout(f"s{n}", "declined", 100 + n, run=f"r{n}") for n in range(4)]
+    held = _run("h", "stopped", 60, note=f"{CLI_KEPT_FAILING}exit code 1")
+    held.proposal = "q"
+    runs = [
+        _run("r0", "failed", 30, note=FAILED[0]),
+        ended("m", "q", "merged", 40),
+        held,
+        _run("r1", "failed", 61, note=FAILED[1]),
+        ended("m2", "q", "merged", 70),
+        _run("r2", "failed", 80, note=FAILED[2]),
+        _run("r3", "failed", 81, note=FAILED[3]),
+    ]
+    found = _diagnose(store, goal, runs, [*before, *window, proposal("q", source="issue")])
+    assert found is None, "1 of 4 in a broken stretch: for the reviewer"
+
+
 def _scout(ident: str, state: str, at: int, run: str = "") -> Proposal:
     return proposal(ident, source="scout", state=state, at=at, run=run)
 
@@ -767,17 +810,31 @@ async def test_a_wrong_goal_rests_that_kind_of_goal(tmp_path: Path) -> None:
     assert (again.kind, again.subject) == ("level", "1"), "after the rest it is set again"
 
 
-async def test_a_wrong_plan_rests_no_kind_of_goal(tmp_path: Path) -> None:
-    """Only a wrong goal rests its kind: after a wrong plan the record asks for the same goal
-    again at once."""
+@pytest.mark.parametrize(
+    "cause", ["wrong_plan", "execution", "surroundings", "chance", "not_examined"]
+)
+async def test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal(tmp_path: Path, cause: str) -> None:
+    """Only a wrong goal rests its kind. After any other cause, the reviewer's (a wrong plan,
+    the coding agent's execution), the counts' (the surroundings, chance) or none (not
+    examined), nothing rests and a level-1 goal is open at once: asked for again, or the
+    execution's follow-up."""
     store = FolioStore(tmp_path / "f.db")
-    _, runs, proposals = _far_behind(store)
-    missed, follow = await _autopsy(store, runs, proposals, Reviewer(_answer("wrong_plan")))
-    assert missed.reason["cause"] == "wrong_plan" and "until_ms" not in missed.reason
-    assert follow is None and autopsy.resting(store, "k", NOW) == set()
+    if cause in ("wrong_plan", "execution", "not_examined"):
+        _, runs, proposals = _far_behind(store)
+        reviewer = Reviewer(None if cause == "not_examined" else _answer(cause))
+        missed, _ = await _autopsy(store, runs, proposals, reviewer)
+    else:
+        before = _before("cc" if cause == "chance" else "c" * 10)
+        _goal(store, before)
+        broke = f"{CLI_KEPT_FAILING}exit code 1"
+        held = [_run("h", "stopped", 99, note=broke)] if cause == "surroundings" else []
+        runs, proposals = [*before, *held, *_failed()], [proposal("p")]
+        reviewed(store, runs, proposals, NOW)
+        (missed,) = store.goals("k", states=("missed",))
+    assert missed.reason["cause"] == cause and "until_ms" not in missed.reason
+    assert autopsy.resting(store, "k", NOW) == set()
     reviewed(store, runs, proposals, NOW + 1)
-    (again,) = store.goals("k", states=("open",))
-    assert (again.kind, again.subject) == ("level", "1")
+    assert ("level", "1") in {(g.kind, g.subject) for g in store.goals("k", states=("open",))}
 
 
 def test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds(tmp_path: Path) -> None:
@@ -1652,15 +1709,21 @@ def _tied(at: str) -> list[Run]:
     """Runs of a level-1 goal opened at 50 (10 of 10 clean before it) and of level 2 around
     its window of 5 failures, ending in the same millisecond as a boundary of the read of
     the runs around the window: the first run that got through after the goal opened, the
-    window's first run, or its last."""
-    level_two = {"since": ("a", "z", 60), "first": ("x", "h", 70), "through": ("a", "z", 110)}
+    window's first run, its last, or the first run that got through after it (``until``:
+    a held run "a" and a merge "z" both at 110, read up to that merge, the held run too)."""
+    level_two = {
+        "since": ("a", "z", 60),
+        "first": ("x", "h", 70),
+        "through": ("a", "z", 110),
+        "until": ("z", "a", 110),
+    }
     merged, held, held_at = level_two[at]
-    starts = {"since": 100, "first": 100, "through": 104}[at]
+    starts = {"since": 100, "first": 100, "through": 104, "until": 100}[at]
+    spread = at in ("since", "until")
     window = [
-        _run(f"w{n}", "failed", starts if at != "since" else starts + n, note=FAILED[n])
-        for n in range(5)
+        _run(f"w{n}", "failed", starts + n if spread else starts, note=FAILED[n]) for n in range(5)
     ]
-    merged_at = {"since": 60, "first": 100, "through": 104}[at]
+    merged_at = {"since": 60, "first": 100, "through": 104, "until": 110}[at]
     kept = _run(held, "stopped", held_at, note=f"{CLI_KEPT_FAILING}exit code 1")
     runs = [*_before("c" * 10), ended(merged, "q", "merged", merged_at), kept, *window]
     if at == "first":
@@ -1669,7 +1732,7 @@ def _tied(at: str) -> list[Run]:
     return runs
 
 
-@pytest.mark.parametrize("at", ["since", "first", "through"])
+@pytest.mark.parametrize("at", ["since", "first", "through", "until"])
 def test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary(
     tmp_path: Path, at: str
 ) -> None:
@@ -2124,7 +2187,9 @@ def test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie(
     held = {"before": goals._before(store, goal), "stretch": stopped}.get(past, seen)
     assert len(held) == {"before": 10, "stretch": 1}.get(past, goal.span)
     page = {row.id for rows in _capped(store) for row in rows}
-    assert page.isdisjoint(row.id for row in held), "the page Folio reads holds none of them"
+    assert page.isdisjoint(row.id for row in held), (
+        "a page of the newest 400 runs and 800 proposals holds none"
+    )
     cause = "surroundings" if past == "stretch" else None
     found = goals.diagnose(store, goal, seen)
     assert (found.cause if found else None) == cause, "read from folio.db"
@@ -2149,8 +2214,8 @@ def test_runs_that_end_in_the_same_millisecond_follow_their_ids(
     """Two runs the person merges in one pass of the review end in the same millisecond. A
     level-1 goal (10 of 10 before it) holds 2 clean of its first four runs; the fifth is the
     one of the two that ended at 104 whose id comes first, inserted first or not: 2 of 5
-    waits for its reviewer, 3 of 5 is met. Whether the page Folio reads holds the window or
-    450 newer runs pushed it out, the goal reads the same rows and ends the same way."""
+    waits for its reviewer, 3 of 5 is met. Whether a page of the 400 newest runs holds the
+    window or 450 newer runs pushed it out, the goal reads the same rows and ends the same way."""
     store = FolioStore(tmp_path / "f.db")
     goal = _goal(store, _before("c" * 10))
     window = [
@@ -2197,9 +2262,9 @@ def test_a_held_run_and_a_merge_in_the_same_millisecond_follow_their_ids(
 def test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """3 clean and 2 failed level-1 runs, then 450 declined level-2 runs: the page Folio reads
-    holds none of the level-1 runs. The project is at level 1, and the goal opens with the
-    last 5 level-1 runs of ``folio.db``: its baseline, the runs its trigger names, its
+    """3 clean and 2 failed level-1 runs, then 450 declined level-2 runs: a page of the 400
+    newest runs holds none of the level-1 runs. The project is at level 1, and the goal opens
+    with the last 5 level-1 runs of ``folio.db``: its baseline, the runs its trigger names, its
     guardrail's baseline and its prediction, where the page would have too few to say. A
     window of 0 of 5 then waits for its reviewer (once in 98 windows at 3 of 5) instead of
     ending as chance with nothing before it."""
@@ -2456,10 +2521,10 @@ async def test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_
 ) -> None:
     """Six clean level-1 fixes, a level-2 feature proposed then, 400 level-2 feature runs whose
     newest 3 merged as built after 5 that failed, then 800 proposals the person turned down
-    and a new fix. The page Folio's lists read holds neither a fix's run nor the waiting
-    feature. The choice reads folio.db: both may start (level 2), fixes are mastered and
-    features still being learned, so the feature goes first, for a reason true of its 400
-    runs: 3 of the newest 4 clean against 0 of the 4 before."""
+    and a new fix. A page of the 400 newest runs and 800 proposals holds neither a fix's run
+    nor the waiting feature. The choice reads folio.db: both may start (level 2), fixes are
+    mastered and features still being learned, so the feature goes first, for a reason true
+    of its 400 runs: 3 of the newest 4 clean against 0 of the 4 before."""
     key, clock = await _choosing(world, tmp_path, monkeypatch)
     store, start = world.store, clock.at
     fixes = _offer(store, clock, start, "hist-fix", project=key, state="merged")
@@ -2504,7 +2569,7 @@ async def test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_
 async def test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Six level-1 tests that never merged, then 400 clean fixes. The page Folio's lists read
+    """Six level-1 tests that never merged, then 400 clean fixes. A page of the 400 newest runs
     holds no test's run, so by it alone tests would not rest. folio.db says they rest: Folio
     starts the waiting test by itself no more, and the page marks it as waiting for the
     person and its kind of work as resting, as the choice reads it."""
@@ -2532,8 +2597,8 @@ async def test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_sa
 async def test_the_level_lets_work_start_as_folio_db_says_however_old_its_runs(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Five clean level-1 runs, then 400 level-2 runs the coding agent declined. By the page
-    Folio's lists read the project is at level 1; folio.db says 2 (declined runs do not
+    """Five clean level-1 runs, then 400 level-2 runs the coding agent declined. By a page of the
+    400 newest runs the project is at level 1; folio.db says 2 (declined runs do not
     count). A level-2 proposal starts by itself, and the page does not say it waits."""
     key, clock = await _choosing(world, tmp_path, monkeypatch)
     store, start = world.store, clock.at
@@ -2941,6 +3006,7 @@ def test_the_app_tells_its_reviewer_the_seats_the_person_is_busy_on(
     found = Case(goal={}, runs=(), stored={"w0": FAILED[0]}, builders=frozenset({BUILT_ON}))
     asyncio.run(autopsy.examine(found, folio.deps.examine))
     assert asked == [{"busy-seat"}]
+    assert folio._research.occupied_seats() == {"busy-seat"}, "and research, as before"
 
 
 def test_the_answer_the_reviewer_is_asked_for_is_the_one_python_reads() -> None:

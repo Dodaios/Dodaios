@@ -84,6 +84,24 @@ def test_every_crash_the_docs_name_is_seen_as_not_planted(name: str) -> None:
     assert not check.NOT_PLANTED.search(f"E       AssertionError: {name} was not raised\n")
 
 
+@pytest.mark.parametrize(
+    ("code", "rule"),
+    [
+        ("def f():\n    return valuez\n", "F821"),
+        ('__all__ = ["missing"]\n', "F822"),
+        ("x = 1\n\n\ndef f():\n    print(x)\n    x = 2\n", "F823"),
+    ],
+)
+def test_every_undefined_name_rule_the_docs_name_keeps_a_mutant_from_running(
+    code: str, rule: str, tmp_path: Path
+) -> None:
+    """A name nothing defines (F821), one ``__all__`` names but nothing defines (F822), or a
+    local read before it is set (F823): each is found before a mutant's tests run."""
+    planted = tmp_path / "planted.py"
+    planted.write_text(code, encoding="utf-8")
+    assert rule in check.undefined_names(planted)
+
+
 def test_the_record_median_is_what_the_wiring_below_plants_into() -> None:
     """A plain test of ``record.median``: the target of the real runs below (the check loads
     ``dodaios.folio`` from its copy as this file is collected)."""
