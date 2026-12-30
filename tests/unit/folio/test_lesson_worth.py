@@ -1481,11 +1481,12 @@ def test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_aga
     store.close()
     recounts: list[int] = []
     real = FolioStore._count_ends
-    monkeypatch.setattr(
-        FolioStore,
-        "_count_ends",
-        lambda self, newest: (recounts.append(newest), real(self, newest)),
-    )
+
+    def counted(self: FolioStore, newest: int) -> None:
+        recounts.append(newest)
+        real(self, newest)
+
+    monkeypatch.setattr(FolioStore, "_count_ends", counted)
     FolioStore(path).close()
     assert recounts == [], "nothing new: not counted again"
     old = sqlite3.connect(path)  # an earlier version ends the run, and keeps no counts
