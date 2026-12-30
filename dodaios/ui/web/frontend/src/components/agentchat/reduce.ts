@@ -19,6 +19,7 @@ import { COMPACTION_TOOL } from "./compaction";
 import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
 import { parseTurnFiles, type TurnFiles } from "./turnFiles";
 import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
+import { foldVoiceCall, type VoiceCallState } from "./voiceCallState";
 import { textBlock } from "./textBlock";
 import { afterLimit, limitOfTurn, resumeOfTurn, type AfterLimit, type TurnLimit } from "./turnLimit";
 
@@ -404,7 +405,7 @@ export interface ContextReading {
   model: string;
 }
 
-export interface Timeline extends SuggestionState {
+export interface Timeline extends SuggestionState, VoiceCallState {
   control?: ChatControlState;
   /** The newest context-window reading of the thread's agent; absent until one arrives. */
   context?: ContextReading;
@@ -979,7 +980,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const turnId = str(p.turn_id);
   const settled: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
-  const stamped = foldSuggestion(settled, ev.kind, p);
+  const stamped = foldVoiceCall(foldSuggestion(settled, ev.kind, p), ev.kind, p);
   if (p.voice_transcript) return stamped;
   if (ev.kind === "assistant_text" && p.media_only === true) {
     const turn = stamped.items[findTurn(stamped.items, turnId)];

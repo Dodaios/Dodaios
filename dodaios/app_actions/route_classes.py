@@ -127,10 +127,12 @@ _SIGNS_OUT: Final = _table("""
 
 #: The provider the person's next chat runs on (``core/self_mod/provider_lock.py`` has
 #: the same intent), and one more coding agent, which can do more unasked than the mode
-#: they picked. What the lead may start by itself is marked on its routes. Whether a memory
+#: they picked. A chat that goes on in the vendor's own app leaves the limits it has here.
+#: What the lead may start by itself is marked on its routes. Whether a memory
 #: is private is the person's word: it outranks what the learning review says later.
 _DECIDES_FOR_THE_PERSON: Final = _table("""
     POST /api/agent-chat/lead/first-seat
+    POST /api/agent-chat/sessions/{session_id}/open-in-app
     POST /api/agent-chat/sessions/{session_id}/siblings
     PUT /api/agent-chat/selection
     PUT /api/memory/vault/items/{memory_id}/sensitive

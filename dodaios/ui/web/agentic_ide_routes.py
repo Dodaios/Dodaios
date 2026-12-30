@@ -4758,6 +4758,28 @@ def terminal_interrupt(name: str, workspace: str | None = None) -> dict:
 
 
 @router.post(
+    "/terminals/{name}/cli-voice",
+    summary="Start or stop the voice mode of one terminal's own coding CLI",
+)
+async def terminal_cli_voice(name: str, workspace: str | None = None) -> dict:
+    """Press the CLI's own voice key in the pane; the CLI does the rest.
+
+    Ends voice when the pane's screen shows it on. 409 with the reason when the
+    CLI has no voice mode, is busy, or says itself that voice cannot start.
+    """
+    from dodaios.agentic_ide import pane_voice
+
+    registry = get_registry()
+    if registry.find_terminal(name, workspace) is None:
+        raise HTTPException(status_code=404, detail=f"No terminal called {name}")
+    try:
+        on = await pane_voice.toggle(registry, name, workspace_id=workspace)
+    except SessionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"terminal": name, "on": on}
+
+
+@router.post(
     "/terminals/{name}/picks",
     summary="Change what one running terminal's agent runs on (model, effort, permissions)",
 )
