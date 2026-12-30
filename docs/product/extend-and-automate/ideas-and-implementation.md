@@ -137,10 +137,12 @@ or is losing ground on, which kinds of work and sources of ideas it is resting,
 and the lessons it gives the next coding agent. A lesson goes first to work of the
 same kind. If the work it was given to is merged as built less often than the same
 kind of work without it, by more than chance, your assistant stops giving it and
-it leaves this list. It is archived, not deleted. Your assistant checks this after
-8, 16, 32 and more runs with the lesson. Over its whole life, a lesson that makes
-no difference is dropped less than once in 10 whatever happens, and in simulated
-runs less than once in 20.
+it leaves this list. It is archived, not deleted. Your assistant checks this on
+the first 8, 16, 32 and more runs given the lesson, in the order they started,
+and only once all of them have ended, so quick failures are not counted before
+work still waiting for your review. Over its whole life, a lesson that makes no
+difference is dropped less than once in 10, as long as that kind of work does
+not get easier or harder over time; in simulated runs, less than once in 20.
 
 ## Write a Charter
 

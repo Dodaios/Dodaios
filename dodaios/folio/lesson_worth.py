@@ -32,24 +32,39 @@ applies in, leaving out the run it came from:
 A run that started after the lesson with no record of its prompt is counted on
 neither side. Each side reads "x of n merged as built", in all and cell by cell.
 The counts are kept as runs end (``FolioStore._add_end``: ``cell_ends`` per cell,
-``lesson_ends`` per lesson and cell), over every run however old, so reading
-them costs the cells a lesson applies in, never the history, and no count rests
-on the newest runs and proposals the overview lists.
+``lesson_ends`` per lesson and cell, ``run_ends`` per run in the order runs were
+opened), over every run however old, so reading them costs the cells a lesson
+applies in and what changed, never the history, and no count rests on the newest
+runs and proposals the overview lists.
 
-**Judged at fixed looks** (:func:`review`). A lesson is judged only when the
-settled runs with it first reach 8, 16, 32, ... (:data:`MIN_RUNS`, doubling;
-:func:`look_at`): a count the outcomes cannot move. Each look holds the split to
-a bar of its own (:func:`bar`): 1 in 40 at 8 runs with it, 1 in 20 at 16
-(:data:`CHANCE`), then half the one before, 1 in 80 at 32, 1 in 160 at 64. The
-first look, 8 runs a side, is the noisiest; by the second the runs with it have
-doubled, so it gets the largest share. Added up over every look of a life,
-however long, the bars are 1 in 10: whatever the runs, a lesson that makes no
-difference is archived less than once in 10 over its whole life, and in the
-simulated lives measured (``docs/folio.md``) less than once in 20. A look whose
-*without* side has fewer than :data:`MIN_RUNS` runs is spent and reads "too few
-runs to say".
-Between looks a lesson keeps the verdict of its last look, with the counts it
-was taken on.
+**Judged at fixed looks** (:func:`review`). Look 1 takes the first 8 runs whose
+prompts held the lesson, in the order they were opened (``lesson_runs``, by
+``started_ms``, then id), look 2 the first 16, look 3 the first 32, ...
+(:data:`MIN_RUNS`, doubling; :func:`look_at`): which runs a look takes is fixed
+when they open, before anything is known of how they end. It compares them with
+the runs of the same cells opened before the last of them, and is taken only
+once each of these runs has ended (:func:`_look`), so a failure that ends at
+once is not counted before a change that waits a day for the person. A run
+stopped before it ended counts on neither side: the look does not see a lesson
+that changes how often runs are stopped. A run still open :data:`WAIT_MS` after
+it was opened no longer holds the look back: it counts as merged as built when
+it held the lesson and as not merged when it did not, which can only keep the
+lesson, and such a look never reads "better".
+
+Each look holds the split to a bar of its own (:func:`bar`): 1 in 40 at 8 runs
+with it, 1 in 20 at 16 (:data:`CHANCE`), then half the one before, 1 in 80 at
+32, 1 in 160 at 64. The first look, 8 runs a side, is the noisiest; by the
+second the runs with it have doubled, so it gets the largest share. Added up
+over every look of a life, however long, the bars are 1 in 10: a lesson that
+makes no difference is archived less than once in 10 over its whole life,
+whatever order its runs end in, as long as a cell's chance of merging as built
+is the same for the runs before the lesson as for the runs with it. Nothing
+here checks that: in a cell that grows harder or easier over time, the runs
+before a lesson are not a fair comparison and the 1 in 10 does not hold. In the
+simulated lives measured (``docs/folio.md``), it was archived less than once in
+20. A look whose *without* side has fewer than :data:`MIN_RUNS` runs is spent
+and reads "too few runs to say". Between looks a lesson keeps the verdict of its
+last look, with the counts it was taken on.
 
 **Archived** at a look whose runs merged as built less often with it than
 without it, rarer than the look's bar were the lesson no different from its
@@ -83,7 +98,7 @@ from fractions import Fraction
 from functools import lru_cache
 from typing import Any, Final, TypeVar
 
-from .store import LESSON_ACTIVE, FolioStore, Lesson
+from .store import LESSON_ACTIVE, FolioStore, Lesson, LookCounts, Run, lessons_held
 
 #: A verdict needs at least this many settled runs on each side: as many as the record
 #: needs before it says whether a kind of work is getting better (twice
@@ -92,11 +107,16 @@ from .store import LESSON_ACTIVE, FolioStore, Lesson
 #: lesson is judged by is in this file and moves with nothing else.
 MIN_RUNS: Final[int] = 8
 #: The bar of the second look, the largest any look has (:func:`bar`): a split this rare
-#: or rarer, were the lesson no different, comes about once in 20.
+#: or rarer, were the lesson no different and its cells' chance of merging as built the
+#: same before it as with it, comes about once in 20.
 CHANCE: Final[Fraction] = Fraction(1, 20)
 #: A chance worked out in floating point this close to a bar, relatively, is worked out
 #: again in whole numbers (:func:`_rarer`). The float sum is off by less than 1e-12.
 _NEAR: Final[float] = 1e-9
+#: How long a look waits for a run of it to end: a run still open this long after it was
+#: opened counts at the outcome most favourable to the lesson (:func:`_look`). Two weeks: a
+#: change waits that long for the person only when nobody looks at it.
+WAIT_MS: Final[int] = 14 * 86_400_000
 #: ``GET /api/folio`` carries the newest lessons, this many, ...
 LISTED: Final[int] = 40
 #: ... and the lessons archived last, up to this many, however old. A lesson is archived only
@@ -111,16 +131,17 @@ Counts = tuple[int, int, int, int]
 _N = TypeVar("_N", int, float)
 
 
-def look_at(runs_with: int) -> int:
-    """Which look a lesson with ``runs_with`` settled runs with it is at: 1 from
-    :data:`MIN_RUNS`, 2 from twice that, 3 from four times that; 0 below it."""
-    return (runs_with // MIN_RUNS).bit_length()
+def look_at(runs: int) -> int:
+    """Which look takes the first ``runs`` runs opened with a lesson: 1 for
+    :data:`MIN_RUNS`, 2 for twice that, 3 for four times that; 0 below it."""
+    return (runs // MIN_RUNS).bit_length()
 
 
 def bar(look: int) -> Fraction:
     """How rare a split must be at ``look`` to call a lesson worse (or better): 1 in 40 at
     the first, 1 in 20 at the second, then half the one before (1 in 80, 1 in 160, ...).
-    Added up over every look, 1 in 10."""
+    Added up over every look, 1 in 10: the most a lesson that makes no difference is
+    archived over its life, when its cells' chance of merging as built does not drift."""
     if look == 1:
         return CHANCE / 2
     if look == 2:
@@ -288,41 +309,118 @@ def counts(
     return Worth.of(tuple(found))
 
 
-def _judged(found: Worth, look: int) -> dict[str, Any]:
-    """What a look leaves on the lesson: its verdict, which look it was and at how many runs
-    with the lesson, and the counts it was taken on."""
+def _judged(found: Worth, look: int, *, runs: int = 0, still_open: int = 0) -> dict[str, Any]:
+    """What a look leaves on the lesson: its verdict, which look it was and on how many runs
+    opened with the lesson, how many runs it counted though they had not ended, and the
+    counts it was taken on. A look that counted such runs never reads ``better``."""
     verdict = found.verdict(look) if look else "too_few"
+    if verdict == "better" and still_open:
+        verdict = "unclear"
     return {
         "verdict": verdict,
         "look": look,
-        "judged_at": found.runs_with if look else 0,
+        "judged_at": runs,
+        "open": still_open,
         **found.to_json(),
         "needed": MIN_RUNS,
     }
 
 
+def _opened(run: Run) -> tuple[int, str]:
+    """A run's place in the order runs were opened in."""
+    return run.started_ms, run.id
+
+
+def _side(lesson: Lesson, run: Run) -> int | None:
+    """Where ``run`` counts for ``lesson`` once it has ended: 0 with it (its prompts held
+    it), 2 without it (its prompts were written down without it, or it started before the
+    lesson with no record of them), ``None`` on neither side (the run it came from, or a run
+    with no record that started after it)."""
+    held = lessons_held(run.data)
+    if run.id == lesson.run:
+        return None
+    if held is not None and lesson.id in held:
+        return 0
+    return 2 if held is not None or run.started_ms < lesson.ts_ms else None
+
+
+def _look(
+    lesson: Lesson,
+    found: LookCounts,
+    under_way: list[Run],
+    ends: Mapping[str, tuple[int, int, int, int]],
+    kept: Mapping[str, tuple[int, int, int, int, int, int]],
+    now: int,
+) -> tuple[Worth, int] | None:
+    """The counts a look at the first runs opened with ``lesson`` is taken on (``found``),
+    and how many runs it counted though they had not ended; ``None`` while it waits. Its runs
+    without it are those of the cells it applies in opened before the last of its runs. It
+    waits until each of these runs has ended, been stopped (then it counts on neither side)
+    or been open :data:`WAIT_MS` (then it counts as the lesson would most like it: merged as
+    built with it, not merged without it)."""
+    cells = set(applies_in(lesson)) or {*ends, *(run.cell for run in under_way if run.cell)}
+    cells |= set(found.with_it)
+    before = [run for run in under_way if run.cell in cells and _opened(run) <= found.last]
+    if any(now - run.started_ms < WAIT_MS for run in before):
+        return None
+    counted = {cell: [0, 0, 0, 0] for cell in cells}
+    for cell, row in counted.items():
+        runs_with, clean_with = found.with_it.get(cell, (0, 0))
+        later, later_clean = found.later.get(cell, (0, 0))
+        # The runs without it as kept (``counts``), less those opened after the last of its.
+        _, _, held, held_clean = ends.get(cell, (0, 0, 0, 0))
+        runs, clean, bare, bare_clean, left, left_clean = kept.get(cell, (0, 0, 0, 0, 0, 0))
+        row[:] = [
+            clean_with,
+            runs_with,
+            bare_clean + held_clean - left_clean - clean - later_clean,
+            bare + held - left - runs - later,
+        ]
+    still_open = 0
+    for run in before:
+        side = _side(lesson, run)
+        if side is not None:
+            counted[run.cell][side + 1] += 1
+            counted[run.cell][side] += side == 0
+            still_open += 1
+    rows = tuple(
+        (cell, row[0], row[1], row[2], row[3])
+        for cell, row in sorted(counted.items())
+        if row[1] or row[3]
+    )
+    return Worth.of(rows), still_open
+
+
 def review(store: FolioStore, project: str, now: int) -> bool:
-    """Take the look every active lesson of ``project`` is due (:func:`look_at`), keep its
-    verdict with the counts, and archive a lesson whose runs ended worse with it than
-    without it. True when a look was taken."""
+    """Take the look each active lesson of ``project`` is due, once the runs it takes have
+    ended (:func:`_look`); keep its verdict with the counts, and archive a lesson whose
+    runs ended worse with it than without it. True when a look was taken."""
     due = store.lesson_rows(project, limit=None, state=LESSON_ACTIVE, due=MIN_RUNS)
     if not due:
         return False
+    under_way = store.runs_under_way(project)
     ends = store.cell_ends(project)
     kept = store.lesson_ends([lesson.id for lesson in due])
+    took = False
     for lesson in due:
-        look = look_at(lesson.runs_with)
-        judged = _judged(counts(lesson, ends, kept.get(lesson.id, {})), look)
-        worse = judged["verdict"] == "worse"
-        store.judge_lesson(lesson.id, judged, due=MIN_RUNS << look, archive_at=now if worse else 0)
-    return True
+        size = max(lesson.due, MIN_RUNS)
+        # Its looks in order, as many as its runs allow: a file from before may owe several.
+        while (found := store.look_counts(lesson, size, applies_in(lesson))) is not None:
+            taken = _look(lesson, found, under_way, ends, kept.get(lesson.id, {}), now)
+            if taken is None:
+                break
+            judged = _judged(taken[0], look_at(size), runs=size, still_open=taken[1])
+            worse = judged["verdict"] == "worse"
+            store.judge_lesson(lesson.id, judged, due=2 * size, archive_at=now if worse else 0)
+            took, size = True, 2 * size
+    return took
 
 
 def page(store: FolioStore, lessons: Sequence[Lesson]) -> list[dict[str, Any]]:
     """The lessons as ``GET /api/folio`` carries them (``FolioStore.lesson_rows`` with
     :data:`LISTED` and :data:`ARCHIVED_LISTED`): each with the verdict of its last look and
     the counts it was taken on (``too_few`` and the counts as they stand before the first),
-    its counts as they stand (``now``) and the runs with it its next look waits for
+    its counts as they stand (``now``) and how many runs opened with it its next look takes
     (``next``; 0 once archived)."""
     kept = store.lesson_ends([lesson.id for lesson in lessons])
     ends = {project: store.cell_ends(project) for project in {lesson.project for lesson in lessons}}

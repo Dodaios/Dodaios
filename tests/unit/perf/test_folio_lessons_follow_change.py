@@ -2,9 +2,11 @@
 
 20,000 settled runs, each with the data a real run keeps, and 2,000 lessons: the review
 Folio runs on every pass, the lessons ``GET /api/folio`` carries, a run's end and a new
-lesson read the counts kept as runs end (``lesson_worth.py``) and hold the store's lock
-for a few milliseconds at most (ADR-0049). Checked by the statements they run, which is
-deterministic, and by generous clocks.
+lesson read the counts kept as runs end (``lesson_worth.py``), never a run's own row but
+for those still under way, and hold the store's lock for a few milliseconds at most
+(ADR-0049). Checked by the statements they run, which is deterministic, and by generous
+clocks. Once after such a file is opened, every lesson takes the looks its runs allow, each
+written on its own.
 """
 
 from __future__ import annotations
@@ -98,8 +100,9 @@ def _history(path: Path) -> FolioStore:
         " VALUES (?, ?, 'p', ?, ?, ?, ?, ?)",
         rows,
     )
-    db.execute("DROP TABLE cell_ends")
-    db.execute("DROP TABLE lesson_ends")
+    for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+        db.execute(f"DROP TABLE {table}")
+    db.execute("DELETE FROM meta WHERE key = 'lessons_counted'")
     db.commit()
     db.close()
     return FolioStore(path)
@@ -119,8 +122,8 @@ def test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_his
     store._lock = lock  # type: ignore[assignment]
     asked: list[str] = []
     store._conn.set_trace_callback(asked.append)
-    # The pass after such a file was counted: every lesson in 8 prompts takes its first look
-    # at once, each written on its own, so the lock is never held for long.
+    # The pass after such a file was counted: every lesson in 8 prompts takes the looks its
+    # runs allow at once, each written on its own, so the lock is never held for long.
     due = store.lesson_rows("p", limit=None, state="active", due=lesson_worth.MIN_RUNS)
     assert len(due) > 150
     burst = _timed(lambda: lesson_worth.review(store, "p", 1))
@@ -141,8 +144,9 @@ def test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_his
 
     assert store.lesson_rows("p", limit=1)[0].worth["look"] == 1
     assert sum(not lesson.cell for lesson in listed) > 0, "a lesson of the whole project is listed"
-    # Neither reads a run: what they count is kept as runs end.
-    assert asked and not [query for query in asked if re.search(r"\bruns\b", query)], asked[:3]
+    # Neither reads a run that ended: what they count is kept as runs end.
+    from_runs = [query for query in asked if re.search(r"\bruns\b", query)]
+    assert asked and all("state IN" in query for query in from_runs), from_runs[:3]
     assert idle < TOOK_MS and one < TOOK_MS and paged < TOOK_MS, (idle, one, paged)
     assert burst < 20 * TOOK_MS, burst
     # Every hold of the store's lock: the looks, the page, the runs that ended, the lesson.

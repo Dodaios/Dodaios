@@ -597,32 +597,52 @@ it* are the runs whose prompt Folio wrote down without it, and the runs with no
 such record (from an earlier version) that started before it existed. A run
 that started after the lesson with no record of its prompt counts on neither
 side. Each side reads "x of n merged as built", in all and cell by cell. The
-counts are kept as runs end (`cell_ends`, `lesson_ends`): `FolioStore.save_run`
+counts are kept as runs end (`cell_ends`, `lesson_ends`, and `run_ends`, one
+narrow row per ended run in the order runs were opened): `FolioStore.save_run`
 counts a run when it reaches an end, or no longer when it leaves one, and a new
 lesson takes the runs from before it at once. Reading them costs the cells a
-lesson applies in, never the history: every run however old counts, not the
-newest 400 runs and 800 proposals one reading of the record takes in
-(`record.RUNS_READ`, `record.PROPOSALS_READ`), and the review and the page read
-no run at all. A file from before is counted once when it opens, by the same
-rule.
+lesson applies in and what changed, never the history: every run however old
+counts, not the newest 400 runs and 800 proposals one reading of the record
+takes in (`record.RUNS_READ`, `record.PROPOSALS_READ`). The page reads no run; a
+look reads the kept ends of its own runs and of the runs opened after the last
+of them, and the rows of the runs still under way. A file from before is
+counted once when it opens, by the same rule, in one transaction: broken off at
+any point, nothing of it is kept, and the next open counts it whole.
 
-**Judged at fixed looks.** A lesson is judged only when its settled runs with
-it first reach 8, 16, 32, 64, ... (`MIN_RUNS`, then doubling; `look_at`): a
-count the outcomes cannot move. Each look holds the split to a bar of its own
-(`bar`): 1 in 40 at 8 runs with it, 1 in 20 at 16 (`CHANCE`), then half the one
-before, 1 in 80 at 32, 1 in 160 at 64, and so on. The first look, 8 runs a side,
-is the noisiest; by the second the runs with it have doubled, so the second
-gets the largest share. Added up over every look of a life, however long, the
-bars are 1 in 10: whatever the runs, a lesson that makes no difference is
-archived less than once in 10 over its whole life, not once per look. In the
-simulated lives below it was archived less than once in 20 (at most 43 in
-1000). A look whose *without* side has fewer than 8
-runs is spent: it reads "too few runs to say", and the next look waits for
-twice the runs. Between looks a lesson keeps the verdict of its last look and
-the counts it was taken on; more runs move its counts, not its verdict. Folio's
-pass (`Folio.learn()`) takes the looks that are due: on 8, 16 or 32 runs with
-it, or one or two more when runs with it ended between two passes (the look is
-named by its number either way).
+**Judged at fixed looks.** Look 1 takes the first 8 runs whose prompts held the
+lesson, in the order they were opened (`lesson_runs`, by `started_ms`, then
+id); look 2 the first 16, look 3 the first 32, and so on (`MIN_RUNS`, then
+doubling; `look_at`). Which runs a look takes is fixed when they open, before
+anything is known of how they end. It compares them with the runs of the same
+cells opened before the last of them, and it is taken only once every one of
+these runs has ended: a failure ends at once while a change that will merge
+waits for the person, so counting runs as they ended would put the failures
+first. A run stopped before it ended counts on neither side; a lesson that
+changed how often runs are stopped would not show in its looks. A run still
+open two weeks after it was opened (`WAIT_MS`) no longer holds the look back:
+it counts as merged as built when it held the lesson and as not merged when it
+did not. That can only keep a lesson, never archive one, and a look that
+counted such a run never reads "better" (`open` in its counts says how many).
+
+Each look holds the split to a bar of its own (`bar`): 1 in 40 at 8 runs with
+it, 1 in 20 at 16 (`CHANCE`), then half the one before, 1 in 80 at 32, 1 in 160
+at 64, and so on. The first look, 8 runs a side, is the noisiest; by the second
+the runs with it have doubled, so the second gets the largest share. Added up
+over every look of a life, however long, the bars are 1 in 10: a lesson that
+makes no difference is archived less than once in 10 over its whole life, not
+once per look, whatever order its runs end in. That holds as long as a cell's
+chance of merging as built is the same for the runs before the lesson as for the
+runs with it. Folio does not check it: in a cell that grows harder or easier
+over time (stricter tests, a codebase that settles), the runs before a lesson
+are not a fair comparison, and a lesson can be archived, or kept, for what the
+cell did. In the simulated lives below, where the chance does not move, it was
+archived less than once in 20. A look with fewer than 8 runs on either side
+(too few runs without it, or runs with it stopped) is spent: it reads "too few
+runs to say", and the next look takes twice the runs. Between looks a lesson
+keeps the verdict of its last look and the counts it was taken on; more runs
+move its counts, not its verdict. Folio's pass (`Folio.learn()`) takes every
+look whose runs have all ended, in order: a file from before can owe a lesson
+several at once, each taken on its own runs.
 
 **Archived.** At a look, a lesson is archived when its runs merged as built
 less often with it than without it, rarer than the look's bar were the lesson

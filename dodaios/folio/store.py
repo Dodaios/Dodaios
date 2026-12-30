@@ -44,6 +44,9 @@ DB_NAME: Final[str] = "folio.db"
 
 PROPOSAL_OPEN: Final[tuple[str, ...]] = ("proposed", "queued", "running", "review")
 RUN_SETTLED: Final[tuple[str, ...]] = ("merged", "closed", "failed", "declined", "stopped")
+#: A run in one of these has not come to an end yet: its coding agent works, or its change
+#: waits for the person. Every other state is in :data:`RUN_SETTLED`.
+RUN_UNDER_WAY: Final[tuple[str, ...]] = ("building", "review")
 
 _SCHEMA: Final[str] = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -136,9 +139,26 @@ CREATE TABLE IF NOT EXISTS lessons (
     archived_ms INTEGER NOT NULL DEFAULT 0,
     worth   TEXT NOT NULL DEFAULT '{}',
     shown_in TEXT NOT NULL DEFAULT '[]',
-    runs_with INTEGER NOT NULL DEFAULT 0,
+    opened  INTEGER NOT NULL DEFAULT 0,
     due     INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS lesson_runs (
+    lesson     INTEGER NOT NULL,
+    started_ms INTEGER NOT NULL,
+    run        TEXT NOT NULL,
+    PRIMARY KEY (lesson, started_ms, run)
+);
+CREATE TABLE IF NOT EXISTS run_ends (
+    project    TEXT NOT NULL,
+    started_ms INTEGER NOT NULL,
+    run        TEXT NOT NULL,
+    cell       TEXT NOT NULL,
+    clean      INTEGER NOT NULL,
+    recorded   INTEGER NOT NULL,
+    PRIMARY KEY (project, started_ms, run)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS run_ends_cell
+    ON run_ends(project, cell, started_ms, run, clean, recorded);
 CREATE TABLE IF NOT EXISTS cell_ends (
     project    TEXT NOT NULL,
     cell       TEXT NOT NULL,
@@ -226,7 +246,7 @@ _LESSON_ADDED: Final[dict[str, str]] = {
     "archived_ms": "INTEGER NOT NULL DEFAULT 0",
     "worth": "TEXT NOT NULL DEFAULT '{}'",
     "shown_in": "TEXT NOT NULL DEFAULT '[]'",
-    "runs_with": "INTEGER NOT NULL DEFAULT 0",
+    "opened": "INTEGER NOT NULL DEFAULT 0",
     "due": "INTEGER NOT NULL DEFAULT 0",
 }
 #: A lesson is offered to coding agents while ``active``; an ``archived`` one never again.
@@ -234,7 +254,7 @@ LESSON_ACTIVE: Final[str] = "active"
 LESSON_ARCHIVED: Final[str] = "archived"
 _LESSON_COLS: Final[str] = (
     "id, project, run, ts_ms, text, kind, finding, cell, uses, state, archived_ms, worth,"
-    " shown_in, runs_with, due"
+    " shown_in, opened, due"
 )
 #: The same columns, named by table, for a query that joins ``lessons_fts``.
 _LESSON_COLS_JOINED: Final[str] = ", ".join(f"lessons.{c.strip()}" for c in _LESSON_COLS.split(","))
@@ -291,15 +311,18 @@ _GOAL_ADDED: Final[tuple[tuple[str, str], ...]] = (
 #: How a goal can end. ``open`` is the only state before.
 GOAL_ENDS: Final[tuple[str, ...]] = ("met", "met_at_a_cost", "missed", "given_up", "superseded")
 #: The database itself refuses to rewrite what a goal asked for, or a goal that ended.
-_GOAL_GUARDS: Final[str] = """
-CREATE TRIGGER IF NOT EXISTS goals_keep_their_bet
+_GOAL_GUARDS: Final[tuple[str, ...]] = (
+    """CREATE TRIGGER IF NOT EXISTS goals_keep_their_bet
 BEFORE UPDATE OF id, project, kind, subject, metric, target, span, unit, baseline, after_ms,
     "trigger", prediction, guardrails, parents, opened_ms ON goals
-BEGIN SELECT RAISE(ABORT, 'a goal keeps what it asked for'); END;
-CREATE TRIGGER IF NOT EXISTS goals_keep_their_end
+BEGIN SELECT RAISE(ABORT, 'a goal keeps what it asked for'); END""",
+    """CREATE TRIGGER IF NOT EXISTS goals_keep_their_end
 BEFORE UPDATE ON goals WHEN OLD.state <> 'open'
-BEGIN SELECT RAISE(ABORT, 'a goal that ended stays as it ended'); END;
-"""
+BEGIN SELECT RAISE(ABORT, 'a goal that ended stays as it ended'); END""",
+)
+#: The ``meta`` key that says a file's lessons were counted from its runs (``_count_ends``),
+#: written in the same transaction as the counts.
+_COUNTED: Final[str] = "lessons_counted"
 
 
 def now_ms() -> int:
@@ -497,7 +520,18 @@ def _added(
         row[at + offset] += value
 
 
-def _held(data: dict[str, Any]) -> frozenset[int] | None:
+@dataclass(frozen=True, slots=True)
+class LookCounts:
+    """What a look at a lesson's first runs reads (:meth:`FolioStore.look_counts`): where the
+    last of them opened, and per cell (runs, merged as built) of those of them that ended and
+    of the ended runs opened after the last of them that count without the lesson."""
+
+    last: tuple[int, str]
+    with_it: dict[str, tuple[int, int]]
+    later: dict[str, tuple[int, int]]
+
+
+def lessons_held(data: dict[str, Any]) -> frozenset[int] | None:
     """The lessons a run's prompts held (``data["lessons"]``, :meth:`FolioStore.offered`);
     ``None`` for a run whose prompts were not written down."""
     ids = data.get("lessons")
@@ -529,9 +563,10 @@ class Lesson:
     #: The cells whose runs it was put in front of (:meth:`FolioStore.offered`): its own,
     #: and those it was offered to because none of their own lessons matched.
     shown_in: tuple[str, ...] = ()
-    #: How many settled runs its prompts held (the run it came from left out).
-    runs_with: int = 0
-    #: How many of those its next look waits for (``lesson_worth.review``); 0 before the first.
+    #: How many runs its prompts were sent to (``lesson_runs``, the run it came from left out).
+    opened: int = 0
+    #: How many of those its next look takes, the first opened (``lesson_worth.review``); 0
+    #: before the first look, which takes ``lesson_worth.MIN_RUNS``.
     due: int = 0
 
     def to_json(self) -> dict[str, Any]:
@@ -571,23 +606,33 @@ class FolioStore:
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False, timeout=5.0)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA busy_timeout=5000")
-        counted = self._conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cell_ends'"
-        ).fetchone()
+        # Tables and indexes a file lacks, each made only if missing: safe to break off.
         self._conn.executescript(_SCHEMA)
         try:
             self._conn.execute(_FTS)
             self._fts = True
         except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
             self._fts = False
-        self._add_run_cells()
-        self._add_lesson_columns()
-        self._adopt_declined()
-        self._adopt_crashed()
-        self._adopt_goal_bets()
-        if not counted:
-            self._count_ends()
-        self._conn.commit()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Bring a file from an earlier version up to date in one transaction: the columns it
+        lacks, what fills them and the counts its runs say, with what marks each as done.
+        Broken off anywhere (a crash, a full disk, a lock), the file stays as it was and the
+        next open does it all again."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._add_run_cells()
+            self._add_lesson_columns()
+            self._adopt_declined()
+            self._adopt_crashed()
+            self._adopt_goal_bets()
+            if not self._conn.execute("SELECT 1 FROM meta WHERE key = ?", (_COUNTED,)).fetchone():
+                self._count_ends()
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
 
     def _add_run_cells(self) -> None:
         """A file from before runs kept their cell gets each run's from its proposal, once."""
@@ -613,9 +658,12 @@ class FolioStore:
 
     def _count_ends(self) -> None:
         """A file from before lessons were counted as runs end gets the counts from its runs,
-        once, by the rule :meth:`_add_end` keeps: each cell's ended runs; per lesson the runs
-        whose prompts held it, the runs with no record of their prompts that started before it
-        was written, and the run it came from, left out."""
+        once, by the rule :meth:`_add_end` and :meth:`_opened_with` keep: each cell's ended
+        runs; per lesson the runs whose prompts held it, in the order they were opened, the
+        runs with no record of their prompts that started before it was written, and the run
+        it came from, left out. Counts an earlier version left unmarked are counted again."""
+        for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+            self._conn.execute(f"DELETE FROM {table}")  # noqa: S608 - one of four fixed names
         lessons: dict[str, list[tuple[int, int]]] = {}
         taught: dict[str, list[tuple[int, int]]] = {}
         origin_of: dict[int, str] = {}
@@ -626,7 +674,8 @@ class FolioStore:
             origin_of[int(lesson)] = str(origin)
             if origin:
                 taught.setdefault(str(origin), []).append((int(lesson), int(ts)))
-        ends, bare, counts = self._old_ends(taught, origin_of)
+        ended: list[tuple[str, int, str, str, int, int]] = []
+        ends, bare, counts = self._old_ends(taught, origin_of, ended)
         for (project, cell), found in bare.items():
             found.sort()
             times = [at for at, _ in found]
@@ -645,13 +694,40 @@ class FolioStore:
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [(lesson, cell, *row) for (lesson, cell), row in counts.items()],
         )
+        self._conn.executemany(
+            "INSERT INTO run_ends (project, started_ms, run, cell, clean, recorded)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ended,
+        )
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO lesson_runs (lesson, started_ms, run) VALUES (?, ?, ?)",
+            self._old_opens(origin_of),
+        )
         self._conn.execute(
-            "UPDATE lessons SET runs_with = COALESCE((SELECT SUM(with_runs) FROM lesson_ends"
-            " WHERE lesson_ends.lesson = lessons.id), 0)"
+            "UPDATE lessons SET opened = (SELECT COUNT(*) FROM lesson_runs"
+            " WHERE lesson_runs.lesson = lessons.id)"
+        )
+        self._conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, '1')"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (_COUNTED,),
         )
 
+    def _old_opens(self, origin_of: dict[int, str]) -> list[tuple[int, int, str]]:
+        """For :meth:`_count_ends`: every run whose prompts held a lesson that is still there,
+        with when it opened; the run a lesson came from left out."""
+        opens: list[tuple[int, int, str]] = []
+        for run, started, data in self._conn.execute("SELECT id, started_ms, data FROM runs"):
+            for lesson in lessons_held(_loads(data, {})) or ():
+                if origin_of.get(lesson, str(run)) != str(run):
+                    opens.append((lesson, int(started), str(run)))
+        return opens
+
     def _old_ends(
-        self, taught: dict[str, list[tuple[int, int]]], origin_of: dict[int, str]
+        self,
+        taught: dict[str, list[tuple[int, int]]],
+        origin_of: dict[int, str],
+        ended: list[tuple[str, int, str, str, int, int]],
     ) -> tuple[
         dict[tuple[str, str], list[int]],
         dict[tuple[str, str], list[tuple[int, int]]],
@@ -659,7 +735,8 @@ class FolioStore:
     ]:
         """For :meth:`_count_ends`, every ended run of the file read once: each cell's tally;
         per cell its runs with no record of their prompts, when they started and whether they
-        merged as built; and the lessons' counts that do not depend on when they were written."""
+        merged as built; and the lessons' counts that do not depend on when they were written.
+        Each ended run is also added to ``ended``, as ``run_ends`` keeps it."""
         ends: dict[tuple[str, str], list[int]] = {}
         bare: dict[tuple[str, str], list[tuple[int, int]]] = {}
         counts: dict[tuple[int, str], list[int]] = {}
@@ -670,6 +747,7 @@ class FolioStore:
                 continue
             clean, held = int(end[0]), end[1]
             kept = held is not None
+            ended.append((run.project, run.started_ms, run.id, run.cell, clean, int(kept)))
             tally = ends.setdefault((run.project, run.cell), [0, 0, 0, 0])
             tally[2 * kept] += 1
             tally[2 * kept + 1] += clean
@@ -733,7 +811,8 @@ class FolioStore:
                 self._conn.execute(
                     f"ALTER TABLE goals ADD COLUMN {name} TEXT NOT NULL DEFAULT '{empty}'"  # noqa: S608 - fixed names and values
                 )
-        self._conn.executescript(_GOAL_GUARDS)
+        for guard in _GOAL_GUARDS:
+            self._conn.execute(guard)
 
     @property
     def path(self) -> Path:
@@ -1228,7 +1307,7 @@ class FolioStore:
 
         if not run.cell or run.state not in record.SETTLED:
             return None
-        return record.outcome(run) == "clean", _held(run.data)
+        return record.outcome(run) == "clean", lessons_held(run.data)
 
     def _count_end(self, run: Run, state: str, data: str, cell: str) -> None:
         """``run`` was written over a row in ``state`` with ``data``: count what changed in how
@@ -1253,6 +1332,16 @@ class FolioStore:
         prompts held was not written down, every lesson written after it started."""
         one, good = sign, sign * int(clean)
         kept = held is not None
+        where = (run.project, run.started_ms, run.id)
+        self._conn.execute(
+            "DELETE FROM run_ends WHERE project = ? AND started_ms = ? AND run = ?", where
+        )
+        if sign > 0:
+            self._conn.execute(
+                "INSERT INTO run_ends (project, started_ms, run, cell, clean, recorded)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (*where, cell, int(clean), int(kept)),
+            )
         self._conn.execute(
             "INSERT INTO cell_ends (project, cell, bare, bare_clean, held, held_clean)"
             " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project, cell) DO UPDATE SET"
@@ -1272,10 +1361,6 @@ class FolioStore:
         if held:
             among = f"id IN ({', '.join('?' for _ in held)}) AND run != ?"
             self._add_to_lessons(among, (*held, run.id), cell, with_=(one, good))
-            self._conn.execute(
-                f"UPDATE lessons SET runs_with = runs_with + ? WHERE {among}",  # noqa: S608 - fixed clause, bound values
-                (one, *held, run.id),
-            )
 
     def _add_to_lessons(
         self,
@@ -1634,7 +1719,7 @@ class FolioStore:
             archived_ms=int(row[10]),
             worth=_loads(row[11], {}),
             shown_in=tuple(str(cell) for cell in _loads(row[12], [])),
-            runs_with=int(row[13]),
+            opened=int(row[13]),
             due=int(row[14]),
         )
 
@@ -1649,8 +1734,8 @@ class FolioStore:
         archived: int = 0,
     ) -> list[Lesson]:
         """The newest lessons, of both kinds and states unless ``kind`` or ``state`` names one;
-        ``limit`` ``None`` reads every one. With ``due``, only those due a look: at least
-        ``due`` settled runs held them, and at least as many as their next look waits for
+        ``limit`` ``None`` reads every one. With ``due``, only those due a look: their prompts
+        were sent to at least ``due`` runs, and at least as many as their next look takes
         (:attr:`Lesson.due`). With ``archived``, up to that many of the lessons archived last
         are among them too, however old: a lesson is archived only after many prompts and runs
         with it, so it is seldom among the newest."""
@@ -1677,7 +1762,7 @@ class FolioStore:
                 where.append(f"{column} = ?")
                 args.append(value)
         if due:
-            where.append("runs_with >= MAX(due, ?)")
+            where.append("opened >= MAX(due, ?)")
             args.append(int(due))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
@@ -1805,13 +1890,81 @@ class FolioStore:
                         "UPDATE lessons SET shown_in = ? WHERE id = ?",
                         (json.dumps(sorted({*_loads(row[0], []), cell})), lesson),
                     )
+                self._opened_with(lesson, run.id)
             self.save_run(run, lessons=held)
+
+    def _opened_with(self, lesson: int, run: str) -> None:
+        """The first prompt of ``run`` to hold ``lesson`` was sent: the run takes its place in
+        the lesson's order of runs, by when it was opened (``lesson_runs``). The run a lesson
+        came from takes none."""
+        first = self._conn.execute(
+            "INSERT OR IGNORE INTO lesson_runs (lesson, started_ms, run)"
+            " SELECT lessons.id, runs.started_ms, runs.id FROM lessons, runs"
+            " WHERE lessons.id = ? AND runs.id = ? AND lessons.run != runs.id",
+            (int(lesson), run),
+        )
+        if first.rowcount:
+            self._conn.execute("UPDATE lessons SET opened = opened + 1 WHERE id = ?", (lesson,))
+
+    def look_counts(
+        self, lesson: Lesson, size: int, cells: Sequence[str] = ()
+    ) -> LookCounts | None:
+        """What a look at the first ``size`` runs whose prompts held ``lesson`` reads, by when
+        they were opened (``started_ms``, then ``id``): where the last of them opened; per
+        cell, how many of them ended and how many merged as built; and per cell, the same of
+        the runs opened after the last of them that ended and count without it (the rule of
+        :meth:`_add_end`), of ``cells`` only when given. Read from ``lesson_runs`` and
+        ``run_ends``, never from a run's own row. ``None`` before ``size`` runs were opened
+        with it."""
+        among = f" AND cell IN ({', '.join('?' for _ in cells)})" if cells else ""
+        with self._lock:
+            last = self._conn.execute(
+                "SELECT started_ms, run FROM lesson_runs WHERE lesson = ?"
+                " ORDER BY started_ms, run LIMIT 1 OFFSET ?",
+                (lesson.id, size - 1),
+            ).fetchone()
+            if last is None:
+                return None
+            at, run = int(last[0]), str(last[1])
+            with_it = self._conn.execute(
+                # CROSS JOIN: each of its runs looked up by key, not the project's ends scanned.
+                "SELECT cell, COUNT(*), SUM(clean) FROM (SELECT started_ms, run FROM lesson_runs"
+                " WHERE lesson = ? ORDER BY started_ms, run LIMIT ?) AS look"
+                " CROSS JOIN run_ends USING (started_ms, run) WHERE project = ? GROUP BY cell",
+                (lesson.id, size, lesson.project),
+            ).fetchall()
+            later = self._conn.execute(
+                "SELECT cell, SUM(side), SUM(side * clean) FROM ("  # noqa: S608 - placeholders only
+                " SELECT cell, clean, (recorded OR started_ms < ?) AS side FROM run_ends"
+                f" WHERE project = ?{among} AND (started_ms, run) > (?, ?) AND run != ?"
+                " UNION ALL SELECT cell, clean, -1 FROM lesson_runs"
+                " CROSS JOIN run_ends USING (started_ms, run) WHERE lesson = ? AND project = ?"
+                " AND (lesson_runs.started_ms, lesson_runs.run) > (?, ?)"
+                ") GROUP BY cell",
+                (lesson.ts_ms, lesson.project, *cells, at, run, lesson.run)
+                + (lesson.id, lesson.project, at, run),
+            ).fetchall()
+        return LookCounts(
+            (at, run),
+            {str(cell): (int(n), int(good)) for cell, n, good in with_it},
+            {str(cell): (int(n), int(good)) for cell, n, good in later if n or good},
+        )
+
+    def runs_under_way(self, project: str) -> list[Run]:
+        """The runs of ``project`` that have not come to an end (:data:`RUN_UNDER_WAY`)."""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RUN_COLS} FROM runs"  # noqa: S608 - fixed columns, bound values
+                f" WHERE state IN ({', '.join('?' for _ in RUN_UNDER_WAY)}) AND project = ?",
+                (*RUN_UNDER_WAY, project),
+            ).fetchall()
+        return [self._run(r) for r in rows]
 
     def judge_lesson(
         self, lesson: int, worth: dict[str, Any], *, due: int, archive_at: int = 0
     ) -> bool:
         """Keep the verdict of an active lesson's look with the counts it was taken on
-        (``worth``) and how many runs with it its next look waits for (``due``). With
+        (``worth``) and how many runs opened with it its next look takes (``due``). With
         ``archive_at``, the lesson is archived then: never deleted, never offered again. True
         when it was active."""
         with self._lock:

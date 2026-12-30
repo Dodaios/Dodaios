@@ -9,11 +9,14 @@ these tests pin each rule on its own. No model, no network.
 from __future__ import annotations
 
 import ast
+import heapq
 import importlib.util
 import inspect
 import itertools
 import math
 import random
+import re
+import shutil
 import sqlite3
 import sys
 from fractions import Fraction
@@ -332,6 +335,77 @@ def _definition(lesson: Lesson, runs: list[Run]) -> Worth:
     return Worth.of(tuple((name, *c) for name, c in sorted(counted.items())))  # type: ignore[misc]
 
 
+def _opened_with(lesson: Lesson, runs: list[Run]) -> list[Run]:
+    """The runs whose prompts held ``lesson``, the run it came from left out, in the order
+    they were opened: the order its looks take them in."""
+    held = [
+        run
+        for run in runs
+        if run.id != lesson.run
+        and isinstance(run.data.get("lessons"), list)
+        and lesson.id in run.data["lessons"]
+    ]
+    return sorted(held, key=lambda run: (run.started_ms, run.id))
+
+
+def _look_definition(
+    lesson: Lesson, runs: list[Run], size: int, cells: set[str], now: int
+) -> tuple[Worth, int] | None:
+    """A look at the first ``size`` runs opened with ``lesson``, read off the runs: with it,
+    those of them that ended; without it, the runs of ``cells`` opened before the last of
+    them that count without it and ended. It waits while one of either is under way and
+    opened less than two weeks before ``now``; one open longer counts as the lesson would
+    most like it. ``None`` while it waits."""
+    sample = _opened_with(lesson, runs)[:size]
+    last = (sample[-1].started_ms, sample[-1].id)
+    cells = cells | {run.cell for run in sample}
+    before = [
+        run
+        for run in runs
+        if run.cell in cells
+        and (run.started_ms, run.id) <= last
+        and run.state in store_mod.RUN_UNDER_WAY
+    ]
+    if any(now - run.started_ms < lesson_worth.WAIT_MS for run in before):
+        return None
+    counted = {cell: [0, 0, 0, 0] for cell in cells}
+    ids = {run.id for run in sample}
+    still_open = 0
+    for run in runs:
+        if run.cell not in cells or (run.started_ms, run.id) > last or run.id == lesson.run:
+            continue
+        held = run.data.get("lessons")
+        side = 0 if run.id in ids else 2
+        if side == 2 and not isinstance(held, list) and run.started_ms >= lesson.ts_ms:
+            continue
+        if run.state in record.SETTLED:
+            counted[run.cell][side + 1] += 1
+            counted[run.cell][side] += record.outcome(run) == "clean"
+        elif run.state in store_mod.RUN_UNDER_WAY:
+            counted[run.cell][side + 1] += 1
+            counted[run.cell][side] += side == 0
+            still_open += 1
+    found = tuple((cell, *row) for cell, row in sorted(counted.items()) if row[1] or row[3])
+    return Worth.of(found), still_open  # type: ignore[arg-type]
+
+
+def _taken(store: FolioStore, lesson: Lesson, size: int, now: int) -> tuple[Worth, int] | None:
+    """The look ``lesson_worth.review`` takes at ``size`` runs opened with ``lesson``."""
+    found = store.look_counts(lesson, size, lesson_worth.applies_in(lesson))
+    assert found is not None
+    kept = store.lesson_ends([lesson.id]).get(lesson.id, {})
+    under_way = store.runs_under_way(lesson.project)
+    return lesson_worth._look(lesson, found, under_way, store.cell_ends(lesson.project), kept, now)
+
+
+def _order(store: FolioStore, lesson: Lesson) -> list[str]:
+    """The runs in the lesson's order of runs, as the store keeps it (``lesson_runs``)."""
+    rows = store._conn.execute(
+        "SELECT run FROM lesson_runs WHERE lesson = ? ORDER BY started_ms, run", (lesson.id,)
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def _counts(store: FolioStore, lesson: Lesson) -> Worth:
     """The counts Folio keeps for ``lesson``, read as the page and the review read them."""
     kept = store.lesson_ends([lesson.id]).get(lesson.id, {})
@@ -379,7 +453,10 @@ def test_worth_counts_runs_with_it_and_without_it(
 
     want = Worth(1, 3, 3, 4, cells=((ISSUE_FIX, 1, 3, 3, 4),))
     assert _counts(store, lesson) == want == _definition(lesson, _all_runs(store))
-    assert store.lesson_rows("p", limit=1)[0].runs_with == 3
+    # Opened with it: the runs its prompts were sent to, settled or not, its own run left out.
+    assert store.lesson_rows("p", limit=1)[0].opened == 5
+    order = _order(store, lesson)
+    assert order == [run.id for run in _opened_with(lesson, _all_runs(store))] and len(order) == 5
     assert want.to_json() == {
         "with": {"clean": 1, "of": 3},
         "without": {"clean": 3, "of": 4},
@@ -400,7 +477,7 @@ def test_the_counts_kept_as_runs_end_are_those_the_table_holds(
     _history(store, random.Random(2350), 1500, check=True)  # noqa: S311 - fixed histories
     lessons = store.lesson_rows("p", limit=None)
     assert len(lessons) > 50 and sum(not lesson.cell for lesson in lessons) > 10
-    assert sum(lesson.runs_with for lesson in lessons) > 40
+    assert sum(lesson.opened >= MIN_RUNS for lesson in lessons) > 5
 
 
 def _history(store: FolioStore, rng: random.Random, steps: int, *, check: bool = False) -> None:
@@ -419,9 +496,10 @@ def _history(store: FolioStore, rng: random.Random, steps: int, *, check: bool =
         elif roll < 0.45:
             run = rng.choice(runs)
             if run.state not in record.SETTLED:
-                store.offered(run, rng.sample(lessons, min(len(lessons), rng.randint(0, 2))))
+                pool = sorted(lessons)[:6]  # the oldest few, so that some reach their looks
+                store.offered(run, rng.sample(pool, min(len(pool), rng.randint(0, 3))))
         elif roll < 0.70:
-            state = rng.choice(["merged", "failed", "closed", "declined", "stopped"])
+            state = rng.choice(["merged", "failed", "closed", "declined", "stopped", "review"])
             store.save_run(rng.choice(runs), state=state, corrected=rng.random() < 0.3)
         elif roll < 0.80:
             store.save_run(rng.choice(runs), released=step)  # written again, as cleanup does
@@ -435,9 +513,18 @@ def _history(store: FolioStore, rng: random.Random, steps: int, *, check: bool =
             store.add_lesson("p", text, run=taught.id if taught else "")
         if check and step % 20 == 19:
             ran = _all_runs(store)
+            now = store_mod.now_ms()
             for lesson in store.lesson_rows("p", limit=None):
                 assert _counts(store, lesson) == _definition(lesson, ran), (step, lesson)
-                assert lesson.runs_with == _definition(lesson, ran).runs_with
+                opened = _opened_with(lesson, ran)
+                assert lesson.opened == len(opened)
+                assert _order(store, lesson) == [run.id for run in opened]
+                cells = set(lesson_worth.applies_in(lesson)) or set(store.cell_ends("p"))
+                for size in (MIN_RUNS, 2 * MIN_RUNS):
+                    for at in (now, now + lesson_worth.WAIT_MS):
+                        if lesson.opened >= size:
+                            want = _look_definition(lesson, ran, size, cells, at)
+                            assert _taken(store, lesson, size, at) == want, (step, lesson, size)
 
 
 @pytest.mark.parametrize(
@@ -625,12 +712,13 @@ def test_the_chance_over_several_cells_is_worked_out_exactly() -> None:
 def _record(
     store: FolioStore, lesson: Lesson, *, with_clean: int, with_runs: int, clean: int, runs: int
 ) -> None:
-    """Settled runs of the lesson's cell after it existed: some whose prompt held it, the
-    others whose prompt did not."""
-    for n in range(with_runs):
-        _shown(store, _proposal(store), clean=n < with_clean, held=[lesson.id])
+    """Settled runs of the lesson's cell after it existed: first those whose prompt did not
+    hold it, then those whose prompt did (a look compares its runs with the runs opened
+    before the last of them)."""
     for n in range(runs):
         _shown(store, _proposal(store), clean=n < clean, held=[])
+    for n in range(with_runs):
+        _shown(store, _proposal(store), clean=n < with_clean, held=[lesson.id])
 
 
 def _review(store: FolioStore) -> bool:
@@ -654,6 +742,7 @@ def test_a_worse_record_at_the_stated_count_archives_the_lesson(tmp_path: Path) 
         "verdict": "worse",
         "look": 1,
         "judged_at": MIN_RUNS,
+        "open": 0,
         "with": {"clean": 1, "of": MIN_RUNS},
         "without": {"clean": 7, "of": MIN_RUNS},
         "cells": [
@@ -673,11 +762,9 @@ def test_with_too_few_runs_with_it_nothing_is_judged(tmp_path: Path) -> None:
     lesson = _lesson(store, "Parser rewrite: start from scratch")
     # Every run with it failed, every run without it merged: but one run too few with it.
     _record(store, lesson, with_clean=0, with_runs=MIN_RUNS - 1, clean=20, runs=20)
-    for _ in range(3):
-        store.offered(store.open_run(_proposal(store), 2), [lesson.id])  # under way: not yet
     assert _review(store) is False
     row = _row(store, lesson)
-    assert (row.state, row.worth, row.runs_with) == ("active", {}, MIN_RUNS - 1)
+    assert (row.state, row.worth, row.opened) == ("active", {}, MIN_RUNS - 1)
 
 
 def test_a_worse_record_within_chance_keeps_the_lesson_with_its_verdict(tmp_path: Path) -> None:
@@ -727,6 +814,18 @@ def test_a_lesson_is_judged_only_when_its_runs_with_it_reach_8_16_32(tmp_path: P
     assert row.worth["with"] == {"clean": 4, "of": 32}
     assert row.worth["without"] == {"clean": 10, "of": 20}
     assert row.state == "archived" and row.worth["look"] == 3
+
+
+def test_a_lesson_owed_several_looks_takes_them_in_order_in_one_pass(tmp_path: Path) -> None:
+    """When its runs allow several looks at once (a file from before, or runs that ended
+    together), one pass takes each of them in order, each on its own runs."""
+    store = _store(tmp_path)
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    _record(store, lesson, with_clean=10, with_runs=20, clean=10, runs=20)
+    assert _review(store) is True
+    worth = _row(store, lesson).worth
+    assert (worth["look"], worth["judged_at"], worth["with"]) == (2, 16, {"clean": 10, "of": 16})
+    assert _row(store, lesson).due == 32 and _review(store) is False
 
 
 def test_a_look_with_too_few_runs_without_it_is_spent(tmp_path: Path) -> None:
@@ -813,6 +912,7 @@ async def test_folios_pass_takes_the_look_and_an_archive_tells_the_page(
 ) -> None:
     key, lesson = await _one_run(world, tmp_path)
     (proposal,) = world.store.proposals(project=key)
+    _ticking(monkeypatch)  # each run opened a millisecond after the one before
 
     def ended(*, held: bool, clean: bool) -> None:
         run = world.store.open_run(proposal, 2)
@@ -864,10 +964,12 @@ def test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of(
     assert {side: row["worth"]["now"][side] for side in counts} == counts
     assert row["worth"]["now"]["cells"] == [{"cell": SCOUT_TEST, **counts}]
 
+    # Its first look takes the first 8 runs opened with it: 2 of 8 against the 20 before.
     assert _review(store) is True
     (archived,) = store.lessons("p")
-    assert archived["state"] == "archived" and archived["worth"]["look"] == 2
-    assert archived["worth"]["cells"] == [{"cell": SCOUT_TEST, **counts}]
+    assert archived["state"] == "archived" and archived["worth"]["look"] == 1
+    first = {"with": {"clean": 2, "of": MIN_RUNS}, "without": {"clean": 20, "of": 20}}
+    assert archived["worth"]["cells"] == [{"cell": SCOUT_TEST, **first}]
     assert store.offer("p", words, cell=SCOUT_TEST) == [], "no longer offered there"
 
 
@@ -926,10 +1028,12 @@ def test_a_lessons_counts_reach_past_the_newest_runs_and_proposals_the_page_read
     }
     shown = {row["id"]: row["worth"] for row in lesson_worth.page(store, store.lesson_rows("p"))}
     assert {side: shown[str(lesson.id)]["now"][side] for side in counts} == counts
+    # Its look compares its first 8 runs with the runs opened before the last of them.
+    looked = {"with": {"clean": 1, "of": MIN_RUNS}, "without": {"clean": 8, "of": 10}}
     assert _review(store) is True
     states = {row["id"]: (row["state"], row["worth"]) for row in store.lessons("p")}
     assert states[str(lesson.id)][0] == "archived"
-    assert {side: states[str(lesson.id)][1][side] for side in counts} == counts
+    assert {side: states[str(lesson.id)][1][side] for side in looked} == looked
     assert states[str(newer.id)] == ("active", _row(store, newer).worth)
     assert _row(store, newer).worth["verdict"] == "too_few", "judged too: no run without it"
 
@@ -952,21 +1056,185 @@ def test_runs_that_end_in_the_same_millisecond_are_all_counted(
     assert _review(store) is True and store.lessons("p")[0]["state"] == "archived"
 
 
-def test_reading_a_lessons_counts_reads_no_run(tmp_path: Path) -> None:
-    """What a lesson is judged and shown by is kept as runs end: the review and the page
-    read the counts, never the runs, so their cost is the lessons and cells they read."""
+def test_a_lesson_is_shown_and_judged_without_reading_a_run_that_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page and the review read the counts kept as runs end (``cell_ends``,
+    ``lesson_ends``, ``lesson_runs``, ``run_ends``), never a run's own row, but for the runs
+    still under way a look waits for: their cost is the lessons and cells they read and what
+    changed, never the history."""
     store = _store(tmp_path)
+    _ticking(monkeypatch)
+    for n in range(200):  # a long history before the lesson
+        _shown(store, _proposal(store), clean=n % 2 == 0, held=[])
     store.add_lesson("p", "Folio missed its goal: tokenizer work kept failing")  # every cell
     lesson = _lesson(store, "Parser rewrite: start from scratch")
-    _record(store, lesson, with_clean=1, with_runs=MIN_RUNS, clean=5, runs=MIN_RUNS)
-    for kind in ("scout", "idea"):
-        _shown(store, _proposal(store, kind), clean=True, held=[])
+    for n in range(MIN_RUNS):
+        _shown(store, _proposal(store), clean=n < 1, held=[lesson.id])
+    left = []
+    for _ in range(2):  # opened after the last of its 8, still under way
+        run = store.open_run(_proposal(store), 2)
+        store.offered(run, [])
+        left.append(run.id)
+    read: list[str] = []
+    real = FolioStore._run
+
+    def counted(row: Any) -> Run:
+        read.append(str(row[0]))
+        return real(row)
+
+    monkeypatch.setattr(FolioStore, "_run", staticmethod(counted))
     asked: list[str] = []
     store._conn.set_trace_callback(asked.append)
     assert _review(store) is True
     lesson_worth.page(store, store.lesson_rows("p", limit=40, archived=20))
     store._conn.set_trace_callback(None)
-    assert asked and not [query for query in asked if "FROM runs" in query or "JOIN runs" in query]
+    assert _row(store, lesson).worth["look"] == 1
+    assert sorted(read) == sorted(left), "only the runs under way"
+    from_runs = [query for query in asked if re.search(r"\bruns\b", query)]
+    assert from_runs and all("state IN" in query for query in from_runs), from_runs
+    # The next pass, with no look due: no lesson's runs are looked at.
+    asked.clear()
+    store._conn.set_trace_callback(asked.append)
+    assert _review(store) is False
+    store._conn.set_trace_callback(None)
+    assert asked and not [query for query in asked if "lesson_runs" in query or "run_ends" in query]
+
+
+# ------------------------------------------------------------------ the order runs end in
+
+
+def _merges_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[FolioStore, Lesson]:
+    """The verifier's case: 40 runs of the lesson's cell before it, 20 merged as built."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    for n in range(40):
+        _shown(store, _proposal(store), clean=n % 2 == 1, held=[])
+    return store, _lesson(store, "Parser rewrite: start from scratch")
+
+
+def test_a_look_takes_the_first_runs_opened_with_it_once_every_one_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure ends at once; a change that will merge waits for the person. Counted as they
+    ended, the first 8 would all be failures (0 of 8 against 20 of 40, archived). A look
+    takes the first 8 opened and waits until each of them has ended."""
+    store, lesson = _merges_wait(tmp_path, monkeypatch)
+    waiting: list[Run] = []
+    for n in range(2 * MIN_RUNS):
+        run = store.open_run(_proposal(store), 2)
+        store.offered(run, [lesson.id])
+        if n % 2:
+            waiting.append(store.save_run(run, state="review"))  # waits for the person
+        else:
+            store.save_run(run, state="failed")  # ends at once
+            assert _review(store) is False, "its first 8 have not all ended"
+    assert _row(store, lesson).worth == {} and _row(store, lesson).state == "active"
+    # The person merges them one by one: the first look waits for the 4 of its first 8.
+    for n, run in enumerate(waiting):
+        store.save_run(run, state="merged")
+        took = _review(store)
+        assert took is (n in (3, 7)), n
+        if n == 3:
+            first = _row(store, lesson).worth
+            assert (first["verdict"], first["look"], first["judged_at"]) == ("unclear", 1, 8)
+            assert first["with"] == {"clean": 4, "of": 8}
+            assert first["without"] == {"clean": 20, "of": 40}
+    second = _row(store, lesson).worth
+    assert (second["verdict"], second["look"], second["judged_at"]) == ("unclear", 2, 16)
+    assert second["with"] == {"clean": 8, "of": 16} and second["without"] == {"clean": 20, "of": 40}
+    assert _row(store, lesson).state == "active"
+
+
+def test_a_run_stopped_before_it_ended_counts_on_neither_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, lesson = _merges_wait(tmp_path, monkeypatch)
+    for n in range(MIN_RUNS):
+        run = store.open_run(_proposal(store), 2)
+        store.offered(run, [lesson.id])
+        store.save_run(run, state="stopped" if n == 0 else "merged")
+    assert _review(store) is True, "a stopped run is not waited for"
+    worth = _row(store, lesson).worth
+    assert (worth["judged_at"], worth["open"]) == (MIN_RUNS, 0)
+    assert worth["with"] == {"clean": 7, "of": 7}
+
+
+def test_a_run_still_open_two_weeks_after_it_opened_counts_as_the_lesson_would_like_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change left for weeks does not hold the look back for ever: it counts as merged as
+    built when the lesson was in its prompt, and as not merged when it was not. That can
+    only keep a lesson, never archive one; such a look never reads ``better``."""
+    store, lesson = _merges_wait(tmp_path, monkeypatch)
+    left = store.save_run(store.open_run(_proposal(store), 2), state="review")
+    store.offered(left, [])  # without it, still waiting for the person
+    for n in range(MIN_RUNS):
+        run = store.open_run(_proposal(store), 2)
+        store.offered(run, [lesson.id])
+        store.save_run(run, state="review" if n < 2 else "merged")
+    opened = store.run(left.id)
+    assert opened is not None
+    almost = opened.started_ms + lesson_worth.WAIT_MS - 1
+    assert lesson_worth.review(store, "p", almost) is False, "the first look still waits"
+    # Six of its runs merged as built, two wait: counted as merged too, 8 of 8 against 20 of
+    # 41 would read better. With runs counted that have not ended, it reads unclear.
+    found = store.look_counts(_row(store, lesson), MIN_RUNS)
+    assert found is not None
+    later = found.last[0] + lesson_worth.WAIT_MS
+    assert lesson_worth.review(store, "p", later) is True
+    worth = _row(store, lesson).worth
+    assert (worth["verdict"], worth["open"]) == ("unclear", 3)
+    assert worth["with"] == {"clean": 8, "of": 8}
+    assert worth["without"] == {"clean": 20, "of": 41}
+    assert Worth(8, 8, 20, 41).verdict(1) == "better"
+
+
+def _life_with_waits(store: FolioStore, rng: random.Random, *, wait: float) -> bool:
+    """One life of a lesson that makes no difference, through the store and the review after
+    every run end: 40 runs of its cell before it, then 100 runs, 9 in 10 of them holding it,
+    each merging as built with chance 1/2. A failure ends at once; a run that will merge
+    waits for the person, ``wait`` runs on average. True when it was archived."""
+    proposal = _proposal(store)
+    for _ in range(40):
+        _shown(store, proposal, clean=rng.random() < 0.5, held=[])
+    lesson = _lesson(store, "Parser rewrite: start from scratch")
+    pending: list[tuple[float, int, Run, str]] = []
+    for slot in itertools.count():
+        if slot < 100:
+            run = store.open_run(proposal, 2)
+            store.offered(run, [lesson.id] if rng.random() < 0.9 else [])
+            merged = rng.random() < 0.5
+            waits = rng.expovariate(1 / wait) if merged else 0.0
+            heapq.heappush(pending, (slot + waits, slot, run, "merged" if merged else "failed"))
+        elif not pending:
+            return False
+        while pending and (pending[0][0] <= slot or slot >= 100):
+            _, _, ended, state = heapq.heappop(pending)
+            store.save_run(ended, state=state)
+            lesson_worth.review(store, "p", store_mod.now_ms())
+            if _row(store, lesson).state == "archived":
+                return True
+    return False
+
+
+@pytest.mark.parametrize("wait", [8.0, 20.0])
+def test_a_harmless_lesson_stays_under_the_bound_when_merges_wait_for_the_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait: float
+) -> None:
+    """Merges wait 8 or 20 runs for the person while failures end at once: counted as runs
+    ended, a lesson that makes no difference was archived in about 12 and 31 lives of 100.
+    Taken in the order its runs opened, its lives stay under the 1 in 10 a life's bars add
+    up to."""
+    _ticking(monkeypatch)
+    rng = random.Random(int(wait))  # noqa: S311 - fixed lives, not a secret
+    lives, archived = 200, 0
+    for life in range(lives):
+        store = FolioStore(tmp_path / f"life-{life}.db")
+        store._conn.execute("PRAGMA synchronous = OFF")  # a life thrown away: no disk syncs
+        archived += _life_with_waits(store, rng, wait=wait)
+        store.close()
+    assert archived < lives / 10, archived
 
 
 # ------------------------------------------------------------------ one cell per run
@@ -1110,6 +1378,7 @@ async def test_get_api_folio_shows_an_archived_lesson_with_its_counts(
         "verdict": "too_few",
         "look": 0,
         "judged_at": 0,
+        "open": 0,
         **nothing,
         "needed": MIN_RUNS,
         "now": nothing,
@@ -1140,9 +1409,10 @@ async def test_get_api_folio_shows_an_archived_lesson_behind_more_newer_lessons_
 
 
 async def test_get_api_folio_names_the_last_look_and_keeps_its_verdict_until_the_next(
-    world: World, tmp_path: Path
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key, lesson = await _one_run(world, tmp_path)
+    _ticking(monkeypatch)  # each run opened a millisecond after the one before
     (proposal,) = world.store.proposals(project=key)
 
     def ended(*, held: bool, clean: bool) -> None:
@@ -1308,9 +1578,10 @@ def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:
 def _forget_the_counts(path: Path) -> None:
     """Make ``path`` a file from before lessons were counted as runs end."""
     old = sqlite3.connect(path)
-    old.execute("DROP TABLE cell_ends")
-    old.execute("DROP TABLE lesson_ends")
-    old.execute("UPDATE lessons SET runs_with = 0")
+    for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+        old.execute(f"DROP TABLE {table}")
+    old.execute("DELETE FROM meta WHERE key = 'lessons_counted'")
+    old.execute("UPDATE lessons SET opened = 0")
     old.commit()
     old.close()
 
@@ -1329,10 +1600,11 @@ def test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say(
         again = FolioStore(path)
         history = _all_runs(again)
         lessons = again.lesson_rows("p", limit=None)
-        assert len(lessons) > 10 and any(lesson.runs_with for lesson in lessons)
+        assert len(lessons) > 10 and any(lesson.opened >= MIN_RUNS for lesson in lessons)
         for lesson in lessons:
             assert _counts(again, lesson) == _definition(lesson, history), lesson
-            assert lesson.runs_with == _definition(lesson, history).runs_with
+            assert _order(again, lesson) == [run.id for run in _opened_with(lesson, history)]
+            assert lesson.opened == len(_opened_with(lesson, history))
         again.close()
 
 
@@ -1345,8 +1617,9 @@ def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path
     # As main wrote it: runs without their cell, lessons without cell, uses, state and
     # counts, and no table of counts.
     old = sqlite3.connect(path)
-    old.execute("DROP TABLE cell_ends")
-    old.execute("DROP TABLE lesson_ends")
+    for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+        old.execute(f"DROP TABLE {table}")
+    old.execute("DELETE FROM meta WHERE key = 'lessons_counted'")
     old.execute("ALTER TABLE runs RENAME TO runs_now")
     old.execute(
         "CREATE TABLE runs (id TEXT PRIMARY KEY, proposal TEXT NOT NULL, project TEXT NOT NULL,"
@@ -1405,3 +1678,136 @@ def test_a_file_from_before_lessons_had_a_cell_takes_it_from_their_runs(tmp_path
     # lesson of the missed goal is older than every run, so they count for it on no side.
     assert _counts(again, docs) == Worth(0, 0, 1, 1, cells=(("scout/docs/1", 0, 0, 1, 1),))
     assert _counts(again, goal) == Worth()
+
+
+def _old_file(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``folio.db`` as ``origin/main`` writes it: runs without their cell, lessons with
+    only the columns main has, no counts, and runs whose notes an earlier version wrote."""
+    store = FolioStore(path)
+    _ticking(monkeypatch)
+    _history(store, random.Random(7), 250)  # noqa: S311 - a fixed history, not a secret
+    proposal = _proposal(store)
+    for note in (
+        "the coding agent changed nothing: it was done",
+        "no progress after 2 follow-up orders: the turn ended with an error: 500",
+    ):
+        store.save_run(store.open_run(proposal, 2), state="failed", note=note)
+    store.close()
+    old = sqlite3.connect(path)
+    for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
+        old.execute(f"DROP TABLE {table}")
+    old.execute("DELETE FROM meta WHERE key = 'lessons_counted'")
+    old.execute("ALTER TABLE runs DROP COLUMN cell")
+    old.execute("ALTER TABLE lessons RENAME TO lessons_now")
+    old.execute(
+        "CREATE TABLE lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,"
+        " run TEXT NOT NULL DEFAULT '', ts_ms INTEGER NOT NULL, text TEXT NOT NULL,"
+        " kind TEXT NOT NULL DEFAULT 'warning', finding TEXT NOT NULL DEFAULT '')"
+    )
+    old.execute(
+        "INSERT INTO lessons SELECT id, project, run, ts_ms, text, kind, finding FROM lessons_now"
+    )
+    old.execute("DROP TABLE lessons_now")
+    old.commit()
+    old.close()
+
+
+def _dump(path: Path) -> dict[str, list[tuple[Any, ...]]]:
+    """Everything the migration writes, as it stands in ``path``."""
+    db = sqlite3.connect(path)
+    queries = {
+        "runs": "SELECT id, state, note, cell FROM runs ORDER BY id",
+        "lessons": "SELECT * FROM lessons ORDER BY id",
+        "cell_ends": "SELECT * FROM cell_ends ORDER BY project, cell",
+        "lesson_ends": "SELECT * FROM lesson_ends ORDER BY lesson, cell",
+        "lesson_runs": "SELECT * FROM lesson_runs ORDER BY lesson, started_ms, run",
+        "run_ends": "SELECT * FROM run_ends ORDER BY project, started_ms, run",
+        "meta": "SELECT * FROM meta ORDER BY key",
+        "triggers": "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
+    }
+    found = {name: db.execute(query).fetchall() for name, query in queries.items()}
+    db.close()
+    return found
+
+
+class _BrokenOff:
+    """A connection that fails the first statement holding ``at``, as a full disk, a lock
+    or a crash would at that point of the migration."""
+
+    def __init__(self, conn: sqlite3.Connection, at: str) -> None:
+        self._conn, self._at = conn, at
+
+    def _check(self, sql: str) -> None:
+        if self._at and self._at in sql:
+            self._at = ""
+            raise sqlite3.OperationalError("disk I/O error (broken off on purpose)")
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        self._check(sql)
+        return self._conn.execute(sql, *args)
+
+    def executemany(self, sql: str, rows: Any) -> sqlite3.Cursor:
+        self._check(sql)
+        return self._conn.executemany(sql, rows)
+
+    def commit(self) -> None:
+        self._check("COMMIT")
+        self._conn.commit()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        "ALTER TABLE runs ADD COLUMN cell",
+        "UPDATE runs SET cell",
+        "ALTER TABLE lessons ADD COLUMN",
+        "UPDATE lessons SET cell",
+        "UPDATE runs SET state = 'declined'",
+        "UPDATE runs SET state = 'stopped'",
+        "CREATE TRIGGER IF NOT EXISTS goals_keep_their_end",
+        "DELETE FROM cell_ends",
+        "INSERT INTO cell_ends",
+        "INSERT INTO lesson_ends",
+        "INSERT OR IGNORE INTO lesson_runs",
+        "UPDATE lessons SET opened",
+        "INSERT INTO meta",
+        "COMMIT",
+    ],
+)
+def test_a_migration_broken_off_anywhere_is_done_whole_on_the_next_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    old = tmp_path / "old.db"
+    _old_file(old, monkeypatch)
+    clean, broken = tmp_path / "clean.db", tmp_path / "broken.db"
+    shutil.copy(old, clean)
+    shutil.copy(old, broken)
+    FolioStore(clean).close()
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        store_mod.sqlite3, "connect", lambda *args, **kw: _BrokenOff(connect(*args, **kw), at)
+    )
+    with pytest.raises(sqlite3.OperationalError, match="broken off on purpose"):
+        FolioStore(broken)
+    monkeypatch.setattr(store_mod.sqlite3, "connect", connect)
+    # Nothing of it was kept: no column it adds, no count, no mark that it is done.
+    db = sqlite3.connect(broken)
+    assert "cell" not in {row[1] for row in db.execute("PRAGMA table_info(runs)")}
+    assert "opened" not in {row[1] for row in db.execute("PRAGMA table_info(lessons)")}
+    assert db.execute("SELECT COUNT(*) FROM cell_ends").fetchone() == (0,)
+    assert db.execute("SELECT 1 FROM meta WHERE key = 'lessons_counted'").fetchone() is None
+    db.close()
+
+    reopened = FolioStore(broken)
+    reopened.close()
+    assert _dump(broken) == _dump(clean)
+    again = FolioStore(broken)
+    history = _all_runs(again)
+    assert sum(bool(run.cell) for run in history) > 50
+    for lesson in again.lesson_rows("p", limit=None):
+        assert _counts(again, lesson) == _definition(lesson, history), lesson
+        assert _order(again, lesson) == [run.id for run in _opened_with(lesson, history)]
+    again.close()
