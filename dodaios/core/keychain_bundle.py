@@ -387,7 +387,15 @@ class DarwinBundleKeyringBackend(_KeyringBackendBase):
         return self._inner.get_password(service, VAULT_ACCOUNT), False
 
     def _save_locked(self, service: str, bundle: dict[str, str]) -> None:
-        """Persist *bundle* as the single vault item. Caller holds the lock."""
+        """Persist *bundle* as the single vault item. Caller holds the lock.
+
+        Until it is saved, reads go on answering with what the store holds: a value it
+        refused must not pass for a stored one.
+        """
+        self._write_locked(service, bundle)
+        self._cache[service] = bundle
+
+    def _write_locked(self, service: str, bundle: dict[str, str]) -> None:
         payload = json.dumps(bundle)
         if self._cli is not None:
             try:
@@ -456,7 +464,7 @@ class DarwinBundleKeyringBackend(_KeyringBackendBase):
 
     def _migrate_legacy(self, service: str, key: str, value: str) -> None:
         with self._lock:
-            bundle = self._load_locked(service, refresh=True)
+            bundle = dict(self._load_locked(service, refresh=True))
             if service in self._unusable_services:
                 # Nothing to migrate into; leave the legacy item alone.
                 return
@@ -478,7 +486,7 @@ class DarwinBundleKeyringBackend(_KeyringBackendBase):
             self._inner.set_password(service, key, value)
             return
         with self._lock:
-            bundle = self._load_locked(service, refresh=True)
+            bundle = dict(self._load_locked(service, refresh=True))
             if service in self._unusable_services:
                 self._inner.set_password(service, key, value)
                 return
@@ -495,7 +503,7 @@ class DarwinBundleKeyringBackend(_KeyringBackendBase):
 
         removed_from_bundle = False
         with self._lock:
-            bundle = self._load_locked(service, refresh=True)
+            bundle = dict(self._load_locked(service, refresh=True))
             if service in self._unusable_services:
                 self._inner.delete_password(service, key)
                 return
