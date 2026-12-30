@@ -35,6 +35,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "judge",
         "autopsy",
         "charter",
+        "worth",
     }
     assert all(count >= 2 for count in areas.values())
     assert len({mutant.name for mutant in check.MUTANTS}) == len(check.MUTANTS)

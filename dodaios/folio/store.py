@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS goals (
     reason     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
+CREATE INDEX IF NOT EXISTS goals_settled ON goals(project, state, settled_ms);
 CREATE TABLE IF NOT EXISTS investigations (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, question TEXT NOT NULL,
     revision TEXT NOT NULL, basis TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
@@ -520,6 +521,7 @@ class FolioStore:
         self._add_run_cells()
         self._add_run_level()
         self._add_run_ends()
+        self._order_runs_project_by_id()
         self._adopt_declined()
         self._adopt_crashed()
         self._adopt_goal_bets()
@@ -576,6 +578,18 @@ class FolioStore:
         )
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS runs_ends ON runs(project, cell, state, corrected, nudges)"
+        )
+
+    def _order_runs_project_by_id(self) -> None:
+        """The index a project's runs in one state are read over, in the order every read of
+        runs keeps (:func:`end_key`): ``runs_project``. As an earlier version wrote it, it
+        lacked ``id``, so such a read went past every run of the project; it is built again
+        with it, once."""
+        have = [str(row[2]) for row in self._conn.execute("PRAGMA index_info(runs_project)")]
+        if have and "id" not in have:
+            self._conn.execute("DROP INDEX runs_project")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms, id)"
         )
 
     def _fill_run_ends(self) -> None:
@@ -1069,10 +1083,14 @@ class FolioStore:
         states: tuple[str, ...] | list[str] | None = None,
         ids: Collection[str] = (),
         limit: int = 100,
+        updated_after: int | None = None,
     ) -> list[Run]:
         """Runs, the last changed first (:func:`end_key`); only those named in ``ids`` when it
-        names any."""
+        names any; with ``updated_after``, only those updated later."""
         where, args = _narrowed(project, states, ids)
+        if updated_after is not None:
+            where.append("updated_ms > ?")
+            args.append(updated_after)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(

@@ -79,7 +79,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, Final
 
-from . import autopsy, capability, record
+from . import autopsy, capability, record, worth
 from .store import FolioStore, Goal, Run
 
 MAX_OPEN: Final[int] = 2
@@ -597,6 +597,12 @@ def review(
     rested = autopsy.resting(store, project, now)
     asked = _wanted(store, project, levels, newest)
     wanted = [goal for goal in asked if (goal.kind, goal.subject) not in rested]
+    # The person said "not worth it" twice in a row on these kinds of goal (:mod:`.worth`).
+    unworthy = worth.resting(store, project, now)
+    if unworthy:
+        wanted = [goal for goal in wanted if goal.kind not in unworthy]
+        if "level" in unworthy:  # nothing takes the place of a level goal while the kind rests
+            still_open, replaced = still_open + replaced, []
     return _open_wanted(store, wanted, still_open, replaced, newest, now) or changed
 
 

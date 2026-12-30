@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,7 @@ def git(folder: Path, *args: str, data: str = "", check: bool = True) -> str:
     return done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+@cache
 def git_version() -> tuple[int, int]:
     major, minor = re.findall(r"\d+", git(Path.cwd(), "--version"))[:2]
     return int(major), int(minor)
@@ -75,13 +77,19 @@ class CanaryRepository:
         self.nested = self.root / "vendor" / "nested"
         self.linked = base / "linked"
         self._marks = base / "marks"
-        self._marks.mkdir(parents=True)
         self._tick = itertools.count(1_700_000_000)
-        source = base / "source"
+
+    def build_template(self) -> None:
+        """Create the unarmed history once, with all submodule paths relative to its copy."""
+        self._marks.mkdir(parents=True)
+        source = self.base / "source"
         for folder in (source, self.root):
             self._history(folder)
         git(self.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add",
-            str(source), "sub")  # fmt: skip
+            "../source", "sub")  # fmt: skip
+        # Git resolves even a relative .gitmodules URL when it writes the local configs.
+        git(self.root, "config", "submodule.sub.url", "../source")
+        git(self.submodule, "remote", "set-url", "origin", "../../source")
         # A bare repository is only files to git, so a clone brings it along.
         shutil.copytree(source / ".git", self.nested, ignore=shutil.ignore_patterns("hooks"))
         shutil.copytree(source, self.nested, ignore=shutil.ignore_patterns(".git"),
@@ -92,6 +100,11 @@ class CanaryRepository:
             handle.write("/vendor/\n")
         self._sign_tip()
         git(self.root, "remote", "add", "origin", "https://canary.invalid/x.git")
+
+    def checkout(self, template: Path) -> None:
+        # Tests delete objects and rewrite indexes in place. Never hard-link the copies.
+        shutil.copytree(template, self.base)
+        # Git records absolute paths in both directions for a linked worktree.
         git(self.root, "worktree", "add", "-q", "--detach", str(self.linked))
         for folder in (self.root, self.submodule, self.nested, self.linked):
             _write(folder / "edited.canary", "one\ntwo\nedited\n")
@@ -231,14 +244,31 @@ def person_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def canary_repository(tmp_path: Path, person_home: Path) -> CanaryRepository:
-    return CanaryRepository(tmp_path / "canary")
+def canary_repository(
+    tmp_path: Path, person_home: Path, tmp_path_factory: pytest.TempPathFactory
+) -> CanaryRepository:
+    template = tmp_path_factory.getbasetemp() / "canary-template"
+    if not template.exists():
+        seed = CanaryRepository(tmp_path_factory.mktemp("canary"))
+        seed.build_template()
+        seed.base.rename(template)
+    repository = CanaryRepository(tmp_path / "canary")
+    repository.checkout(template)
+    return repository
 
 
 @pytest.fixture
-def filtered(tmp_path: Path, person_home: Path) -> Path:
+def filtered(tmp_path: Path, person_home: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A repository that keeps ``docs/*.key`` in another form than it has on disk."""
-    root = tmp_path / "project"
+    template = tmp_path_factory.getbasetemp() / "filtered-template"
+    if not template.exists():
+        root = tmp_path_factory.mktemp("filtered")
+        _build_filtered(root)
+        root.rename(template)
+    return shutil.copytree(template, tmp_path / "project")
+
+
+def _build_filtered(root: Path) -> None:
     (root / "docs").mkdir(parents=True)
     git(root, "init", "-q")
     git(root, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -251,4 +281,3 @@ def filtered(tmp_path: Path, person_home: Path) -> Path:
     git(root, "add", "--all")
     git(root, "commit", "-qm", "one")
     os.utime(root / "docs" / "a.key", (1_600_000_000, 1_600_000_000))
-    return root

@@ -7632,7 +7632,9 @@
         "done": "{account} está ligada.",
         "duplicate": "{account} já estava ligada, por isso este início de sessão não traz mais orçamento. Para adicionar outra conta, abre a ligação numa janela privada.",
         "other_account": "Usar outra conta",
-        "keep": "Manter mesmo assim"
+        "keep": "Manter mesmo assim",
+        "connected": "Ligado",
+        "key_hint": "Este plano usa uma chave API em vez de um início de sessão no navegador."
       },
       "error": "Não foi possível carregar as subscrições ({error}).",
       "active": "Ativa",
