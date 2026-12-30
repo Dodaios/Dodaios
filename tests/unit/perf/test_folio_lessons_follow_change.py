@@ -184,8 +184,8 @@ def _measured(path: Path, runs: int) -> tuple[FolioStore, _Costs]:
     earlier = store.run("r10")
     assert earlier is not None and not earlier.keeps_record and "lessons" not in earlier.data
     as_built = earlier.state == "merged" and not earlier.data.get("corrected")
-    again = {"state": "failed" if as_built else "merged", "corrected": False}
-    cost("earlier run end", lambda: store.save_run(earlier, **again))
+    again = "failed" if as_built else "merged"
+    cost("earlier run end", lambda: store.save_run(earlier, state=again, corrected=False))
     return store, costs
 
 
