@@ -12,7 +12,7 @@ import { defaultHarness } from "./threadModel";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { isCloudTarget } from "@/lib/agentCloudApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
@@ -115,6 +115,7 @@ export function AgentModelPicker({
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
   const onCloud = isCloudTarget(draft.computerId);
   const selected = listed.find((row) => row.id === draft.provider);
   const source = selected?.model_source_id;
@@ -140,7 +141,7 @@ export function AgentModelPicker({
     }).catch(() => { if (token === request.current) setInventory(null); });
   };
   const providers = useMemo(() => listed.filter((provider) =>
-    (!provider.model_source_id || provider.model_source_id === provider.id) && isOffered(provider, draft.provider)), [listed, draft.provider]);
+    (!provider.model_source_id || provider.model_source_id === provider.id) && isOffered(provider, draft.provider) && isProviderEnabled(provider, savedDisabled)), [listed, draft.provider, savedDisabled]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const seat = seatFor(provider);
     const locked = lockedProvider !== null && seat.id !== lockedProvider;

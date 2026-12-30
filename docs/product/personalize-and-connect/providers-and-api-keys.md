@@ -80,9 +80,8 @@ guarantee:
    capability through the matching endpoint automatically.
 3. Paste the value into the key field and select **Save**. It is then masked, and
    the page is told only that a credential exists, never its value.
-4. Turn on the switch beside the provider's name so that agents may use it.
-   **Make default** beside **Default for new tasks** sends the tasks your
-   assistant hands off on its own to this provider.
+4. Turn the provider on to show it in agent, chat and IDE model pickers.
+   Choose **Make default** under **Default for new tasks** for automatic handoffs.
 5. Under **Models**, switch off the models your agents should not be offered.
 6. Select **Test** beside **Check the key**. **Works** means the minimal request
    succeeded; it does not prove every tool, language, model, or long-running
