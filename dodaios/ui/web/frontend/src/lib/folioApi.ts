@@ -16,6 +16,7 @@
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
 import { normalizeWorth, normalizeWorthRecord, type FolioWorth, type FolioWorthRecord } from "./folioWorth";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+export { LOOP_STEPS, loopDone, loopStep, type LoopStep } from "./folioLoop";
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
@@ -500,35 +501,6 @@ export interface FolioOverview {
 }
 
 // ------------------------------------------------------------------ reading
-
-/** The five steps of one experiment, as the page draws them. */
-export const LOOP_STEPS = ["observe", "hypothesize", "experiment", "verify", "learn"] as const;
-export type LoopStep = (typeof LOOP_STEPS)[number];
-
-const STEP_OF_STAGE: Record<RunStage, LoopStep> = {
-  worktree: "experiment",
-  coding: "experiment",
-  judging: "verify",
-  critic: "verify",
-  pushing: "verify",
-  review: "verify",
-  landing: "learn",
-  done: "learn",
-};
-
-/**
- * Where a run stands in the loop. Observing and stating the hypothesis happen
- * before a run exists, so a run is never earlier than the experiment; an
- * unknown stage reads as the experiment too.
- */
-export function loopStep(stage: string): LoopStep {
-  return STEP_OF_STAGE[stage as RunStage] ?? "experiment";
-}
-
-/** Whether every step of the loop is behind this run. */
-export function loopDone(stage: string): boolean {
-  return stage === "done";
-}
 
 const SETTLED: readonly string[] = ["merged", "closed", "failed", "declined", "stopped"];
 
