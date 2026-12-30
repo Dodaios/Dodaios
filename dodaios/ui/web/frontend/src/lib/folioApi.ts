@@ -5,14 +5,16 @@
  * reads their local coding projects, proposes work, starts a coding agent,
  * looks after it and ends with a pull request or a merge. The shapes below
  * mirror the backend's answer; the backend stays the authority. Errors arrive
- * as `{detail: "<sentence>"}` and are rethrown with the HTTP status, so a
- * control can show the sentence beside itself.
+ * as `{detail: "<sentence>"}`, or as `{detail: {code, message}}` where the page
+ * words the code itself, and are rethrown with the HTTP status (and the code),
+ * so a control can show the sentence beside itself.
  *
  * `normalizeOverview` fills what an answer leaves out, so a backend that is
  * older or younger than this page never takes the page down.
  */
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+import { normalizeWorth, normalizeWorthRecord, type FolioWorth, type FolioWorthRecord } from "./folioWorth";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
@@ -286,6 +288,8 @@ export interface FolioRecord {
   project: string;
   cells: FolioCell[];
   sources: FolioSourceRecord[];
+  /** The person's answers to "was it worth it?" here, per kind of goal and per kind of work. `normalizeOverview` always sets it. */
+  worth: FolioWorthRecord;
 }
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
@@ -491,6 +495,8 @@ export interface FolioOverview {
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
+  /** The weekly question about worth. `normalizeOverview` always sets it. */
+  worth?: FolioWorth;
 }
 
 // ------------------------------------------------------------------ reading
@@ -916,11 +922,13 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       project: text(known.project),
       cells: list<Partial<FolioCell>>(known.cells).map(normalizeCell),
       sources: list<Partial<FolioSourceRecord>>(known.sources).map(normalizeSource),
+      worth: normalizeWorthRecord(known.worth),
     })),
     // A goal of a kind this page has no sentence for is left out, not shown as a riddle.
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
+    worth: normalizeWorth(data.worth),
   };
 }
 
@@ -930,6 +938,8 @@ export class FolioApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Why the backend refused, for the page to say in the person's language; "" when it sent none. */
+    readonly code = "",
   ) {
     super(message);
     this.name = "FolioApiError";
@@ -945,13 +955,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    let code = "";
     try {
       const body = (await res.json()) as { detail?: unknown };
-      if (typeof body.detail === "string" && body.detail.trim()) detail = body.detail;
+      const said = body.detail && typeof body.detail === "object" ? (body.detail as { code?: unknown; message?: unknown }) : { message: body.detail };
+      if (typeof said.message === "string" && said.message.trim()) detail = said.message;
+      if (typeof said.code === "string") code = said.code;
     } catch {
       /* not JSON: the status line is all there is to say */
     }
-    throw new FolioApiError(detail, res.status);
+    throw new FolioApiError(detail, res.status, code);
   }
   // An action may answer with nothing at all; that is still a success.
   const body = await res.text();
@@ -989,4 +1002,9 @@ export const folioApi = {
   diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
   /** Look for new work in a project now. */
   scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+  /** The person's answer to the weekly question, and their sentence, kept word for word. */
+  answerWorth: (question: string, answer: "worth" | "not_worth", note = "") =>
+    send<unknown>("POST", "/worth", { question, answer, note }).then(normalizeWorth),
+  /** The person's switch for the weekly question. */
+  askWorth: (asking: boolean) => send<unknown>("POST", "/worth", { asking }).then(normalizeWorth),
 };
