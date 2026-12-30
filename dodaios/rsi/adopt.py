@@ -78,7 +78,7 @@ def how_tos(registry: SelfChangeRegistry, vault: MemoryVault) -> dict[str, int]:
     for found, change in known.items():
         if found not in current and change.state in (State.TRIAL, State.LIVE):
             # The note ended in the memory (forgotten, replaced, taken back there).
-            registry.store.move(
+            registry.move_external(
                 change.id, State.REVERTED, actor=AUTHOR, note="the note is gone from the memory"
             )
             closed += 1

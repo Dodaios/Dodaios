@@ -183,3 +183,30 @@ async def test_bootstrap_goes_through_the_boot_queue_at_a_late_priority(monkeypa
         await boot_queue.reset_boot_queue_for_tests()
     assert order == ["seed", "bootstrap"]
     assert seen == [("cli-registry", boot_queue.LATER)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell stub")
+@pytest.mark.parametrize(
+    "script",
+    ['echo "alice@corp.example: context not found" >&2; exit 1', 'echo "alice@corp.example"'],
+)
+async def test_probe_output_never_becomes_a_version(tmp_path: Path, monkeypatch, script) -> None:
+    from dodaios.clis.catalog import CliCatalog
+    from dodaios.clis.prober import CliStatusProber, clear_probe_cache
+
+    clear_probe_cache()
+    stub = tmp_path / "docker"
+    stub.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    statuses = await CliStatusProber().probe_all([CliCatalog().all()["docker"]])
+    snap = tmp_path / "snap.json"
+    probe_snapshot.save(snap, statuses)
+    assert "alice@corp.example" not in snap.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("entries", ["null", "[]", '"x"'])
+def test_a_damaged_file_is_probed_from_scratch(tmp_path: Path, entries: str) -> None:
+    snap = tmp_path / "snap.json"
+    snap.write_text(f'{{"version": 1, "entries": {entries}}}', encoding="utf-8")
+    assert probe_snapshot.load(snap) == {}

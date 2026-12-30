@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from dodaios.core import main_follow
+from dodaios.core.git_safe import person_git_prefix
 from dodaios.core.main_follow import DIST, GitProcess, MainFollower, git_works_in
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -279,8 +280,10 @@ def test_writing_git_commands_get_the_long_timeout_and_reads_take_no_lock(
     status = Recorder().follower(app).tick()
     assert status.reason == "" and status.head == status.remote
 
+    prefix = person_git_prefix(hooks=False)
+
     def verb(args: list[str]) -> str:
-        return args[3] if args[:3] == ["git", "-c", "core.quotePath=false"] else args[0]
+        return args[len(prefix)] if args[: len(prefix)] == prefix else args[0]
 
     writes = {verb(args) for args, _, read_only in calls if not read_only}
     assert writes == {"checkout", "clean", "merge"}
@@ -590,7 +593,8 @@ def test_a_changed_package_file_registers_the_plugins_again(
     status = Recorder(idle=False).follower(app).tick()
     assert pip_calls == [
         ["install", "--quiet", "-r", "requirements.txt"],
-        ["install", "--quiet", "--no-deps", "-e", "."],
+        ["install", "--quiet", "-r", "install/requirements-bootstrap.txt"],
+        ["install", "--quiet", "--no-deps", "--no-build-isolation", "-e", "."],
     ]
     assert status.restart_pending
 

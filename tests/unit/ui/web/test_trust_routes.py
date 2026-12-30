@@ -13,7 +13,7 @@ from dodaios.core.protocols import ToolResult
 from dodaios.trust.recipients import known_recipients
 from dodaios.trust.rules import trust_rules
 from dodaios.trust.undo import undo_ledger
-from dodaios.ui.web import trust_routes
+from dodaios.ui.web import agent_chat_routes, trust_routes
 from dodaios.ui.web.trust_routes import router
 
 
@@ -51,6 +51,16 @@ def test_rules_are_listed_and_revoked(client, monkeypatch) -> None:
     assert chat.forgotten == [rule], "an open chat stops honouring the rule too"
     assert trust_rules().items() == []
     assert http.delete(f"/api/trust/rules/{rule['id']}").status_code == 404
+
+
+def test_revoking_reaches_chats_that_were_not_opened_yet(client, monkeypatch) -> None:
+    """A chat keeps its rules on disk: without a built service they came back with it."""
+    http, chat = client
+    http.app.state.agent_chat = None
+    monkeypatch.setattr(agent_chat_routes, "_service_from_state", lambda _state: chat)
+    rule = trust_rules().add(tool="Bash", kind="tool")
+    assert http.delete(f"/api/trust/rules/{rule['id']}").status_code == 200
+    assert chat.forgotten == [rule]
 
 
 def test_agent_rules_come_from_the_roster(client, monkeypatch) -> None:
@@ -181,3 +191,63 @@ def test_credentials_overview_lists_handles_never_values(client, monkeypatch, tm
     ).status_code == 400
     assert http.delete(f"/api/trust/credentials/rules/{rule['id']}").status_code == 200
     assert http.delete(f"/api/trust/credentials/rules/{rule['id']}").status_code == 404
+
+
+def test_a_revoke_that_was_not_saved_is_reported_and_can_be_repeated(
+    client, monkeypatch, tmp_path
+) -> None:
+    from dodaios.credential_broker import CredentialBroker, Handle, SiteRules
+
+    http, _chat = client
+    rules = SiteRules(tmp_path / "s.json")
+    rule = rules.add("ada", Handle("github.com", "github"))
+    broker = CredentialBroker({"local": SimpleNamespace(name="local")}, rules)
+    monkeypatch.setattr(trust_routes, "_broker", lambda: (broker, None))
+    address = f"/api/trust/credentials/rules/{rule['id']}"
+
+    def busy(*_args):
+        raise PermissionError("held by another program")
+
+    with monkeypatch.context() as held:
+        held.setattr("dodaios.credential_broker.broker.os.replace", busy)
+        answer = http.delete(address)
+        assert answer.status_code == 503 and "could not be saved" in answer.text
+    assert rules.find("ada", "github.com", "github") is not None
+    assert http.delete(address).status_code == 200
+    assert SiteRules(tmp_path / "s.json").items() == []
+
+
+def test_the_vault_marks_a_login_that_has_to_be_saved_again(client, monkeypatch, tmp_path) -> None:
+    from dodaios.society.credentials import CredentialVault
+    from tests.fakes.fake_secret_store import FakeSecretStore
+
+    http, _chat = client
+    secrets = FakeSecretStore()
+    vault = CredentialVault(tmp_path, secrets=secrets)
+    monkeypatch.setattr(trust_routes, "_owner_vault", lambda: (vault, "jarvis"))
+    login = {"username": "a@b.example", "password": "typed-canary"}
+    front = http.put("/api/trust/vault/logins", json={**login, "label": "F", "url": "linode.com"})
+    assert front.status_code == 400 and "page with the password field" in front.json()["detail"]
+    for label, url in (("Reddit", "reddit.com"), ("Lost", "lost.example"), ("Old", "x.example")):
+        http.put("/api/trust/vault/logins", json={**login, "label": label, "url": url})
+    vault.store_login("jarvis", "old", "a", "b" * 9, url="linode.com")  # an earlier release did
+    del secrets.values[vault._login_slot("jarvis", "lost", "password")]
+    vault._forget("jarvis")
+    rows = {row["key"]: row for row in http.get("/api/trust/vault").json()["logins"]}
+    assert {key: (row["present"], row["front_page_only"]) for key, row in rows.items()} == {
+        "reddit": (True, False), "lost": (False, False), "old": (True, True)
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("secrets/DEPLOY_KEY", {"value": "typed-canary" * 2000, "kind": "private_key"}),
+        ("secrets/DEPLOY_KEY", {"value": ["typed-canary"]}),
+        ("logins", {"label": "x", "username": "a@b.example", "password": "typed-canary"}),
+    ],
+)
+def test_a_refused_value_is_not_repeated_in_the_answer(client, path: str, body: dict) -> None:
+    http, _chat = client
+    answer = http.put(f"/api/trust/vault/{path}", json=body)
+    assert answer.status_code == 422 and "typed-canary" not in answer.text

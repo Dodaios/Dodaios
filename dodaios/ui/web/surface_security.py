@@ -13,6 +13,7 @@ so applying the guard cannot add their import graphs to the boot critical path.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -27,8 +28,9 @@ from http.cookies import CookieError, SimpleCookie
 from typing import Any, ClassVar, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from dodaios.core.branding import CONFIG_FILE_NAME, SESSION_COOKIE_NAME
-from dodaios.ui.web.peer_owner import peer_is_local_user
+from dodaios.core.branding import SESSION_COOKIE_NAME
+from dodaios.core.peer_owner import peer_is_local_user
+from dodaios.core.route_safety import TURN_HOST_VIA
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD"})
 _UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]+$")
+_PORT_RE = re.compile(r"[0-9]{1,5}")
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[dict[str, Any]]]
@@ -73,29 +76,33 @@ def _read_browser_login_required_from_config() -> bool:
 
     Dependency-light on purpose (stdlib ``tomllib`` only) so the fast-boot
     boundary can answer before the heavy config graph imports. A missing file
-    or field means the schema default (``False`` — no browser lock); an
-    unreadable file fails closed (``True``) until the real config load seeds
-    the value via :func:`set_browser_login_required`.
+    or field means the schema default (``False`` — no browser lock); a file or
+    value that cannot be read fails closed (``True``) until the real config load
+    seeds the value via :func:`set_browser_login_required`.
     """
     import tomllib
 
-    path = os.environ.get("JARVIS_CONFIG")
-    if not path:
-        repo_root = os.path.dirname(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        )
-        path = os.path.join(repo_root, CONFIG_FILE_NAME)
-    if not os.path.exists(path):
-        return False
+    path = (os.environ.get("JARVIS_CONFIG") or "").strip()
     try:
+        if not path:
+            from dodaios.core.identity_boot import resolve_config_file
+
+            repo_root = os.path.dirname(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            )
+            path = str(resolve_config_file(repo_root))
         with open(path, "rb") as fh:
             raw = fh.read()
         # The atomic config writer tolerates a UTF-8 BOM (AP-7); tomllib does not.
         data = tomllib.loads(raw.removeprefix(b"\xef\xbb\xbf").decode("utf-8"))
-    except Exception:
+        value = data.get("ui", {}).get("require_browser_login", False)
+    except FileNotFoundError:
+        value = False
+    except Exception:  # broad-except: whatever is wrong with the file, the lock holds
         return True
-    value = data.get("ui", {}).get("require_browser_login")
-    return value if isinstance(value, bool) else False
+    value = os.environ.get("JARVIS__UI__REQUIRE_BROWSER_LOGIN", value)
+    # The spellings of "off" that the full config load accepts.
+    return str(value).strip().lower() not in {"false", "0", "0.0", "no", "off", "n", "f"}
 
 
 def browser_login_required() -> bool:
@@ -190,9 +197,15 @@ def reset_ws_tickets() -> None:
 
 
 _SESSION_RATE_LOCK = threading.Lock()
-_SESSION_FAILURES: dict[str, list[float]] = {}
+#: Per client, least recently failing first: when each failed attempt was made.
+_SESSION_FAILURES: dict[str, dict[tuple[str, object], float]] = {}
 _SESSION_FAIL_WINDOW_S = 60.0
 _SESSION_FAIL_MAX = 20
+#: All clients that relays name, together: a program on this computer can put another
+#: address into ``X-Forwarded-For`` with every guess.
+_RELAYED = "relayed"
+_RELAYED_FAIL_MAX = 200
+_LAST_SESSION_FAILURE = float("-inf")
 _SESSION_RATE_MAX_CLIENTS = 1024
 
 _DEFAULT_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
@@ -201,45 +214,73 @@ _DEFAULT_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"referrer-policy", b"no-referrer"),
     (b"content-security-policy", b"frame-ancestors 'self'"),
 )
+# A page of the app itself (HTML without a policy of its own) is never framed: a
+# sandbox belongs to the frame, so a local page in the browser panel could lead its
+# frame here and keep the rights it had. And the frames on it, a look or a page an
+# agent wrote, stay on this app or a program on this computer: their own policy
+# does not govern where their script sends them. ``about:`` is the srcdoc frames; a
+# click on a mail address or phone number leaves the page as it is.
+_APP_PAGE_CSP = b"frame-ancestors 'none'; frame-src 'self' about: mailto: tel: " + b" ".join(
+    f"{scheme}://{host}:*".encode() for scheme in ("http", "https")
+    for host in ("localhost", "127.0.0.1", "0.0.0.0")  # noqa: S104 - an address to frame
+)
 
 
-def _client_key(scope: Scope) -> str:
+def _client_keys(scope: Scope) -> tuple[str, ...]:
+    """Whose failed attempts count together: one address's, and all relayed ones'.
+
+    This computer's own is shared. Guesses that come through a relay on it, or from
+    another account, never lock out the person's own programs, nor their coding threads.
+    """
     client = scope.get("client")
-    if isinstance(client, (tuple, list)) and client:
-        return str(client[0])
-    return "unknown"
+    host = str(client[0]) if isinstance(client, (tuple, list)) and client else "unknown"
+    marks = _relay_marks(scope)
+    if host not in _LOOPBACK_HOSTS:  # a named one is any text the relay was sent
+        return (f"relayed {host}", _RELAYED) if marks else (host,)
+    own = peer_is_local_user(scope)
+    if marks:
+        own_proxy = own and marks == {b"via"} and _headers(scope, "via") == [TURN_HOST_VIA]
+        return ("turn host" if own_proxy else "relay",)
+    return (host if own else "another account",)
 
 
-def _session_rate_limited(client_key: str) -> bool:
+def _session_rate_limited(scope: Scope) -> bool:
     now = time.monotonic()
     cutoff = now - _SESSION_FAIL_WINDOW_S
+    if _LAST_SESSION_FAILURE < cutoff:  # so an ordinary call pays for no lookup of its account
+        return False
+    client_keys = _client_keys(scope)
     with _SESSION_RATE_LOCK:
-        stamps = _SESSION_FAILURES.get(client_key)
-        if not stamps:
-            return False
-        fresh = [t for t in stamps if t >= cutoff]
-        if fresh:
-            _SESSION_FAILURES[client_key] = fresh
-        else:
-            _SESSION_FAILURES.pop(client_key, None)
-        return len(fresh) >= _SESSION_FAIL_MAX
+        for client_key in client_keys:
+            stamps = _SESSION_FAILURES.get(client_key, {})
+            fresh = sum(1 for t in stamps.values() if t >= cutoff)
+            if fresh >= (_RELAYED_FAIL_MAX if client_key == _RELAYED else _SESSION_FAIL_MAX):
+                return True
+    return False
 
 
-def _record_session_failure(client_key: str) -> None:
+def _record_session_failure(scope: Scope, bearer: str | None = None) -> None:
+    """Count a failed attempt. A Bearer counts once: a program that keeps sending
+    an old key guesses nothing, and must not lock out the others at its address."""
+    global _LAST_SESSION_FAILURE
     now = time.monotonic()
     cutoff = now - _SESSION_FAIL_WINDOW_S
+    key = object() if bearer is None else hashlib.sha256(bearer.encode("latin-1")).digest()
+    client_keys = _client_keys(scope)
+    guess = (client_keys[0], key)
     with _SESSION_RATE_LOCK:
-        if (
-            len(_SESSION_FAILURES) >= _SESSION_RATE_MAX_CLIENTS
-            and client_key not in _SESSION_FAILURES
-        ):
-            _SESSION_FAILURES.clear()
-        stamps = [t for t in _SESSION_FAILURES.get(client_key, []) if t >= cutoff]
-        stamps.append(now)
-        _SESSION_FAILURES[client_key] = stamps
+        _LAST_SESSION_FAILURE = now
+        for client_key in client_keys:
+            old = _SESSION_FAILURES.pop(client_key, {})
+            stamps = {g: t for g, t in old.items() if t >= cutoff}
+            if len(_SESSION_FAILURES) >= _SESSION_RATE_MAX_CLIENTS:
+                del _SESSION_FAILURES[next(iter(_SESSION_FAILURES))]
+            stamps.setdefault(guess, now)
+            _SESSION_FAILURES[client_key] = stamps
 
 
-def _clear_session_failures(client_key: str) -> None:
+def _clear_session_failures(scope: Scope) -> None:
+    client_key = _client_keys(scope)[0]
     with _SESSION_RATE_LOCK:
         _SESSION_FAILURES.pop(client_key, None)
 
@@ -250,6 +291,11 @@ def reset_session_rate_limit() -> None:
         _SESSION_FAILURES.clear()
 
 
+def default_security_headers() -> dict[str, str]:
+    """The same headers for an answer that is sent outside this guard."""
+    return {name.decode(): value.decode() for name, value in _DEFAULT_SECURITY_HEADERS}
+
+
 def _with_security_headers(scope: Scope, send: Send) -> Send:
     """Attach default framing and MIME-sniffing headers on HTTP responses if absent."""
     if scope.get("type") != "http":
@@ -258,8 +304,11 @@ def _with_security_headers(scope: Scope, send: Send) -> Send:
     async def wrapped(message: dict[str, Any]) -> None:
         if message.get("type") == "http.response.start":
             raw_headers = list(message.get("headers") or ())
-            present = {bytes(name).lower() for name, _ in raw_headers}
+            present = {bytes(name).lower(): bytes(value) for name, value in raw_headers}
             added = [pair for pair in _DEFAULT_SECURITY_HEADERS if pair[0] not in present]
+            is_page = present.get(b"content-type", b"").lower().startswith(b"text/html")
+            if is_page and b"content-security-policy" not in present:
+                added[-1] = (b"content-security-policy", _APP_PAGE_CSP)
             if added:
                 message = {**message, "headers": raw_headers + added}
         await send(message)
@@ -356,12 +405,12 @@ def _parse_authority(value: str) -> tuple[str, int | None] | None:
         host_text = authority[1:closing]
         suffix = authority[closing + 1 :]
         if suffix:
-            if not suffix.startswith(":") or not suffix[1:].isdigit():
+            if not suffix.startswith(":") or not _PORT_RE.fullmatch(suffix[1:]):
                 return None
             port = int(suffix[1:])
     elif authority.count(":") == 1:
         host_text, port_text = authority.rsplit(":", 1)
-        if not port_text.isdigit():
+        if not _PORT_RE.fullmatch(port_text):
             return None
         port = int(port_text)
     elif ":" in authority:
@@ -573,7 +622,7 @@ def is_secure_or_loopback(scope: Scope) -> bool:
     """True for HTTPS/WSS or a direct loopback-client-to-loopback-Host request."""
     if str(scope.get("scheme", "")).lower() in {"https", "wss"}:
         return True
-    return is_loopback_request(scope)
+    return is_loopback_request(scope) and not _relay_indicator_present(scope)
 
 
 # Headers a forwarding intermediary (HTTP reverse proxy, CDN edge, tunnel
@@ -581,21 +630,41 @@ def is_secure_or_loopback(scope: Scope) -> bool:
 # peer socket belongs to a relay, not to the local user's own client — open
 # access must then refuse, or a remote caller behind the relay could claim
 # ``Host: 127.0.0.1`` and look local.
-_RELAY_INDICATOR_HEADERS = (
-    "forwarded",
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-real-ip",
-    "via",
-    "cf-connecting-ip",
-    "true-client-ip",
-    "fly-client-ip",
+_RELAY_INDICATOR_HEADERS = frozenset(
+    {
+        b"cdn-loop",
+        b"cf-connecting-ip",
+        b"cf-connecting-ipv6",
+        b"cf-ray",
+        b"do-connecting-ip",
+        b"fastly-client-ip",
+        b"fly-client-ip",
+        b"forwarded",
+        b"true-client-ip",
+        b"via",
+        b"x-appengine-user-ip",
+        b"x-azure-clientip",
+        b"x-azure-socketip",
+        b"x-client-ip",
+        b"x-cluster-client-ip",
+        b"x-envoy-external-address",
+        b"x-original-host",
+        b"x-real-ip",
+    }
 )
-_RELAY_INDICATOR_BYTES = frozenset(name.encode("latin-1") for name in _RELAY_INDICATOR_HEADERS)
+_RELAY_INDICATOR_PREFIXES = (b"x-forwarded-", b"x-original-forwarded-")
+
+
+def _relay_marks(scope: Scope) -> set[bytes]:
+    return {
+        name
+        for name in _header_index(scope)
+        if name in _RELAY_INDICATOR_HEADERS or name.startswith(_RELAY_INDICATOR_PREFIXES)
+    }
 
 
 def _relay_indicator_present(scope: Scope) -> bool:
-    return not _RELAY_INDICATOR_BYTES.isdisjoint(_header_index(scope))
+    return bool(_relay_marks(scope))
 
 
 def foreign_site_initiated(scope: Scope) -> bool:
@@ -851,6 +920,35 @@ async def reject_unauthorized(scope: Scope, send: Send, receive: Receive | None 
     )
 
 
+def caller_gate(app: ASGIApp) -> ASGIApp:
+    """``app``, once the table in ``society_caller`` lets this caller call this route."""
+
+    async def call(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") in {"http", "websocket"}:
+            from .society_caller import refusal, with_its_caller
+
+            scope = await with_its_caller(scope)
+            if (why := await refusal(scope)) is not None:
+                await _reject(
+                    scope, send, status_code=403, detail=why, ws_code=4403, receive=receive
+                )
+                return
+        await app(scope, receive, send)
+
+    return call
+
+
+async def _reject_rate_limited(scope: Scope, send: Send, receive: Receive | None = None) -> None:
+    await _reject(
+        scope,
+        send,
+        status_code=429,
+        detail="Too many failed sign-in attempts; retry shortly.",
+        ws_code=4429,
+        receive=receive,
+    )
+
+
 def _presented_ws_ticket(scope: Scope) -> str | None:
     """Extract the single ``ticket`` query value from a websocket scope.
 
@@ -906,6 +1004,8 @@ def _http_auth_exception(path: str, method: str) -> bool:
         # A phone spends a one-use pairing code inside the handler (mobile_routes).
         or (path == "/api/mobile/pair/redeem" and method == "POST")
         or _is_static_request(path, method)
+        # A page an agent wrote sends its reader here; it only shows the address it is given.
+        or (path == "/api/outputs/leave" and method == "GET")
         or (path == "/api/health" and method == "GET")
         or (path == "/api/ui/shell-painted" and method == "POST")
         # First-boot reads remain public. Mutations use the same authenticated
@@ -938,14 +1038,6 @@ def _clip_media_request(path: str, method: str) -> bool:
     return method in {"GET", "HEAD"} and path.startswith("/clip-media/")
 
 
-def _mission_inner_auth_socket(path: str) -> bool:
-    if path == "/api/missions/ws":
-        return True
-    prefix = "/api/missions/pty/"
-    worker_id = path[len(prefix) :] if path.startswith(prefix) else ""
-    return bool(worker_id) and "/" not in worker_id
-
-
 class SurfaceSecurity:
     """Pure-ASGI outer security boundary for every Jarvis HTTP/WS surface."""
 
@@ -961,7 +1053,7 @@ class SurfaceSecurity:
         control_key_validator: CredentialValidator | None = None,
         session_validator: CredentialValidator | None = None,
     ) -> None:
-        self.app = app
+        self.app = caller_gate(app)
         self._trusted_hosts = _trusted_hostnames(
             trusted_hosts=trusted_hosts,
             public_urls=public_urls,
@@ -1009,9 +1101,17 @@ class SurfaceSecurity:
         An MCP token is a Bearer credential like the control key, so a request
         carrying one is not browser-shaped and needs no Origin (see the CSRF
         rule below). It is scoped to one path because it grants less: the agent
-        ecosystem, never the rest of the Control API or the UI routes.
+        ecosystem, never the rest of the Control API or the UI routes. The key of
+        one chat turn (``control_key.turn_key``) is the same for the tools path, and
+        that of a coding thread for the path it opens agents on.
         """
-        if str(scope.get("path", "") or "").rstrip("/") != self._MCP_AGENT_SURFACE_PATH:
+        path = str(scope.get("path", "") or "").rstrip("/")
+        tools = self._MCP_AGENT_SURFACE_PATH.removesuffix("/agents")
+        if path in (tools, f"{tools}/threads"):
+            from dodaios.core.control_key import turn_of_key
+
+            return turn_of_key(bearer) is not None
+        if path != self._MCP_AGENT_SURFACE_PATH:
             return False
         try:
             from dodaios.mcp.agents import tokens
@@ -1039,7 +1139,7 @@ class SurfaceSecurity:
             return False
         return device_token_valid(bearer)
 
-    def _authenticate(self, scope: Scope) -> AuthKind | None:
+    def _authenticate(self, scope: Scope, *, control_key: bool = True) -> AuthKind | None:
         bearer_present, bearer = _presented_bearer(scope)
         if bearer_present:
             if bearer is None:
@@ -1047,7 +1147,7 @@ class SurfaceSecurity:
             if bearer in self._local_session_tokens:
                 return "session"
             try:
-                if self._control_key_validator(bearer):
+                if control_key and self._control_key_validator(bearer):
                     return "control"
             except Exception:
                 return None
@@ -1068,6 +1168,31 @@ class SurfaceSecurity:
             return "session" if self._session_validator(token) else None
         except Exception:
             return None
+
+    async def _admit(
+        self, scope: Scope, receive: Receive, send: Send, *, open_access: bool = True
+    ) -> AuthKind | None:
+        """How the caller is let in; ``None`` once it has been refused.
+
+        A Bearer is a guess at the Control Key like one at ``/api/ui/session``, so
+        after too many failures it is not compared with that key any more. The random
+        tokens of phones, MCP clients and sessions cannot be guessed.
+        """
+        _, bearer = _presented_bearer(scope)
+        limited = bearer is not None and _session_rate_limited(scope)
+        auth_kind = self._authenticate(scope, control_key=not limited)
+        # A write without an Origin has only its key to go by, so it is told of the limit.
+        key_only = scope.get("method") in _UNSAFE_HTTP_METHODS and not _headers(scope, "origin")
+        if auth_kind is None and open_access and open_access_granted(scope):
+            if not (limited and key_only):
+                return "open"
+        if auth_kind is None and limited:
+            await _reject_rate_limited(scope, send, receive)
+        elif auth_kind is None:
+            if bearer is not None:
+                _record_session_failure(scope, bearer)
+            await reject_unauthorized(scope, send, receive)
+        return auth_kind
 
     def issued_session_presented(self, scope: Scope) -> bool:
         """Whether ``scope`` carries a session cookie THIS boundary issued.
@@ -1155,18 +1280,14 @@ class SurfaceSecurity:
             )
             return
 
-        client_key = _client_key(scope)
-        if _session_rate_limited(client_key):
-            await _reject(
-                scope,
-                send,
-                status_code=429,
-                detail="Too many failed sign-in attempts; retry shortly.",
-                ws_code=4429,
-            )
+        payload = None
+        if not _session_rate_limited(scope):
+            payload = await self._read_session_request(receive)
+        # Again: other attempts may have failed while this body was on its way.
+        if _session_rate_limited(scope):
+            await _reject_rate_limited(scope, send)
             return
 
-        payload = await self._read_session_request(receive)
         if payload is None:
             await _reject(
                 scope,
@@ -1202,10 +1323,10 @@ class SurfaceSecurity:
             bootstrap_session = _bootstrap_token_is_valid(session_token)
             valid = bootstrap_session or self._issued_session_token_valid(session_token)
         if not valid:
-            _record_session_failure(client_key)
+            _record_session_failure(scope)
             await reject_unauthorized(scope, send)
             return
-        _clear_session_failures(client_key)
+        _clear_session_failures(scope)
         if session_token:
             if bootstrap_session and not _consume_bootstrap_token(session_token):
                 # A concurrent exchange already consumed the one-time token.
@@ -1254,9 +1375,8 @@ class SurfaceSecurity:
                 receive=receive,
             )
             return
-        auth_kind = self._authenticate(scope)
+        auth_kind = await self._admit(scope, receive, send, open_access=False)
         if auth_kind is None:
-            await reject_unauthorized(scope, send, receive)
             return
         if auth_kind == "session" and not self.origin_is_trusted(scope, required=True):
             await reject_origin(scope, send, receive)
@@ -1326,13 +1446,15 @@ class SurfaceSecurity:
             return
 
         if kind == "http":
-            # Browser preflights do not carry cookies or Authorization. Once
-            # their Origin is known-good, let the inner CORS middleware answer
-            # them without weakening the actual request's credential check.
-            if method == "OPTIONS":
-                if not self.origin_is_trusted(scope, required=True):
-                    await reject_origin(scope, send, receive)
-                    return
+            # Browser preflights do not carry cookies or Authorization. Let the
+            # inner CORS middleware answer one from a configured other origin; the
+            # app's own origin never sends any, so every other OPTIONS request
+            # needs the credential of an ordinary one.
+            if (
+                method == "OPTIONS"
+                and _headers(scope, "access-control-request-method")
+                and _parse_origin(_single_header(scope, "origin") or "") in self._trusted_origins
+            ):
                 await self.app(scope, receive, send)
                 return
             if path == "/api/ui/session" and method == "POST":
@@ -1351,11 +1473,8 @@ class SurfaceSecurity:
                 await self.app(scope, receive, send)
                 return
 
-            auth_kind = self._authenticate(scope)
-            if auth_kind is None and open_access_granted(scope):
-                auth_kind = "open"
+            auth_kind = await self._admit(scope, receive, send)
             if auth_kind is None:
-                await reject_unauthorized(scope, send, receive)
                 return
             # Cookie- and open-access requests are browser-shaped, so unsafe
             # methods keep the CSRF defense: a browser always attaches Origin
@@ -1374,13 +1493,6 @@ class SurfaceSecurity:
                 and foreign_site_initiated(scope)
                 and not self.origin_is_trusted(scope, required=True)
             ):
-                await reject_origin(scope, send, receive)
-                return
-            await self.app(scope, receive, send)
-            return
-
-        if _mission_inner_auth_socket(path):
-            if not self.origin_is_trusted(scope, required=True):
                 await reject_origin(scope, send, receive)
                 return
             await self.app(scope, receive, send)
@@ -1416,11 +1528,8 @@ class SurfaceSecurity:
             await self.app(scope, receive, send)
             return
 
-        auth_kind = self._authenticate(scope)
-        if auth_kind is None and open_access_granted(scope):
-            auth_kind = "open"
+        auth_kind = await self._admit(scope, receive, send)
         if auth_kind is None:
-            await reject_unauthorized(scope, send, receive)
             return
         if auth_kind in ("session", "open") and not self.origin_is_trusted(scope, required=True):
             await reject_origin(scope, send, receive)
@@ -1436,6 +1545,7 @@ __all__ = [
     "browser_login_required",
     "build_set_cookie_header",
     "credentials_valid",
+    "default_security_headers",
     "foreign_site_initiated",
     "is_loopback_request",
     "is_secure_or_loopback",

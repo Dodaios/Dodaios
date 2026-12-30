@@ -122,11 +122,6 @@
         "Moment, ich schaue mich um.",
         "Einen Moment, ich sammle die Fakten."
       ],
-      "multi_spawn_ack": [
-        "Okay, ich erledige {n} Sachen parallel.",
-        "Ich nehme mir die {n} Aufgaben gleichzeitig vor.",
-        "{n} Dinge parallel — läuft."
-      ],
       "open_app_ack": [
         "Okay, ich öffne {app}.",
         "Moment, {app} kommt.",
@@ -153,16 +148,6 @@
         "Okay, ich merke mir das.",
         "Geht klar, das behalte ich.",
         "Ich schreibe es mir auf."
-      ],
-      "verify_ack": [
-        "Okay, ich prüfe das.",
-        "Moment, ich teste das kurz.",
-        "Ich checke das eben."
-      ],
-      "server_ack": [
-        "Okay, ich starte den Server.",
-        "Moment, der Server fährt hoch.",
-        "Ich fahre den Server hoch."
       ],
       "set_config_ack": [
         "Okay, ich ändere das.",
@@ -589,6 +574,9 @@
     "needs_you_body": "Öffne die Unterhaltung, um zu antworten.",
     "approval_title": "{agent} wartet auf deine Freigabe",
     "approval_body": "In der App erlauben oder ablehnen.",
+    "parked_done": "Erlaubt und erledigt: {summary}",
+    "parked_not_run": "Erlaubt, aber nicht ausgeführt: {summary} ({error})",
+    "parked_browser": "Dein Ja startet diese Browser-Aufgabe noch einmal:",
     "finished_title": "{agent} ist fertig",
     "finished_body": "Das Ergebnis steht in der Unterhaltung.",
     "telegram_approval": "{agent} möchte {tool} ausführen: {summary}",
@@ -608,7 +596,9 @@
     "telegram_wants_plan": "{agent} möchte mit seinem Plan anfangen.",
     "telegram_wants_tool": "{agent} möchte {tool} verwenden.",
     "telegram_why": "Warum: {why}",
+    "telegram_in_bypass": "Terminal in Bypass, führt das ohne Rückfrage aus: {terminal}",
     "telegram_folder": "Ordner: {folder}",
+    "telegram_options": "Zusätzlich gesetzt: {options}",
     "telegram_file": "Datei: {path}",
     "telegram_lines": "{added} Zeilen dazu, {removed} entfernt",
     "telegram_more_lines": "… {count} weitere Zeilen in der App",
@@ -617,6 +607,7 @@
     "telegram_settled_allowed": "In der App erlaubt.",
     "telegram_settled_denied": "In der App abgelehnt.",
     "call_ring_title": "{agent} ruft wegen einer dringenden Entscheidung an",
+    "call_action_cut": "{action} … und mehr, was nur die App zeigt",
     "call_opening_approval": "{agent} braucht eine Entscheidung von dir: {summary}. Sag ja zum Erlauben, nein zum Ablehnen oder später, um es offen zu lassen.",
     "call_opening_question": "{agent} hat eine Frage, die nicht warten kann: {summary}. Die empfohlene Antwort ist {answer}. Sag ja, um sie zu nehmen, oder später, um es offen zu lassen.",
     "call_opening_notice": "{agent} braucht dich bei etwas Dringendem: {summary}. Bitte öffne die App, um zu antworten.",
@@ -680,6 +671,9 @@
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
       "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_moved": "Der Pull Request hat Commits, die du nicht freigegeben hast. Er wartet auf deine Freigabe.",
+      "pull_left": "Pull Request #{number} wurde während dieses Laufs geöffnet. Dodaios lässt ihn, wie er ist, und hält ihn nicht zurück.",
+      "pull_other": "Auch Pull Request #{number} enthält Commits dieses Laufs. Sein Auto-Merge ist jetzt aus, damit nichts ungesehen gemergt wird.",
       "ci_failed": "Prüfungen am Pull Request sind fehlgeschlagen ({checks}); zurück an den Agenten.",
       "merge_refused": "Nicht gemergt: {reason}",
       "merged": "Unverändert gemergt.",
@@ -692,6 +686,13 @@
       "held": "Der Lauf wurde zurückgestellt: {reason}",
       "declined": "Der Agent hat nichts geändert und gesagt, warum: {reason}",
       "declined_silent": "Der Agent hat nichts geändert und keinen Grund genannt."
+    },
+    "unmerged": {
+      "unread": "Die Dateien seiner neuen Commits konnten nicht gelesen werden.",
+      "untested": "Hier läuft keine CI, und auf diesem Computer hat für diesen Commit kein Test bestanden. Sieh dir die Änderung an und gib sie frei.",
+      "unchecked": "Das Projekt hat die Datei eines CI-Dienstes, aber keine Prüfung ist gestartet. Sieh dir die Änderung an und gib sie frei.",
+      "protected": "Er ändert Dateien, die Dodaios nie ausliefert: {files}",
+      "not_shown": "Der Branch hat Commits, die nicht in der hier gezeigten Änderung stehen."
     },
     "choice": {
       "sealed": "Gestartet, weil du es freigegeben hast.",

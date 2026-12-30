@@ -192,6 +192,16 @@ if building; then
   # executable bits and the symlinks inside the freeze.
   cp -a "${FREEZE_DIR}/." "${APPDIR}/usr/bin/"
 
+  # Running the app out of the freeze (SKIP_PYINSTALLER=1 packages it afterwards) leaves
+  # the builder's own database and logs in _internal; packaging/windows/build.ps1 removes
+  # the same folders. The .deb is copied from this AppDir.
+  for stray in data data-dev logs; do
+    if [ -e "${APPDIR}/usr/bin/_internal/${stray}" ]; then
+      log "removing runtime state left in the freeze: _internal/${stray}"
+      rm -rf "${APPDIR}/usr/bin/_internal/${stray}"
+    fi
+  done
+
   # AppRun and the .desktop entry address the launcher as usr/bin/Jarvis, which
   # is the name the release contract uses. A symlink keeps that stable whatever
   # dodaios.spec calls the binary; PyInstaller resolves its _internal directory

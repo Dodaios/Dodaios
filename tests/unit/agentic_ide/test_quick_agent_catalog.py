@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from dodaios.agentic_ide import default_selection as ds
 from dodaios.ui.web import agentic_ide_routes as routes
 from dodaios.workspace import agents, launch_picks
 
@@ -68,3 +69,39 @@ async def test_quick_catalog_resolves_off_loop_without_expensive_probes(
     assert example.logo_url == "/logo.svg"
     assert example.accepts_prompts is False
     assert missing.accepts_prompts is True
+
+
+@pytest.mark.parametrize("quick", [True, False])
+async def test_every_coding_agent_says_how_it_is_signed_in(
+    monkeypatch: pytest.MonkeyPatch, quick: bool
+) -> None:
+    """One rule for the whole registry: ready only with a confirmed login."""
+    states = {
+        "claude": ds.AUTH_SUBSCRIPTION,
+        "codex": ds.AUTH_API_KEY,
+        "glm": ds.AUTH_SIGNED_OUT,
+    }
+    monkeypatch.setattr(
+        ds, "probe_auth", lambda cli: ds.ProviderAuth(states.get(cli, ds.AUTH_SELF_MANAGED))
+    )
+
+    async def installed() -> list[agents.AgentInfo]:
+        return [
+            agents.AgentInfo(a.name, a.display_name, True, None, None, "", kind=a.kind)
+            for a in agents.list_agents()
+        ]
+
+    async def no_models() -> dict[str, list[dict[str, str]]]:
+        return {}
+
+    if not quick:
+        monkeypatch.setattr(agents, "detect_agents", installed)
+        monkeypatch.setattr(launch_picks, "live_models", no_models)
+    rows = {row.name: row for row in (await routes.get_agents(quick=quick)).agents}
+    assert rows["claude"].login == rows["codex"].login == "ready"
+    assert (rows["glm"].login, rows["glm"].key_slot) == ("needs_login", "zai_api_key")
+    assert rows["opencode"].login == "unverified"
+    assert rows["opencode"].login_command == "opencode auth login"
+    coding = [agent.name for agent in agents.coding_agents()]
+    assert all(rows[name].login and rows[name].login_command for name in coding)
+    assert rows["shell"].login == ""

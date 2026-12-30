@@ -19,6 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dodaios.agentic_ide.git_ops import GitError
+from dodaios.core.git_safe import (
+    all_but_args,
+    not_checked,
+    passive_git,
+    printable,
+    unchecked_edits,
+    unchecked_files,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -91,9 +100,11 @@ class PullRequestCopy:
 
 
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    argv, env = passive_git(cwd, args)
     return subprocess.run(
-        ["git", *args],
+        argv,
         cwd=str(cwd),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -146,14 +157,22 @@ def collect_commit_context(
         patch = _git(["diff", "--cached", "--no-color"], cwd).stdout
         files = staged_names
     else:
-        unstaged = _git(["diff", "--name-only"], cwd).stdout.splitlines()
+        # What is on disk behind a skipped filter may be a secret, and need not be an edit.
+        try:
+            hidden = unchecked_files(cwd)
+            shown = all_but_args(hidden)
+            edits = unchecked_edits(cwd, hidden)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GitError(f"Git could not read the changes: {exc}") from exc
+        unstaged = _git(["diff", "--name-only", *shown], cwd).stdout.splitlines()
         untracked = _git(["ls-files", "--others", "--exclude-standard"], cwd).stdout.splitlines()
-        files = [n.strip() for n in [*unstaged, *untracked] if n.strip()]
-        stat = _git(["diff", "--stat", "--no-color"], cwd).stdout.strip()
-        patch = _git(["diff", "--no-color"], cwd).stdout
+        files = [n.strip() for n in [*unstaged, *untracked] if n.strip()] or printable(edits)
+        stat = _git(["diff", "--stat", "--no-color", *shown], cwd).stdout.strip()
+        patch = _git(["diff", "--no-color", *shown], cwd).stdout
         if untracked:
             untracked_block = "\n".join(f"new file: {u}" for u in untracked[:40])
             stat = f"{stat}\n{untracked_block}".strip()
+        stat = f"{stat}\n{not_checked(edits)}".strip()
 
     filtered = filter_and_truncate_patch(patch, max_chars=max_chars)
     context = f"Changed files ({len(files)}):\n{stat}\n\nDiff:\n{filtered}".strip()

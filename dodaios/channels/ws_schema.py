@@ -199,7 +199,7 @@ def _enrich_shell_impact(event: Event, payload: dict[str, Any]) -> None:
         command = args.get("command") if isinstance(args, dict) else None
         if not isinstance(command, str) or not command.strip():
             return
-        impact = classify_command(command)
+        impact = classify_command(command, passive_git=True)
         payload["impact"] = {
             "level": impact.level,
             "commands": ", ".join(dict.fromkeys(impact.commands)),

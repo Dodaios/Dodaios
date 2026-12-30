@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from dodaios.core.path_safety import open_new
 from dodaios.core.paths import user_skills_dir
 
 # ``search`` reads the seed through the module attribute so a test can swap
@@ -555,9 +556,11 @@ class SkillFinder:
                 f"Skill name {candidate.name!r} resolves outside the skills "
                 "directory."
             )
+        from dodaios.skills.authoring.service import slugify
         from dodaios.skills.builtin import BUILTIN_SKILL_NAMES
 
-        if candidate.name in BUILTIN_SKILL_NAMES:
+        # "Skill-Creator" answers to the built-in's name as well.
+        if slugify(candidate.name) in BUILTIN_SKILL_NAMES:
             raise RuntimeError(
                 f"'{candidate.name}' is a built-in skill name and cannot be "
                 "installed from a catalog."
@@ -586,16 +589,30 @@ class SkillFinder:
                 f"{candidate.name!r}. A skill is installed under the name it "
                 "is listed with, so this file was not installed."
             )
+        if parsed.frontmatter is not None and (
+            "risk_policy" in parsed.frontmatter.model_fields_set
+        ):
+            raise RuntimeError(
+                "'risk_policy' may not be declared by a marketplace skill: it governs "
+                "which tools run without confirmation, so this file was not installed."
+            )
 
-        # Write atomically; on a failure take back what this call created.
+        # Created, never replaced: a file saved under this name while the download
+        # ran is somebody's own. On a failure take back what this call created.
         created_dir = not target_dir.exists()
-        tmp = target_file.with_suffix(".md.tmp")
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(stamped, encoding="utf-8")
-            tmp.replace(target_file)
+            with open(  # noqa: ASYNC230 - one small file
+                target_file, "x", encoding="utf-8", opener=open_new
+            ) as handle:
+                handle.write(stamped)
+        except FileExistsError as exc:
+            raise RuntimeError(
+                f"Skill '{candidate.name}' already exists. Delete it before "
+                "reinstalling."
+            ) from exc
         except OSError as exc:
-            tmp.unlink(missing_ok=True)
+            target_file.unlink(missing_ok=True)
             if created_dir:
                 try:
                     target_dir.rmdir()

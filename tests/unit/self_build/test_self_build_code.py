@@ -97,6 +97,7 @@ class FakeGitHub:
             draft=data["draft"],
             head_oid=data["head_oid"],
             checks=data["checks"],
+            merge_state=data.get("merge_state", ""),
             failing=("tests",) if data["checks"] == "FAILURE" else (),
         )
 
@@ -372,7 +373,8 @@ def test_landing_opt_in_merges_after_green_ci(world: World) -> None:
     world.cfg.self_build = SelfBuildConfig(silent_days=0, code_land_repos=["Me/Proj"])
     world.tick()
     assert world.github.pulls[100]["draft"] is False
-    world.github.pulls[100]["checks"] = "SUCCESS"
+    head = world.records()[0].undo["head"]
+    world.github.pulls[100].update(checks="SUCCESS", head_oid=head)
     world.tick()
     assert "merge PR_100" in world.github.calls
     world.tick()

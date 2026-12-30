@@ -28,6 +28,7 @@ from tests.fakes.fake_native_voice import (
     gemini_like_provider,
     local_voice_like_provider,
 )
+from tests.fakes.fake_subscription_session import ApprovalSubscriptionGateway
 
 PROVIDERS = {
     "gemini-like": gemini_like_provider,
@@ -884,5 +885,85 @@ async def test_native_live_keeps_long_user_paragraph_in_one_segment(tmp_path, ma
         assert user_events[-1].text == (
             "First sentence of the paragraph and the second part continues here."
         )
+    finally:
+        session._ledger.close()
+
+
+# 8. A yes to an approval is the whole answer -----------------------------------
+
+
+def test_the_voices_that_report_the_start_of_speech_are_known():
+    """The others need the longer wait after a yes."""
+    from dodaios.plugins.realtime.gemini_live import _GeminiLiveSession
+    from dodaios.plugins.realtime.grok_realtime import GrokRealtimeSession
+    from dodaios.plugins.realtime.local_voice import LocalVoiceSession
+
+    assert GrokRealtimeSession.reports_speech_start and LocalVoiceSession.reports_speech_start
+    assert not getattr(_GeminiLiveSession, "reports_speech_start", False)
+
+
+@pytest.mark.parametrize(("rest", "ran"), [(" but only tomorrow", False), ("", True)])
+@pytest.mark.asyncio
+async def test_a_yes_to_gemini_waits_for_the_pieces_that_may_follow(
+    tmp_path, monkeypatch, rest, ran,
+):
+    monkeypatch.setattr("dodaios.live.session.ANSWER_SILENCE_S", 0.02)
+    monkeypatch.setattr(native, "_UTTERANCE_GAP_MS", 200)
+    gateway = ApprovalSubscriptionGateway()
+    session, _, _ = _in_call(gemini_like_provider(), tmp_path, gateway=gateway)
+
+    async def event(kind, **fields):
+        await session._native_event(RealtimeEvent(type=kind, **fields))
+
+    await event("input_transcript", text="Inspect the state.", is_final=True)
+    tools = session._tools
+    approval_id = (await tools.execute("c1", "inspect-state", {}, tools.revision))["approval_id"]
+    await event("output_transcript_delta", text="Shall I inspect it?")
+    await event("turn_complete")
+    await event("input_transcript", text="Yes,", is_final=True)
+    confirming = asyncio.create_task(tools.execute(
+        "c2", "confirm_action", {"approval_id": approval_id}, tools.revision))
+    await asyncio.sleep(0.1)
+    if rest:
+        await event("input_transcript", text=rest, is_final=True)
+    assert (await confirming)["success"] is ran and len(gateway.confirmed) == ran
+
+
+@both_providers
+@pytest.mark.asyncio
+async def test_a_yes_whose_second_piece_follows_the_tool_call_is_one_answer(
+    tmp_path, monkeypatch, make_provider,
+):
+    def silence(seconds):
+        monkeypatch.setattr("dodaios.live.session.ANSWER_SILENCE_S", seconds)
+        monkeypatch.setattr(native, "_UTTERANCE_GAP_MS", seconds * 1000)
+
+    silence(_HANG_GUARD_S)
+    gateway = ApprovalSubscriptionGateway()
+    session, connection, _ = _in_call(make_provider(), tmp_path, gateway=gateway)
+    connection.reports_speech_start = not connection.creates_responses_automatically
+
+    async def event(kind, **fields):
+        await session._native_event(RealtimeEvent(type=kind, **fields))
+
+    try:
+        await event("input_transcript", text="Inspect the state.", is_final=True)
+        tools = session._tools
+        offer = await tools.execute("c1", "inspect-state", {}, tools.revision)
+        await event("output_transcript_delta", text="Shall I inspect it?")
+        await event("turn_complete")
+        await event("input_transcript", text="Yes", is_final=True)
+        await event("tool_call", call_id="c2", tool_name="confirm_action",
+                    tool_args={"approval_id": offer["approval_id"]})
+        for _ in range(20_000):  # a hang guard, not a measured time
+            if tools._waiting_for_more:
+                break
+            await asyncio.sleep(0.001)
+        assert gateway.confirmed == []
+        silence(0.05)
+        await event("input_transcript", text=" send it", is_final=True)
+        await asyncio.wait_for(connection.tool_result_sent.wait(), _HANG_GUARD_S)
+        assert len(gateway.confirmed) == 1
+        await _settle(session)
     finally:
         session._ledger.close()

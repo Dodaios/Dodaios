@@ -595,20 +595,6 @@ def electron_cdp_url(desktop_app: Any) -> str:
     return str(host.cdp_url) if host is not None else ""
 
 
-def ensure_electron_browser_surface(
-    desktop_app: Any,
-    surface_id: str,
-    *,
-    partition: str = "",
-    url: str = "",
-) -> dict[str, Any]:
-    """Ensure a native Chromium WebContentsView surface in the active Electron shell."""
-    host = active_electron_host(desktop_app)
-    if host is None:
-        return {"ok": False, "reason": "electron_not_running"}
-    return host.ensure_browser_surface(surface_id, partition=partition, url=url)
-
-
 def make_electron_surface_cdp_resolver(desktop_app: Any) -> Any:
     """Build an async callback compatible with ``LiveSessions.surface_cdp_resolver``.
 

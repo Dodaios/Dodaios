@@ -24,7 +24,6 @@
     "dodaios/ui/web/self_mod_routes.py": 4,
     "dodaios/ui/web/sessions_routes.py": 5,
     "dodaios/ui/web/starter_plan_routes.py": 3,
-    "dodaios/ui/web/sub_agents_routes.py": 2,
     "dodaios/ui/web/tasks_routes.py": 1,
     "dodaios/ui/web/telephony_routes.py": 7,
     "dodaios/ui/web/tools_routes.py": 1,

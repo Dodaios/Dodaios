@@ -172,7 +172,8 @@ class _FakeAsyncClient:
         assert url.endswith("/api/show")
         name = str((json or {}).get("model") or "")
         caps = _FakeAsyncClient.show_caps.get(name, ["completion", "tools"])
-        return _FakeResponse({"capabilities": caps})
+        remote = {"remote_model": "gpt-oss"} if name == "shown-only" else {}
+        return _FakeResponse({"capabilities": caps, **remote})
 
 
 @pytest.fixture()
@@ -220,6 +221,10 @@ async def test_discovery_never_picks_a_cloud_reference(monkeypatch, fake_tags) -
         "models": [
             {"name": "kimi-k2.5:cloud", "size": 1},
             {"name": "remote-thing", "size": 2, "remote": True},
+            {"name": "gpt-oss:120b-cloud", "size": 3},
+            {"name": "kimi-k2.5:CLOUD", "size": 4},
+            {"name": "my-helper", "size": 5, "remote_host": "https://ollama.com:443"},
+            {"name": "shown-only", "size": 6},
             {"name": "qwen2.5:7b", "size": 4_700_000_000},
         ]
     }

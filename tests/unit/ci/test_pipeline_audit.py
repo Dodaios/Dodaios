@@ -876,8 +876,18 @@ def test_release_cut_proves_the_bot_can_write_before_it_cuts():
     runs = "\n".join(step.get("run", "") for step in preflight["steps"])
     assert "git push --dry-run" in runs and "git push origin" not in runs
     assert "gh pr" not in runs and "gh workflow run" not in runs
-    assert jobs["cut"]["needs"] == "preflight"
+    assert jobs["cut"]["needs"] == ["preflight", "audit"]
     assert "!inputs.dry_run" in jobs["cut"]["if"]
+
+
+def test_release_cut_runs_the_signing_audit_before_it_tags():
+    command = "python scripts/ci/audit_requirements.py"
+    audit = workflows()["release-cut.yml"]["jobs"]["audit"]
+    signing = workflows()["sign-installer.yml"]["jobs"]["pip-audit"]
+    for job in (audit, signing):
+        assert command in "\n".join(step.get("run", "") for step in job["steps"])
+    # pip-audit comes from PyPI: it never runs next to the release bot key.
+    assert "environment" not in audit and audit["permissions"] == {"contents": "read"}
 
 
 def test_only_a_complete_green_run_on_main_writes_the_duration_caches():

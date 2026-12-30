@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import struct
 
 import httpx
@@ -137,3 +138,18 @@ async def test_sender_reports_sent_gone_and_failed(tmp_path) -> None:
 def test_b64url_helpers_round_trip() -> None:
     raw = base64.b64decode("AAEC/w==")
     assert b64url_decode(b64url(raw)) == raw
+
+
+async def test_a_phone_with_an_unusable_key_does_not_stop_the_round(tmp_path) -> None:
+    broken = PushSubscription(endpoint="https://push.example/x", p256dh="k" * 32, auth="a" * 16)
+    sender = WebPushSender(VapidKeys(tmp_path / "vapid.json"), pool=object())
+    assert await sender.send(broken, {"title": "t"}) == "failed"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
+def test_a_key_file_open_to_others_is_closed_before_use(tmp_path) -> None:
+    path = tmp_path / "vapid.json"
+    VapidKeys(path).private_key()
+    path.chmod(0o644)  # what a restored backup leaves behind
+    VapidKeys(path).authorization("https://push.example.test/x")
+    assert path.stat().st_mode & 0o077 == 0

@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "7.4.0"
+version = "7.4.1"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -578,8 +578,6 @@ screenshot = "dodaios.plugins.harness.computer_use:ComputerUseHarness"
 
 [project.entry-points."jarvis.channel"]
 # Transport adapter between the UI layer and the orchestrator (Plan §17.3).
-# Web channel is the first; Telegram/WhatsApp follow in Phase 8+.
-web = "dodaios.channels.web:WebChannel"
 # === F-FRIENDS [F1] · feature/friends-section · ruben-2026-04-30 ===
 # Phase F1 — bidirectional Telegram bot channel (long polling).
 # Token via Credential Manager (Key "telegram_bot_token" / ENV TELEGRAM_BOT_TOKEN).
@@ -712,20 +710,11 @@ dispatch-to-harness = "dodaios.plugins.tool.dispatch_to_harness:DispatchToHarnes
 # ROUTER_TOOLS); a direct safe-gated action, never a spawn (AP-5/AP-14).
 computer-use = "dodaios.plugins.tool.computer_use_tool:ComputerUseTool"
 whoami = "dodaios.plugins.tool.whoami:WhoAmITool"
-# Phase 5 — privileged operations through named-pipe IPC to the UAC helper.
-dispatch-to-admin = "dodaios.plugins.tool.dispatch_to_admin:DispatchToAdminTool"
 # Phase 5.5 — tiered routing (Router Brain -> heavy worker and parallel harnesses).
 # spawn-worker dispatches a Mission-Manager-backed direct Opus worker
 # (ClaudeDirectWorker). Legacy names: spawn-sub-jarvis -> spawn-openclaw (internal
 # name only, never a live entry point) -> spawn-worker.
-# Deprecated: never offered to a model (the router set leaves it out, every chat
-# withholds it). The entry point stays for the guard tests that expect it as a
-# hidden vehicle. The lead hands work off through ``delegate``.
-multi-spawn = "dodaios.plugins.tool.multi_spawn:MultiSpawnTool"
 spawn-worker = "dodaios.plugins.tool.spawn_worker:SpawnWorkerTool"
-# Deprecated legacy Phase-8.4 review entry point. It is intentionally not model-visible;
-# production review belongs to the Mission Manager lifecycle (ADR-0011).
-dispatch-with-review = "dodaios.plugins.tool.dispatch_with_review:DispatchWithReviewTool"
 # CLI integration: the virtual loader expands to one CliTool instance per
 # connected CLI (cli_gcloud, cli_gh, cli_supabase, and so on).
 # Router-tier only (in ROUTER_TOOLS); the loader resolves the shared,
@@ -747,10 +736,6 @@ mcp-tools = "dodaios.mcp.loader:McpToolLoader"
 # mission worker has shell + CLI access). A dedicated spawn-cli-worker would be
 # redundant surface and a new D9 recursion vector to police, so it was dropped
 # rather than re-implemented.
-# Self-Verification-Tools (Phase 5.5)
-verify-via-curl = "dodaios.plugins.tool.verify_via_curl:VerifyViaCurlTool"
-verify-localhost = "dodaios.plugins.tool.verify_localhost:VerifyLocalhostTool"
-start-preview-server = "dodaios.plugins.tool.start_preview_server:StartPreviewServerTool"
 # AI Pointer — resolve the element under the mouse cursor via the OS
 # accessibility tree (router-tier, read-only). Pull path for deictic questions.
 inspect-pointer = "dodaios.plugins.tool.inspect_pointer:InspectPointerTool"
@@ -846,13 +831,6 @@ reminders = "dodaios.plugins.tool.reminders:RemindersTool"
 # clusters (the Knowledge matrix + per-turn system-prompt source). Router-tier,
 # write, monitor. Closes the gap left by the soft-disabled legacy Curator.
 update-profile = "dodaios.plugins.tool.profile_update:UpdateProfileTool"
-# NOTE (2026-07-25): `spawn-skill-author` used to be registered here and was a
-# PHANTOM — a registration that made three docs claim the tool was live while it
-# could never load. It is absent from ROUTER_TOOLS (the only allow-set, so
-# factory.py filtered it out), and its __init__ requires a `runner=` argument
-# the entry-point loader cannot supply, so the tempting one-line "just add it to
-# ROUTER_TOOLS" fix raises TypeError at tool load. Enforced by
-# tests/unit/brain/test_router_tool_entrypoint_parity.py.
 # create-skill (2026-08-18) — the brain-reachable authoring path that note
 # said was unnecessary. It was: the voice turn "erstell mir einen neuen Skill
 # …" (2026-08-18 17:51) had no tool to write a skill and died on three
@@ -916,11 +894,9 @@ dodaios = [
     # so one broad glob is safe (audited 2026-07-07: 9 files total).
     "**/*.sql",
     # Voice persona (brain/persona_loader.py), skill-authoring import
-    # allowlist (skills/authoring/draft_writer.py), Jarvis-Agent critic
-    # verdict JSON-schema (core/review/spawns.py).
+    # allowlist (skills/authoring/draft_writer.py).
     "brain/DODAIOS_PERSONA.md",
     "skills/safe_imports.txt",
-    "core/review/verdict_schema.json",
     # The New-agent dialog's starter gallery (society/starters.py).
     "society/starters/*.json",
     # Translated system phrases, one file per language (dodaios/i18n/catalog.py).

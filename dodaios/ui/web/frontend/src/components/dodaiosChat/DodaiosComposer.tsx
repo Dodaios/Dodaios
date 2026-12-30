@@ -304,9 +304,9 @@ export function DodaiosComposer({
   );
   const brainFallbackLabel = catalogError
     ? t("agent_chat.catalog_unavailable")
-    : provider
+    : provider?.connected
       ? draft.model || provider.label
-      : t("agent_chat.pick_provider");
+      : t("agent_chat.pick_model");
 
   const hasDraft = value.trim().length > 0 || (!nodeType && files.attachments.length > 0) || dictation.awaitingText;
   const canSend = connected && files.analyzing === 0 && hasDraft;
@@ -521,7 +521,7 @@ export function DodaiosComposer({
                 ariaLabel={t("agent_chat.pick_model")}
                 fallbackLabel={brainFallbackLabel}
                 searchPlaceholder={t("agent_chat.search_models")}
-                triggerPrefix={provider ? providerMark(provider) : undefined}
+                triggerPrefix={provider?.connected ? providerMark(provider) : undefined}
                 disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
                 title={locks?.model ?? locks?.provider}
                 chevron={!showEffort}

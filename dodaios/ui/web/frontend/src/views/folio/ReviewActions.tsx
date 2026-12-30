@@ -19,7 +19,7 @@ export function useReviewDecision(run: FolioRun, actions: FolioActions) {
   const busy = actions.busy(keys.approve) || actions.busy(keys.changes) || actions.busy(keys.reject);
   const error = actions.error(keys.approve) || actions.error(keys.changes) || actions.error(keys.reject);
 
-  const approve = () => void actions.run(keys.approve, () => folioApi.approve(run.id));
+  const approve = () => void actions.run(keys.approve, () => folioApi.approve(run.id, run.head));
   const reject = () => void actions.run(keys.reject, () => folioApi.reject(run.id));
   const sendChanges = async () => {
     if (!order.trim()) return;

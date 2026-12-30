@@ -346,3 +346,27 @@ def test_bootstrap_job_factory_uses_win32_impl_on_windows(
     # no-op; we only assert it does NOT silently pick the POSIX reaper for win32.
     job = mi._default_job_factory()
     assert type(job).__name__ in {"_Win32JobObjectImpl", "_NoOpJobObject"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions")
+async def test_close_reaps_a_child_that_moved_to_its_own_group() -> None:
+    """coreutils ``timeout`` and shell job control leave the group, not the session."""
+    psutil = pytest.importorskip("psutil")
+    code = (
+        "import subprocess, time\n"
+        "print(subprocess.Popen(['sleep', '60'], process_group=0).pid, flush=True)\n"
+        "time.sleep(60)"
+    )
+    job = jo.WindowsJobObject("m")
+    proc = await pu.create_worker_subprocess(
+        [sys.executable, "-c", code], stdout=asyncio.subprocess.PIPE
+    )
+    job.assign(proc.pid)
+    assert proc.stdout is not None
+    child = psutil.Process(int(await proc.stdout.readline()))
+    await job.close()
+    await proc.wait()
+    try:
+        assert child.status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass

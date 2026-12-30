@@ -36,6 +36,19 @@ _BG_TASKS_TO_CANCEL = (
 )
 
 
+async def _close_public_tunnel() -> None:
+    """The desktop app ends in ``os._exit``, which skips the tunnel's atexit hook.
+
+    What does not close in time is noted on disk and shown by the next start.
+    """
+    from dodaios.computers.remote_tunnel import shutdown_remote_tunnel
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(shutdown_remote_tunnel), timeout=5.0)
+    except Exception as exc:  # broad-except: the rest of the shutdown must still run
+        logger.opt(exception=exc).warning("Public tunnel not confirmed closed")
+
+
 async def _flush_ide_restore_point() -> None:
     """Write the Agentic-IDE restore point's waiting changes before shutdown.
 
@@ -96,6 +109,13 @@ class LifecycleMixin(_HostBase):
         from dodaios.platform.permission_service import attach_bus as _attach_permission_bus
 
         _attach_permission_bus(self.bus, asyncio.get_running_loop())
+        # What an agent's shell told this app counts for no program the app starts, and the
+        # command line looks no further up than to this process (``cli_ctl.client``).
+        from dodaios.core.calling_program import name_the_app
+
+        for told in ("JARVIS_CLI_CALLER", "JARVIS_WORK_FROM_OUTSIDE"):
+            os.environ.pop(told, None)
+        name_the_app()
         # The chat service is built on first use, by whichever thread asks
         # first; ``_build_agent_chat_service`` hands it this loop. Recorded
         # before the init chain below, during which requests are already
@@ -152,10 +172,10 @@ class LifecycleMixin(_HostBase):
             assert_bind_safe(host, _control_key.get_control_key())
             # Requests from here arrive on a real socket: local open access is
             # for this user's own processes, not for every account on loopback.
-            from .. import peer_owner
+            from dodaios.core.calling_program import on_a_socket
 
             config = uvicorn.Config(
-                app=peer_owner.from_socket(self.app),
+                **on_a_socket(self.app),
                 host=host,
                 port=resolved_port,
                 log_level=self.cfg.telemetry.log_level.lower(),
@@ -428,6 +448,7 @@ class LifecycleMixin(_HostBase):
         self._schedule_realtime_transport_warm()
         self._schedule_appshot_shortcut()
         self._schedule_credential_migration()
+        self._schedule_dictation_audio_prune()
         self._schedule_distribution_check()
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             # Session evidence is read in a worker process, not on this
@@ -513,10 +534,6 @@ class LifecycleMixin(_HostBase):
         lazy_routes = getattr(self, "_lazy_route_manager", None)
         with lazy_routes.import_lock if lazy_routes is not None else contextlib.nullcontext():
             try:
-                if getattr(self.app.state, "missions_ws_manager", None) is None:
-                    from dodaios.ui.web.missions_ws_routes import ConnectionManager
-
-                    self.app.state.missions_ws_manager = ConnectionManager()
                 import dodaios.missions.init  # noqa: F401
                 import dodaios.sessions.init  # noqa: F401
                 import dodaios.tasks.runner  # noqa: F401
@@ -804,7 +821,7 @@ class LifecycleMixin(_HostBase):
 
     async def stop(self) -> None:
         from dodaios.core import runtime_refs
-        await _flush_ide_restore_point()
+        await asyncio.gather(_flush_ide_restore_point(), _close_public_tunnel())
         appshot_task = getattr(self, "_appshot_shortcut_task", None)
         if appshot_task is not None:
             appshot_task.cancel()

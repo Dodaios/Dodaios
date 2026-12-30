@@ -30,6 +30,7 @@ class LauncherPlanTests(unittest.TestCase):
                 self.assertNotIn("--onefile", args)
                 self.assertEqual(args[args.index("--add-data") + 1], "Portal:Portal")
                 self.assertNotIn("Canopy.zip", args)
+                self.assertEqual(args[args.index("dodaios") - 1], "--exclude-module")
                 self.assertEqual("--windowed" in args, target == "Mac")
                 self.assertEqual("--osx-bundle-identifier" in args, target == "Mac")
         with self.assertRaises(ValueError):

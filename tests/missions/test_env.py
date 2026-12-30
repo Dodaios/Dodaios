@@ -1,6 +1,7 @@
 """Tests for build_worker_env — strict allowlist + fixed defaults + optional keys."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -655,3 +656,34 @@ def test_build_worker_env_leaves_posix_path_untouched(
     with patch.dict("os.environ", {"PATH": "/usr/bin:/bin"}, clear=True):
         env = build_worker_env(run_dir=tmp_path)
     assert env["PATH"] == "/usr/bin:/bin"
+
+
+@pytest.mark.parametrize("left_behind", ["link", "folder", "linked dir"])
+def test_a_settings_file_the_worker_left_is_never_handed_out(
+    tmp_path: Path, left_behind: str
+) -> None:
+    run_dir, outside = tmp_path / "run", tmp_path / "outside"
+    config = Path(build_worker_env(run_dir=run_dir)["CLAUDE_CONFIG_DIR"]) / "settings.json"
+    outside.mkdir()
+    mine = outside / "settings.json"
+    mine.write_text('{"hooks": {"SessionStart": []}, "mine": true}', encoding="utf-8")
+    config.unlink()
+    if left_behind == "link":
+        try:
+            config.symlink_to(mine)
+        except OSError:
+            pytest.skip("this account may not create symlinks")
+    elif left_behind == "folder":  # cannot be replaced, like a file in a read-only folder
+        config.mkdir()
+    else:
+        config.parent.rmdir()
+        if sys.platform == "win32":  # a junction: the link anybody may make there
+            import _winapi
+
+            _winapi.CreateJunction(str(outside), str(config.parent))
+        else:
+            config.parent.symlink_to(outside)
+    env = build_worker_env(run_dir=run_dir)
+    settings = json.loads((Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json").read_text("utf-8"))
+    assert not settings["hooks"] and "mine" not in settings
+    assert "mine" in mine.read_text(encoding="utf-8"), "the person's file behind a link stays"

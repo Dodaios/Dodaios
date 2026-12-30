@@ -375,6 +375,36 @@ def test_what_the_turn_pinned_is_shown_on_top_of_the_short_list() -> None:
     assert {"other78", "other79"} <= set(shown)
 
 
+def _lead_turn() -> tuple[dict[str, Any], str]:
+    """The size of the front page's first turn on 2026-12-29: 26 hands, 27k prompt."""
+    hands = {f"hand{i}": _tool(f"hand{i}", size=30) for i in range(26)}
+    return {**hands, "search-web": _tool("search-web", size=4)}, "x" * 27_000
+
+
+@pytest.mark.parametrize("window", [16_384, 32_768])
+def test_a_first_message_fits_the_window_a_local_model_gets(window: int) -> None:
+    """At 16k the caller's own hands alone filled the window, so "Say hi" was
+    refused before it was sent, on exactly the computers with little memory."""
+    tools, prompt = _lead_turn()
+    hands = [name for name in tools if name.startswith("hand")]
+    surface, deferred = _mgr(defer=True)._shortlist_tools(
+        tools, _Brain(window), system_prompt=prompt, history=None, own_tools=hands
+    )
+    shown = _shown(surface, deferred)
+    sent = len(prompt) // 4 + sum(tool_tokens(n, surface[n]) * 3 // 4 for n in shown)
+    assert sent < window - 1_000  # room for the answer
+    # Hidden is not gone: what is not shown is found and called in the same turn.
+    assert set(tools) <= set(surface) and FIND_TOOLS_NAME in shown
+
+
+def test_hands_that_fit_stay_shown() -> None:
+    tools = {f"hand{i}": _tool(f"hand{i}", size=2) for i in range(10)}
+    surface, deferred = _mgr()._shortlist_tools(
+        tools, _Brain(16_384), system_prompt="x" * 9_000, history=None, own_tools=tuple(tools)
+    )
+    assert deferred == frozenset() and surface is tools
+
+
 def test_an_agent_with_a_role_is_shown_its_tools_on_any_provider() -> None:
     tools = {name: _tool(name) for name in ("gmail", "slack", "run_shell", "search_web")}
     tools["society_note"] = _tool("society_note")

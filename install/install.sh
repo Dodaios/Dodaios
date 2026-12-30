@@ -672,6 +672,56 @@ _py_full_support() {
     return 1
 }
 
+# --- bundled-uv begin (extracted by tests/unit/install/test_prerequisite_bootstrap.py)
+# The uv release install.ps1 pins too, by the checksums its publisher lists. uv brings
+# the checksums of the Python builds it downloads.
+BUNDLED_UV_VERSION='0.12.23'
+fetch_bundled_uv() {
+    _uv_libc=musl
+    getconf GNU_LIBC_VERSION >/dev/null 2>&1 && _uv_libc=gnu
+    case "$(uname -s)-$(uname -m)-$_uv_libc" in
+        Linux-x86_64-gnu)
+            _uv_build=x86_64-unknown-linux-gnu
+            _uv_sum=9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6 ;;
+        Linux-x86_64-musl)
+            _uv_build=x86_64-unknown-linux-musl
+            _uv_sum=1cff8783850e794470aadb73f54b749542a511fc57b0ce6468b64bd3852e0ade ;;
+        Linux-aarch64-gnu)
+            _uv_build=aarch64-unknown-linux-gnu
+            _uv_sum=6524bd338177ed50d035d39354e12545e993bbeba2ecbddf0480c5b3a81d313f ;;
+        Linux-aarch64-musl)
+            _uv_build=aarch64-unknown-linux-musl
+            _uv_sum=b536543cc4d50661986b165c76ee8aa9056e4fa332edcd153ff2e98760f9359b ;;
+        Darwin-arm64-*)
+            _uv_build=aarch64-apple-darwin
+            _uv_sum=50487ae565ccd96e499056b4674d438f4c53170202617b4c759defe0c6a1b544 ;;
+        Darwin-x86_64-*)
+            _uv_build=x86_64-apple-darwin
+            _uv_sum=960da44cb4b73685206ddd250b19e0a117fa41095710c1038f081f5cb613efb4 ;;
+        *) return 1 ;;
+    esac
+    _uv_tmp=$(mktemp -d) || return 1
+    _uv_rc=1
+    if curl -fLsS -o "$_uv_tmp/uv.tar.gz" \
+        "https://github.com/astral-sh/uv/releases/download/$BUNDLED_UV_VERSION/uv-$_uv_build.tar.gz"; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            _uv_got=$(sha256sum "$_uv_tmp/uv.tar.gz")
+        else
+            _uv_got=$(shasum -a 256 "$_uv_tmp/uv.tar.gz")
+        fi
+        if [ "${_uv_got%% *}" != "$_uv_sum" ]; then
+            printf 'the downloaded uv does not have the expected checksum\n' >&2
+        elif tar -xzf "$_uv_tmp/uv.tar.gz" -C "$_uv_tmp" --strip-components=1 \
+            && mkdir -p "$HOME/.local/bin" \
+            && mv -f "$_uv_tmp/uv" "$HOME/.local/bin/uv"; then
+            _uv_rc=0
+        fi
+    fi
+    rm -rf "$_uv_tmp"
+    return "$_uv_rc"
+}
+# --- bundled-uv end
+
 bootstrap_full_support_python() {
     [ -n "${JARVIS_NO_PYTHON_BOOTSTRAP:-}" ] && return 1
     if [ -n "$_PY_BOOTSTRAPPED" ]; then
@@ -684,8 +734,7 @@ bootstrap_full_support_python() {
     [ -z "$_uv" ] && [ -x "$HOME/.local/bin/uv" ] && _uv="$HOME/.local/bin/uv"
     if [ -z "$_uv" ]; then
         note "Fetching a self-contained Python $(_bootstrap_target_version) (per-user, no sudo)."
-        run_spin 'Downloading the uv Python manager' \
-            sh -c 'curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh' || return 1
+        run_spin "Downloading the uv Python manager $BUNDLED_UV_VERSION" fetch_bundled_uv || return 1
         _uv="$HOME/.local/bin/uv"
         [ -x "$_uv" ] || return 1
     fi
@@ -1299,9 +1348,21 @@ ref_archive_path() {
 }
 # --- install-ref end
 
+# Files for a clone that wrote none (--no-checkout): the signed commit's, never the branch's.
+checkout_payload_commit() {
+    [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ] || return 0
+    # A server that answers no fetch by commit gives the whole history instead.
+    # shellcheck disable=SC2086  # GIT_NET_OPTS must word-split into -c pairs
+    git $GIT_NET_OPTS -C "$INSTALL_DIR" fetch --quiet --depth 1 origin "$JARVIS_PAYLOAD_COMMIT" 2>/dev/null \
+        || git $GIT_NET_OPTS -C "$INSTALL_DIR" fetch --quiet --unshallow origin || return 1
+    git -C "$INSTALL_DIR" checkout --quiet --detach "$JARVIS_PAYLOAD_COMMIT"
+}
+
 clone_with_retry() {
     note 'About 80 MB: a few minutes on a slow connection.'
     _attempt=1
+    _no_files=''
+    [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ] && _no_files='--no-checkout'
     while :; do
         # Attempt 1 uses git's default transport; later attempts force
         # HTTP/1.1 - the known cure for a family of "RPC failed; curl 28 /
@@ -1310,7 +1371,8 @@ clone_with_retry() {
         _http_mode=''
         [ "$_attempt" -gt 1 ] && _http_mode='-c http.version=HTTP/1.1'
         # shellcheck disable=SC2086  # GIT_NET_OPTS/_http_mode word-split into -c pairs
-        if pretty_git git $GIT_NET_OPTS $_http_mode clone "$GIT_VERBOSITY" --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"; then
+        if pretty_git git $GIT_NET_OPTS $_http_mode clone "$GIT_VERBOSITY" $_no_files --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR" \
+            && checkout_payload_commit; then
             return 0
         fi
         rm -rf "$INSTALL_DIR" 2>/dev/null || true
@@ -1402,6 +1464,9 @@ fetch_payload() {
     err 'The download kept failing (the connection dropped mid-transfer).'
     note 'Check your internet connection (Wi-Fi, VPN, proxy), then run the installer'
     note 'again. It is safe to re-run and picks up where it makes sense.'
+    if [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ]; then
+        note "If it keeps failing, the signed commit $JARVIS_PAYLOAD_COMMIT may be missing: then the release is inconsistent."
+    fi
     return 1
 }
 
@@ -1610,6 +1675,20 @@ migrate_install_dir() {
     return 0
 }
 
+# WAVE 5 — payload-commit pin (axis E, Wave-5 audit Finding 2).
+#
+# install-verify.sh exports JARVIS_PAYLOAD_COMMIT containing the signed
+# payload commit SHA (Wave 1+2+4-authenticated). If set, every download below
+# asks for that commit and not for a branch or tag, so nothing of a ref that
+# was moved after the release is run (migrate_install_dir reads a program out
+# of what was fetched) or left on disk. The signed SHA may be 40-char (git
+# SHA-1) or 64-char (git SHA-256 repos).
+if [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ] \
+    && ! printf '%s' "$JARVIS_PAYLOAD_COMMIT" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$'; then
+    err "JARVIS_PAYLOAD_COMMIT is not a well-formed git SHA: '$JARVIS_PAYLOAD_COMMIT' — refusing."
+    exit 1
+fi
+
 resolve_install_ref
 note "Release $BRANCH into $INSTALL_DIR"
 _fetch_t0=$SECONDS
@@ -1620,12 +1699,20 @@ _fetch_t0=$SECONDS
 if [ -d "$INSTALL_DIR/.git" ]; then
     retarget_legacy_origin
     # shellcheck disable=SC2086  # GIT_NET_OPTS must word-split into -c pairs
-    if pretty_git git $GIT_NET_OPTS -C "$INSTALL_DIR" fetch "$GIT_VERBOSITY" --depth 1 origin "$BRANCH" \
+    if pretty_git git $GIT_NET_OPTS -C "$INSTALL_DIR" fetch "$GIT_VERBOSITY" --depth 1 origin "${JARVIS_PAYLOAD_COMMIT:-$BRANCH}" \
+        && { [ -z "${JARVIS_PAYLOAD_COMMIT:-}" ] || [ "$(git -C "$INSTALL_DIR" rev-parse FETCH_HEAD)" = "$JARVIS_PAYLOAD_COMMIT" ]; } \
         && stop_running_app \
         && migrate_install_dir \
         && git -C "$INSTALL_DIR" checkout --quiet --detach FETCH_HEAD \
         && git -C "$INSTALL_DIR" reset --quiet --hard FETCH_HEAD; then
         ok "Updated the install to $BRANCH" $((SECONDS - ${_fetch_t0:-$SECONDS}))
+    elif [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ] \
+        && git -C "$INSTALL_DIR" rev-parse --quiet --verify HEAD >/dev/null 2>&1 \
+        && ! git -C "$INSTALL_DIR" cat-file -e "$JARVIS_PAYLOAD_COMMIT^{commit}" 2>/dev/null; then
+        err "failed to fetch payload-commit ${JARVIS_PAYLOAD_COMMIT} — refusing."
+        note 'Nothing was changed. Check your connection and run the installer again. If it keeps'
+        note 'failing, the repository does not contain the signed commit; release may be inconsistent.'
+        exit 1
     else
         note 'existing checkout would not update (broken git state) - reinstalling in place.'
         salvage_reclone
@@ -1638,36 +1725,14 @@ else
     ok "Downloaded Dodaios $BRANCH" $((SECONDS - ${_fetch_t0:-$SECONDS}))
 fi
 
-# WAVE 5 — payload-commit pin (axis E, Wave-5 audit Finding 2).
-#
-# install-verify.sh exports JARVIS_PAYLOAD_COMMIT containing the signed
-# payload commit SHA (Wave 1+2+4-authenticated). If set, we bind the
-# cloned tree to that exact commit so an attacker who flips `main` post-
-# release cannot influence what we install. The signed SHA may be 40-char
-# (git SHA-1) or 64-char (git SHA-256 repos).
+# WAVE 5: the pin above decided what was downloaded. Say so, and check it.
 if [ -n "${JARVIS_PAYLOAD_COMMIT:-}" ]; then
-    if ! printf '%s' "$JARVIS_PAYLOAD_COMMIT" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$'; then
-        err "JARVIS_PAYLOAD_COMMIT is not a well-formed git SHA: '$JARVIS_PAYLOAD_COMMIT' — refusing."
-        exit 1
-    fi
     if [ ! -d "$INSTALL_DIR/.git" ]; then
         # Tarball-fallback install: the tree was fetched from the commit-
         # addressed archive URL, so the pin is embedded in the download
         # itself; there are no git objects to re-verify against.
         ok "pinned via commit-addressed archive (${JARVIS_PAYLOAD_COMMIT%"${JARVIS_PAYLOAD_COMMIT#????????????}"}…)"
     else
-    # Shallow clones don't carry the full history; deepen to retrieve the
-    # target SHA explicitly. `fetch <sha>` succeeds on most modern
-    # github.com hosts (allowReachableSHA1InWant + uploadpack.allowAnySHA1InWant
-    # are server defaults). Falls back to unshallow if direct-SHA fetch fails.
-    if ! git -C "$INSTALL_DIR" fetch --quiet --depth 1 origin "$JARVIS_PAYLOAD_COMMIT" 2>/dev/null; then
-        git -C "$INSTALL_DIR" fetch --quiet --unshallow origin || git -C "$INSTALL_DIR" fetch --quiet origin
-    fi
-    if ! git -C "$INSTALL_DIR" checkout --quiet --detach "$JARVIS_PAYLOAD_COMMIT"; then
-        err "failed to checkout payload-commit ${JARVIS_PAYLOAD_COMMIT} — refusing."
-        note 'the cloned tree does not contain the signed commit; release may be inconsistent.'
-        exit 1
-    fi
     # Defensive verify: assert HEAD is exactly the signed SHA byte-for-byte.
     ACTUAL_HEAD=$(git -C "$INSTALL_DIR" rev-parse HEAD)
     if [ "$ACTUAL_HEAD" != "$JARVIS_PAYLOAD_COMMIT" ]; then
@@ -1750,9 +1815,12 @@ fi
 ok 'Virtual environment ready' "$UI_LAST_SECONDS"
 
 # installer.py itself needs only the standard library and this checkout
-# until its own phase 4 has run; an up-to-date pip installs that phase.
-run_spin 'Installer tools (pip, packaging)' \
-    "$VENV_PYTHON" -m pip install --quiet --upgrade pip packaging
+# until its own phase 4 has run; an up-to-date pip installs that phase. The
+# pins are hashed: these tools run before every later hash check.
+_tools=(--require-hashes --only-binary=:all: -r "$INSTALL_DIR/install/requirements-bootstrap.txt")
+# This script can be newer than the release it installs. One from before the pins has none.
+[ -f "$INSTALL_DIR/install/requirements-bootstrap.txt" ] || _tools=(--upgrade pip packaging)
+run_spin 'Installer tools (pip, packaging)' "$VENV_PYTHON" -m pip install --quiet "${_tools[@]}"
 ok 'Installer tools ready (pip, packaging)' "$UI_LAST_SECONDS"
 
 # -------------------------------------------------------------- hand off

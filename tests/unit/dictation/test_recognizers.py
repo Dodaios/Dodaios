@@ -10,9 +10,12 @@ dictation on.
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from dodaios.dictation import recognizers as recognizers_mod
@@ -428,6 +431,51 @@ def test_the_reader_for_kept_recordings_uses_the_same_recognizers(
 
     assert isinstance(reader, RecordingReader)
     assert [r.id for r in reader._recognizers()] == ["groq-api", PARAKEET_ID]
+
+
+@pytest.mark.parametrize("reader", ["restore", "voice_note"])
+def test_a_kept_recording_stays_here_when_the_chosen_local_engine_is_missing(
+    monkeypatch, tmp_path, reader
+):
+    from dodaios.core import config
+    from dodaios.dictation import recognizers
+    from dodaios.plugins import stt
+    from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
+    from dodaios.speech import voice_note
+    from dodaios.speech.pipeline import SpeechPipeline
+    from dodaios.ui.web.dictation_routes import _restore_stt
+
+    sent: list[str] = []
+
+    async def post(self, url, **kw):
+        sent.append(str(url))
+        return httpx.Response(200, json={"text": "x"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-canary-not-a-real-key")
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(recognizers, "parakeet_ready", lambda: False)
+    monkeypatch.setattr(
+        stt, "_load_provider_class", lambda n: OpenAIWhisperAPI if n == "openai-api" else None
+    )
+    cfg = config.JarvisConfig()
+    cfg.stt.provider = "faster-whisper"
+    pipe = SpeechPipeline(
+        config=cfg,
+        dictation_config=cfg.dictation,
+        enable_wake=False,
+        enable_local_whisper=False,
+        tts=SimpleNamespace(),
+    )
+    assert pipe._dictation_resolution().recognizers == ()
+    monkeypatch.setattr("dodaios.core.runtime_refs.get_speech_pipeline", lambda: pipe)
+
+    found = _restore_stt(pipe) if reader == "restore" else voice_note._recognizer()
+    if found is not None:
+        asyncio.run(found.transcribe_pcm(b"\x00\x20" * 48000))
+
+    assert sent == []
 
 
 def test_a_pipeline_without_a_configuration_reads_with_its_voice_provider() -> None:

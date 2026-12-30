@@ -34,6 +34,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from dodaios.safety.action_policy import plain_text
 from dodaios.screen_context.models import (
     RedactionHit,
     RedactionReport,
@@ -195,12 +196,14 @@ def blocked_by_denylist(facts: WindowFacts, denylist: Iterable[str]) -> str | No
     platform and version, and an exact list would silently stop protecting
     after an update — a failure the user would never notice.
     """
-    app = (facts.app_name or "").casefold()
-    title = (facts.title or "").casefold()
+    # One spelling for both sides: a decomposed umlaut, a no-break space or an
+    # invisible character in a title must not hide it from its rule.
+    app = plain_text(facts.app_name).casefold()
+    title = plain_text(facts.title).casefold()
     if not app and not title:
         return None
     for entry in denylist:
-        needle = str(entry or "").strip().casefold()
+        needle = plain_text(entry).casefold()
         if not needle:
             continue
         if needle in app or needle in title:
@@ -211,6 +214,12 @@ def blocked_by_denylist(facts: WindowFacts, denylist: Iterable[str]) -> str | No
 # --------------------------------------------------------------------------
 # Layer 2 — image regions
 # --------------------------------------------------------------------------
+
+
+#: A browser gives the element that holds the whole page the page's address as its
+#: value. That is not drawn there, and post and channel numbers look like a card's.
+_CONTAINERS = frozenset({"Document", "Window", "Pane", "Group"})
+_ADDRESS = re.compile(r"\s*[a-z][a-z0-9+.-]*://\S+\s*", re.I)
 
 
 def regions_to_redact(
@@ -241,7 +250,8 @@ def regions_to_redact(
 
     for node in nodes:
         bounds = getattr(node, "bounds", None)
-        if not bounds or len(bounds) != 4:
+        # What is scrolled out of sight is not in the picture; what covers it is.
+        if not bounds or len(bounds) != 4 or getattr(node, "is_offscreen", False):
             continue
 
         rule: RedactionRule | None = None
@@ -250,8 +260,12 @@ def regions_to_redact(
             rule = RedactionRule.PASSWORD_FIELD
             label = "password_field"
         else:
-            text = f"{getattr(node, 'name', '') or ''} {getattr(node, 'value', '') or ''}"
-            if text.strip():
+            value = str(getattr(node, "value", "") or "")
+            if getattr(node, "role", "") in _CONTAINERS and _ADDRESS.fullmatch(value):
+                value = ""
+            # Matched on single blanks, like the text the model gets.
+            text = " ".join(f"{getattr(node, 'name', '') or ''} {value}".split())
+            if text:
                 for pattern in pattern_list:
                     if pattern.pattern.search(text):
                         rule = RedactionRule.SENSITIVE_PATTERN

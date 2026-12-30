@@ -23,7 +23,7 @@ click. What the person has is the pause (the loop's kill switch) and undo.
   memory, skill, routine, agent, code. "Build nothing" is a valid answer.
 - **Build** goes through the existing creation paths (the learning notebook,
   the skill creator, routines, the roster, coding threads), never a new back
-  door. No agent gets a tool that creates agents.
+  door. No agent gets a new tool for it (rule 4).
 - **Prove**: a judge the builder cannot edit checks the build before it counts
   (replay of the turns that triggered it, shadow runs, tests and CI).
 - **Trial**: the build is live, labelled "built by Dodaios" and undoable with
@@ -106,7 +106,9 @@ person's own typed turns in the Dodaios chat, agent chats, the IDE's side chat
 completion hook; turns an agent or routine started are dropped), and the
 prompts the person gives coding agents in the IDE (channel `pane`).
 Only the person's words are stored; tool names are kept as context, and the
-assistant's answer is read once for memory use (below), never stored.
+assistant's answer is read once for memory use (below), never stored. After 60
+days the words are dropped, also while the loop is paused. A message another
+agent or the app itself wrote into a chat is not the person's.
 Requests are grouped by six-letter stems of their content words (the skill
 matcher's multilingual tokenizer). A need crosses its threshold when, within
 28 days:
@@ -153,7 +155,8 @@ prints nothing, because that hook's output would join the prompt) into
 person's only when they pressed Enter in that pane's own window before it
 (within 30 minutes: a prompt typed while the agent works is reported when its
 turn starts); each Enter confirms one prompt. A prompt that matches one the
-IDE itself sent to the pane (its prompt history) is skipped, as are slash
+IDE itself sent to the pane (its prompt history, also hours before when the
+pane was busy) is skipped, as are slash
 commands, shell lines, machine-made messages and steering with fewer than
 three content words ("continue"). Other coding CLIs have no such hook; their
 directly typed prompts are not counted.
@@ -240,7 +243,7 @@ The section holds the loop's limits, nothing that decides whether it asks:
 | `trial_days`, `trial_uses` | `14`, `10` | a trial ends at whichever comes first |
 | `max_builds_per_day` | `3` | builds opened per day |
 | `max_agents_per_week` | `1` | |
-| `max_open_trials` | `5` | |
+| `max_open_trials` | `5` | on trial or in the making |
 | `max_code_runs_per_day` | `1` | |
 | `max_rejections` | `2` | a need whose builds the person undid this often is not built again |
 | `code_land_repos` | `[]` | repositories (`owner/name`) whose loop pull requests are merged after green CI ([code builds](self-build-code.md)) |
@@ -330,7 +333,8 @@ detail.
 - `GET /digest` counts what was built, kept, archived or undone in the last
   24 hours. Nothing is announced: no toast, no sound, no voice, no count on the
   nav row.
-- **Pause building** is the loop's kill switch. **Stop all agents** sits beside it in
+- **Pause building** is the loop's kill switch. A build that is running asks no
+  model any more and does not go live. **Stop all agents** sits beside it in
   the status menu at the top and engages the society kill switch after a confirmation
   (which pauses building too); while it is engaged the top says so and offers
   Release.
@@ -352,11 +356,22 @@ detail.
 2. Only the person's own actions are evidence.
 3. The builder cannot edit the judge, the budgets, `[self_build]`, the kill
    switch, `security.*`, secrets or the self-mod allowlist.
-4. No agent tool creates agents; only the trusted builder service does.
+4. On its own initiative only the trusted builder service creates agents. A tool
+   can create one for the person: an app action that does asks first, like every
+   risky action, and the agents' MCP server needs the scope `work`
+   ([agent-mcp.md](agent-mcp.md)).
 5. A build without an undo path is not created.
 6. Hard caps per day and week (above).
 7. Nothing leaves the machine on the loop's initiative: no messages, emails or
-   posts, and no comments in other people's repos.
+   posts, and no comments in other people's repos. A routine the loop built
+   only looks when it runs (`society/routine_runner.py`), whatever its prompt
+   says: whatever is no look (`only_looks` in `safety/reversibility.py`) needs
+   an approval nobody gives, a calendar entry or a draft too, and so does every
+   tool of a connected API or MCP server, because nothing says for sure which of
+   them only read. It is built for a model that can ask for one, or waits. An agent the
+   loop built asks before it acts. The judge refuses a prompt that asks to
+   send, post or buy before that, by a list of words per language, which
+   cannot know every wording. Who wants a routine that sends sets one up.
 8. Dodaios never speaks about its builds unprompted.
 9. Nothing asks the person to approve or keep a build: `admit` opens a build
    or nothing, and the sweep settles trials by measure. The person's controls

@@ -59,6 +59,7 @@ from typing import Any
 
 from loguru import logger
 
+from dodaios.core.git_safe import passive_git, person_git_prefix
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: Seconds between two looks at ``origin/main``.
@@ -133,9 +134,10 @@ def _run(
     read_only: bool = False,
     stdin: str | None = None,
     extra_env: dict[str, str] | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``args``; a timeout or a program that cannot start comes back as a failure."""
-    env = dict(os.environ)
+    env = dict(os.environ if env is None else env)
     env.update(extra_env or {})
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "never"
@@ -171,14 +173,24 @@ def _run(
 def _git(
     args: list[str], root: Path, *, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """A git command that only reads (or fetches): short timeout, no optional locks."""
-    return _run(
-        ["git", "-c", "core.quotePath=false", *args],
-        root,
-        timeout=_GIT_TIMEOUT_S,
-        read_only=True,
-        stdin=stdin,
-    )
+    """A git command that only reads: short timeout, starts nothing the checkout names."""
+    try:
+        argv, env = passive_git(root, args)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Follow main: git {} could not run: {}", args[:2], exc)
+        return subprocess.CompletedProcess(args, 127, "", str(exc))
+    return _run(argv, root, read_only=True, stdin=stdin, env=env)
+
+
+def _git_filtered(
+    args: list[str], root: Path, *, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """A fetch, or a read that only the checkout's content filters can answer.
+
+    Agent worktrees share this checkout's config, so its hooks stay off here and in
+    :func:`_git_write`.
+    """
+    return _run([*person_git_prefix(hooks=False), *args], root, read_only=True, stdin=stdin)
 
 
 def _git_write(
@@ -186,7 +198,7 @@ def _git_write(
 ) -> subprocess.CompletedProcess[str]:
     """A git command that writes the work tree or the index: never killed on a short timer."""
     return _run(
-        ["git", "-c", "core.quotePath=false", *args],
+        [*person_git_prefix(hooks=False), *args],
         root,
         timeout=GIT_WRITE_TIMEOUT_S,
         stdin=stdin,
@@ -413,7 +425,7 @@ class MainFollower:
                 self._try_restart()
                 return status
             status.last_check = time.time()
-            fetched = _git(["fetch", "--quiet", "origin", "main"], self.root)
+            fetched = _git_filtered(["fetch", "--quiet", "origin", "main"], self.root)
             if fetched.returncode != 0:
                 self._note(f"Fetching main failed: {_last_line(fetched)}")
                 return status
@@ -444,8 +456,8 @@ class MainFollower:
             return status
 
     def _index_lock(self) -> Path | None:
-        git_dir = _git(["rev-parse", "--absolute-git-dir"], self.root).stdout.strip()
-        return Path(git_dir) / "index.lock" if git_dir else None
+        git_dir = _git(["rev-parse", "--git-dir"], self.root).stdout.strip()
+        return self.root / git_dir / "index.lock" if git_dir else None
 
     def _locked(self, status: FollowStatus) -> bool:
         """Is the checkout's index locked? Says so, with its age, instead of failing later.
@@ -662,7 +674,9 @@ class MainFollower:
 
     def _all_at_remote(self, paths: list[str]) -> bool:
         """Does every one of ``paths`` hold exactly its content at ``origin/main``?"""
-        local = _git(["hash-object", "--stdin-paths"], self.root, stdin="\n".join(paths) + "\n")
+        local = _git_filtered(
+            ["hash-object", "--stdin-paths"], self.root, stdin="\n".join(paths) + "\n"
+        )
         remote = _git(
             ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
             self.root,
@@ -750,9 +764,14 @@ class MainFollower:
         if installed.returncode != 0:
             self._note(f"Installing the Python packages failed: {_last_line(installed)}")
             return False
-        if register:
+        # An isolated build would fetch its tools from PyPI without a hash.
+        steps = (
+            ["-r", "install/requirements-bootstrap.txt"],
+            ["--no-deps", "--no-build-isolation", "-e", "."],
+        )
+        for step in steps if register else ():
             registered = _run(
-                [self._python, "-m", "pip", "install", "--quiet", "--no-deps", "-e", "."],
+                [self._python, "-m", "pip", "install", "--quiet", *step],
                 self.root,
                 timeout=_INSTALL_TIMEOUT_S,
             )

@@ -224,14 +224,14 @@ def test_a_restore_that_fails_halfway_can_be_tried_again(
 
 def test_reading_the_brief_state_takes_no_optional_locks(repo: Path, monkeypatch) -> None:
     seen = []
-    real = git_ops._run
+    real = git_ops.subprocess.run
 
-    def spy(args, cwd, **kwargs):
-        seen.append(list(args))
-        return real(args, cwd, **kwargs)
+    def spy(args, **kwargs):
+        seen.append((args, kwargs["env"]))
+        return real(args, **kwargs)
 
-    monkeypatch.setattr(git_ops, "_run", spy)
+    monkeypatch.setattr(git_ops.subprocess, "run", spy)
     state = git_ops.brief(repo)
     assert state is not None and state["branch"] == "main"
-    status = next(args for args in seen if "status" in args)
-    assert status[0] == "--no-optional-locks"
+    env = next(env for args, env in seen if "status" in args)
+    assert env["GIT_OPTIONAL_LOCKS"] == "0"

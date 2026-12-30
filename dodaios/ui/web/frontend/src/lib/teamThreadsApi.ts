@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { nextPollIn } from "@/lib/societyChatGroups";
+import { nextPollIn } from "@/lib/pollSpread";
 
 /**
  * Team threads: one task carried by several coding agents as peers

@@ -87,9 +87,11 @@ def resolve_skill_pick(text: str) -> SkillPick | None:
             try:
                 skill = skill_ctx.registry.resolve(slug)
             except KeyError:  # not a skill's name: the trigger matcher gets its turn
-                log.debug("lead turn: /%s names no active skill", slug)
-            else:
+                skill = None
+            # A draft or a disabled skill is not picked by typing its name either.
+            if skill is not None and skill in skill_ctx.registry.list_active():
                 return SkillPick(skill.name, rest, "chat", skill, explicit=True)
+            log.debug("lead turn: /%s names no active skill", slug)
         match_result = TriggerMatcher(skill_ctx.registry).match_voice_with_match(text, lang="auto")
         if match_result is None:
             return None

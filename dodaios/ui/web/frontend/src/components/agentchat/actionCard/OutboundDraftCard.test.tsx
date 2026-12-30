@@ -85,6 +85,18 @@ describe("OutboundDraftCard", () => {
     expect(copy).toHaveBeenCalledWith(expected);
   });
 
+  it("shows a text an edit would not reach without offering to edit it", () => {
+    const fixed = new Set(["to", "body"]);
+    const preview = { ...MAIL_DRAFT_PREVIEW, fields: MAIL_DRAFT_PREVIEW.fields.map((f) => ({ ...f, editable: !fixed.has(f.key) })) };
+    const block = draftBlock([
+      ev("turn_started", { turn_id: "t1" }),
+      ev("draft_required", { turn_id: "t1", draft_id: "d1", kind: "mail", preview }),
+    ]);
+    render(<AgentChatStoreProvider store={createAgentChatStore("jarvis")}><OutboundDraftCard standalone={block.draft} onResolveDraft={vi.fn()} /></AgentChatStoreProvider>);
+    const locked = ["to", "cc", "subject", "body"].filter((key) => (screen.getByTestId(`draft-field-${key}`) as HTMLInputElement).disabled);
+    expect(locked).toEqual(["to", "body"]);
+  });
+
   it("honors a copy-only event without a session and preserves edited mail on clipboard failure", async () => {
     const copy = vi.spyOn(clipboard, "robustCopy").mockResolvedValueOnce(false).mockResolvedValue(true);
     const resolve = vi.fn();

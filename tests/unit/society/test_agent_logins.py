@@ -16,8 +16,15 @@ from dodaios.agent_chat.service import AgentChatService, _Running
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.society import connect_tool, credentials
 from dodaios.society.connect_tool import RequestConnectTool, Target
-from dodaios.society.credentials import CredentialError, CredentialVault, login_key, login_site
-from dodaios.society.login_tool import LOGIN_TOOL_NAME, RequestLoginTool
+from dodaios.society.credentials import (
+    CredentialError,
+    CredentialVault,
+    login_key,
+    login_site,
+    only_front_page,
+)
+from dodaios.society.login_tool import LOGIN_TOOL_NAME, RequestLoginTool, login_usage_note
+from dodaios.society.public_suffix import OWN_SIGN_IN
 from tests.fakes.fake_secret_store import FakeSecretStore
 
 USER = "ada.lovelace@example.org"
@@ -41,7 +48,10 @@ def test_a_site_is_bound_to_its_registrable_domain() -> None:
     )
     assert login_site("news.ycombinator.com/login")[1] == "ycombinator.com"
     assert login_site("https://forum.example.co.uk/")[1] == "example.co.uk"
-    for bad in ("", "localhost", "http://127.0.0.1/login", "ftp://example.com", "co.uk"):
+    addresses = ("http://127.0.0.1/login", "https://0x7f.0.0.1/", "https://app.localhost/",
+                 "https://0xc0.0xa8.0.1/login", "https://0x7f.1/", "https://10.0.0.0x1/")
+    shared = ("co.uk", "me.uk", "https://up.railway.app/", "https://vercel.app/")
+    for bad in ("", "localhost", "ftp://example.com", *addresses, *shared):
         with pytest.raises(CredentialError):
             login_site(bad)
     assert login_key("Hacker News") == "hacker_news"
@@ -163,6 +173,22 @@ async def test_a_restored_login_card_still_saves_into_the_vault(tmp_path: Path, 
     assert vault.browser_secrets("ada")["*.reddit.com"]["reddit_username"] == USER
 
 
+async def test_a_card_the_lead_opened_for_an_agent_still_fills_that_agents_vault(vault) -> None:
+    """After a restart the login landed with the lead, and the agent kept asking."""
+    spec = CredentialSpec.build(
+        "reddit", "Reddit", "why", kind=LOGIN, url="https://www.reddit.com/login", agent="ada"
+    )
+    assert spec.to_payload()["agent"] == "ada"
+    svc = AgentChatService(AgentChatStore(":memory:"))
+    lead = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd="", surface="jarvis"
+    )
+    save = svc._restore_field_save(lead.session_id, spec)  # noqa: SLF001
+    assert save is not None
+    await save(json.dumps({"username": USER, "password": PASSWORD}))
+    assert vault.browser_secrets("ada")["*.reddit.com"]["reddit_username"] == USER
+
+
 async def test_bad_login_requests_never_open_a_card(vault) -> None:
     opened: list[Any] = []
     service = SimpleNamespace(open_credential_request=lambda *a, **k: opened.append(a))
@@ -217,8 +243,9 @@ def _runner():
     return live_runner
 
 
-def test_the_runner_hands_back_placeholders_instead_of_typed_values() -> None:
+def test_the_runner_hands_back_placeholders_instead_of_typed_values(monkeypatch) -> None:
     live_runner = _runner()
+    monkeypatch.syspath_prepend(str(Path(live_runner.__file__).parent))
     secrets = {"*.reddit.com": {"reddit_username": USER, "reddit_password": PASSWORD}}
     result = live_runner.scrub_secrets(
         secrets, {"final_result": f"Logged in as {USER}", "errors": [f"bad {PASSWORD}"]}
@@ -227,8 +254,11 @@ def test_the_runner_hands_back_placeholders_instead_of_typed_values() -> None:
         "final_result": "Logged in as <secret>reddit_username</secret>",
         "errors": ["bad <secret>reddit_password</secret>"],
     }
-    assert live_runner.typed_secret({"input": {"index": 3, "text": "<secret>x</secret>"}})
-    assert not live_runner.typed_secret({"input": {"index": 3, "text": "hello"}})
+    assert live_runner.login_names({"index": 3, "text": "a <secret>x</secret>"}) == {"x"}
+    assert live_runner.login_names("reddit_password", secrets) == {"reddit_password"}
+    assert not live_runner.login_names({"index": 3, "text": "hello"}, secrets)
+    picture = "data:image/png;base64," + PASSWORD
+    assert live_runner.scrub_secrets(secrets, [picture]) == [picture]
     assert live_runner.scrub_secrets(None, {"a": 1}) == {"a": 1}
 
 
@@ -323,3 +353,70 @@ async def test_the_agent_gets_a_public_username_in_plain_text(tmp_path: Path, va
     assert result.output["status"] == "available"
     assert result.output["username"] == "dodaios"
     assert "logins_typed" in result.output["note"] and PASSWORD not in json.dumps(result.output)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "alice.up.railway.app", "alice.eu.pythonanywhere.com", "alice-proj.ew.r.appspot.com",
+        "alice-x.westeurope-01.azurewebsites.net", "alice.s3.amazonaws.com",
+        "alice.myshopify.com", "alice.zendesk.com", "alice.me.uk", "alice.go.jp",
+        "alice.sharepoint.com", "alice.okta.com", "alice.substack.com",
+        "alice.scm.azurewebsites.net", "alice.westeurope.cloudapp.azure.com", "portal.azure.com",
+        "alice.wpengine.com", "alice.my.site.force.com", "alice.blogspot.co.uk",
+    ],
+)
+def test_each_tenant_of_a_shared_suffix_is_its_own_site(vault: CredentialVault, host: str) -> None:
+    vault.store_login("ada", "shop", USER, PASSWORD, url=f"https://{host}/login")
+    places = set(vault.browser_secrets("ada"))
+    # A tenant may have to sign in at the platform's own address, where only that stands.
+    own = {f"{www}{site}" for site in OWN_SIGN_IN if host.endswith(site) for www in ("", "www.")}
+    assert places == {f"*.{host}"} | own
+
+
+def test_a_platforms_own_login_stays_off_its_tenants_pages(vault: CredentialVault) -> None:
+    vault.store_login("ada", "railway", USER, PASSWORD, url="https://railway.app/login")
+    assert set(vault.browser_secrets("ada")) == {"railway.app"}  # no "*.": this host alone
+    assert "subdomains" not in login_usage_note(vault.list_logins("ada")[0])
+    # Also where the platform's plain address is a shared suffix itself.
+    vault.store_login("bob", "carrd", USER, PASSWORD, url="https://carrd.co/login")
+    assert set(vault.browser_secrets("bob")) == {"carrd.co"}
+
+
+@pytest.mark.parametrize("url", ["linode.com", "https://www.typeform.com/", "www.myshopify.com"])
+async def test_a_front_page_is_not_enough_where_a_login_works_on_one_host(vault, url) -> None:
+    """The form is on ``login.linode.com``: bound to the front page the login never fits."""
+    tool = RequestLoginTool(SimpleNamespace(chat_service=lambda: None), "ada", session_id=SID)
+    asked = {"site": "Shop", "url": url, "description": "why"}
+    refused = await tool.execute(asked, None)
+    assert not refused.success and "page with the password field" in refused.error
+    # Saved by an earlier release: kept, and marked for the person.
+    row = vault.store_login("ada", "shop", USER, PASSWORD, url=url)
+    assert only_front_page(row.url)
+    # The last one is known to have its own sign-in there, also for its tenants.
+    right_pages = ("https://login.linode.com/", "https://wordpress.com/log-in", "reddit.com",
+                   "www.wordpress.com")
+    for right in right_pages:
+        assert not only_front_page(login_site(right)[0])
+
+
+def test_a_login_saved_under_a_wide_site_is_narrowed_when_read(vault: CredentialVault) -> None:
+    vault.store_login("ada", "shop", USER, PASSWORD, url="https://alice.up.railway.app/login")
+    saved = vault._read_raw("ada")
+    assert saved is not None
+    saved["logins"][0]["domain"] = "up.railway.app"  # what an earlier release bound it to
+    vault._index_path("ada").write_text(json.dumps(saved), encoding="utf-8")
+    assert set(vault.browser_secrets("ada")) == {"*.alice.up.railway.app"}
+
+
+async def test_a_number_as_the_username_stays_a_placeholder(vault: CredentialVault) -> None:
+    """A phone or customer number is on nobody's public profile."""
+    number = "+49 170 5551234"
+    vault.store_login("ada", "bank", number, PASSWORD, url="https://www.bank-example.com/login")
+    tool = RequestLoginTool(SimpleNamespace(chat_service=lambda: None), "ada", session_id=SID)
+    result = await tool.execute(
+        {"site": "Bank", "url": "https://www.bank-example.com", "description": "why"}, None
+    )
+    assert result.output["status"] == "available"
+    assert number not in json.dumps(result.output)
+    assert number not in vault.redact("ada", f"signed in as {number}")

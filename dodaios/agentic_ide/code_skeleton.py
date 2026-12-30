@@ -58,7 +58,7 @@ _SIGNATURE_RE = re.compile(
 
 
 def _safe_path(root: str, rel: str) -> Path | None:
-    """``rel`` resolved under ``root``, or None if it escapes the workspace."""
+    """``rel`` resolved under ``root``, or None if it escapes the workspace or enters ``.git``."""
     if not rel or rel.startswith(("/", "\\")) or ":" in rel[:3]:
         return None
     if ".." in rel.replace("\\", "/").split("/"):
@@ -70,6 +70,8 @@ def _safe_path(root: str, rel: str) -> Path | None:
         return None
     # A symlink pointing outside the workspace is the remaining escape route.
     if base != target and base not in target.parents:
+        return None
+    if any(part.lower() == ".git" for part in target.relative_to(base).parts):
         return None
     return target
 

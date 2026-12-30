@@ -2,7 +2,7 @@ import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import { Anchor, ChevronLeft, ChevronRight, ClipboardList, Layers3, Mountain, MountainSnow } from "lucide-react";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
-import type { Say } from "@/components/factory/line/plateArt";
+import type { Say } from "@/components/factory/say";
 import { ReceiptViewer } from "./ReceiptViewer";
 import type { ReceiptRequest } from "./archiveReceipt";
 import { isOpaqueDocument, outputTitle } from "./outputTitle";

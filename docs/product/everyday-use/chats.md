@@ -8,7 +8,7 @@ order: 1
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [chat, conversations, history, context, files, voice]
@@ -29,7 +29,11 @@ one of your projects. See [Agentic IDE](agentic-ide).
   failed or was skipped is in that routine's execution history.
 - Your own private Telegram and Slack chats and Discord direct messages with the
   assistant are part of the same conversation; friends, groups, and server
-  channels are not.
+  channels are not. If you allow several people in Telegram or Discord, only the
+  first ID in the `allowed_user_ids` list counts as you. Everybody else on the
+  list gets a conversation of their own and cannot answer your approvals. The
+  assistant still answers them with what it knows about you, from your Profile,
+  contacts, and memory, so allow only people and groups you trust with that.
 - In your private Telegram chat you can also send a **voice message**: the
   assistant reads it with the same speech recognition as dictation and
   answers it like typed words. A **photo** goes into the conversation too and

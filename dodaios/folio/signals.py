@@ -8,8 +8,9 @@ messages are shown to the idea step as data. They are other people's words:
 * they cannot start anything by themselves. An idea the model says came from
   them is stored with the source ``signal`` and always waits for the person's
   seal, in every mode;
-* nothing is stored but the proposal the model wrote; the messages are not
-  kept.
+* the messages are not kept. What the model wrote about them (a question with
+  its reason, a proposal) is stored, unless it quotes one. The coding CLI that
+  answers is told to keep no session.
 
 Without a connected Slack plugin this returns nothing and asks nobody.
 """

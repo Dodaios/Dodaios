@@ -39,15 +39,9 @@ def test_enable_with_user_id_locks_owner(monkeypatch):
     calls = {}
     monkeypatch.setattr(tc, "set_secret", lambda k, v: True)
     monkeypatch.setattr(tc, "_set_telegram_enabled", lambda on: None)
-    monkeypatch.setattr(
-        tc, "_add_telegram_allowed_user_id", lambda uid: calls.__setitem__("uid", uid)
-    )
-    monkeypatch.setattr(
-        tc, "_set_telegram_pairing", lambda on: calls.__setitem__("pairing", on)
-    )
+    monkeypatch.setattr(tc, "_lock_telegram_to_owner", lambda uid: calls.__setitem__("uid", uid))
     tc.on_telegram_connected("123:ABC", 7777)
     assert calls["uid"] == 7777
-    assert calls["pairing"] is False
 
 
 def test_enable_raises_when_secret_store_fails(monkeypatch):

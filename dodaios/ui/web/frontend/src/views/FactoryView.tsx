@@ -10,7 +10,7 @@ import { useFactoryStream } from "@/components/factory/data/useFactoryStream";
 import { BenchViewer } from "@/components/factory/hud/BenchViewer";
 import { Handheld, type FactorySettings, type HandheldTab } from "@/components/factory/hud/Handheld";
 import { Hud } from "@/components/factory/hud/Hud";
-import type { Say } from "@/components/factory/line/plateArt";
+import type { Say } from "@/components/factory/say";
 import type { LiveFactoryEvent, StationId } from "@/components/factory/sim/types";
 import type { FactoryEngine, HudState } from "@/components/factory/world/engine";
 import "@/components/factory/factory.css";

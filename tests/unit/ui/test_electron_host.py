@@ -66,10 +66,6 @@ def test_window_dispatch_routes_to_active_electron_host() -> None:
             calls.append(("close_detached", (view,)))
             return {"ok": True, "view": view}
 
-        def ensure_browser_surface(self, surface_id: str, **kw: object) -> dict:
-            calls.append(("ensure_surface", (surface_id, kw)))
-            return {"ok": True, "surfaceId": surface_id}
-
         def shutdown(self) -> None:
             calls.append(("shutdown", ()))
 
@@ -80,7 +76,6 @@ def test_window_dispatch_routes_to_active_electron_host() -> None:
     assert eh.dispatch_window_command(app, "maximize", None)["ok"] is True
     assert eh.dispatch_window_zoom(app, 1.25, None)["zoom"] == 1.25
     assert eh.dispatch_close_detached_window(app, "appshot-editor")["ok"] is True
-    assert eh.ensure_electron_browser_surface(app, "ide-browser", url="https://example.com")["ok"]
     eh.shutdown_electron_host(app)
     assert app._electron_host is None
     assert [name for name, _ in calls] == [
@@ -89,7 +84,6 @@ def test_window_dispatch_routes_to_active_electron_host() -> None:
         "command",
         "zoom",
         "close_detached",
-        "ensure_surface",
         "shutdown",
     ]
 

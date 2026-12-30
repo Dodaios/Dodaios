@@ -15,6 +15,7 @@ import pytest
 from dodaios.computers import identity
 from dodaios.computers.models import PRIMARY_ROUTE_ID, Computer
 from dodaios.computers.service import ComputerError, ComputerService
+from dodaios.computers.ssh import close
 from dodaios.computers.store import ComputerStore
 from tests.fakes.fake_ssh_server import FakeSshServer
 
@@ -225,6 +226,49 @@ async def test_a_stranger_behind_a_stored_route_is_never_trusted(
 
     assert checked.health.status == "host_key_changed"
     assert checked.health.trace_id and checked.health.trace_id.startswith("cmp-")
+
+
+async def test_editing_one_address_never_trusts_a_stranger_on_another(
+    computer_service: ComputerService, ssh_server: FakeSshServer, stranger: FakeSshServer
+) -> None:
+    computer = await _online(computer_service, ssh_server)
+    second = FakeSshServer(ssh_server.state)
+    second.host_key = ssh_server.host_key
+    await second.start()
+    await computer_service.add_route(computer.id, host="127.0.0.1", port=second.port)
+    port = second.port
+    await second.stop()
+    await stranger.stop()
+    stranger.state.authorized.add(identity.public_key_line())
+    await stranger.start(port)
+    await ssh_server.stop()  # the first address does not answer right now
+
+    computer_service.update(computer.id, host="localhost")  # only the first one is corrected
+    with pytest.raises(ComputerError) as refused:
+        await computer_service.run(computer.id, "id")
+
+    assert refused.value.kind == "host_key_changed"
+    assert stranger.state.commands == []
+
+
+async def test_two_first_logins_cannot_pin_two_identities(
+    computer_service: ComputerService, ssh_server: FakeSshServer, stranger: FakeSshServer
+) -> None:
+    fresh = Computer(
+        id="c_new", name="n", host="127.0.0.1", port=ssh_server.port, created_at=1.0
+    )
+    computer_service._store.add(fresh)  # noqa: SLF001 — a never-reached record
+    for server in (ssh_server, stranger):
+        server.state.authorized.add(identity.public_key_line())
+    await computer_service.run("c_new", "id")
+
+    late = fresh.model_copy(update={"routes": []}).model_copy(
+        update={"routes": [fresh.routes[0].model_copy(update={"port": stranger.port})]}
+    )
+    with pytest.raises(ComputerError) as refused:
+        close(await computer_service._open(late))  # noqa: SLF001 — read before the first login
+
+    assert refused.value.kind == "host_key_changed"
 
 
 async def test_an_unreachable_new_address_is_not_added(

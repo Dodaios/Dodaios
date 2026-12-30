@@ -124,5 +124,9 @@ def granted_target(folder: str | os.PathLike[str], path: str) -> Path:
     wanted = _same(target)
     if not any(_same(Path(item)) == wanted for item in _load(folder)):
         raise EditError("That file was not opened from a terminal link.")
+    # What was clicked is the resolved path. A link that took its place since, or the
+    # place of a folder above it, leads to a file nobody clicked.
+    if _same(Path(os.path.realpath(target))) != wanted:
+        raise EditError("That file was replaced by a link since it was opened.")
     _refuse_git(target)
     return target

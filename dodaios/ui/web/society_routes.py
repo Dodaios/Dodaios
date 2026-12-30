@@ -5,9 +5,9 @@ The runtime is built on first use from ``app.state.society_factory`` (set in
 route that starts spend or stops work carries ``x-jarvis-dangerous`` so the
 dynamic ``jarvis api society …`` CLI layer demands confirmation.
 
-The roster is user content: creating an agent executes nothing and is not
-dangerous; messaging one can trigger a turn (spend) and is; the kill switch
-is dangerous in both directions because releasing it resumes work.
+The roster is user content. Creating an agent executes nothing but asks: it
+stays, with its own instructions. Messaging one can trigger a turn (spend); the
+kill switch is dangerous in both directions because releasing it resumes work.
 """
 
 from __future__ import annotations
@@ -17,15 +17,15 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
-from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import HTTPConnection
 
+from dodaios.core.config import unreadable_credential_file
 from dodaios.core.protocols import started_by_user
 from dodaios.core.swr_cache import SwrCache
-from dodaios.society.companion import CompanionSkin
+from dodaios.society.autonomous_routines import asked_through, origin_of_request
 from dodaios.society.display_name import display_name, display_row
 from dodaios.society.events import ExecutionEnvironment, MsgType
 from dodaios.society.failure_reasons import FailureReason, retry_action
@@ -33,7 +33,7 @@ from dodaios.society.memory import MEMORY_SHARE_CAPABILITY, MemoryRefused
 from dodaios.society.rooms import RoomError
 from dodaios.society.roster import AgentRecord, RosterError
 from dodaios.society.runtime import SocietyRuntime, SocietyRuntimeClosed
-from dodaios.society.team_lead import TeamLeadError
+from dodaios.ui.web.society_caller import calling_agent
 
 log = logging.getLogger(__name__)
 
@@ -286,15 +286,6 @@ class MessageBody(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class ChatGroupBody(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    members: list[str] = Field(min_length=2, max_length=50)
-
-
-class MeetingMessageBody(BaseModel):
-    text: str = Field(min_length=1, max_length=8_000)
-
-
 class AssignBody(BaseModel):
     task: str = Field(min_length=1, max_length=20_000)
     from_agent: str = "user"
@@ -380,20 +371,6 @@ async def list_agents(request: Request, include_archived: bool = False) -> dict[
     return {"agents": rows, "total": len(rows)}
 
 
-async def _creator_from_request(request: Request, rt: SocietyRuntime) -> AgentRecord | None:
-    """The live society agent making this request, or ``None`` for the UI/CLI."""
-    from dodaios.society.inherit import caller_session_id, session_agent_id
-
-    session_id = (request.headers.get("x-jarvis-chat-session") or "").strip() or caller_session_id()
-    agent_id = session_agent_id(session_id)
-    if not agent_id:
-        return None
-    agent = await rt.roster.get(agent_id)
-    if agent is None or str(agent.state) != "active":
-        return None
-    return agent
-
-
 def _capability_readback(rt: SocietyRuntime, agent: AgentRecord) -> dict[str, Any]:
     """What the agent can reach, so a spoken confirmation states facts: its
     focus by label, and focus capabilities whose service is not connected."""
@@ -468,6 +445,12 @@ async def agent_readiness(
 @router.post("/agents")
 async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any]:
     from dodaios.society.brief import BRIEF_FIELDS, compose_description
+    from dodaios.society.inherit import (
+        child_tier,
+        inherit_creator_fields,
+        join_rules,
+        rules_from_an_agent,
+    )
 
     rt = await _runtime(request)
     fields = body.model_dump(
@@ -475,7 +458,7 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         exclude={"name", "title", "description", "tier", "services", *BRIEF_FIELDS},
     )
     description = compose_description(body.description, body.model_dump(include=set(BRIEF_FIELDS)))
-    creator = await _creator_from_request(request, rt)
+    creator = await calling_agent(request, rt)
     # Voice has no Society session. Its new agents still inherit the last
     # explicit chat seat, never the realtime credential or the Tool Model.
     if not fields.get("provider") and (creator is None or creator.agent_id == rt.lead_id):
@@ -489,9 +472,8 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
             for key, value in selection.to_dict().items():
                 if not fields.get(key):
                     fields[key] = value
+    refused = rules_from_an_agent(fields, creator, creator)
     if creator is not None:
-        from dodaios.society.inherit import inherit_creator_fields
-
         fields = inherit_creator_fields(
             fields, creator, default_approval_mode=rt.default_approval_mode()
         )
@@ -518,13 +500,13 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         if allowed and "focus" in fields:
             fields["focus"] = [cap for cap in fields["focus"] if cap in allowed]
     if body.approval_rules is None and derived_rules["require_approval"]:
-        fields["approval_rules"] = derived_rules
+        fields["approval_rules"] = join_rules(fields.get("approval_rules"), derived_rules)
     try:
         agent, created = await rt.roster.create(
             name=body.name,
             title=body.title,
             description=description,
-            tier=body.tier,
+            tier=child_tier(body.tier, creator),
             **fields,
         )
     except RosterError as exc:
@@ -536,6 +518,7 @@ async def create_agent(body: CreateAgentBody, request: Request) -> dict[str, Any
         "readiness": await _readiness(
             rt, agent, services=body.services, texts=(agent.title, agent.description)
         ),
+        **refused,
     }
 
 
@@ -615,8 +598,12 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
     if agent is None:
         raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
     from dodaios.society.brief import BRIEF_FIELDS, compose_description, has_brief
+    from dodaios.society.inherit import cap_agent_edit, rules_from_an_agent
 
     fields = body.model_dump(exclude_none=True, exclude=set(BRIEF_FIELDS))
+    caller = await calling_agent(request, rt, changes=agent)
+    refused = rules_from_an_agent(fields, agent, caller)
+    fields = cap_agent_edit(fields, agent, caller, rt.default_approval_mode())
     brief = body.model_dump(include=set(BRIEF_FIELDS))
     if (
         "execution_environment" in fields
@@ -639,7 +626,7 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
             rt,
             agent,
             body.provider or agent.provider,
-            approval_mode=body.approval_mode,
+            approval_mode=fields.get("approval_mode"),
             permission_ceiling=fields.get("permission_ceiling"),
             account_id=body.account_id,
         )
@@ -669,7 +656,11 @@ async def patch_agent(agent_id: str, body: PatchAgentBody, request: Request) -> 
     if "state" in fields:
         await rt.checkpoints.refresh(agent.agent_id)
         updated = await rt.roster.get(agent.agent_id) or updated
-    return {"agent": _agent_row(updated, request), "readback": _capability_readback(rt, updated)}
+    return {
+        "agent": _agent_row(updated, request),
+        "readback": _capability_readback(rt, updated),
+        **refused,
+    }
 
 
 @router.post("/agents/{agent_id}/chat")
@@ -793,17 +784,14 @@ async def list_agent_credentials(agent_id: str, request: Request) -> dict[str, A
 async def delete_agent_credential(agent_id: str, env: str, request: Request) -> dict[str, Any]:
     from dodaios.society.credentials import CredentialError, vault_for
 
-    rt = await _runtime(request)
-    agent = await rt.roster.resolve(agent_id)
-    if agent is None:
-        raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
+    rt, agent = await _owned_agent(request, agent_id)
     try:
         deleted = await asyncio.to_thread(vault_for(rt.data_dir).delete, agent.agent_id, env)
     except CredentialError as exc:
         raise HTTPException(500, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "no such credential")
-    return {"ok": True, "env": env}
+    return {"ok": True, "env": env, "unreadable_copy": unreadable_credential_file()}
 
 
 @router.get(
@@ -829,299 +817,14 @@ async def list_agent_logins(agent_id: str, request: Request) -> dict[str, Any]:
 async def delete_agent_login(agent_id: str, key: str, request: Request) -> dict[str, Any]:
     from dodaios.society.credentials import CredentialError, vault_for
 
-    rt = await _runtime(request)
-    agent = await rt.roster.resolve(agent_id)
-    if agent is None:
-        raise HTTPException(404, {"reason": str(FailureReason.TARGET_UNKNOWN)})
+    rt, agent = await _owned_agent(request, agent_id)
     try:
         deleted = await asyncio.to_thread(vault_for(rt.data_dir).delete_login, agent.agent_id, key)
     except CredentialError as exc:
         raise HTTPException(500, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, "no such login")
-    return {"ok": True, "key": key}
-
-
-async def _valid_group_members(rt: SocietyRuntime, members: list[str]) -> list[str]:
-    if len(set(members)) != len(members):
-        raise HTTPException(422, "group members must be unique")
-    for member_id in members:
-        agent = await rt.roster.get(member_id)
-        if agent is None or agent.state == "archived":
-            raise HTTPException(422, f"agent {member_id} is unavailable for a group")
-    return members
-
-
-@router.get("/chat-groups")
-async def list_chat_groups(request: Request) -> dict[str, Any]:
-    """List persistent Society group chats and their members."""
-    rt = await _runtime(request)
-    return {"groups": await rt.store.list_chat_groups()}
-
-
-@router.get("/chat-groups/{group_id}/meeting")
-async def get_group_meeting(group_id: str, request: Request) -> dict[str, Any]:
-    """Read the shared meeting transcript without starting an agent turn."""
-    rt = await _runtime(request)
-    if await rt.store.get_chat_group(group_id) is None:
-        raise HTTPException(404, "chat group not found")
-    return await rt.meetings.snapshot(group_id)
-
-
-@router.post("/chat-groups/{group_id}/meeting", openapi_extra={"x-jarvis-dangerous": True})
-async def send_group_meeting(
-    group_id: str, body: MeetingMessageBody, request: Request,
-) -> dict[str, Any]:
-    """Ask each group member for one contribution in the shared meeting."""
-    rt = await _runtime(request)
-    try:
-        await rt.meetings.start(group_id, body.text)
-    except (ValueError, PermissionError) as exc:
-        raise HTTPException(409, str(exc)) from exc
-    return await rt.meetings.snapshot(group_id)
-
-
-@router.post("/chat-groups/{group_id}/meeting/stop", openapi_extra={"x-jarvis-dangerous": True})
-async def stop_group_meeting(group_id: str, request: Request) -> dict[str, Any]:
-    """Stop the group's meeting without interrupting unrelated agent work."""
-    rt = await _runtime(request)
-    try:
-        await rt.meetings.stop(group_id)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    return await rt.meetings.snapshot(group_id)
-
-
-@router.post("/chat-groups")
-async def create_chat_group(body: ChatGroupBody, request: Request) -> dict[str, Any]:
-    """Create one group chat from available Society agents."""
-    rt = await _runtime(request)
-    if not body.name.strip():
-        raise HTTPException(422, "group name is required")
-    members = await _valid_group_members(rt, body.members)
-    group = await rt.store.create_chat_group(uuid4().hex, body.name.strip(), members)
-    return {"group": group}
-
-
-@router.patch("/chat-groups/{group_id}")
-async def update_chat_group(group_id: str, body: ChatGroupBody, request: Request) -> dict[str, Any]:
-    """Rename a group chat and replace its member list."""
-    rt = await _runtime(request)
-    if not body.name.strip():
-        raise HTTPException(422, "group name is required")
-    if await rt.store.get_chat_group(group_id) is None:
-        raise HTTPException(404, "chat group not found")
-    members = await _valid_group_members(rt, body.members)
-    async with rt.meetings.group_mutation():
-        if rt.meetings.is_running(group_id):
-            raise HTTPException(409, "Stop the meeting before changing its members.")
-        try:
-            # A lead that is no longer on the team stops leading it.
-            await rt.team_leads.members_changed(group_id, members)
-        except TeamLeadError as exc:
-            raise HTTPException(exc.status, str(exc)) from exc
-        group = await rt.store.update_chat_group(group_id, body.name.strip(), members)
-        await rt.team_leads.refresh()
-        return {"group": group}
-
-
-@router.delete("/chat-groups/{group_id}", openapi_extra={"x-jarvis-dangerous": True})
-async def delete_chat_group(group_id: str, request: Request) -> dict[str, bool]:
-    """Ungroup agents while preserving their individual conversations."""
-    rt = await _runtime(request)
-    if await rt.store.get_chat_group(group_id) is None:
-        raise HTTPException(404, "chat group not found")
-    async with rt.meetings.group_mutation():
-        try:
-            await rt.meetings.stop(group_id)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        await rt.team_leads.group_deleted(group_id)
-        await rt.store.delete_chat_group(group_id)
-        await rt.team_leads.refresh()
-    return {"deleted": True}
-
-
-# ---------------------------------------------------------------- team leads
-
-
-class TeamLeadBody(BaseModel):
-    #: The member that manages the team; ``None`` removes the lead.
-    agent_id: str | None = Field(default=None, max_length=80)
-
-
-class TeamLeadCreateBody(BaseModel):
-    name: str = Field(default="", max_length=40)
-
-
-class TeamMissionBody(BaseModel):
-    mission: str = Field(default="", max_length=4_000)
-
-
-class TeamCheckinBody(BaseModel):
-    #: Minutes between the lead's unprompted looks at its team; 0 = off.
-    minutes: int = Field(default=0, ge=0, le=1_440)
-    #: Whether such a look may also set the team's next goal from its mission;
-    #: left out, the team keeps the way it has.
-    initiative: bool | None = None
-
-
-class TeamGoalBody(BaseModel):
-    text: str = Field(min_length=1, max_length=20_000)
-    title: str = Field(default="", max_length=120)
-    lang: str | None = None
-
-
-class TeamGoalMessageBody(BaseModel):
-    text: str = Field(min_length=1, max_length=20_000)
-
-
-def _team_error(exc: TeamLeadError) -> HTTPException:
-    return HTTPException(exc.status, str(exc))
-
-
-async def _team_goal(rt: SocietyRuntime, group_id: str, goal_id: str) -> None:
-    goal = await rt.team_leads.get_goal(goal_id)
-    if goal is None or goal.group_id != group_id:
-        raise HTTPException(404, "goal not found")
-
-
-@router.get("/chat-groups/{group_id}/team", openapi_extra={"x-jarvis-readonly": True})
-async def get_team(group_id: str, request: Request) -> dict[str, Any]:
-    """Read a team's lead, mission, goals and tasks without starting a turn."""
-    rt = await _runtime(request)
-    try:
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.put("/chat-groups/{group_id}/lead")
-async def set_team_lead(group_id: str, body: TeamLeadBody, request: Request) -> dict[str, Any]:
-    """Name the member that manages the team, or remove the lead."""
-    rt = await _runtime(request)
-    try:
-        await rt.team_leads.set_lead(group_id, body.agent_id)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-    except RosterError as exc:
-        raise _typed_error(exc) from exc
-
-
-@router.post("/chat-groups/{group_id}/lead")
-async def create_team_lead(
-    group_id: str, body: TeamLeadCreateBody, request: Request
-) -> dict[str, Any]:
-    """Create a new agent whose job is managing this team, and make it the lead."""
-    rt = await _runtime(request)
-    fields: dict[str, Any] = {}
-    from .agent_chat_routes import _service_from_state
-
-    # A new lead runs on the seat the person last picked for a chat, as every
-    # agent created from the app does; without one it uses the Agents tier.
-    svc = _service_from_state(request.app.state)
-    selection = svc.store.chat_selection() if svc is not None else None
-    if selection is not None:
-        fields = {key: value for key, value in selection.to_dict().items() if value}
-    try:
-        _, agent = await rt.team_leads.create_lead(group_id, name=body.name, fields=fields)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-    except RosterError as exc:
-        raise _typed_error(exc) from exc
-    return {**await rt.team_leads.snapshot(group_id), "agent": _agent_row(agent, request)}
-
-
-@router.put("/chat-groups/{group_id}/mission")
-async def set_team_mission(
-    group_id: str, body: TeamMissionBody, request: Request
-) -> dict[str, Any]:
-    """Save the team's standing purpose; its lead reads it on every managing turn."""
-    rt = await _runtime(request)
-    try:
-        await rt.team_leads.set_mission(group_id, body.mission)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.put("/chat-groups/{group_id}/checkin", openapi_extra={"x-jarvis-dangerous": True})
-async def set_team_checkin(
-    group_id: str, body: TeamCheckinBody, request: Request
-) -> dict[str, Any]:
-    """Switch the lead's unprompted team check-in on (0 = off). Each check-in is a turn;
-    with ``initiative`` it may also set the team's next goal."""
-    rt = await _runtime(request)
-    try:
-        initiative = body.initiative
-        if initiative is None:
-            # A caller that only changes the rhythm must not switch initiative off.
-            initiative = (await rt.team_leads.checkin(group_id))[1]
-        await rt.team_leads.set_checkin(group_id, body.minutes, initiative=initiative)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.post("/chat-groups/{group_id}/goals", openapi_extra={"x-jarvis-dangerous": True})
-async def start_team_goal(group_id: str, body: TeamGoalBody, request: Request) -> dict[str, Any]:
-    """Give the team a goal; its lead plans it, hands out tasks and reports back."""
-    rt = await _runtime(request)
-    try:
-        goal = await rt.team_leads.start_goal(
-            group_id, body.text, title=body.title, lang=body.lang, origin={"kind": "board"}
-        )
-        return {**await rt.team_leads.snapshot(group_id), "goal_id": goal.goal_id}
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.post(
-    "/chat-groups/{group_id}/goals/{goal_id}/message",
-    openapi_extra={"x-jarvis-dangerous": True},
-)
-async def message_team_goal(
-    group_id: str, goal_id: str, body: TeamGoalMessageBody, request: Request
-) -> dict[str, Any]:
-    """Answer the lead's question or steer a goal in progress."""
-    rt = await _runtime(request)
-    await _team_goal(rt, group_id, goal_id)
-    try:
-        await rt.team_leads.tell(goal_id, body.text)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.post(
-    "/chat-groups/{group_id}/goals/{goal_id}/resume",
-    openapi_extra={"x-jarvis-dangerous": True},
-)
-async def resume_team_goal(group_id: str, goal_id: str, request: Request) -> dict[str, Any]:
-    """Continue a paused goal, retry a failed one, or start a queued one."""
-    rt = await _runtime(request)
-    await _team_goal(rt, group_id, goal_id)
-    try:
-        await rt.team_leads.resume(goal_id)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
-
-
-@router.post(
-    "/chat-groups/{group_id}/goals/{goal_id}/cancel",
-    openapi_extra={"x-jarvis-dangerous": True},
-)
-async def cancel_team_goal(group_id: str, goal_id: str, request: Request) -> dict[str, Any]:
-    """Stop a goal: the lead's turn and every member task that still runs."""
-    rt = await _runtime(request)
-    await _team_goal(rt, group_id, goal_id)
-    try:
-        await rt.team_leads.cancel(goal_id)
-        return await rt.team_leads.snapshot(group_id)
-    except TeamLeadError as exc:
-        raise _team_error(exc) from exc
+    return {"ok": True, "key": key, "unreadable_copy": unreadable_credential_file()}
 
 
 
@@ -1314,7 +1017,7 @@ class ApplySeedsBody(BaseModel):
     names: list[str] = Field(default_factory=list)
 
 
-@router.post("/seeds/apply")
+@router.post("/seeds/apply", openapi_extra={"x-jarvis-dangerous": True})
 async def apply_seed_proposals(body: ApplySeedsBody, request: Request) -> dict[str, Any]:
     """Create the picked proposals (all of them when ``names`` is empty)."""
     from dodaios.society.seeds import create_from_proposals
@@ -1327,32 +1030,6 @@ async def apply_seed_proposals(body: ApplySeedsBody, request: Request) -> dict[s
         if agent is not None:
             created.append(_agent_row(agent, request))
     return {"agents": created, "total": len(created)}
-
-
-# --------------------------------------------------------------- designs
-
-
-@router.get("/designs", summary="The person's saved companion designs")
-def get_designs() -> dict[str, Any]:
-    from dodaios.society import design_library
-
-    return {"designs": design_library.list_designs()}
-
-
-@router.post("/designs", summary="Save a companion design for any agent to wear")
-def post_design(skin: CompanionSkin) -> dict[str, Any]:
-    from dodaios.society import design_library
-
-    return design_library.save_design(skin)
-
-
-@router.delete("/designs/{design_id}", summary="Delete a saved companion design")
-def delete_design(design_id: str) -> dict[str, Any]:
-    from dodaios.society import design_library
-
-    if not design_library.delete_design(design_id):
-        raise HTTPException(404, "Design not found")
-    return {"deleted": design_id}
 
 
 # --------------------------------------------------------------- providers
@@ -1911,6 +1588,7 @@ async def _create_routine_for(
             )
     except (ValueError, KeyError) as exc:
         raise HTTPException(422, f"invalid routine: {exc}") from exc
+    spec = asked_through(await _runtime(request), request, spec)
     try:
         if parent_row is not None and parent_row["state"] == "paused":
             # Never register an inactive routine, even briefly, with the scheduler.
@@ -2048,8 +1726,7 @@ async def update_agent_routine(
         await manage_routine(
             agent,
             {**body.model_dump(), "task_id": task_id, "operation": "update"},
-            store,
-            scheduler,
+            store, scheduler, origin=origin_of_request(rt, request),
         )
     except TaskNotFound as exc:
         raise HTTPException(404, "Routine not found") from exc
@@ -2676,7 +2353,7 @@ async def install_template(
     }
 
 
-@router.post("/templates/install")
+@router.post("/templates/install", openapi_extra={"x-jarvis-dangerous": True})
 async def install_template_route(body: InstallTemplateBody, request: Request) -> dict[str, Any]:
     """Create a new agent from an agent template (an exported file, pasted JSON)."""
     template = body.template
@@ -2775,7 +2452,7 @@ async def preview_template(body: PreviewTemplateBody, request: Request) -> dict[
     return preview_payload(_unwrap_template(body.template), _catalog_or_empty(rt))
 
 
-@router.post("/starters/install")
+@router.post("/starters/install", openapi_extra={"x-jarvis-dangerous": True})
 async def install_starter(body: InstallStarterBody, request: Request) -> dict[str, Any]:
     """Create an agent from a starter or an imported template on the dialog's seat."""
     from dodaios.society.starters import (

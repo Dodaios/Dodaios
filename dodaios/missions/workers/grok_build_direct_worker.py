@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from dodaios.brain.model_catalog import GROK_BUILD_MODELS
+from dodaios.core.redact import redact_bytes
 from dodaios.grok_build_auth import grok_home, prepare_worker_home
 
 from .capabilities import WorkerCapabilityInventory
@@ -444,7 +445,7 @@ class GrokBuildDirectWorker:
             got_first_line = True
             try:
                 with stdout_log.open("ab") as stream_fh:
-                    stream_fh.write(raw)
+                    stream_fh.write(redact_bytes(raw, labels=False))
             except OSError as exc:
                 logger.warning("GrokBuildDirectWorker: stream.jsonl append failed: %s", exc)
             line = raw.decode("utf-8", errors="replace").strip()
@@ -504,7 +505,7 @@ class GrokBuildDirectWorker:
 
         if stderr_bytes:
             with suppress(OSError):
-                stderr_log.write_bytes(stderr_bytes)
+                stderr_log.write_bytes(redact_bytes(stderr_bytes))
         stderr_text = stderr_bytes.decode("utf-8", errors="replace")
         combined = " ".join(part for part in (terminal_message, stderr_text) if part)
         if _is_auth_failure(combined):

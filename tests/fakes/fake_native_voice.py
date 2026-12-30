@@ -18,7 +18,21 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
+from dodaios.core.protocols import AudioChunk, SupervisorToolDescriptor, ToolResult
+
+
+class FakeLineVoice:
+    """The voice for the app's own lines: 100 ms of sound each, recorded as ``("say", text)``."""
+
+    def __init__(self, calls: list[tuple[str, Any]], voice: str = "") -> None:
+        self.calls = calls
+        self.broke_off = False
+        if voice:
+            self.calls.append(("voice", voice))
+
+    async def synthesize(self, text: str, **_options: Any):
+        self.calls.append(("say", text))
+        yield AudioChunk(pcm=b"\x00\x10" * 2_400, sample_rate=24_000, timestamp_ns=0)
 
 
 class FakeNativeConnection:
@@ -28,12 +42,17 @@ class FakeNativeConnection:
         self.creates_responses_automatically = creates_responses_automatically
         self.isolates_response_generations = True
         self.supports_tool_results = True
+        # Gemini Live only sends the next words when the user speaks on.
+        self.reports_speech_start = not creates_responses_automatically
         self.model = model
         self.calls: list[tuple[str, Any]] = []
         self.tool_results: list[tuple[str, str, dict[str, Any]]] = []
         self.tool_result_sent = asyncio.Event()
         self.closed = False
         self._events: asyncio.Queue[Any] = asyncio.Queue()
+        if not creates_responses_automatically:
+            # The on-device engine speaks a fixed line itself.
+            self.say = FakeLineVoice(self.calls).synthesize
 
     def push(self, event: Any) -> None:
         self._events.put_nowait(event)
@@ -216,6 +235,7 @@ def catalog_of(count: int, *, schema_padding: int = 200) -> tuple[SupervisorTool
 
 
 __all__ = [
+    "FakeLineVoice",
     "FakeNativeConnection",
     "FakeNativeProvider",
     "FakeToolGateway",

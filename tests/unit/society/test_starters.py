@@ -249,3 +249,20 @@ def test_a_template_focus_in_the_data_is_refused():
     entry = dict(_raw_entries()[0][1])
     entry["template"] = {**entry["template"], "focus": ["core:search-web"]}
     assert any("focus" in problem for problem in validate_starter(entry, "coding"))
+
+
+def test_a_shipped_ask_first_rule_covers_an_action_the_real_tool_has() -> None:
+    from dodaios.plugins.tool.gmail_rest import GmailRestTool
+    from dodaios.plugins.tool.google_calendar_rest import GoogleCalendarRestTool
+    from dodaios.society.approvals import must_ask
+
+    shipped = {
+        rule for _, raw in _raw_entries() for rule in raw["template"].get("require_approval") or []
+    }
+    for tool in (GmailRestTool, GoogleCalendarRestTool):
+        actions = tool.schema["properties"]["action"]["enum"]
+        rules = [rule for rule in shipped if rule.startswith(f"plugin:{tool.name}:")]
+        assert rules
+        for rule in rules:
+            asked = [a for a in actions if must_ask([rule], f"plugin:{tool.name}", {"action": a})]
+            assert asked and len(asked) < len(actions), rule

@@ -122,9 +122,8 @@ def test_real_httpx_is_patched_once_jarvis_is_imported() -> None:
 
 
 def test_import_hook_patches_httpx_on_first_import(monkeypatch) -> None:
-    finder = shared_tls._InstallOnImport()
     installed: list[object] = []
-    monkeypatch.setattr(shared_tls, "install", installed.append)
+    finder = shared_tls._RunAfterImport("httpx", installed.append)
     monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
     monkeypatch.delitem(sys.modules, "httpx")
 

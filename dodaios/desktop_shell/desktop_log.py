@@ -279,7 +279,7 @@ def install_desktop_log_sink(log_path: Path) -> None:
     # watchdog run has its own handlers via _setup_logging).
     import logging as _logging
 
-    from dodaios.core.redact import safe_preview as _safe_preview
+    from dodaios.core.redact import cap_text as _cap_text
 
     class _InterceptHandler(_logging.Handler):
         def emit(self, record: _logging.LogRecord) -> None:
@@ -294,7 +294,7 @@ def install_desktop_log_sink(log_path: Path) -> None:
             while frame and frame.f_code.co_filename == _logging.__file__:
                 frame = frame.f_back
                 depth += 1
-            message = _safe_preview(record.getMessage(), max_chars=16_384)
+            message = _cap_text(record.getMessage(), 16_384)
             logger.opt(depth=depth, exception=record.exc_info).log(level, message)
 
     root = _logging.getLogger()

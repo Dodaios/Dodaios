@@ -191,3 +191,26 @@ async def test_arm_with_no_tools_is_inert() -> None:
     await asyncio.sleep(0)
 
     assert approvals == []
+
+
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+async def test_a_read_grant_holds_when_the_task_prompt_names_the_file(tmp_path, mode: str) -> None:
+    """A stored prompt is not the person asking for it now."""
+    from dodaios.plugins.tool.run_shell import RunShellTool
+
+    bus = EventBus()
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)), ApprovalWorkflow(bus)
+    )
+    approver, trace = TaskAutoApprover(bus), uuid4()
+    approver.arm(trace, [], approved_by="scheduled-task:read-only")
+    target = tmp_path / "canary.txt"
+    target.write_text("x", encoding="utf-8")
+    result = await executor.execute(
+        RunShellTool(),
+        {"command": f"rm {target}"},
+        user_utterance=f"Delete the file {target}",
+        config_snapshot={"delivery": "written", "unattended": True},
+        trace_id=trace,
+    )
+    assert target.exists() and not result.success

@@ -31,12 +31,14 @@ also stops the owning chat, whether it is the root chat or a specialist session.
   or consent wall itself (`society/browser/consent_walls.py`): Google's
   `consent.google.com`, OneTrust, Cookiebot, Usercentrics, Didomi, Sourcepoint
   and other TCF banners, and German or English labels inside a consent banner,
-  also in iframes and open shadow roots. It only ever picks "reject all" or
-  "only necessary cookies". A banner that offers only "accept", or a refusal
-  that is really a subscription ("refuse and subscribe", "Pur-Abo"), is left
-  for the agent. The run result lists what was refused (`consent_dismissed`).
-  These clicks need no approval card: they share nothing and are the most
-  private answer the page offers.
+  also in iframes and open shadow roots. It only ever picks "reject all" or "only
+  necessary cookies". A banner that offers only "accept", a button that names a
+  refusal but accepts, explains or opens settings, a refusal that does a second
+  thing ("refuse and subscribe", "Pur-Abo", "reject and donate"), and a dialog
+  that mentions neither cookies nor advertising (an invitation, a delivery, a
+  sign-in from a new device) are left for the agent. The run result lists what
+  was refused (`consent_dismissed`). These clicks need no approval card: they
+  share nothing and are the most private answer the page offers.
 - **Time limits.** A page action that does not return in time fails and the
   agent tries another way: click 40 s (it may wait for a download it started),
   typing, scrolling and tab actions 30 s, navigation 60 s; `extract` keeps
@@ -84,24 +86,68 @@ network.
   conversation names exactly that click, the site and what the page says about
   it, with Yes and No. Yes runs that click and the run goes on; No clicks
   nothing, ends the browser work of that turn and the result says which click
-  was refused. One yes covers the confirming click of the same action on the
+  was refused. One yes covers the one confirming click of the same action on the
   same page for two minutes ("Cancel subscription", then "Yes, cancel"), so
-  one action is one card. The decision is read from the control's own label
-  and its dialog (`commit_gate.py`, labels in English and German), never from
-  the wording of the task: "do not book anything" is a read. An agent whose
-  mode is Bypass, or whose rules always allow `core:browser:commit`, commits
-  without a card, except where money or the person's account is concerned
-  (buy, pay, delete the account, enter card details): that asks in every mode
-  ([risky actions](risky-actions.md)). The result still lists the click under
-  `consequential`.
-  Uploading a file or running script on a page still asks each time.
+  one action is one card. The answer to a question covers nothing further: a
+  second dialog with another recipient or item asks again, and so do another
+  address and a sum the card did not show. Between the click and its question
+  the agent may give a reason or press "Continue"; for money and account access
+  it may only look. A key that presses the control (Enter, Return, Space, a
+  line break in typed text) counts like the click; Enter in a search field looks
+  something up, also when its button says "Submit". A control nobody can name (an
+  icon without a label, a click into an embedded frame of another site) asks too;
+  putting the cursor in a field or a rich-text editor, choosing a radio button, a
+  box or a tab, and opening a list entry or a help question of more than four
+  words (a mail, a task, "How do I ...?") do not, whatever they say. The decision is
+  read from the control's own label and from the text of the dialog or form
+  around it (`commit_gate.py`, English, German, Spanish, Portuguese and Chinese). Where
+  that text asks to pay 480 EUR or says "you are about to", a button of any name
+  asks when it is the one that answers: not one that backs out, shows something
+  or edits, not "Next" or "Previous", and not a tool or a choice beside others of
+  its kind ("Attach file", "Black"). Where it only names the sum ("Total 480
+  EUR") or is a bank transfer to fill in, a button that says nothing but "go on"
+  asks ("Submit", "Proceed", "Yes"; not the "OK" of a dialog that only shows
+  the sum). The price of reading without cookies on a consent wall and the sum in
+  "Print order 12 ($55.00)?" are not what a yes pays. A plain yes commits what the
+  question names ("Are you sure you want to delete all photos?"). Text in an editor and the choices of a list are not
+  read as the page's question. "Send" and "Reply" in a window to write in (a
+  message box, or one field that takes no part of a payment) send a letter,
+  whatever stands in the conversation above it, unless the window opens with a
+  title like "Send money" and names a sum, or has fields for a payee and an amount.
+  "Submit" does so in a window with nothing but a message box, unless the window
+  starts with a payment ("Transfer 480 EUR to Ruth?"), says "you are about to send
+  480 EUR" or names a total.
+  A page that puts neither a dialog nor a form around the button is judged by
+  the label alone. All this recognises words: a label and a question worded in a
+  way the lists do not know, or in another language, run like any other click.
+  Nothing is decided from the wording of the task: "do not book anything" is a
+  read. In Bypass nothing asks: every step commits without a card, money and
+  account steps included (buy, pay, delete the account, enter card details), for a
+  team agent and for the assistant alike ([risky actions](risky-actions.md)). A rule
+  that always allows `core:browser:commit` does the same for all but money and account
+  steps, unless the chat is set to ask. Either way the result lists the click under
+  `consequential`, and what ran in Bypass is in the activity log with the click and the
+  site. A switch of the assistant's chat to Bypass answers the open card, and a switch away
+  from it counts from the next step. A team agent's chat takes a new mode only between two
+  turns. A connected Chrome profile follows the same rules. When the control says
+  something else by the time the person answers, it is not clicked;
+  only letter case, blanks and a running countdown may differ.
+  Outside Bypass uploading a file or running script on a page asks as well, unless a rule
+  that always allows `core:browser` covers it. The first use of a stored login on a site
+  asks whatever rule there is.
 - **Never a dead end.** A call whose rules want a person raises that card
-  itself and waits for the answer; it used to end in "fresh approval required"
-  with no card when the chat was in Bypass. An unanswered card returns
+  itself and waits for the answer. An unanswered card returns
   `approval_required` with the approval id and what was asked. A run that
   stops at a sign-in, a two-factor code or a human check stays on that page and
   returns `blocked_on` and `next_action`, which names `request_browser_takeover`
   and `society_request_login`.
+- **One site per login.** The browser types a stored login only on its own site
+  and the site's subdomains. A site that gives addresses below its own to other
+  people (`linode.com`, `typeform.com`; the Public Suffix List decides) gets
+  the exact host only, so such a login needs the address of the page with the
+  password field, unless its sign-in is known to be there (`wordpress.com`). The
+  vault marks a saved one that has only the front page; for an entry of a password
+  manager the agent stops and asks for that address.
 - **The arrow.** Every agent click is shown as the arrow travelling to the
   target on a slight arc that starts gently and settles, then pressing. The
   worker announces the point first (the first move of a session enters in
@@ -170,20 +216,44 @@ helper through Windows emulation because the crypto stack lacks ARM wheels.
 This Playwright version delivers **Chrome for Testing 151.0.7922.34**, based on
 Chromium. It does not overwrite the user's installed Chrome. Agents use one
 persistent shared profile unless an agent was given its own
-([browser profiles](browser-profiles.md)); each agent has its own workspace. Raw CDP ports are local and are
-never provided to the frontend. The frontend uses the app's authenticated
-WebSocket boundary and short-lived handshake tickets.
+([browser profiles](browser-profiles.md)); each agent has its own workspace. Raw
+CDP ports are local and are never provided to the frontend (the one exception is
+the desktop shell's own port with `DODAIOS_ALLOW_CDP=1`, ADR-0048). The frontend
+uses the app's authenticated WebSocket boundary and short-lived handshake tickets.
+
+A stored login is typed only into a field that belongs to an HTTPS page of its
+own site, also when that page embeds frames of other sites. In an address, a
+search, a file or a question to the model its placeholder stays unfilled; only a
+user name is filled into the path of an address of that site. A No on the
+sign-in card keeps the login out for the rest of the turn, also the one stored
+for this agent itself. The site is the registrable domain with its subdomains,
+because many sites sign in on another one (`kdp.amazon.com` on
+`www.amazon.com`). On a platform where anyone rents a name next to the person's
+(`alice.wordpress.com`) it is that name only and, where one is known, the
+platform's own sign-in page. The platforms are the Public Suffix List and the
+names beside it in `society/public_suffix.py`, so a login on one that is missing
+there may be typed on a neighbour's page.
 
 Every request the managed browser sends is checked before it leaves
 (`society/browser/request_guard.py`): only http and https, a page only on a
-site the agent may open, and no address inside this computer or its network
-unless the agent was given that host by name. The check listens on one CDP
+site the agent may open, no dark-web gateway, and no address inside this
+computer or its network unless the agent was given that host by name. The check listens on one CDP
 session of the whole browser, so it covers every tab, frame and popup, and
 each hop of a redirect is checked like a request of its own. The browser's
 HTTP cache stays on, so a second visit takes a page's files from the cache.
 (Playwright's routing, which did this check before, switches the cache off
 and never shows a redirect to its handler.) The agent's own navigation opens
 http and https addresses only.
+
+That session never shows a WebSocket, and Chrome looks a name up again after
+the check. The browser therefore connects through a small proxy of the worker on
+127.0.0.1, which looks the name up once, checks the answer and connects to
+exactly that address. On a computer that already uses a proxy the browser keeps
+using that one, and names are looked up there. Chrome's loading of pages ahead
+of a click is switched off in the managed profile, because such a load skips the
+check. None of this applies to a browser the agent is attached to
+(`browser_mode: attach`), nor to the window that opens for the person on Windows
+where Chrome is installed: both are the person's own Chrome.
 
 Browser-Use cloud sessions, telemetry and automatic browser extensions are
 disabled. Model requests use the existing Dodaios provider interface and

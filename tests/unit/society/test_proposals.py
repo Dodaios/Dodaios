@@ -188,3 +188,12 @@ async def test_gates(world):
     await rt.store.set_kill_switch(True)
     halted = await tool.execute({"kind": "rule", "payload": {"text": "x"}}, CTX)
     assert halted.output["reason"] == "kill_switch"
+
+
+def test_an_approval_rule_names_first_what_stops_asking():
+    """The card shows a line cut at its end; the standing yes must not be what is cut."""
+    from dodaios.society.proposals import summarize
+
+    asks = [f"plugin:some-long-tool-name-{n}:action" for n in range(8)]
+    payload = {"require_approval": asks, "always_allow": ["core:shell"]}
+    assert "always allow: core:shell" in summarize("approval_rule", payload)

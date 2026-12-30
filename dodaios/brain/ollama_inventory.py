@@ -369,6 +369,13 @@ def is_cloud_reference(name: str) -> bool:
     return name.lower().endswith((":cloud", "-cloud"))
 
 
+def is_cloud_row(row: dict[str, Any]) -> bool:
+    """Whether a row of ``/api/tags`` runs on Ollama's servers instead of here."""
+    return is_cloud_reference(str(row.get("name") or row.get("model") or "").strip()) or any(
+        row.get(key) for key in ("remote", "remote_host", "remote_model")
+    )
+
+
 async def coding_models(root: str, selected: str = "") -> list[OllamaModelInfo]:
     """Include explicit cloud references, probing just one model at launch."""
     async with _client(None) as client:
@@ -404,9 +411,7 @@ async def _sweep(
         info = _from_tags_row(row)
         if not info.name or (selected and selected != info.name):
             continue
-        if is_cloud_reference(info.name) or any(
-            row.get(k) for k in ("remote", "remote_host", "remote_model")
-        ):
+        if is_cloud_row(row):
             if not include_cloud:
                 continue
             info = replace(info, cloud=True)

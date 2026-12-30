@@ -32,6 +32,7 @@ from filelock import FileLock, Timeout
 
 from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
+from dodaios.core.peer_owner import LOCAL_USER, listener_verdict
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
@@ -681,18 +682,20 @@ def _focus_request_headers(port: int) -> dict[str, str]:
     methods still require a trusted Origin OR a control-key Bearer. pythonw
     sends neither, so the 2026-08-25 desktop launch saw HTTP 403
     ``Untrusted Origin header.`` and treated a live holder as windowless.
+    The key goes to a program of this person's account only.
     """
     headers: dict[str, str] = {}
     try:
         from dodaios.core.control_key import get_control_key
 
-        key = get_control_key()
+        key = get_control_key() if listener_verdict("127.0.0.1", port) in LOCAL_USER else None
     except Exception:  # noqa: BLE001 — a missing key must not block focusing
         key = None
     if key:
         headers["Authorization"] = f"Bearer {key}"
     else:
-        # No key yet (very early boot): a loopback Origin is enough for the
+        # No key yet (very early boot) or not known whose program it is: a
+        # loopback Origin is enough for the
         # CSRF check on open-access, and browsers cannot spoof this from a
         # foreign page. Prefer Bearer whenever the key exists.
         headers["Origin"] = f"http://127.0.0.1:{int(port)}"
@@ -716,6 +719,8 @@ def _focus_existing_instance() -> bool:
         # window-title path, which needs no HTTP at all.
         return False
     port = int(meta["port"])
+    if listener_verdict("127.0.0.1", port) == "other":
+        return False
     url = f"http://127.0.0.1:{port}/api/window/focus"
     try:
         r = httpx.post(url, headers=_focus_request_headers(port), timeout=1.0)
@@ -760,6 +765,11 @@ def focus_existing_instance_robust() -> bool:
 
     if httpx is not None:
         for port in ports:
+            if listener_verdict("127.0.0.1", port) == "other":
+                # Another account's program: its answer says nothing about this
+                # person's window.
+                logger.warning("port {} belongs to a program of another account", port)
+                continue
             try:
                 r = httpx.post(
                     f"http://127.0.0.1:{port}/api/window/focus",
@@ -3505,42 +3515,6 @@ class DesktopApp:
 
         return dispatch_window_zoom(self, factor, view)
 
-    def browser_panel_host(self, view: str | None) -> int | None:
-        """The native handle of the window that shows ``view`` (main when None).
-
-        The IDE browser panel puts the user's own browser window inside this
-        window (see ``dodaios.ui.browser_embed``). None off Windows or when that
-        window is not open.
-        """
-        if sys.platform != "win32":
-            return None
-        from dodaios.ui.window_frame import native_hwnd
-
-        window = self._detached_windows.get(section_window(view)) if view else self._window
-        return native_hwnd(window) if window is not None else None
-
-    @staticmethod
-    def _release_browser_panel(window: Any) -> None:
-        """Close the panel's browser window before ``window`` is destroyed.
-
-        A child window goes down with its parent; closing it first lets the
-        browser keep its normal window bounds. Never raises: closing the app
-        window must not depend on it.
-        """
-        if sys.platform != "win32" or window is None:
-            return
-        try:
-            from dodaios.ui.browser_embed import release_host_if_any
-            from dodaios.ui.window_frame import native_hwnd
-
-            hwnd = native_hwnd(window)
-            if hwnd:
-                release_host_if_any(hwnd)
-        except Exception:  # noqa: BLE001
-            from loguru import logger
-
-            logger.exception("The browser panel was not released before the window closed")
-
     def _arm_window_frame(self, window: Any) -> None:
         """Let a frameless Windows window still be resized from its edges.
 
@@ -3729,7 +3703,6 @@ class DesktopApp:
         if view == "quick-chat":
             bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
-        window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
         self._publish_detached_event_threadsafe(view, opened=True)
         return {"ok": True, "already_open": False, "view": view}
@@ -3972,17 +3945,6 @@ class DesktopApp:
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
         self._arm_window_frame(self._window)
-        if sys.platform == "win32":
-            self._window.events.shown += self._park_browser_panel_window
-
-    @staticmethod
-    def _park_browser_panel_window() -> None:
-        """Take charge of a browser panel window the previous app run left behind."""
-        from dodaios.ui.browser_embed import park_left_over_window  # noqa: PLC0415
-
-        threading.Thread(
-            target=park_left_over_window, name="browser-panel-park", daemon=True,
-        ).start()
 
     @staticmethod
     def _register_native_drop(window: Any) -> None:
@@ -5114,7 +5076,6 @@ class DesktopApp:
         are released. Explicit Quit always overrides the background preference.
         """
         self._main_window_closing = True
-        self._release_browser_panel(self._window)
         if not self._detached_windows and not self._background_keeps_running():
             self._user_requested_quit = True
             self._begin_quit_from_close()
@@ -5362,10 +5323,6 @@ class DesktopApp:
         from dodaios.ui.electron_host import shutdown_electron_host  # noqa: PLC0415
 
         shutdown_electron_host(self)
-        if sys.platform == "win32":
-            from dodaios.ui.browser_embed import shutdown_embed
-
-            shutdown_embed()
         self._destroy_background_keeper()
 
         # A shutting-down backend fails every health probe by design; without

@@ -20,6 +20,9 @@ from typing import Any
 
 import aiosqlite
 
+from dodaios.core.redact import redact_data
+from dodaios.safety.bypass import joined
+
 from .event_bus import MissionBus
 from .events import EventEnvelope
 from .ownership import current_process_identity
@@ -27,6 +30,9 @@ from .ownership import current_process_identity
 log = logging.getLogger(__name__)
 
 _SCHEMA_PATH = Path(__file__).parent / "missions_schema.sql"
+#: Payload fields that hold what a worker, a provider or the critic said. The request
+#: is the person's own text and the diff has to apply: both stay as they are.
+_FAILURE_FIELDS = ("error_detail", "note", "reason", "summary")
 
 
 class MissionEventStore:
@@ -118,7 +124,9 @@ class MissionEventStore:
                 "append_and_publish: envelope.seq must be None (server-assigned)"
             )
 
-        payload_json = envelope.payload.model_dump_json()
+        payload = envelope.payload.model_dump(mode="json")
+        failed = {key: redact_data(payload[key]) for key in _FAILURE_FIELDS if key in payload}
+        payload_json = json.dumps({**payload, **failed}, ensure_ascii=False, separators=(",", ":"))
         cur = await self.conn.execute(
             """
             INSERT INTO mission_events
@@ -364,6 +372,17 @@ class MissionEventStore:
             if parent == parent_mission_id:
                 out.append((str(mid), str(state)))
         return out
+
+    async def order_of(self, mission_id: str) -> dict[str, Any]:
+        """The mark of the work that ordered the mission (``safety.bypass.handed_on``)."""
+        cur = await self.conn.execute(
+            "SELECT payload_json FROM mission_events "
+            "WHERE mission_id = ? AND event_type = 'MissionDispatched'",
+            (mission_id,),
+        )
+        row = await cur.fetchone()
+        await cur.close()
+        return joined(json.loads(row[0])) if row is not None else {}
 
     async def get_mission_state(self, mission_id: str) -> str | None:
         cur = await self.conn.execute(

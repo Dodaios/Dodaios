@@ -68,7 +68,10 @@ class ChangedFileItem(BaseModel):
     """One path an agent changed, relative to the workspace root."""
 
     path: str
-    status: str = Field(description="'modified', 'added', 'deleted', 'untracked' or 'conflicted'.")
+    status: str = Field(
+        description="'modified', 'added', 'deleted', 'untracked', 'conflicted' or 'unchecked' "
+        "(behind a filter of the repository, so git cannot tell)."
+    )
     added: int | None = Field(default=None, description="Lines added; null when unknown.")
     removed: int | None = Field(default=None, description="Lines removed; null when unknown.")
     is_directory: bool = False

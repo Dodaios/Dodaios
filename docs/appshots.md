@@ -456,17 +456,18 @@ are lazy imports and are not needed for base/headless startup.
 - *Onto your next message*: the next spoken turn uses it, or — while the
   front-page chat is open — it appears in the composer as an attachment you
   can remove. It is single use and expires after `[screen_context].ttl_s`.
-- Scheduled tasks, workflows and background agents never take a parked
-  appshot; it waits for a person.
+- Scheduled tasks, workflows, background agents and messages from other
+  people in a chat channel never take a parked appshot; it waits for the owner.
 
 ## Privacy
 
 Appshots capture through the Screen Context engine
 ([screen-context.md](screen-context.md)), so everything there applies
 unchanged: the app denylist and redaction of password fields and sensitive
-patterns. The capture itself writes nothing to disk; the one deliberate copy
-is the gallery's history (see [The gallery](#the-gallery)), which can be
-switched off and deleted. For an area, a denylisted window
+patterns. The capture itself writes nothing to disk; the deliberate copies
+are the gallery's history (see [The gallery](#the-gallery)), which can be
+switched off and deleted, and the picture in the main chat's folder when you
+ask for an appshot there. For an area, a denylisted window
 that overlaps the rectangle refuses the capture; one elsewhere on the screen
 does not. The one difference: an appshot
 shows no gold border before the shutter — the flash over the captured window
@@ -499,6 +500,7 @@ and served with `Cache-Control: no-store`.
 | `recording_resolution` | `"1080p"` | `720p`, `1080p`, `1440p`, `2160p` or `native` |
 | `recording_fps` | `60` | `30`, `60` or `120` |
 | `recording_bitrate_mbps` | `12` | Whole number from 1 to 100 |
+| `recording_microphone` | `true` | Record the microphone chosen for the whole app (`[audio].input_device`) with the video |
 | `recording_system_audio` | `false` | Record the default playback device with the video |
 | `copy_to_clipboard` | `true` | Put shortcut and button appshots on the clipboard (see [Paste it anywhere](#paste-it-anywhere)) |
 

@@ -7,7 +7,9 @@ body:
     attributes:
       value: |
         Thanks for taking the time to file a bug! Please fill out the fields below
-        so we can reproduce and fix it quickly. Write in English where possible.
+        so we can reproduce and fix it quickly.
+
+        **Please write in English, including the title.** A machine translation is fine.
   - type: textarea
     id: what-happened
     attributes:

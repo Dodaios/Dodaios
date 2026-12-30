@@ -61,8 +61,8 @@ def _build_reference() -> str:
         "(machine-readable catalog: `GET /api/commands`).",
         "",
         "Commands marked **requires confirmation** never run on a bare voice "
-        "request — Dodaios asks first (two-turn confirm); the CLI needs "
-        "`--yes`.",
+        "request — Dodaios asks first (two-turn confirm), except in Bypass "
+        "permissions, where nothing asks; the CLI needs `--yes`.",
         "",
     ]
     for cmd in get_registry():

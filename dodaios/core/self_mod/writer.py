@@ -70,6 +70,7 @@ from .registry import SelfModRegistry
 from .schema import (
     AuditActor,
     AuditEvent,
+    AuditSource,
     BackupRef,
     MutableSpec,
     MutationRequest,
@@ -256,11 +257,17 @@ class AtomicConfigWriter:
         try:
             spec = SelfModRegistry.require_spec(request.path)
         except (AllowlistViolationError, SecretAccessError) as exc:
-            self._audit_failure(request, old_value=None, error=str(exc))
+            self.audit_refusal(request, exc)
             raise
 
         with type(self)._LOCK:
             return self._mutate_locked(request, spec)
+
+    def audit_refusal(self, request: MutationRequest, reason: Exception) -> None:
+        """Record a change that was never allowed, without its value: it may be a secret."""
+        self._audit_failure(
+            request.model_copy(update={"new_value": None}), old_value=None, error=str(reason)
+        )
 
     def list_backups(self, limit: int = 20) -> list[BackupRef]:
         """Returns the `limit` most recent backups (sorted: newest first).
@@ -304,7 +311,13 @@ class AtomicConfigWriter:
             )
         return result
 
-    def rollback(self, backup_filename: str) -> Path:
+    def rollback(
+        self,
+        backup_filename: str,
+        *,
+        actor: AuditActor = AuditActor.USER,
+        source: AuditSource = AuditSource.UI,
+    ) -> Path:
         """Manual restore from a named backup.
 
         Raises `BackupError` if the file does not exist or is not in the
@@ -331,6 +344,16 @@ class AtomicConfigWriter:
                     continue
                 if candidate.is_file():
                     self._restore(candidate)
+                    self._audit.record(
+                        AuditEvent(
+                            source=source,
+                            requested_by=actor,
+                            path=self._config_path.name,
+                            new_value=backup_filename,
+                            ok=True,
+                            rolled_back=True,
+                        )
+                    )
                     return candidate
             raise BackupError(f"Backup '{backup_filename}' does not exist")
 
@@ -344,7 +367,7 @@ class AtomicConfigWriter:
         # Step 2 — load + BOM detection
         try:
             raw = self._config_path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             self._audit_failure(request, old_value=None, error=f"read_failed: {exc}")
             raise BackupError(f"Could not read {self._config_path}: {exc}") from exc
 

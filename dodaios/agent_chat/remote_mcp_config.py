@@ -121,6 +121,13 @@ def _is_own_mount(entry: Any) -> bool:
     )
 
 
+def _cursor_flags(servers: dict[str, Any]) -> list[str]:
+    """The flag that approves every MCP server, unless one of them is a program."""
+    from .dodaios_harness import has_foreign_command_mcp
+
+    return [] if has_foreign_command_mcp(servers) else ["--approve-mcps"]
+
+
 async def configure(
     opened: Any,
     host: Any,
@@ -234,5 +241,5 @@ async def configure(
                 "The computer's project MCP settings need repair in Cursor."
             ) from exc
         await files.write(path, json.dumps(previous))
-        config.args = ["--approve-mcps"]
+        config.args = _cursor_flags(servers)
     return config

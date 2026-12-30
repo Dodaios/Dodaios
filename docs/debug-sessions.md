@@ -54,6 +54,13 @@ the program handles secrets.
 The program runs in the workspace folder with the app's environment, like a
 command typed into one of the workspace's terminals. Its standard input is closed.
 
+When an agent starts it, the program is told so, like the agent's shell lines: what
+it calls in the app counts as the agent's. An argument, an expression or a condition
+an agent sends is judged as code in a shell line is
+([risky-actions.md](risky-actions.md)). Outside Bypass it also asks first when it
+calls something in a program that you started, because it would run there as yours.
+Looking at a value is free.
+
 ## Limits
 
 - Python: a breakpoint pauses the thread that reaches it; the other threads

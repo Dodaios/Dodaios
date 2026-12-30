@@ -24,10 +24,13 @@ and pin the three things that must stay true:
 
 from __future__ import annotations
 
+import base64
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -637,3 +640,78 @@ def test_the_rehearsal_prints_the_image_command_once(layout: Path) -> None:
     result = _rehearse(layout)
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("+ hdiutil create") == 1
+
+
+# Stand-in for macOS `security`: the keychain is a file, and the cleanup's
+# first call (the search list is put back) says so and takes a moment.
+SLOW_SECURITY = """#!/bin/bash
+for last in "$@"; do :; done
+case "$1" in
+  create-keychain) echo keychain > "$last" ;;
+  delete-keychain) rm -f "$last" ;;
+  find-identity) echo '  1) ABC "Developer ID Application: Test (T1)"' ;;
+  list-keychains)
+    if [ "$4" != "-s" ]; then echo '    "/login.keychain-db"'
+    elif [ -e "$MARKS/freeze" ]; then touch "$MARKS/cleanup"; sleep 0.5; fi ;;
+esac
+"""
+
+SLOW_PYTHON = """#!/bin/sh
+case "$*" in *"-m PyInstaller"*) touch "$MARKS/freeze"; sleep 20 ;; esac
+"""
+
+
+def _wait_for(path: Path, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 20
+    while not path.exists():
+        assert process.poll() is None and time.monotonic() < deadline, f"no {path.name}"
+        time.sleep(0.01)
+
+
+def test_a_second_interrupt_still_removes_the_signing_keychain(tmp_path: Path) -> None:
+    repo, tools = tmp_path / "repo", tmp_path / "bin"
+    scratch, marks = tmp_path / "scratch", tmp_path / "marks"
+    for folder in (tools, scratch, marks, repo / "dodaios/ui/web/dist", repo / "docs/examples",
+                   repo / "assets/icons"):
+        folder.mkdir(parents=True)
+    shutil.copytree(REPO_ROOT / "packaging/macos", repo / "packaging/macos")
+    (repo / "dodaios/ui/web/dist/index.html").write_text("<html></html>", encoding="utf-8")
+    for file in ("jarvis.toml", "docs/examples/dodaios.toml.example"):
+        (repo / file).write_text("# defaults\n", encoding="utf-8")
+    (repo / "assets/icons/dodaios.icns").write_bytes(b"icns")
+    for name, text in (
+        ("security", SLOW_SECURITY),
+        ("python", SLOW_PYTHON),
+        ("uname", '#!/bin/sh\n[ "$1" = -m ] && echo arm64 || echo Darwin\n'),
+        ("uuidgen", "#!/bin/sh\necho 1-2-3\n"),
+    ):
+        (tools / name).write_text(text, encoding="utf-8")
+        (tools / name).chmod(0o755)
+    build = subprocess.Popen(
+        ["bash", str(repo / "packaging/macos/build.sh")],
+        env={
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "RUNNER_TEMP": str(scratch),
+            "MARKS": str(marks),
+            "PYTHON": str(tools / "python"),
+            "SKIP_FRONTEND": "1",
+            "APPLE_CERTIFICATE_P12_BASE64": base64.b64encode(b"dummy").decode(),
+            "APPLE_CERTIFICATE_PASSWORD": "dummy",
+        },
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        _wait_for(marks / "freeze", build)
+        assert (scratch / "jarvis-signing.keychain-db").exists()
+        os.killpg(build.pid, signal.SIGINT)
+        _wait_for(marks / "cleanup", build)
+        os.killpg(build.pid, signal.SIGINT)
+        build.wait(timeout=20)
+    finally:
+        if build.poll() is None:
+            os.killpg(build.pid, signal.SIGKILL)
+            build.wait()
+    assert list(scratch.iterdir()) == []

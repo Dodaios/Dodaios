@@ -133,6 +133,16 @@ def note_auto_pin(vault: MemoryVault, memory_id: str) -> None:
             _save(vault, data)
 
 
+def note_owner_pin(vault: MemoryVault, memory: Memory) -> None:
+    """The owner decided about this pin themselves: it no longer counts as the loop's."""
+    with _lock:
+        data = load_state(vault)
+        kept = [i for i in data["auto_pinned"] if i not in _chain(vault, memory)]
+        if kept != data["auto_pinned"]:
+            data["auto_pinned"] = kept
+            _save(vault, data)
+
+
 def owner_pinned(vault: MemoryVault, memory: Memory, data: dict[str, Any] | None = None) -> bool:
     """True when the owner pinned it: the consolidation never touches such a memory."""
     if not memory.pinned:

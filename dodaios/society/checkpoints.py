@@ -38,7 +38,7 @@ at once: the walk itself is the delay.
 
 The engine persists a change through the roster, publishes
 ``SocietyCheckpointChanged`` on the app bus (the WebSocket forwards every bus
-event, so the island re-reads its roster within a second) and re-evaluates
+event, so an open view re-reads the roster within a second) and re-evaluates
 by timer when a hold or the hysteresis expires. Idle costs nothing: no timer
 runs unless a hold is pending, and no watcher runs unless a turn does.
 """
@@ -137,7 +137,6 @@ _WORK_FAMILY: Final[dict[str, str]] = {
     # Reading the world outside.
     "search-web": FAMILY_WEB,
     "search-backends": FAMILY_WEB,
-    "verify-via-curl": FAMILY_WEB,
     "society_browser": FAMILY_WEB,
 }
 
@@ -181,7 +180,7 @@ def family_of_tool(tool_name: str, *, cli_seat: bool = False) -> str:
         return str(CapabilityKind.CORE)
     if cli_seat:
         return str(CapabilityKind.CLI)
-    cap = capability_id_for_tool(tool_name)
+    cap = capability_id_for_tool(tool_name, lead=True)  # it only names the family
     if cap is None:
         return str(CapabilityKind.CORE)
     return cap.partition(":")[0]

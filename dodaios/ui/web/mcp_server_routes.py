@@ -38,7 +38,10 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any
+
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER, TURN_HOST_VIA
 
 log = logging.getLogger(__name__)
 
@@ -47,16 +50,21 @@ _NOT_A_SURFACE_BODY = (
     b'{"error":"No Dodaios MCP surface at this path. '
     b'Use /api/control/mcp, /api/control/mcp/agents or /api/control/mcp/threads."}'
 )
+_NOT_FOR_THIS_PROGRAM_BODY = (
+    b'{"error":"A program of the assistant or another agent does not reach these tools by '
+    b'itself. Use your own tools; if you do not have them, leave it to the person."}'
+)
 
 
 class _Surface:
     """One mounted MCP server: its builder plus the session manager it runs on.
 
-    Two surfaces share this machinery — ``tools`` (Jarvis' hands, for a session
-    Jarvis spawned) and ``agents`` (the ecosystem, for any client holding the
-    control key). Each keeps its OWN manager because the transport's task group
-    is per server; sharing one would put both catalogs on one connection and
-    make a client choose tools it was never offered.
+    The surfaces share this machinery — ``tools`` (Jarvis' hands, for a session
+    Jarvis spawned), ``agents`` (the ecosystem, for any client holding the
+    control key) and ``threads`` (one tool, for a coding thread). Each keeps its
+    OWN manager because the transport's task group is per server; sharing one
+    would put every catalog on one connection and make a client choose tools it
+    was never offered.
     """
 
     def __init__(self, name: str, builder: Callable[[], Any]) -> None:
@@ -157,6 +165,23 @@ def session_ref(scope: dict[str, Any]) -> str | None:
     return None
 
 
+#: A coding thread names itself here (``dodaios_harness.THREAD_HEADER_NAME``).
+_THREAD_HEADER = b"x-dodaios-thread"
+
+
+def thread_ref(scope: dict[str, Any]) -> tuple[str | None, bool]:
+    """The coding thread a request names (``society_caller.persons_thread`` looks it up), and
+    whether the app signed that name for it."""
+    from dodaios.core.control_key import turn_of_key
+
+    for raw_name, raw_value in scope.get("headers") or ():
+        if raw_name == _THREAD_HEADER:
+            named = raw_value.decode("latin-1").strip()
+            signed = turn_of_key(named)
+            return (signed[0], True) if signed else (named or None, False)
+    return None, False
+
+
 #: A coding thread's CLI that is offered the two app-action tools only
 #: (``agent_chat.app_tools.TOOL_SET_HEADER``). Any other value changes nothing.
 _TOOL_SET = (b"x-jarvis-tool-set", b"app-actions")
@@ -253,20 +278,54 @@ def _authorized(scope: dict[str, Any], surface: _Surface | None) -> bool:
 
     Two credentials open the agent surface: the Control API key (the owner at
     their own machine, full scope) and a per-client MCP token (named, scoped,
-    individually revocable). Everything else, including the tools surface,
-    takes the control key alone — a scoped token has no meaning for a catalog
-    that is Jarvis' own hands.
+    individually revocable). The tools surface takes the control key, or the key
+    of one running turn (``control_key.turn_key``; :func:`_turn_key_live` asks
+    whether it runs, after a reattach): a scoped token has no meaning for a
+    catalog that is Jarvis' own hands. The threads surface takes the control key,
+    or a coding thread's key to it (:func:`opening_thread`).
     """
     from dodaios.core import control_key as ck
 
     presented = _bearer(scope)
     if ck.verify_control_key(presented):
         return True
+    if surface is _THREADS_SURFACE:
+        return bool(opening_thread(scope))
     if surface is not _AGENTS_SURFACE:
-        return False
+        return ck.turn_of_key(presented) is not None
     from dodaios.mcp.agents import tokens
 
     return tokens.store().verify(presented) is not None
+
+
+def opening_thread(scope: dict[str, Any]) -> str:
+    """The coding thread that asks the threads surface to open agents: the one whose key to it
+    is presented, or whose signed name stands in the thread's header beside the control key. A
+    bare name may be another thread's, so it is nobody's here."""
+    from dodaios.core import control_key as ck
+
+    presented = _bearer(scope)
+    if ck.verify_control_key(presented):
+        named, signed = thread_ref(scope)
+        return (named or "") if signed else ""
+    thread, kind = ck.turn_of_key(presented) or ("", "")
+    return thread if kind == ck.OPENS_AGENTS else ""
+
+
+def _turn_of(scope: dict[str, Any]) -> str:
+    """The chat or coding thread whose turn's key a request presents, ``""`` for none."""
+    from dodaios.core.control_key import turn_of_key
+
+    return (turn_of_key(_bearer(scope)) or ("", ""))[0]
+
+
+def _turn_key_live(scope: dict[str, Any], caller: str | None) -> bool:
+    """False for a turn key whose turn is over, or that names another chat than ``caller``."""
+    from dodaios.agent_chat.tool_context import turn_runs
+    from dodaios.core import control_key as ck
+
+    made_for = ck.turn_of_key(_bearer(scope))
+    return made_for is None or (made_for[0] == caller and turn_runs(*made_for))
 
 
 def _agent_identity(scope: dict[str, Any]) -> tuple[str, str]:
@@ -288,6 +347,22 @@ def _agent_identity(scope: dict[str, Any]) -> tuple[str, str]:
     if token is None:  # pragma: no cover — _authorized already rejected it
         return "read", ""
     return token.scope, token.name
+
+
+def _says_an_agent_calls(scope: dict[str, Any]) -> bool:
+    """Whether a program of the assistant or another agent makes this request: it says so, or
+    the app found it (``society_caller.with_its_caller``)."""
+    from starlette.datastructures import Headers
+
+    return ASSISTANT_CALL_HEADER in Headers(scope=scope)
+
+
+def _from_an_agents_program(scope: dict[str, Any]) -> bool:
+    """The same for the surface for other clients. What the turn host passes on comes
+    from a turn it runs; which program there called cannot be seen, and none is sent here."""
+    from starlette.datastructures import Headers
+
+    return _says_an_agent_calls(scope) or TURN_HOST_VIA in Headers(scope=scope).getlist("via")
 
 
 #: Maximum wait when a reattaching lead turn hits ``/api/control/mcp/`` right
@@ -339,14 +414,103 @@ async def _ensure_hosted_turn_reattached(scope: dict[str, Any], chat_session: st
             log.debug("jarvis MCP: wait_reattached failed for %s", chat_session, exc_info=True)
 
 
+async def _open_agents(manager: Any, scope: dict[str, Any], receive: Any, send: Any) -> None:
+    """One request to the threads surface: it counts as its thread's, and asks as the turn
+    that runs there does (``society_caller.running_thread``). A team agent opens its coding
+    agents itself, within its own limits, so neither a program of one nor a thread it opened
+    does it here."""
+    from dodaios.mcp.dodaios_tools_server import THREAD_REF
+    from dodaios.ui.web.society_caller import persons_thread, running_thread, team_agent_of
+
+    app, thread = scope.get("app"), opening_thread(scope)
+    await _ensure_hosted_turn_reattached(scope, thread)
+    may = await persons_thread(app, thread) and not await team_agent_of(app, session_ref(scope))
+    token = THREAD_REF.set(running_thread(app, thread if may else "", signed=True))
+    try:
+        await manager.handle_request(scope, receive, send)
+    finally:
+        THREAD_REF.reset(token)
+
+
+async def _tools_caller(scope: dict[str, Any]) -> tuple[str | None, str | None, bool]:
+    """``(chat, coding thread, whether the app signed the thread's name)`` of a request to the
+    tools surface. One of the first two is ``None``, for a client nobody knows both are."""
+    from dodaios.ui.web.society_caller import is_coding_thread, team_agent_of
+
+    app, chat, of_turn = scope.get("app"), session_ref(scope), _turn_of(scope)
+    thread, signed = thread_ref(scope)
+    if thread is None and of_turn and await is_coding_thread(app, of_turn):
+        thread, signed = of_turn, True
+    if not chat:
+        return None, thread, signed
+    if signed and await team_agent_of(app, thread) == await team_agent_of(app, chat):
+        # The app added the chat of the agent that opened this thread
+        # (``society_caller.with_its_caller``): it is the thread that calls.
+        return None, thread, True
+    if await is_coding_thread(app, chat):
+        return None, chat, False
+    return chat, None, False
+
+
+async def _use_tools(manager: Any, scope: dict[str, Any], receive: Any, send: Any) -> None:
+    """One request to the tools surface, as the chat or the coding thread that makes it.
+
+    Both travel in ContextVars: the stateless transport runs the tool call in a task started
+    from this request, which inherits the context, and the tool server reads them when it
+    builds the executor's approval surface (``dodaios_tools_server.approval_snapshot``).
+    """
+    from dodaios.core.app_call import UNNAMED_CLIENT
+    from dodaios.core.chat_turn import mcp_span_ref
+    from dodaios.mcp.dodaios_tools_server import (
+        AGENTS_THREAD,
+        APP_ACTIONS_ONLY,
+        CHAT_SESSION_REF,
+        PERSONS_THREAD,
+        THREAD_REF,
+    )
+    from dodaios.ui.web.society_caller import persons_thread, running_thread, team_agent_of
+
+    app = scope.get("app")
+    chat, thread, signed = await _tools_caller(scope)
+    await _ensure_hosted_turn_reattached(scope, chat or thread)
+    if not _turn_key_live(scope, chat or thread):
+        await _reject(send, 401, _UNAUTHORIZED_BODY)
+        return
+    if not (chat or signed) and _says_an_agent_calls(scope):
+        # Its own tools name its chat; this program does not, or names one that is not its.
+        await _reject(send, 403, _NOT_FOR_THIS_PROGRAM_BODY)
+        return
+    own_thread = signed and await persons_thread(app, thread)
+    of_an_agent = signed and await team_agent_of(app, thread) is not None
+    # The key of a thread's turn opens the two app-action tools and no more.
+    asked = any((name, value) == _TOOL_SET for name, value in scope.get("headers") or ())
+    only_actions = asked or bool(thread and _turn_of(scope))
+    said: tuple[tuple[ContextVar[Any], Any], ...] = (
+        (CHAT_SESSION_REF, chat),
+        (PERSONS_THREAD, own_thread),
+        (AGENTS_THREAD, of_an_agent),
+        (THREAD_REF, running_thread(app, thread, signed=signed)),
+        (UNNAMED_CLIENT, chat is None and not own_thread),
+        (mcp_span_ref, span_ref(scope)),
+        (APP_ACTIONS_ONLY, only_actions),
+    )
+    tokens = [(var, var.set(value)) for var, value in said]
+    try:
+        await manager.handle_request(scope, receive, send)
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
 def build_mcp_asgi_app() -> Any:
-    """The ASGI app to mount at ``/api/control/mcp`` — both surfaces.
+    """The ASGI app to mount at ``/api/control/mcp`` — every surface.
 
     * ``/api/control/mcp``         — Jarvis' own tools, for a session it spawned.
     * ``/api/control/mcp/agents``  — the agent ecosystem, for any client holding
       the control key: roster, board, rooms, assignments, approvals.
+    * ``/api/control/mcp/threads`` — one tool, for a coding thread whose turn runs.
 
-    Authentication is the Control API's for both, and loopback does NOT bypass
+    Authentication is the Control API's for all, and loopback does NOT bypass
     it: anything on the machine could otherwise open a socket and start driving
     the person's team.
     """
@@ -378,8 +542,14 @@ def build_mcp_asgi_app() -> Any:
             # call in a task started from this request, which inherits the
             # context, and the server reads it when it lists and dispatches.
             from dodaios.mcp.agents.server import REQUEST_CLIENT, REQUEST_SCOPE
+            from dodaios.ui.web.society_caller import team_agent_of
 
             scope_name, client_name = _agent_identity(scope)
+            # An agent works through its own tools, within its own limits: here it reads.
+            if team_agent := await team_agent_of(scope.get("app"), session_ref(scope)):
+                scope_name, client_name = "read", f"the agent {team_agent}"
+            elif _from_an_agents_program(scope):
+                scope_name, client_name = "read", "a program of an agent"
             scope_token = REQUEST_SCOPE.set(scope_name)
             client_token = REQUEST_CLIENT.set(client_name)
             try:
@@ -388,28 +558,12 @@ def build_mcp_asgi_app() -> Any:
                 REQUEST_SCOPE.reset(scope_token)
                 REQUEST_CLIENT.reset(client_token)
             return
-        # The session travels in a ContextVar: the stateless transport runs
-        # the tool call in a task started from this request, which inherits
-        # the context, and the tool server reads it when it builds the
-        # executor's approval surface (dodaios_tools_server.approval_snapshot).
-        from dodaios.core.chat_turn import mcp_span_ref
-        from dodaios.mcp.dodaios_tools_server import APP_ACTIONS_ONLY, CHAT_SESSION_REF
-
-        chat_session = session_ref(scope)
-        await _ensure_hosted_turn_reattached(scope, chat_session)
-        token = CHAT_SESSION_REF.set(chat_session)
-        span_token = mcp_span_ref.set(span_ref(scope))
-        only_token = APP_ACTIONS_ONLY.set(
-            any((name, value) == _TOOL_SET for name, value in scope.get("headers") or ())
-        )
-        try:
-            await manager.handle_request(scope, receive, send)
-        finally:
-            APP_ACTIONS_ONLY.reset(only_token)
-            mcp_span_ref.reset(span_token)
-            CHAT_SESSION_REF.reset(token)
+        if surface is _THREADS_SURFACE:
+            await _open_agents(manager, scope, receive, send)
+            return
+        await _use_tools(manager, scope, receive, send)
 
     return app
 
 
-__all__ = ["build_mcp_asgi_app", "session_ref", "surface_suffix"]
+__all__ = ["build_mcp_asgi_app", "opening_thread", "session_ref", "surface_suffix"]

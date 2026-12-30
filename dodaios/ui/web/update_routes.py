@@ -88,6 +88,7 @@ from dodaios.core.branding import (
     UPDATER_USER_AGENT,
 )
 from dodaios.core.frozen import is_frozen
+from dodaios.core.git_safe import passive_git, person_git_prefix
 from dodaios.core.installer_update import (
     CHECKSUMS_ASSET_NAME,
     InstallerUpdateError,
@@ -115,6 +116,7 @@ from dodaios.core.update_manifest import (
     UPDATE_MANIFEST_ASSET_NAME,
     UPDATE_MANIFEST_SIGNATURE_ASSET_NAME,
 )
+from dodaios.ui.web.lifecycle_guard import require_interactive_desktop_action
 
 log = logging.getLogger(__name__)
 
@@ -439,7 +441,7 @@ async def _git(
     # pointers for large binaries, and moving across them must not pull those.
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}
     return await _run(
-        ["git", *args],
+        [*person_git_prefix(hooks=True), *args],
         cwd=cwd,
         timeout_s=timeout_s,
         on_stderr_line=on_stderr_line,
@@ -449,7 +451,8 @@ async def _git(
 
 
 async def _git_output(args: list[str], *, cwd: Path, timeout_s: float = 15.0) -> str | None:
-    rc, out, _err = await _git(args, cwd=cwd, timeout_s=timeout_s)
+    argv, env = passive_git(cwd, args)
+    rc, out, _err = await _run(argv, cwd=cwd, timeout_s=timeout_s, env=env)
     return out if rc == 0 else None
 
 
@@ -1527,7 +1530,12 @@ async def update_apply(request: Request, force: bool = False) -> dict[str, objec
     getting what they clicked for. The handler also guarantees that ANY failure
     lands in the progress tracker: a run that ends without ``fail`` leaves the
     button reading "Updating 42%" forever.
+
+    On a packaged desktop app the update ends in closing the app, so only a click
+    in its window starts it, like a restart.
     """
+    if is_frozen() and _desktop_can_quit(request):
+        require_interactive_desktop_action(request, action="restart")
     if _apply_lock.locked():
         raise HTTPException(status_code=409, detail="an update is already being applied")
     async with _apply_lock:

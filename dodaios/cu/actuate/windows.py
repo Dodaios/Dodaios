@@ -313,8 +313,11 @@ class WindowsActuator(Actuator):
         leaves the button down. A batch refused outright must not inject a
         stray WM_*BUTTONUP that no press ever preceded.
         """
+        from dodaios.platform.self_input import synthetic_input  # noqa: PLC0415
+
         try:
-            self._send(events)
+            with synthetic_input():  # a dictation shortcut can sit on a mouse button
+                self._send(events)
         except SendInputRefused as exc:
             if sum(button_states[: exc.injected]) <= 0:
                 raise

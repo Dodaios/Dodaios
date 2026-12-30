@@ -198,12 +198,22 @@ def _structure_part(root: Path) -> dict[str, Any]:
     }
 
 
+def _in_repository(root: Path, name: str) -> bool:
+    """Is ``name`` a file of the repository? A link counts only when git tracks its target:
+    the author of the repository chose where it leads."""
+    try:
+        real = (root / name).resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):  # it leads out of the repository, or nowhere
+        return False
+    return real.casefold() == name.casefold() or bool(gitcmd.out(["ls-files", "--", real], root))
+
+
 def _conventions_part(root: Path) -> dict[str, Any]:
     files: dict[str, str] = {}
     budget = _CONVENTIONS_CHARS
     for name in INSTRUCTION_FILES:
         path = root / name
-        if budget <= 0 or not path.is_file():
+        if budget <= 0 or not path.is_file() or not _in_repository(root, name):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace").strip()

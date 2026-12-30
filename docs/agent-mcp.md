@@ -21,11 +21,34 @@ the roster a client reads normally holds the assistant alone.
 |---|---|---|
 | `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools; only `find-app-action` and `run-app-action` with the header `X-Jarvis-Tool-Set: app-actions` | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
-| `/api/control/mcp/threads` | one tool, `create_agent_threads`: open other coding agents as threads | a coding thread of the IDE, named in the session header |
+| `/api/control/mcp/threads` | one tool, `create_agent_threads`: open other coding agents as threads | a coding thread of the IDE, while its turn runs |
+
+A chat turn whose CLI reads its servers from a file in the project gets a key of
+its own there: it opens the tools surface alone, while that turn runs
+(`core/control_key.py`, `turn_key`).
 
 All are Streamable HTTP, all authenticate with the Control API's bearer key,
 and **loopback does not bypass it**: anything on the machine could otherwise
 open a socket and start driving somebody's team.
+
+On the tools URL a client that names no chat (`X-Jarvis-Chat-Session`) gets no
+tool that only the lead has: delegation, the app's own CLI and settings, `recall`
+and the user's memory, which its app actions do not reach either. A coding thread
+in the app names itself in a header of its own (`X-Dodaios-Thread`), with a name the
+app signed for it. While its turn runs, its own mode decides about the calls. A name
+nobody signed is nobody's, also in the chat's header: everything asks, on nobody's card.
+A CLI that gets only the two app-action tools holds a key of its turn instead of the control
+key: it opens no other tool. A program that the app started for an agent and that names
+neither its chat nor its thread gets no answer where the app sees who calls; a chat's name is
+taken as it is sent (Limits in [dodaios-cli.md](dodaios-cli.md)). A thread that the
+person or the lead opened keeps the CLI, `recall` and the memory, can hand a task to a
+team agent (`delegate-to-agent`) and can open and brief coding terminals
+(`agentic-ide-spawn-terminals`, `agentic-ide-fanout`); one that a team agent opened gets
+none of them. On the agents URL the chat of an agent other than the lead only reads, and
+so does every program the app started for an agent, the assistant included, whatever key
+or token it holds ([dodaios-cli.md](dodaios-cli.md) says how the app finds it). Your own
+programs outside the app and a coding CLI in your own terminal keep the scope of their
+credential.
 
 Note the trailing slash: the tools surface is addressed as
 `/api/control/mcp/` (what `dodaios_harness` has always sent). Without it
@@ -34,10 +57,16 @@ needs no slash — `/api/control/mcp/agents` is a path *inside* the mount, and s
 is the threads URL.
 
 The threads surface is separate from the tools surface because most coding CLIs
-get none of the person's tools in a thread, and opening an agent is no reason to
-change that. An agent whose protocol takes no HTTP server reaches it through the
-stdio bridge, which the app starts with `DODAIOS_MCP_SURFACE=threads`. How it
-behaves: [threads a coding agent opens](agentic-ide-threads.md#threads-a-coding-agent-opens).
+get the two app-action tools in a thread and none of the other tools, and opening
+an agent is no reason to change that. What the app's routes show, those two can read.
+The calling thread is the one whose signed name
+comes with the request, in `X-Dodaios-Thread` beside the control key. Such a CLI never
+gets the control key: the app hands it a key of its thread that opens this surface
+alone (`core/control_key.py`, `OPENS_AGENTS`). A bare name, a thread whose turn does
+not run, a thread a team agent opened and any other client get no agent opened. An
+agent whose protocol takes no HTTP server reaches the surface through the stdio bridge,
+which the app starts with `DODAIOS_MCP_SURFACE=threads`. What the tool does:
+[threads a coding agent opens](agentic-ide-threads.md#threads-a-coding-agent-opens).
 
 They share one Starlette mount and dispatch on the rest of the path. This is
 not a stylistic choice. A `Mount` on `/api/control/mcp/agents` compiles to
@@ -60,7 +89,9 @@ clients that cannot send an `Authorization` header, and finds the control key
 through the same [key lookup as the app](dodaios-control-api.md#the-per-user-api-key). When Dodaios is not running the
 client still connects and is told what to start, rather than showing a red
 "server failed" — which matters, because a desktop client launches the bridge
-at *its* startup, long before anyone opens Dodaios.
+at *its* startup, long before anyone opens Dodaios. Until then another account of
+the computer can hold the port: the bridge sends such a program no credential, unless
+your account has no Dodaios of its own and was paired with that one (a service account's).
 
 **Direct — Streamable HTTP.** For a remote Dodaios or a client that cannot
 launch a process:
@@ -75,24 +106,25 @@ Fewer moving parts, but the key lives in a config file — and a key in a config
 file is a key in a backup (AP-12).
 
 **No pairing in the app.** The app has no route that pairs a client: the
-`/api/agent-mcp/*` routes are gone. Set a client up with one of the two forms
-above. The code behind pairing is still in the package: `snippet()` in
-`dodaios/mcp/agents/export.py` returns a block to paste for a known client, and
-`install()` writes it into the client's own config. Writing merges (every other
-server in that file survives) and goes through a sibling temp file, because a
-client reading a half-written config loses *all* its servers, not just ours.
-Codex is never written to: a hand-formatted `config.toml` is easy to corrupt
-and hard to restore, so it gets a snippet.
+`/api/agent-mcp/*` routes (pair, clients, snippet, connect, tokens) existed up
+to 6.1.0 and were removed because nothing called them. A client is connected by
+hand with one of the two blocks above; put the entry into the client's own
+config beside its other servers. The code behind pairing is still in the
+package: `snippet()` in `dodaios/mcp/agents/export.py` returns a block to paste
+for a known client, and `install()` writes it into the client's own config.
+Writing merges (every other server in that file survives) and goes through a
+sibling temp file, because a client reading a half-written config loses *all*
+its servers, not just ours. Codex is never written to: a hand-formatted
+`config.toml` is easy to corrupt and hard to restore, so it gets a snippet.
 
 The entry is written as `dodaios-agents`. A client connected before the rename
 holds it as `jarvis-agents`, and that entry keeps working untouched: it
-launches the same bridge and calls the same path. `install()` replaces it
-with `dodaios-agents` instead of adding a second one, so the client never
-lists every tool twice. Which entry
-is ours is decided by its target (the bridge module, or the surface URL),
-never by its name: a server somebody else put under `jarvis-agents` stays
-where it is. When pasting a snippet by hand, remove an existing
-`jarvis-agents` entry in the same step.
+launches the same bridge and calls the same path. When you add
+`dodaios-agents` by hand, remove an existing `jarvis-agents` entry in the same
+step, or the client lists every tool twice. `install()` replaces it itself.
+Which entry is ours is decided by its target (the bridge module, or the surface
+URL), never by its name: a server somebody else put under `jarvis-agents` stays
+where it is.
 
 Environment overrides, for a Dodaios that is not on this box:
 
@@ -111,8 +143,7 @@ into a config file — a key in a config file is a key in every backup (AP-12).
 **An MCP token** belongs to one client. It is named, scoped,
 individually revocable, and its last use is stamped, so "who has access?" and
 "cut that one off" are each one call. Only the hash is stored; a stolen token
-file yields nothing to replay, and a lost token is re-issued rather than
-recovered.
+file yields nothing to replay, and a lost token cannot be recovered.
 
 | Scope | May do |
 |---|---|
@@ -127,8 +158,9 @@ through anyway — a client that cached an old list — still gets a plain sente
 naming the scope it would need.
 
 Tokens live in `dodaios/mcp/agents/tokens.py` (`store()`: `issue`, `list`,
-`revoke`, `delete`). Nothing in the app issues one at present; a token issued
-earlier keeps working until it is revoked.
+`revoke`, `delete`). No route issues, lists or revokes one any more (see
+section 2). One issued by an earlier version still opens the surface; deleting
+its entry from the token file in the data folder ends that.
 
 ### Why a token passes the CSRF guard
 
@@ -159,7 +191,7 @@ stops the house; a client should gate those and the description says so.
 | Tool | What it does |
 |---|---|
 | `agent_chat` **$** | write to an agent and **get its answer back** — one turn on that agent's own session, returning the reply text and the tools it used |
-| `agent_message` **$** | leave a note on the board — delivered, but starts no turn and has no reply |
+| `agent_message` **$** | leave a note on the board. It is also delivered into the agent's own chat, where the agent answers it in a turn that costs what any turn costs; the answer does not come back here |
 | `agent_assign` **$** | give a task; the **scheduler** decides whether it runs |
 
 `agent_chat` is the centre of the surface — it is what makes an MCP client a
@@ -215,7 +247,8 @@ A bundle carries the **design** — every agent with its role, focus, model,
 permissions and budget — and never the operation: no secrets, no chat history,
 no board, no workspace paths, no subscription seats. The safe subset is an
 allowlist, so a roster field added later cannot leak by accident; a test fails
-instead.
+instead. A key or a home folder inside an agent's title or description is taken
+out as well.
 
 Import matches **by name**: agents already on the target are updated, the rest
 are created. Run it with `dry_run` first to see the plan. Importing twice
@@ -267,10 +300,11 @@ The safety seam is the house's, not a new one:
   as a typed `VETO` with a reason. Trusted Python decides, never a model.
 * **The kill switch is real.** Engaged, `agent_chat` refuses; nothing runs
   until it is released.
-* **Approvals are not bypassed.** A remote client is not one of Dodaios' own
-  spawned sessions, so there is no chat card to route an ask to; parked actions
-  surface through `approvals_list` and are answered with `approval_resolve` —
-  the same path a person at the keyboard uses.
+* **Approvals are not bypassed.** What an agent parks in the approval queue (its
+  own always-ask rules, a routine, its shell and browser) surfaces through
+  `approvals_list` and is answered with `approval_resolve`. A question of an
+  ordinary turn in Ask mode is only a card in that agent's chat: a client neither
+  sees nor answers it, and without the person it times out as a refusal.
 
 ## 8. Keeping new features in harmony
 

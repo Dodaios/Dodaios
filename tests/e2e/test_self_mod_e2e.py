@@ -25,11 +25,7 @@ from dodaios.core.self_mod import (
     PendingMutationStore,
     SelfModAudit,
 )
-from dodaios.skills.authoring import (
-    AuthoringSuccess,
-    SkillAuthoringRunner,
-    write_draft,
-)
+from dodaios.skills.authoring import write_draft
 from dodaios.skills.authoring.schema import SkillDraft
 from dodaios.skills.registry import SkillRegistry
 from dodaios.skills.schema import SkillLifecycleState
@@ -286,61 +282,6 @@ class TestT4ValidateFailRollback:
         rb = [e for e in entries if e.get("rolled_back") is True]
         assert len(rb) == 1
         assert "post_validate_failed_rolled_back" in rb[0]["error"]
-
-
-# ----------------------------------------------------------------------
-# T5 — Skill-Authoring End-zu-End (Plan-§EK-2)
-# ----------------------------------------------------------------------
-
-
-class TestT5SkillAuthoring:
-    def test_authoring_writes_draft_excluded_from_active_pool(
-        self,
-        tmp_path: Path,
-        audit: SelfModAudit,
-    ) -> None:
-        """Plan-§EK-2: a voice command creates a skill draft that becomes
-        visible in the UI, but does not trigger.
-        """
-        skills_root = tmp_path / "user_skills"
-        skills_root.mkdir()
-
-        async def mock_spawn(prompt: str) -> str:
-            return json.dumps(
-                {
-                    "slug": "spotify-auto-pause",
-                    "name": "Spotify Auto-Pause",
-                    "description": "Pausiert Spotify wenn User redet.",
-                    "intent": "user wants spotify auto-pause",
-                    "triggers_yaml": "[{type: voice, pattern: '^pause spotify'}]",
-                    "requires_tools": ["run-shell"],
-                    "body_markdown": "## Spotify Auto-Pause\n\nDieser Skill ...",
-                    "state": "draft",
-                }
-            )
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=mock_spawn,
-            audit=audit,
-            user_skills_root=skills_root,
-        )
-        result = asyncio.run(runner.author("Pause Spotify when I talk"))
-        assert isinstance(result, AuthoringSuccess)
-        assert result.draft_path.exists()
-
-        # Hot-Reload + active-Pool-Exclusion
-        registry = SkillRegistry(skills_root, bus=None)
-        registry.reload_sync()
-        assert len(registry.list_active()) == 0  # Plan-§EK-2 Trigger-Negativ
-        assert any(
-            s.path.parent.name == "spotify-auto-pause"
-            for s in registry.list_drafts()
-        )
-
-        # Audit "skill_authored"
-        entries = _read_audit(audit)
-        authored = [e for e in entries if e.get("type") == "skill_authored"]
-        assert len(authored) == 1
 
 
 # ----------------------------------------------------------------------

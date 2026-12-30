@@ -29,8 +29,10 @@ from typing import Any, Final
 from uuid import uuid4
 
 from dodaios.missions.events import MISSION_LANGUAGES
+from dodaios.safety.bypass import handed_on, joined, started_outside
+from dodaios.safety.reversibility import AUTONOMY_ORIGIN_KEY, unattended_origin
 
-from .approvals import Approvals
+from .approvals import Approval, Approvals
 from .bridge import MissionBridge
 from .browser.session import BrowserJobs
 from .capabilities import CapabilityKind, CapabilityRow, build_catalog
@@ -39,7 +41,16 @@ from .communication import reply_policy, should_report
 from .conversation import ConversationArchive
 from .delivery import IncomingMessage, incoming_context
 from .display_name import display_name, lead_display_name
-from .events import MsgType, QuestState, RoomState, SocietyEnvelope, Tier, now_ms
+from .events import (
+    ExecutionEnvironment,
+    MsgType,
+    QuestState,
+    RoomState,
+    SocietyEnvelope,
+    Tier,
+    now_ms,
+)
+from .failure_reasons import FailureReason
 from .focus import derive_approval_rules, derive_focus
 from .learning import AgentSkills, LearningPass, TurnDigest, default_creator_factory
 from .memory import SocietyMemory
@@ -50,16 +61,20 @@ from .roster import (
     LEAD_AGENT_ROW_NAME,
     AgentRecord,
     Roster,
+    RosterError,
+    canonical_session_id,
     conversation_session_id,
 )
 from .scheduler import DeliverHook, SocietyScheduler
 from .seat_preflight import preflight_seat
 from .store import SocietyStore
-from .world_feed import WorldFeed
 
 log = logging.getLogger(__name__)
 
 __all__ = ["SocietyRuntime", "current_runtime", "set_current_runtime"]
+
+#: Key of a request's payload: the mark (``safety.bypass``) its answer brings back. Set in code.
+ANSWER_ORDER_KEY: Final[str] = "answer_order"
 
 _DB_NAME = "society.db"
 _CLOSE_TASK_TIMEOUT_S = 2.0
@@ -217,10 +232,7 @@ class SocietyRuntime:
         self.roster = Roster(self.store)
         self.roster.default_approval_mode = self.default_approval_mode
         self.rooms = Rooms(self.store)
-        from .meetings import Meetings
-
-        self.meetings = Meetings(self)
-        self.approvals = Approvals(self.store)
+        self.approvals = Approvals(self.store, on_parked_answer=self._parked_call_answered)
         self.browser = BrowserJobs(self._data_dir)
         self.scheduler = SocietyScheduler(
             self.store,
@@ -254,13 +266,6 @@ class SocietyRuntime:
         self._answered_inline: dict[str, None] = {}
         #: The Quest Board: the person's jobs, routed to one taker, read back off the board.
         self.quests = Quests(self)
-        from .team_lead import TeamLeads
-
-        #: Team leads: a member that manages its team toward the person's goals.
-        self.team_leads = TeamLeads(self, publish=event_publish)
-        #: Speech on the board, projected onto the island: two agents talking
-        #: turn to each other, two agents apart call across the map.
-        self.world_feed = WorldFeed(self, publish=event_publish)
         #: Roster rows the society surface read for a turn - the sync tool
         #: filter reads them here (the briefing fills the cache first).
         self._agent_cache: dict[str, AgentRecord] = {}
@@ -353,7 +358,6 @@ class SocietyRuntime:
             self.bridge.attach(bus)
         self.checkpoints.attach()
         self.quests.attach()
-        self.world_feed.attach()
         await self.seed_lead()
         self._require_open_owner()
         # Warm the roster snapshot so the lead card (lead_card.py) — a
@@ -371,8 +375,6 @@ class SocietyRuntime:
         from .boot_sweep import sweep_interrupted_runs
 
         await sweep_interrupted_runs(self)
-        # After the roster: the lead prompts read names off its snapshot.
-        await self.team_leads.start()
         self._require_open_owner()
         self._started = True
         self._delivery_task = asyncio.create_task(self._deliver_pending())
@@ -651,8 +653,6 @@ class SocietyRuntime:
             cleanup.push_async_callback(self.store.close)
             cleanup.push_async_callback(asyncio.to_thread, self.conversations.close)
             for release in (
-                self.world_feed.detach,
-                self.team_leads.detach,
                 self.quests.detach,
                 self.checkpoints.detach,
                 self.bridge.detach,
@@ -660,7 +660,6 @@ class SocietyRuntime:
             ):
                 cleanup.callback(release)
             cleanup.push_async_callback(self.browser.close)
-            cleanup.push_async_callback(self.meetings.close)
             for attribute in ("_delivery_unsubscribe", "_lead_incoming_unsubscribe"):
                 unsubscribe = getattr(self, attribute)
                 if unsubscribe is not None:
@@ -730,24 +729,6 @@ class SocietyRuntime:
             "ok",
             "completed",
         }
-        if completion.turn.direct_user:
-            from .surface import agent_id_of
-
-            owner = agent_id_of(session.session_id)
-            if owner and self.team_leads.group_led_by(owner) is not None:
-                # The person's own turn in a team lead's chat: a goal the lead
-                # acted on in it is followed up like a managing turn.
-                final = next(
-                    (
-                        str(e.get("payload", {}).get("text") or "")
-                        for e in reversed(events)
-                        if e.get("kind") == "assistant_text"
-                    ),
-                    "",
-                )
-                self.background(
-                    self.team_leads.person_turn_ended(owner, ok=finished, final=final)
-                )
         if not finished:
             return
         names = {
@@ -765,15 +746,6 @@ class SocietyRuntime:
             # These turns already have a successful durable-write receipt.
             # Reviewing them again wastes a model call and can
             # duplicate a standing instruction as a conflicting memory.
-            return
-        if self.meetings.is_contributing(session.session_id):
-            # A meeting contribution is a read-only reply in a shared round,
-            # often a silent pass; reviewing each one would add a model call
-            # per member to every message the person sends.
-            return
-        if self.team_leads.is_managing(session.session_id):
-            # A lead's managing turn hands out and checks work; a review after
-            # each one would add a model call to every step of every goal.
             return
         window_key = ""
         if completion.turn.direct_user:
@@ -901,6 +873,11 @@ class SocietyRuntime:
         self._watchers.add(task)
         task.add_done_callback(self._watchers.discard)
         return task
+
+    def _parked_call_answered(self, item: Approval) -> None:
+        from .parked_calls import answered
+
+        self.background(answered(self, item))
 
     async def post_chat_notice(self, agent: AgentRecord, payload: dict[str, Any]) -> None:
         """A society notice in the agent's own chat — proposals, routine results,
@@ -1057,18 +1034,13 @@ class SocietyRuntime:
         if not runner:
             runner = "chat" if self._get_chat() is not None else "mission"
         if runner == "mission":
+            if target.execution_environment == ExecutionEnvironment.SANDBOX:
+                raise RosterError(
+                    FailureReason.BLOCKED_BY_POLICY, "a sandbox agent's work stays in its sandbox"
+                )
             if reply_policy(env) != "always":
                 raise RuntimeError("this reply policy requires an available agent chat service")
             return await self._dispatch_mission(target, env)
-        from .team_lead import TRACE_PREFIX as TEAM_TRACE_PREFIX
-
-        if (
-            self.team_leads.group_led_by(target.agent_id) is not None
-            and not env.trace_id.startswith(TEAM_TRACE_PREFIX)
-        ):
-            # Work handed to a team lead is a goal for its team: the lead
-            # plans, assigns and answers this assignment with its report.
-            return await self.team_leads.accept_assignment(target, env)
         return await self._dispatch_chat(target, env)
 
     def _drill_seconds(self, key: str) -> float:
@@ -1094,7 +1066,7 @@ class SocietyRuntime:
         svc = self._get_chat()
         if svc is None:
             raise RuntimeError("agent chat service unavailable: the society cannot start work")
-        from .chat_binding import ensure_session, frame_assignment
+        from .chat_binding import carried_origin, ensure_session, frame_assignment
 
         # Work Jarvis or a teammate hands out runs in the agent's one chat; the
         # chat shows the framed assignment as a delegation card from its sender.
@@ -1117,16 +1089,17 @@ class SocietyRuntime:
             )
         )
         try:
-            turn_id = await svc.send(
-                session.session_id,
-                frame_assignment(env, sender_name),
-                **({"read_only": True} if env.payload.get("read_only") is True else {}),
-                **(
-                    {"direct_user": False}
-                    if getattr(svc, "supports_turn_completion", False)
-                    else {}
-                ),
-            )
+            with carried_origin(env.payload, target.agent_id):
+                turn_id = await svc.send(
+                    session.session_id,
+                    frame_assignment(env, sender_name),
+                    **({"read_only": True} if env.payload.get("read_only") is True else {}),
+                    **(
+                        {"direct_user": False}
+                        if getattr(svc, "supports_turn_completion", False)
+                        else {}
+                    ),
+                )
         except Exception:
             svc.unsubscribe(session.session_id, queue)
             raise
@@ -1407,8 +1380,13 @@ class SocietyRuntime:
         }
         if language in MISSION_LANGUAGES:
             kwargs["language"] = language
+        stops = self.store.stops
         mission_id = await manager.dispatch(**kwargs)
         self._owners[str(mission_id)] = target.agent_id
+        if await self.store.stopped_since(stops):
+            # Pressed while the mission was being created: the stop did not see it.
+            await manager.cancel(mission_id)
+            raise RuntimeError("the society is halted")
         return str(mission_id)
 
     # ------------------------------------------------------------ controls
@@ -1453,7 +1431,6 @@ class SocietyRuntime:
         await self.store.set_kill_switch(True)
         building_paused = _pause_self_build()
         halted = await self.scheduler.halt_all()
-        goals_paused = await self.team_leads.halt()
         await self._cancel_active_society_chats()
         await self.browser.close()
         settled = 0
@@ -1474,7 +1451,6 @@ class SocietyRuntime:
             "runs_halted": halted,
             "rooms_settled": settled,
             "missions_cancelled": killed,
-            "team_goals_paused": goals_paused,
             "self_build_paused": building_paused,
         }
 
@@ -1499,6 +1475,37 @@ class SocietyRuntime:
             # The frontend offers the lead's team card once; this says whether
             # that offer has already been made (seeds.ONBOARDING_KEY).
             "onboarding_done": await self.store.get_meta("onboarding_done", "0") == "1",
+        }
+
+    async def cause_of_turn(self) -> str | None:
+        """The message on the board that started the running turn, if one did."""
+        incoming = incoming_context.get()
+        event = await self.store.get_event(incoming.message_id) if incoming else None
+        return event.event_id if event is not None else None
+
+    async def _marks_of_the_work(
+        self, msg_type: MsgType, from_agent: str, parent_event_id: str | None
+    ) -> dict[str, Any]:
+        """The delivery loop starts the receiver's turn in a context of its own, so the message
+        carries that nobody watches the work it belongs to (``chat_binding``). So does the work
+        of a chat that asks: it asks wherever it lands (``safety.bypass``)."""
+        unattended, order = unattended_origin(None), handed_on()
+        # Kept for the answer: the mark the asking chat was given itself. Its own mode is none,
+        # because the answer goes on in that chat, where the mode is read again.
+        kept = {ANSWER_ORDER_KEY: handed_on(in_chat=canonical_session_id(from_agent))}
+        # An answer goes on with the work of whoever asked, so it brings the marks of the request.
+        # Those of the chat that answers count only when that work comes from outside.
+        if msg_type is MsgType.ANSWER and parent_event_id is not None:
+            if (request := await self.store.get_event(parent_event_id)) is not None:
+                asked, kept = request.payload, {}
+                unattended = unattended or str(asked.get(AUTONOMY_ORIGIN_KEY) or "")
+                order = joined(
+                    asked.get(ANSWER_ORDER_KEY, asked), order if started_outside() else {}
+                )
+        return {
+            **({AUTONOMY_ORIGIN_KEY: unattended} if unattended else {}),
+            **order,
+            **(kept if order else {}),
         }
 
     async def say(
@@ -1529,6 +1536,10 @@ class SocietyRuntime:
             body["parent_span_id"] = parent_span
             body["root_span_id"] = traces.root_for(parent_span)
         body["origin"] = traces.trace_prefix(turn)
+        body.pop(ANSWER_ORDER_KEY, None)
+        body.update(await self._marks_of_the_work(msg_type, from_agent, parent_event_id))
+        if msg_type is MsgType.ASSIGN and parent_event_id is None:
+            parent_event_id = await self.cause_of_turn()
         outgoing = SocietyEnvelope(
             msg_type=msg_type,
             from_agent=from_agent,
