@@ -58,6 +58,9 @@ describe("the primary control", () => {
     // Queued all the same (on github.com), it may merge at its turn: it shows the queue.
     expect(control({ neverMerged: true, isInMergeQueue: true, mergeQueueEntry: { position: 1 } })).toBe("queued");
     expect(control({ neverMerged: true, mergeQueueEntry: { position: 2 } })).toBe("queued");
+    // Armed for auto-merge all the same (on github.com), GitHub merges it once its checks
+    // pass: it shows that, never "Never merged".
+    expect(control({ neverMerged: true, autoMergeRequest: { mergeMethod: "SQUASH" } })).toBe("armed");
     expect(control({ ...withChecks({ name: "slow", status: "IN_PROGRESS" }), viewerCanEnableAutoMerge: false })).toBe("merge");
   });
 

@@ -91,6 +91,7 @@ describe("folio strings", () => {
       "ide_pr.never_merged",
       "ide_pr.never_merged_hint",
       "ide_pr.never_merged_queued_hint",
+      "ide_pr.never_merged_armed_hint",
     ];
     for (const [lang, main] of LANGS.slice(1)) {
       const target = leaves(main);

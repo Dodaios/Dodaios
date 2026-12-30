@@ -101,9 +101,12 @@ export function primaryControl(pr: Detail, checks: ChecksState): PrimaryControl 
   if (pr.state === "MERGED") return "merged";
   if (pr.state === "CLOSED") return "closed";
   // A feature bet's prototype is looked at, never merged: nothing here moves it toward a merge.
-  // Put into the merge queue all the same, it may merge at its turn: it shows that, and the
-  // way out of the queue stays.
-  if (pr.neverMerged) return pr.isInMergeQueue || pr.mergeQueueEntry ? "queued" : "never";
+  // Put into the merge queue or armed for auto-merge all the same (on github.com), it may
+  // merge: it shows that, and the way out (the queue's, auto-merge's) stays in the menu.
+  if (pr.neverMerged) {
+    if (pr.isInMergeQueue || pr.mergeQueueEntry) return "queued";
+    return pr.autoMergeRequest ? "armed" : "never";
+  }
   if (pr.mergeable === "CONFLICTING") return "resolve";
   if (pr.isDraft) return pr.viewerCanUpdate ? "ready" : null;
   if (pr.isInMergeQueue || pr.mergeQueueEntry) return "queued";

@@ -246,6 +246,22 @@ describe("the Pull request tab", () => {
     await waitFor(() => expect(posts[0]).toMatchObject({ action: "DEQUEUE" }));
   });
 
+  it("shows a prototype armed for auto-merge as armed, with the way to turn it off", async () => {
+    current = detail({ neverMerged: true, autoMergeRequest: { mergeMethod: "SQUASH" }, viewerCanDisableAutoMerge: true });
+    mount();
+    const armed = await screen.findByTestId("pr-state-armed");
+    expect(armed.textContent).toBe("Auto-merge on");
+    expect(screen.queryByTestId("pr-state-never-merged")).toBeNull();
+    fireEvent.mouseEnter(armed.parentElement as HTMLElement);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("turn auto-merge off with Disable auto-merge");
+    fireEvent.mouseLeave(armed.parentElement as HTMLElement);
+    fireEvent.click(screen.getByTestId("pr-more"));
+    const menu = screen.getByTestId("pr-menu");
+    for (const item of ["pr-menu-merge", "pr-menu-enable", "pr-method-squash"]) expect(within(menu).queryByTestId(item)).toBeNull();
+    fireEvent.click(within(menu).getByTestId("pr-menu-disable"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "DISABLE" }));
+  });
+
   it("offers no auto-merge to a queued prototype, also to someone who cannot merge", async () => {
     const reader = { ...detail().repository, viewerPermission: "READ" };
     current = detail({ neverMerged: true, isInMergeQueue: true, repository: reader, viewerCanEnableAutoMerge: true });

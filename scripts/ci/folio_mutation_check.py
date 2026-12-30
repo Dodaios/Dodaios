@@ -2864,6 +2864,15 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     # Round 4: a bet's cells, a git that cannot read, a pull request GitHub no longer knows.
     Mutant(
+        "bet-armed-prototype-left-armed",
+        "bets",
+        "review.py",
+        "    if not released and pull.auto_merge:\n",
+        "    if not released and pull.auto_merge and not _never_merged(deps, run):\n",
+        (f"{_BETS}::test_folio_turns_auto_merge_off_on_a_prototypes_pull_request",),
+        "Folio turns auto-merge off on a prototype's pull request armed on github.com",
+    ),
+    Mutant(
         "bet-measure-of-another-shape-read",
         "bets",
         "bets.py",

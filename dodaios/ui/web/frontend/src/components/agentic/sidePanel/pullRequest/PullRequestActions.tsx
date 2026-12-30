@@ -114,7 +114,7 @@ export function PrimaryAction({ pr, control, method, pending, run }: {
     </QuickTooltip>;
   }
   if (control === "armed") {
-    return <QuickTooltip side="bottom" content={t("armed_hint")}>
+    return <QuickTooltip side="bottom" content={t(pr.neverMerged ? "never_merged_armed_hint" : "armed_hint")}>
       <Badge testId="pr-state-armed" tone={cn("border-border", PULL_REQUEST_TONE.open)} icon={<StateIcon pr={pr} />}>{t("armed")}</Badge>
     </QuickTooltip>;
   }

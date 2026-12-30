@@ -143,6 +143,9 @@ at, never merged: its pull request shows **Never merged** instead of the merge b
 and a merge of it is refused, also of one its coding agent opened while it works. Put
 into the merge queue on GitHub, it shows its place in the queue, with **Remove from
 queue** under **…**; Ideas & Implementation takes it out of the queue as well.
+With auto-merge turned on at GitHub, it shows **Auto-merge on**, because GitHub
+would merge it once its checks pass: turn it off with **Disable auto-merge** under
+**…**. Ideas & Implementation turns it off at its next look too.
 
 ## Keep Many Chats in Order
 

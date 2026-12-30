@@ -3740,6 +3740,19 @@ def test_folios_damaged_file_never_fails_the_ides_pull_requests(
     assert sum("prototypes not read for the IDE" in line for line in told) == expected
 
 
+async def test_folio_turns_auto_merge_off_on_a_prototypes_pull_request(world: World) -> None:
+    """Armed for auto-merge on github.com, a prototype's pull request would merge once its
+    checks pass: Folio's next look turns auto-merge off, as it does for every pull request
+    the person has not approved, and a prototype's never is (docs/folio.md)."""
+    store, host, deps = world.store, world.host, world.deps
+    _bet, run, pull = await prototype_on_github(world, "passing")
+    host.set(pull.number, auto_merge=True)
+    await review.watch(deps)
+    assert ("hold", pull.number) in host.calls and not host.pulls[pull.number].auto_merge
+    assert ("merge", pull.number) not in host.calls
+    assert (store.run(run.id) or run).state == "review"
+
+
 async def test_folio_takes_a_prototypes_pull_request_out_of_the_merge_queue(
     world: World,
 ) -> None:

@@ -517,6 +517,7 @@
     "never_merged": "Nunca é mesclado",
     "never_merged_hint": "O protótipo de uma aposta é visto, nunca mesclado. A aposta continua no Folio.",
     "never_merged_queued_hint": "O protótipo de uma aposta nunca é mesclado: tire-o com Remover da fila no menu …. O Folio também o tira na próxima passagem.",
+    "never_merged_armed_hint": "O protótipo de uma aposta nunca é mesclado: desligue o auto-merge com Desativar auto-merge no menu …. O Folio também o desliga na próxima passagem.",
     "queued": "Na fila de mesclagem",
     "queued_at": "Fila de mesclagem #{position}",
     "queued_hint": "O GitHub mescla quando chegar a vez na fila de mesclagem.",

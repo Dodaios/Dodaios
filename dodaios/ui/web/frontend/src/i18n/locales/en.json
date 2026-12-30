@@ -517,6 +517,7 @@
     "never_merged": "Never merged",
     "never_merged_hint": "A feature bet's prototype is looked at, never merged. Its bet goes on in Folio.",
     "never_merged_queued_hint": "A feature bet's prototype is never merged: take it out with Remove from queue in the … menu. Folio takes it out on its next pass too.",
+    "never_merged_armed_hint": "A feature bet's prototype is never merged: turn auto-merge off with Disable auto-merge in the … menu. Folio turns it off on its next pass too.",
     "queued": "In merge queue",
     "queued_at": "Merge queue #{position}",
     "queued_hint": "GitHub merges this when its turn in the merge queue comes.",

@@ -950,8 +950,18 @@ that way is one merged anyway. Put into the merge queue on github.com, a
 prototype's pull request shows "In merge queue" with "Remove from queue" in
 the tab, never "Never merged" (it may merge at its turn), and Folio's next
 look, in review, while it is built or after a step stopped it, takes it out of
-the queue ("Took the pull request out of the merge queue: ..." in its history). A
-prototype merged anyway, on github.com or by git outside Folio, is no
+the queue ("Took the pull request out of the merge queue: ..." in its history).
+Armed for auto-merge on github.com, it shows "Auto-merge on" (GitHub merges it
+once its checks pass), never "Never merged", with the hint to turn it off with
+"Disable auto-merge" in the tab's menu, and no merge, auto-merge or merge
+method. Folio turns auto-merge off itself too: its next look in review, or
+while the prototype is built, holds it as it holds every pull request the
+person has not approved (`review._keep_held`, `review.hold_building`), and a
+prototype's approval is always refused, so every look holds it; after a step
+stopped it, its close ends auto-merge with it. Folio does this without asking,
+as it takes a prototype out of the merge queue, because a merge would put the
+prototype into the product without its switch; the hint is there because
+GitHub may merge it before that look. A prototype merged anyway, on github.com or by git outside Folio, is no
 prototype to try: its change is in the product without a switch. The go
 before the trial refuses it (`bet_prototype_merged`), the next pass ends the
 bet `shelved` with code `prototype_merged` (the project is free for the next
