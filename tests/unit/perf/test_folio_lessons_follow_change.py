@@ -102,7 +102,7 @@ def _history(path: Path) -> FolioStore:
     )
     for table in ("cell_ends", "lesson_ends", "lesson_runs", "run_ends"):
         db.execute(f"DROP TABLE {table}")
-    db.execute("DELETE FROM meta WHERE key = 'lessons_counted'")
+    db.execute("DELETE FROM meta WHERE key LIKE 'lessons_counted%'")
     db.commit()
     db.close()
     return FolioStore(path)

@@ -40,9 +40,10 @@ class OldCounts:
 
 def count(lessons: list[OldLesson], runs: Iterable[OldRun]) -> OldCounts:
     """The counts ``lessons`` and ``runs`` give, each run read once: each cell's ended runs;
-    per lesson the runs whose prompts held it, in the order they were opened, the runs with
-    no record of their prompts that started before it was written, and the run it came
-    from, left out. A lesson no longer there is counted for nothing."""
+    per lesson the runs whose first prompt held it, in the order they were opened, an
+    earlier version's runs (``held`` ``None``) that started before it was written, and the
+    run it came from, left out. A lesson no longer there is counted for nothing. Which runs
+    count at all, and so get a ``clean``, is ``FolioStore._end``'s rule."""
     found = OldCounts()
     by_project: dict[str, list[tuple[int, int]]] = {}
     taught: dict[str, list[tuple[int, int]]] = {}
@@ -79,8 +80,8 @@ def _ended(
     run: OldRun,
 ) -> None:
     """Count one ended run: for its cell, as ``run_ends`` keeps it, and for the lessons
-    whose counts do not depend on when they were written; one with no record of its
-    prompts is kept in ``bare`` for those that do."""
+    whose counts do not depend on when they were written; an earlier version's run is kept
+    in ``bare`` for those that do."""
     project, run_id, started, cell, clean, held = run
     good, kept = int(bool(clean)), held is not None
     found.ends.append((project, started, run_id, cell, good, int(kept)))

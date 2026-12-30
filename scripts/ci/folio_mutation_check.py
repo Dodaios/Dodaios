@@ -953,13 +953,26 @@ MUTANTS: tuple[Mutant, ...] = (
         "open-runs-counted-against-it",
         "lessons",
         "lesson_worth.py",
-        "            counted[run.cell][side] += side == 0\n",
-        "            counted[run.cell][side] += 0\n",
+        "            counted[run.cell][0] += 1  # merged as built with it\n",
+        "            counted[run.cell][0] += 0  # merged as built with it\n",
+        (
+            f"{_WORTH}::"
+            "test_a_look_whose_runs_that_ended_are_too_few_is_spent_whatever_the_open_ones_do",
+        ),
+        "a run with the lesson that has not ended counts as merged as built, as it would like",
+    ),
+    Mutant(
+        "open-run-without-it-counted-merged",
+        "lessons",
+        "lesson_worth.py",
+        "            counted[run.cell][3] += 1  # not merged without it\n",
+        "            counted[run.cell][3] += 1  # not merged without it\n"
+        "            counted[run.cell][2] += 1\n",
         (
             f"{_WORTH}::"
             "test_a_run_still_open_two_weeks_after_it_opened_counts_as_the_lesson_would_like_it",
         ),
-        "a run that has not ended counts as the lesson would most like it, so it can only keep it",
+        "a run without the lesson that has not ended counts as not merged, as it would like",
     ),
     Mutant(
         "better-from-runs-not-ended",
@@ -1078,6 +1091,151 @@ MUTANTS: tuple[Mutant, ...] = (
         "            self._conn.commit()\n",
         (f"{_WORTH}::test_a_migration_broken_off_anywhere_is_done_whole_on_the_next_open",),
         "nothing of the migration is kept before all of it is",
+    ),
+    Mutant(
+        "prompt-failure-counted-without",
+        "lessons",
+        "store.py",
+        "        if held is None and run.started_ms >= self._counted_at:\n"
+        "            return None\n",
+        "        if False:\n            return None\n",
+        (
+            f"{_WORTH}::test_a_run_that_failed_before_its_prompt_was_sent_counts_on_neither_side",
+            f"{_WORTH}::test_runs_that_failed_before_their_prompt_do_not_hide_a_worse_record",
+        ),
+        "a run that ended before its prompt was sent counts on neither side",
+    ),
+    Mutant(
+        "earlier-version-runs-dropped",
+        "lessons",
+        "store.py",
+        "        if held is None and run.started_ms >= self._counted_at:\n",
+        "        if held is None:\n",
+        (f"{_WORTH}::test_worth_counts_runs_with_it_and_without_it",),
+        "an earlier version's runs, which kept no record, count without a lesson they preceded",
+    ),
+    Mutant(
+        "first-count-forgotten",
+        "lessons",
+        "store.py",
+        "            self._counted_at = int(counted[0]) if counted else now_ms()\n",
+        "            self._counted_at = now_ms()\n",
+        (
+            f"{_WORTH}::"
+            "test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_again",
+        ),
+        "which runs are an earlier version's is fixed when the file is first counted",
+    ),
+    Mutant(
+        "open-run-before-its-prompt-left-out",
+        "lessons",
+        "lesson_worth.py",
+        "    return 2 if run.started_ms >= counted_at or run.started_ms < lesson.ts_ms else None\n",
+        "    return 2 if run.started_ms < lesson.ts_ms else None\n",
+        (
+            f"{_WORTH}::"
+            "test_a_run_whose_prompt_was_not_sent_in_two_weeks_counts_as_a_failure_without_it",
+        ),
+        "a run whose prompt was not sent in two weeks counts as a failure without the lesson",
+    ),
+    Mutant(
+        "look-reads-at-two-moments",
+        "lessons",
+        "lesson_worth.py",
+        "            taken = _look(found, now)\n",
+        "            kept = store.lesson_ends([lesson.id]).get(lesson.id, {})\n"
+        "            taken = _look(__import__('dataclasses').replace(found, kept=kept), now)\n",
+        (f"{_WORTH}::test_a_look_reads_its_counts_at_one_moment_while_runs_end",),
+        "everything one look reads is read at one moment, while runs end",
+    ),
+    Mutant(
+        "page-reads-at-two-moments",
+        "lessons",
+        "lesson_worth.py",
+        "    kept, ends = store.kept_counts(lessons)\n",
+        "    kept = store.lesson_ends([x.id for x in lessons])\n"
+        "    ends = {x.project: store.cell_ends(x.project) for x in lessons}\n",
+        (f"{_WORTH}::test_the_page_reads_a_lessons_counts_at_one_moment_while_runs_end",),
+        "the page reads a lesson's counts at one moment, while runs end",
+    ),
+    Mutant(
+        "open-runs-fill-a-side",
+        "lessons",
+        "lesson_worth.py",
+        "    short = min(worth.runs_with - imputed_with, worth.runs_without - imputed_without)",
+        "    short = min(worth.runs_with, worth.runs_without)",
+        (
+            f"{_WORTH}::"
+            "test_a_look_whose_runs_that_ended_are_too_few_is_spent_whatever_the_open_ones_do",
+        ),
+        "a side needs 8 runs that ended: runs still open never fill one",
+    ),
+    Mutant(
+        "later-prompt-joins-its-lessons",
+        "lessons",
+        "store.py",
+        "                if first is None:\n"
+        "                    self._opened_with(lesson, run.id)\n",
+        "                if True:\n                    self._opened_with(lesson, run.id)\n",
+        (f"{_WORTH}::test_a_run_counts_for_the_lessons_of_its_first_prompt_only",),
+        "a run takes its place in the order of runs of its first prompt's lessons only",
+    ),
+    Mutant(
+        "later-prompt-rewrites-the-record",
+        "lessons",
+        "store.py",
+        "            held = sorted({*map(int, lessons)} if first is None else first)\n",
+        "            held = sorted({*map(int, lessons), *(first or ())})\n",
+        (f"{_WORTH}::test_a_run_counts_for_the_lessons_of_its_first_prompt_only",),
+        "a run counts for the lessons of its first prompt only",
+    ),
+    Mutant(
+        "downgrade-not-counted-again",
+        "lessons",
+        "store.py",
+        "            if counted is None or (through[0] or 0) > (through[1] or 0):\n",
+        "            if counted is None:\n",
+        (
+            f"{_WORTH}::"
+            "test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_again",
+        ),
+        "a file an earlier version wrote runs to since is counted again",
+    ),
+    Mutant(
+        "every-open-counts-again",
+        "lessons",
+        "store.py",
+        "            self._counted_through(run.updated_ms)\n",
+        "",
+        (
+            f"{_WORTH}::"
+            "test_runs_an_earlier_version_wrote_since_are_counted_when_this_one_opens_again",
+        ),
+        "a file this version wrote every run of is not counted again when it opens",
+    ),
+    Mutant(
+        "tie-counted-as-before",
+        "lessons",
+        "store.py",
+        '"project = ? AND ts_ms > ? AND run != ?",',
+        '"project = ? AND ts_ms >= ? AND run != ?",',
+        (
+            f"{_WORTH}::"
+            "test_a_run_that_started_as_its_lesson_was_written_counts_the_same_kept_and_counted_again",
+        ),
+        "a lesson written the millisecond a run started counts as written first, as it ends",
+    ),
+    Mutant(
+        "old-file-tie-counted-as-before",
+        "lessons",
+        "old_counts.py",
+        "before = bisect_left(times, ts)",
+        "before = bisect_left(times, ts + 1)",
+        (
+            f"{_WORTH}::"
+            "test_a_run_that_started_as_its_lesson_was_written_counts_the_same_kept_and_counted_again",
+        ),
+        "a lesson written the millisecond a run started counts as written first, counted again",
     ),
     Mutant(
         "looks-counted-wrong",
@@ -1243,7 +1401,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "old-file-not-counted",
         "lessons",
         "store.py",
-        "                self._count_ends()\n",
+        "                self._count_ends(int(through[0] or 0))\n",
         "                pass\n",
         (f"{_WORTH}::test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say",),
         "a file from before lessons were counted as runs end gets the counts its runs say",
@@ -1291,18 +1449,18 @@ MUTANTS: tuple[Mutant, ...] = (
         "page-reads-no-cells",
         "lessons",
         "lesson_worth.py",
-        "ends = {project: store.cell_ends(project)"
-        " for project in {lesson.project for lesson in lessons}}",
-        "ends = {project: {} for project in {lesson.project for lesson in lessons}}",
+        "    kept, ends = store.kept_counts(lessons)\n",
+        "    kept, ends = store.kept_counts(lessons)\n"
+        "    ends = {project: {} for project in ends}\n",
         (f"{_WORTH}::test_get_api_folio_names_the_last_look_and_keeps_its_verdict_until_the_next",),
         "GET /api/folio counts an active lesson's runs from its project's kept counts",
     ),
     Mutant(
         "lesson-judged-only-in-its-own-cell",
         "lessons",
-        "lesson_worth.py",
-        "return tuple(sorted({lesson.cell, *lesson.shown_in})) if lesson.cell else ()",
-        "return (lesson.cell,) if lesson.cell else ()",
+        "store.py",
+        "return tuple(sorted({self.cell, *self.shown_in})) if self.cell else ()",
+        "return (self.cell,) if self.cell else ()",
         (f"{_WORTH}::test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of",),
         "a lesson is judged in its own cell and in every cell it was put in front of",
     ),
@@ -1310,8 +1468,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "lesson-of-the-project-counted-nowhere",
         "lessons",
         "lesson_worth.py",
-        "for cell in applies_in(lesson) or tuple(sorted(ends)):",
-        "for cell in applies_in(lesson):",
+        "for cell in lesson.applies_in or tuple(sorted(ends)):",
+        "for cell in lesson.applies_in:",
         (
             f"{_WORTH}::test_the_page_counts_a_lesson_in_every_cell_it_was_shown_in_not_its_origin_run",
         ),

@@ -8,8 +8,9 @@ Every lesson in ``folio.db`` (``store.py``, table ``lessons``) carries:
 * the **run** it came from;
 * its **uses**: how many prompts sent to a coding agent held it, and **shown_in**:
   the cells of the runs those prompts were for. The run keeps which lessons its
-  prompt held (``data["lessons"]``). All are written only once the prompt was
-  sent (``FolioStore.offered``);
+  first prompt held (``data["lessons"]``); a later prompt that starts its coding
+  agent again (its chat was lost) is a use, and changes nothing the run counts
+  for. All are written only once the prompt was sent (``FolioStore.offered``);
 * its **state**: ``active``, or ``archived`` with the counts that archived it.
 
 **Scope.** A run is offered the lessons of its own cell that share its words,
@@ -17,7 +18,7 @@ best first; lessons from elsewhere in the project only when none of its own
 cell does (``FolioStore.offer``). An archived lesson is never offered.
 
 **Where it applies**: its own cell and every cell it was put in front of
-(:func:`applies_in`); every cell of the project for a lesson without one. A run's
+(``Lesson.applies_in``); every cell of the project for a lesson without one. A run's
 cell is the one it was started in (``Run.cell``), whatever happens to its
 proposal later: the cell it is offered lessons for, the one a lesson it taught is
 of, and the one it is counted in.
@@ -25,12 +26,17 @@ of, and the one it is counted in.
 **Worth**, in counts (:func:`counts`). Among the settled runs of the cells it
 applies in, leaving out the run it came from:
 
-* *with it*: the runs whose prompt held it;
-* *without it*: the runs whose prompt was written down without it, and the runs
-  with no record of their prompt that started before it existed.
+* *with it*: the runs whose first prompt held it;
+* *without it*: the runs whose first prompt was written down without it, and an
+  earlier version's runs that started before it existed. An earlier version kept
+  no record of what a prompt held; its runs are those that started before the
+  file was first counted (``meta`` ``lessons_counted_at``).
 
-A run that started after the lesson with no record of its prompt is counted on
-neither side. Each side reads "x of n merged as built", in all and cell by cell.
+On neither side: a run of this version that ended before its prompt was sent
+(its worktree could not be made, its proposal was gone, no coding CLI started),
+as a stopped run, and an earlier version's run that started after the lesson.
+Each side reads "x of n merged as built", in all and cell by cell. A lesson
+written in the millisecond a run started counts as written first.
 The counts are kept as runs end (``FolioStore._add_end``: ``cell_ends`` per cell,
 ``lesson_ends`` per lesson and cell, ``run_ends`` per run in the order runs were
 opened), over every run however old, so reading them costs the cells a lesson
@@ -38,18 +44,27 @@ applies in and what changed, never the history, and no count rests on the newest
 runs and proposals the overview lists.
 
 **Judged at fixed looks** (:func:`review`). Look 1 takes the first 8 runs whose
-prompts held the lesson, in the order they were opened (``lesson_runs``, by
+first prompt held the lesson, in the order they were opened (``lesson_runs``, by
 ``started_ms``, then id), look 2 the first 16, look 3 the first 32, ...
 (:data:`MIN_RUNS`, doubling; :func:`look_at`): which runs a look takes is fixed
-when they open, before anything is known of how they end. It compares them with
-the runs of the same cells opened before the last of them, and is taken only
-once each of these runs has ended (:func:`_look`), so a failure that ends at
-once is not counted before a change that waits a day for the person. A run
-stopped before it ended counts on neither side: the look does not see a lesson
-that changes how often runs are stopped. A run still open :data:`WAIT_MS` after
-it was opened no longer holds the look back: it counts as merged as built when
-it held the lesson and as not merged when it did not, which can only keep the
-lesson, and such a look never reads "better".
+when their first prompt is sent, before anything is known of how they end. It
+compares them with the runs of the same cells opened before the last of them, and
+is taken only once each of these runs has ended (:func:`_look`), so a failure
+that ends at once is not counted before a change that waits a day for the
+person. Everything a look reads is read at one moment, under one hold of the
+store's lock (``FolioStore.look_counts``), so a run ending meanwhile is in all of
+it or none. A lesson is judged on the runs it leaves to end: a run stopped
+before it ended, or one that ended before its prompt was sent, counts on neither
+side, so a lesson that turns runs that would be stopped into failures reads
+worse than it is, and one that turns failures into stops reads better. A run
+still open :data:`WAIT_MS` after it was opened no longer holds the look back: it
+counts as merged as built when it held the lesson and as not merged when it did
+not (or its prompt was not sent yet), and such a look never reads "better". A
+side needs 8 runs that ended: a look short of them is spent. So whatever such a
+run turns out to be (merged, corrected, closed, failed, stopped, or failed before
+its prompt), the look archives a lesson only if the look on how it really ended
+would, but for a run whose first prompt, sent more than two weeks after it
+opened, holds the lesson: that changes which runs the look takes.
 
 Each look holds the split to a bar of its own (:func:`bar`): 1 in 40 at 8 runs
 with it, 1 in 20 at 16 (:data:`CHANCE`), then half the one before, 1 in 80 at
@@ -62,9 +77,9 @@ is the same for the runs before the lesson as for the runs with it. Nothing
 here checks that: in a cell that grows harder or easier over time, the runs
 before a lesson are not a fair comparison and the 1 in 10 does not hold. In the
 simulated lives measured (``docs/folio.md``), it was archived less than once in
-20. A look whose *without* side has fewer than :data:`MIN_RUNS` runs is spent
-and reads "too few runs to say". Between looks a lesson keeps the verdict of its
-last look, with the counts it was taken on.
+20. A look with fewer than :data:`MIN_RUNS` runs that ended on either side is
+spent and reads "too few runs to say". Between looks a lesson keeps the verdict
+of its last look, with the counts it was taken on.
 
 **Archived** at a look whose runs merged as built less often with it than
 without it, rarer than the look's bar were the lesson no different from its
@@ -282,12 +297,6 @@ def _rarer(cells: tuple[Counts, ...], against: Fraction) -> bool:
     return _exact_lower_tail(cells) < against
 
 
-def applies_in(lesson: Lesson) -> tuple[str, ...]:
-    """The cells a lesson applies in: its own and every cell whose runs it was put in front
-    of. ``()`` for a lesson without a cell: it applies to every run of its project."""
-    return tuple(sorted({lesson.cell, *lesson.shown_in})) if lesson.cell else ()
-
-
 def counts(
     lesson: Lesson,
     ends: Mapping[str, tuple[int, int, int, int]],
@@ -295,11 +304,11 @@ def counts(
 ) -> Worth:
     """The worth of ``lesson`` as it stands, from the counts kept as runs end: ``ends``, its
     project's (``FolioStore.cell_ends``), and ``kept``, its own (``FolioStore.lesson_ends``).
-    In each cell it applies in, the runs without it are those whose prompt was written down,
-    less those that held it and the run it came from, and those with no record of their
-    prompt that started before it."""
+    In each cell it applies in, the runs without it are those whose first prompt was written
+    down, less those that held it and the run it came from, and an earlier version's runs
+    that started before it (``FolioStore._end`` says which runs count at all)."""
     found: list[tuple[str, int, int, int, int]] = []
-    for cell in applies_in(lesson) or tuple(sorted(ends)):
+    for cell in lesson.applies_in or tuple(sorted(ends)):
         _, _, held, held_clean = ends.get(cell, (0, 0, 0, 0))
         runs, clean, bare, bare_clean, left, left_clean = kept.get(cell, (0, 0, 0, 0, 0, 0))
         runs_without = bare + held - left - runs
@@ -310,11 +319,14 @@ def counts(
     return Worth.of(tuple(found))
 
 
-def _judged(found: Worth, look: int, *, runs: int = 0, still_open: int = 0) -> dict[str, Any]:
+def _judged(
+    found: Worth, look: int, *, runs: int = 0, still_open: int = 0, short: bool = False
+) -> dict[str, Any]:
     """What a look leaves on the lesson: its verdict, which look it was and on how many runs
     opened with the lesson, how many runs it counted though they had not ended, and the
-    counts it was taken on. A look that counted such runs never reads ``better``."""
-    verdict = found.verdict(look) if look else "too_few"
+    counts it was taken on. A look that counted such runs never reads ``better``, and one
+    whose ended runs are too few on a side (``short``) reads ``too_few``."""
+    verdict = found.verdict(look) if look and not short else "too_few"
     if verdict == "better" and still_open:
         verdict = "unclear"
     return {
@@ -332,36 +344,38 @@ def _opened(run: Run) -> tuple[int, str]:
     return run.started_ms, run.id
 
 
-def _side(lesson: Lesson, run: Run) -> int | None:
-    """Where ``run`` counts for ``lesson`` once it has ended: 0 with it (its prompts held
-    it), 2 without it (its prompts were written down without it, or it started before the
-    lesson with no record of them), ``None`` on neither side (the run it came from, or a run
-    with no record that started after it)."""
+def _open_side(lesson: Lesson, run: Run, counted_at: int) -> int | None:
+    """Where a run still open :data:`WAIT_MS` after it opened counts for ``lesson``: 0 with
+    it (its first prompt held it), 2 without it (its first prompt was written down without
+    it, its prompt was not sent yet, or it is an earlier version's run, one with no record
+    that started before the file was first counted, ``counted_at``, and before the lesson),
+    ``None`` on neither side (the run it came from, an earlier version's run that started
+    after it). Counted merged as built with it and not merged without it, the lesson would
+    most like each of them."""
     held = lessons_held(run.data)
     if run.id == lesson.run:
         return None
-    if held is not None and lesson.id in held:
-        return 0
-    return 2 if held is not None or run.started_ms < lesson.ts_ms else None
+    if held is not None:
+        return 0 if lesson.id in held else 2
+    return 2 if run.started_ms >= counted_at or run.started_ms < lesson.ts_ms else None
 
 
-def _look(
-    lesson: Lesson,
-    found: LookCounts,
-    under_way: list[Run],
-    ends: Mapping[str, tuple[int, int, int, int]],
-    kept: Mapping[str, tuple[int, int, int, int, int, int]],
-    now: int,
-) -> tuple[Worth, int] | None:
-    """The counts a look at the first runs opened with ``lesson`` is taken on (``found``),
-    and how many runs it counted though they had not ended; ``None`` while it waits. Its runs
-    without it are those of the cells it applies in opened before the last of its runs. It
-    waits until each of these runs has ended, been stopped (then it counts on neither side)
-    or been open :data:`WAIT_MS` (then it counts as the lesson would most like it: merged as
-    built with it, not merged without it)."""
-    cells = set(applies_in(lesson)) or {*ends, *(run.cell for run in under_way if run.cell)}
+def _look(found: LookCounts, now: int) -> tuple[Worth, int, bool] | None:
+    """The counts a look at the first runs opened with a lesson is taken on (``found``, read
+    at one moment), how many runs it counted though they had not ended, and whether its
+    ended runs are too few on a side; ``None`` while it waits. Its runs without it are those
+    of the cells it applies in opened before the last of its runs. It waits until each of
+    these runs has ended or been stopped, or been open :data:`WAIT_MS`. A run open that long
+    counts as the lesson would most like it: merged as built with it, not merged without it,
+    and a run whose prompt was not sent yet as not merged without it. A side whose ended runs
+    are fewer than :data:`MIN_RUNS` spends the look, so such a run never archives a lesson
+    the runs' real ends would keep, unless its first prompt, sent after those two weeks,
+    holds the lesson and so changes which runs the look takes."""
+    lesson = found.lesson
+    cells = set(lesson.applies_in) or {*found.ends, *(r.cell for r in found.under_way if r.cell)}
     cells |= set(found.with_it)
-    before = [run for run in under_way if run.cell in cells and _opened(run) <= found.last]
+    last = found.last
+    before = [run for run in found.under_way if run.cell in cells and _opened(run) <= last]
     if any(now - run.started_ms < WAIT_MS for run in before):
         return None
     counted = {cell: [0, 0, 0, 0] for cell in cells}
@@ -369,48 +383,48 @@ def _look(
         runs_with, clean_with = found.with_it.get(cell, (0, 0))
         later, later_clean = found.later.get(cell, (0, 0))
         # The runs without it as kept (``counts``), less those opened after the last of its.
-        _, _, held, held_clean = ends.get(cell, (0, 0, 0, 0))
-        runs, clean, bare, bare_clean, left, left_clean = kept.get(cell, (0, 0, 0, 0, 0, 0))
+        _, _, held, held_clean = found.ends.get(cell, (0, 0, 0, 0))
+        runs, clean, bare, bare_clean, left, left_clean = found.kept.get(cell, (0,) * 6)
         row[:] = [
             clean_with,
             runs_with,
             bare_clean + held_clean - left_clean - clean - later_clean,
             bare + held - left - runs - later,
         ]
-    still_open = 0
+    imputed_with = imputed_without = 0
     for run in before:
-        side = _side(lesson, run)
-        if side is not None:
-            counted[run.cell][side + 1] += 1
-            counted[run.cell][side] += side == 0
-            still_open += 1
+        side = _open_side(lesson, run, found.counted_at)
+        if side == 0:
+            counted[run.cell][0] += 1  # merged as built with it
+            counted[run.cell][1] += 1
+            imputed_with += 1
+        elif side == 2:
+            counted[run.cell][3] += 1  # not merged without it
+            imputed_without += 1
     rows = tuple(
         (cell, row[0], row[1], row[2], row[3])
         for cell, row in sorted(counted.items())
         if row[1] or row[3]
     )
-    return Worth.of(rows), still_open
+    worth = Worth.of(rows)
+    short = min(worth.runs_with - imputed_with, worth.runs_without - imputed_without) < MIN_RUNS
+    return worth, imputed_with + imputed_without, short
 
 
 def review(store: FolioStore, project: str, now: int) -> bool:
     """Take the look each active lesson of ``project`` is due, once the runs it takes have
     ended (:func:`_look`); keep its verdict with the counts, and archive a lesson whose
     runs ended worse with it than without it. True when a look was taken."""
-    due = store.lesson_rows(project, limit=None, state=LESSON_ACTIVE, due=MIN_RUNS)
-    if not due:
-        return False
-    under_way = store.runs_under_way(project)
-    ends = store.cell_ends(project)
-    kept = store.lesson_ends([lesson.id for lesson in due])
     took = False
-    for lesson in due:
+    for lesson in store.lesson_rows(project, limit=None, state=LESSON_ACTIVE, due=MIN_RUNS):
         size = max(lesson.due, MIN_RUNS)
         # Its looks in order, as many as its runs allow: a file from before may owe several.
-        while (found := store.look_counts(lesson, size, applies_in(lesson))) is not None:
-            taken = _look(lesson, found, under_way, ends, kept.get(lesson.id, {}), now)
+        while (found := store.look_counts(lesson.id, size)) is not None:
+            taken = _look(found, now)
             if taken is None:
                 break
-            judged = _judged(taken[0], look_at(size), runs=size, still_open=taken[1])
+            worth, still_open, short = taken
+            judged = _judged(worth, look_at(size), runs=size, still_open=still_open, short=short)
             worse = judged["verdict"] == "worse"
             store.judge_lesson(lesson.id, judged, due=2 * size, archive_at=now if worse else 0)
             took, size = True, 2 * size
@@ -423,8 +437,7 @@ def page(store: FolioStore, lessons: Sequence[Lesson]) -> list[dict[str, Any]]:
     the counts it was taken on (``too_few`` and the counts as they stand before the first),
     its counts as they stand (``now``) and how many runs opened with it its next look takes
     (``next``; 0 once archived)."""
-    kept = store.lesson_ends([lesson.id for lesson in lessons])
-    ends = {project: store.cell_ends(project) for project in {lesson.project for lesson in lessons}}
+    kept, ends = store.kept_counts(lessons)
     shown: list[dict[str, Any]] = []
     for lesson in lessons:
         now = counts(lesson, ends[lesson.project], kept.get(lesson.id, {}))

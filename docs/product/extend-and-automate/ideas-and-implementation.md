@@ -144,7 +144,10 @@ kind of work without it, by more than chance, your assistant stops giving it and
 it leaves this list. It is archived, not deleted. Your assistant checks this on
 the first 8, 16, 32 and more runs given the lesson, in the order they started,
 and only once all of them have ended, so quick failures are not counted before
-work still waiting for your review. Over its whole life, a lesson that makes no
+work still waiting for your review. Runs that were stopped, or failed before a
+coding agent was asked, count for no lesson: a lesson is judged on the runs it
+lets finish, so one that turns runs that would be stopped into failures looks
+worse than it is. Over its whole life, a lesson that makes no
 difference is dropped less than once in 10, as long as that kind of work does
 not get easier or harder over time; in simulated runs, less than once in 20.
 
