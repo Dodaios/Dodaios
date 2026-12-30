@@ -442,6 +442,7 @@ _LANE_PATHS = [
     "jarvis/society/roster.py",
     "jarvis/ui/desktop_app.py",
     "jarvis/brain/router.py",
+    "jarvis/folio/loop.py",
 ]
 
 
