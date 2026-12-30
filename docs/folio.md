@@ -700,9 +700,6 @@ getter `loop.install` hands the reviewer, and what each can change:
   `core/protocols.py`, `providers/catalog.py`, `providers/families.py` and
   `agent_chat/permissions.py`. They can offer the reviewer a seat, take one
   away, or change what a seat replies.
-- The shared CLI reviewer takes its read-only mode from
-  `agent_chat/plain_chat.py`. The session binding in `core/coding_plan.py`
-  keeps the review on the chosen provider when a fallback is configured.
 - Which seats the person is using (`capacity.occupied`) and which coding CLI a
   provider runs on (`resolve_runner`): `agent_chat/service.py` and
   `agent_chat/catalog.py`, and the getter of that service `loop.install` wires
