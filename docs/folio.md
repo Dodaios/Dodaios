@@ -294,7 +294,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a goal missed for a cause other than chance or the surroundings says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 | `worth` | the weekly question "was it worth it?": what was asked about, when, until when, and the answer and sentence if the person gave them (`worth.py` owns this table) |
@@ -345,8 +345,15 @@ the idea was right.
 wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
-kinds are warnings; nothing is derived for runs that ended before.
+`_adopt_declined` and `_adopt_crashed`). A run from before runs held their
+cell and level gets the cell of its proposal and that cell's level; one whose
+proposal is gone keeps no cell and gets the level it kept, else 1; and each
+run's `corrected` and follow-up orders are read from its data into columns
+(`_add_run_cells`, `_add_run_level`, `_add_run_ends`). Each is done once, in <!-- rule: store.old-run-cell --> <!-- rule: store.old-run-level --> <!-- rule: store.old-run-ends -->
+one transaction with the column it fills, so a file whose opening was stopped
+midway (a crash, a full disk, a locked file) is brought up to date the next
+time it opens. Lessons written before there were two kinds are warnings; <!-- rule: store.migration-in-one-transaction -->
+nothing is derived for runs that ended before.
 
 ## The level
 
@@ -355,14 +362,30 @@ claimed: 1 an isolated fix, test or clean-up; 2 a small feature; 3 a prototype
 or a change across modules; 4 an architecture change. A project rises past a
 level once 3 of its last 5 settled runs at that level were merged as built and
 at most 1 of them failed or was closed. A run the person changed before
-merging is not "as built". A declined run is not counted at all. The page
-shows the counts, never a bare percentage.
+merging is not "as built". A declined run is not counted at all. A run is in <!-- rule: level.declined-not-counted -->
+the cell its proposal had when the run opened (source, kind and level) and at
+that cell's level, both recorded on the run from the same proposal
+(`runs.cell`, `runs.level`) and never moved: a critic's answer that changes the
+proposal's level afterwards changes the proposal, not the run. Everything that <!-- rule: level.run-keeps-its-cell-and-level -->
+files a run by level or kind of work reads those facts: the project's level
+and the goals read `runs.level`, the record's kinds of work and the choice of
+the next run read `runs.cell`, whose level is the same. A run from before runs <!-- rule: level.read-by-the-runs-level -->
+kept their cell, whose proposal was gone, has none: it is counted at the level
+it was read at then, and in no kind of work. So a run that failed before <!-- rule: level.old-run-without-a-cell -->
+anything else was written about it, or whose proposal lies however far back,
+is counted at its level all the same. The level is decided from `folio.db`
+itself, from the last 5 counted runs of each level however far back they lie
+(`capability.last_runs`, read by level and end time over an index), never from
+a page of them. The page shows it <!-- rule: level.from-folio-db -->
+with the counts it was decided from, never a bare percentage: of the last 5
+runs of each level up to the project's (at level 4, of levels 1 to 3), how
+many were merged and how many merged unchanged. <!-- rule: level.shown-with-its-counts -->
 
 ## What Folio learns from its own work
 
 All of it is counting over settled runs and decided proposals in `folio.db`.
 No model is asked, and nothing is estimated. A run that was stopped or held
-is not an end (its proposal is offered again) and is never counted.
+is not an end (its proposal is offered again) and is never counted. <!-- rule: level.stopped-not-counted -->
 
 The numbers below (4 of 5, 3 in a row, 14 days, the windows and targets of the
 goals on proposals and on follow-up orders, the order of the choice) are the
@@ -379,9 +402,17 @@ part of the yardstick, and the 2 goals a project may have open at once
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
-level of a proposal. Per cell the record counts the runs that came to an end:
-merged unchanged ("clean"), merged after the person changed it, closed or
-rejected, failed, declined, and the median number of follow-up orders.
+level of a proposal; a run is in the cell it was started in (`runs.cell`).
+Per cell the record counts all the runs that came to an end, however far back
+they lie: merged unchanged ("clean"), merged after the person changed it,
+closed or rejected, failed, declined, and the median number of follow-up
+orders. They are counted over an index that holds how each run ended <!-- rule: record.cell-counts-every-run -->
+(`runs.corrected`, `runs.nudges`, kept as each run is saved), so no run itself
+is read; the newest 10 settled runs of a cell are read one by one (`NEWEST`),
+as many as its longest rule below looks at (losing ground: the 5 before each
+of the last 5). The choice of the next run and the page read each cell through <!-- rule: record.counted-over-an-index -->
+the same function (`record.cells`), so what the page marks (mastered, losing
+ground, resting) is what Folio decides by. <!-- rule: record.page-and-choice-read-one-cell -->
 
 **Learning progress** of a cell compares how many of its last 4 settled runs
 were merged unchanged with the 4 before. With fewer than 8 settled runs the
@@ -416,11 +447,13 @@ runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 from it, as `named_runs`, come the runs a cell names that the window lacks,
 however old, each with the title of its work, so each of a cell's last runs
 can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`), in every
-project that is switched on. A settled run, in either list, is an entry of the
-history: it comes without its journal and the review facts (`tests`,
-`changed`, `critic`; `REVIEW_FACTS` in `loop.py`), which only the detail of
-work in hand or in review shows, and its journal is not read. It keeps every
+cell, read from `folio.db` by their ids, in every project that is switched on.
+A source's counts are an overview over the project's 800 newest proposals
+(`record.PROPOSALS_READ`); its rest comes from the rest's own row. A settled
+run, in either list, is an entry of the history: it comes without its journal
+and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
+`loop.py`), which only the detail of work in hand or in review shows, and its
+journal is not read. It keeps every
 other fact of a run, and with them all its row and its entry show: its work
 (`proposal`, by which the page finds the title and the kind of work), its
 project, how and when it ended (`state`, `updated_ms`), the agent that built it
@@ -496,7 +529,9 @@ the newest. The page works neither out by itself.
 ### A source rests
 
 A source whose last 3 decided proposals were all declined or discarded is
-**rested**: for 14 days Folio starts none of its proposals by itself. They
+**rested**: for 14 days Folio starts none of its proposals by itself. Both
+the 3 and a merge that ends the rest are read from `folio.db` however far back
+they lie, the 3 by the read a source's goal makes (`record.decided`). They <!-- rule: rest.read-from-folio-db -->
 still show, with that sentence, and the person can seal them. "Decided" means
 the proposal reached an end: merged, closed, rejected, failed, declined or
 discarded. A merge of one of the source's proposals ends the rest at once;
@@ -530,10 +565,10 @@ ended (two triggers on the `goals` table).
 
 | Field | Holds |
 | --- | --- |
-| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`); `runs` and `proposals` are the ids behind it: the runs the rule looked at, or the proposals that were declined or discarded. |
-| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
-| `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
-| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. Today only a goal that replaced another one names a parent. |
+| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`, or `missed_in_execution` for a goal opened again after one was missed in execution); `runs` and `proposals` are the ids behind it: the runs the rule looked at, the proposals that were declined or discarded, or the missed goal's window. <!-- rule: goals.follow-up-trigger --> |
+| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project that had ended when the goal opened, read from `folio.db` however far back it lies. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. <!-- rule: goals.prediction-counts-every-row --> |
+| `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. A follow-up goal keeps the guardrails of the goal it follows. <!-- rule: goals.follow-up-guardrails --> |
+| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. A goal that replaced another one names it, and a follow-up goal names the goal that was missed in execution. <!-- rule: goals.follow-up-parent --> |
 
 Each kind of goal has one guardrail:
 
@@ -556,16 +591,267 @@ written again.
 | --- | --- | --- | --- |
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
-| `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `missed` | the window is full and the target was not reached | `target_missed`, with `cause` and what shows it (below), and `lesson`: the text of the lesson it left | unless the cause is `chance` or `surroundings` <!-- rule: goals.missed-leaves-a-lesson --> |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), the source is no longer one Folio answers for (`source_off`), or the project fell below the level the goal counts while the goal for the level it is at now rests after a wrong goal (`level_fell`, without `by`: nothing took its place) | as named | no <!-- rule: goals.above-a-resting-level-given-up --> |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
 A project that is only inactive for a while keeps its goals open.
 
+### Why a goal was missed (`autopsy.py`)
+
+A missed goal gets one cause in its `reason`, because each asks for a
+different reaction:
+
+| `cause` | Means | What follows |
+| --- | --- | --- |
+| `wrong_goal` | the target was not worth reaching, or this work could not reach it | that kind of goal for that subject (`kind`, `subject`) rests in the project for 14 days, until `reason.until_ms` (every goal missed in those 14 days is read, however many): the record may ask for it, it is not opened (a level goal above a resting level then ends as given up, so at most 2 stay open); and a lesson <!-- rule: autopsy.wrong-goal-rests-its-kind --> <!-- rule: autopsy.rest-ends-at-until --> <!-- rule: autopsy.rest-read-however-many --> <!-- rule: autopsy.only-a-wrong-goal-rests --> |
+| `wrong_plan` | the proposals were badly cut | a lesson that names the cause and the reviewer's first quote, which the idea step reads with the project's lessons <!-- rule: autopsy.wrong-plan-lesson --> |
+| `execution` | the coding agent failed work that was sound | a follow-up goal: the same bet again, with the missed goal's target, baseline and guardrails, `parents` naming the missed goal, `trigger.kind` `missed_in_execution`, counted from the next runs; it takes the missed goal's place among the 2 open; and a lesson <!-- rule: autopsy.execution-follow-up --> |
+| `surroundings` | the project, its CI or the coding CLI changed or broke | nothing: no lesson <!-- rule: autopsy.surroundings-teach-nothing --> |
+| `chance` | the window is within what the runs before the goal explain | nothing: no lesson <!-- rule: autopsy.chance-teaches-nothing --> |
+| `not_examined` | nobody could tell: `reason.missing` says why | the lesson a missed goal always left, without a cause <!-- rule: autopsy.not-examined-lesson --> |
+
+**First by counts, without a model** (`by: "counts"`):
+
+1. `surroundings` when at least half of the window's items (its runs, or a
+   source goal's proposals) ended in a broken stretch: between two runs that
+   got through the judge (merged or closed), a run that ended after the goal
+   opened was held because its coding CLI kept failing, or failed after turns
+   that ended in errors of the coding CLI. A proposal discarded or declined <!-- rule: autopsy.surroundings-at-least-half --> <!-- rule: autopsy.stretch-ends-at-a-run-that-got-through --> <!-- rule: autopsy.held-run-breaks-its-stretch --> <!-- rule: autopsy.turn-errors-break-the-stretch -->
+   without a run is in no stretch, so a source goal whose window is mostly such
+   proposals was not missed because the surroundings broke. A run that broke <!-- rule: autopsy.no-run-no-stretch -->
+   before the goal opened, among the runs its baseline counted, did nothing to
+   its window and breaks no stretch. A usage limit is not a broken stretch. <!-- rule: autopsy.broke-before-the-goal --> <!-- rule: autopsy.usage-limit-breaks-nothing -->
+   `counts.hit` is "x of n" window items; `runs` names the broken runs.
+   Checked first: what broken surroundings did to a window says nothing about
+   the goal. <!-- rule: autopsy.surroundings-checked-first -->
+2. `chance` when the window is within what the baseline's spread explains: at
+   the baseline's rate (the share of the runs or proposals the goal started
+   from, ended before it opened, that went its way; a follow-up reads those the
+   goal it follows started from, never the window that was missed, at whose
+   rate every miss would look like chance), a window of its size this
+   low or lower turns up more often than once in twenty (the lower tail of the
+   binomial distribution); or when fewer than 3 runs or proposals came before
+   it. What went the goal's way: a clean run for a level goal, a proposal not <!-- rule: autopsy.chance-at-the-baselines-rate --> <!-- rule: autopsy.chance-bar-holds --> <!-- rule: autopsy.baseline-ended-before-the-goal --> <!-- rule: autopsy.follow-up-read-at-its-goals-baseline --> <!-- rule: autopsy.follow-up-missed-again-is-reviewed --> <!-- rule: autopsy.too-few-before-is-chance -->
+   declined or discarded for a source goal, a run with at most the target of
+   follow-up orders for a nudges goal. `counts.window` and `counts.before` are <!-- rule: autopsy.what-went-the-goals-way -->
+   "x of n" that went the goal's way; `counts.too_few` says when there were too
+   few to compare. The window and the runs before the goal are taken in the
+   order runs end. A run that fails ends at once, while one that will merge <!-- rule: autopsy.taken-in-end-order -->
+   waits for the person, so while merges wait a window can hold more failures
+   than the runs opened in it would give. The bar of once in twenty assumes
+   that the order runs end in does not depend on how they end.
+
+**Otherwise a reviewer** (`by: "review"`). The goal stays open, in its place
+among the 2: `Folio.learn` leaves it with its case, and right after, in the <!-- rule: autopsy.every-projects-goals-reach-the-reviewer --> <!-- rule: autopsy.one-pass-ends-every-waiting-goal -->
+same pass unless Folio is paused, `Folio.autopsies` asks one small model call
+(600 tokens) on a signed-in subscription or a local model, as research asks
+(`dodaios/brain/background_policy.py`). The seat is one that built none of the <!-- rule: autopsy.miss-waits-for-its-reviewer --> <!-- rule: autopsy.asked-in-the-same-pass --> <!-- rule: autopsy.asked-by-the-app --> <!-- rule: autopsy.one-small-call -->
+window's runs: neither the coding agent's provider nor the background seat its
+coding CLI bills, which each run records when it starts (`provider` and
+`seat`, the latter from `SEATS` in `dodaios/self_build/code/seat.py`, a kernel
+path like all of `dodaios/folio/`). Nor is it a seat the person is using: a <!-- rule: autopsy.reviewer-built-no-run --> <!-- rule: autopsy.run-records-its-seat -->
+seat the person starts a turn on while it answers is left within about a
+second and the next one is asked, as research leaves it (`capacity.answer`). <!-- rule: autopsy.busy-seat-not-asked --> <!-- rule: autopsy.app-tells-the-busy-seats -->
+
+The reviewer is shown, for each run, the title of its work (cut at 120
+characters), its outcome and its follow-up orders, its newest 12 journal lines
+(the oldest of them first, each cut at 300), its note and the coding agent's
+closing summary (each cut at 600); five runs of plain text come to under
+26,000 characters. It names one of the four causes other than chance with <!-- rule: autopsy.shown-each-runs-title --> <!-- rule: autopsy.shown-how-each-run-ended --> <!-- rule: autopsy.shown-the-newest-journal-lines --> <!-- rule: autopsy.shown-the-note-and-summary-cut -->
+quotes: `{"run", "quote"}`. Python keeps the cause only when every quote, at <!-- rule: autopsy.reviewer-names-a-cause-with-quotes -->
+least 12 characters, is in what Folio recorded of that run, every line of its
+journal and its note (case, spacing, and quote marks and the punctuation
+`. , ! ?` at its ends aside), the
+evidence rule of the learning notebook: every quote the reviewer gives is
+checked, and one that is not there refuses the cause. The closing summary is <!-- rule: autopsy.quote-is-in-what-folio-recorded --> <!-- rule: autopsy.quote-at-least-12 --> <!-- rule: autopsy.every-quote-checked-whole -->
+the coding agent's own account of the work being judged, so it is read but
+never evidence: a cause quoted from it alone is refused. Python also refuses <!-- rule: autopsy.summary-never-evidence -->
+an answer from a seat that built a run of the window. The goal keeps `cause`, <!-- rule: autopsy.builders-answer-refused -->
+`evidence` (the first 3 quotes, each checked whole and kept to 300
+characters), `runs`, `why` (300 characters, written in the language the person
+reads the app in; the lesson stays in English and quotes the run instead) and
+the `seat` that answered. <!-- rule: autopsy.goal-keeps-the-first-3-quotes --> <!-- rule: autopsy.goal-keeps-why -->
+
+Without a free seat (`no_seat`: none is signed in, the person is using every
+one, the only ones built a run, the seat that answered built one, or a run of
+the window started before Folio recorded seats, so nobody is asked), without an
+answer that is a JSON object or when every free seat asked failed, could not
+be built or ran out of time (`no_answer`, with the last seat asked), with a
+cause the reviewer may not name (`no_cause`), without a quote (`no_quote`),
+with a quote of a run outside the window (`run_not_in_window`) or not in what
+Folio recorded (`quote_not_found`), or with a window that holds nothing to
+quote (`nothing_to_quote`), the cause is `not_examined`. A Folio that asks no <!-- rule: autopsy.no-seat --> <!-- rule: autopsy.no-answer --> <!-- rule: autopsy.no-quote --> <!-- rule: autopsy.run-not-in-window --> <!-- rule: autopsy.nothing-to-quote -->
+model (as in a test) ends such a goal at once with `no_reviewer`,
+and so does a project switched off or gone while its goal waited. A blocked <!-- rule: autopsy.no-reviewer --> <!-- rule: autopsy.switched-off-judged-not-given-up -->
+project is not learned from, so its waiting goal is not reviewed either: it
+stays open while the project is blocked. <!-- rule: autopsy.blocked-project-waits -->
+
+What a verdict reads is kernel code: all of `dodaios/folio/`, the secret mask
+every note and journal line is stored through (`dodaios/core/redact.py`), the
+seat that may be asked (`dodaios/self_build/brain.py`) and the seat a run
+bills (`dodaios/self_build/code/seat.py`). The modules outside the kernel that
+`autopsy.py` and `goals.py` reach through kernel modules, and the busy-seat
+getter `loop.install` hands the reviewer, and what each can change:
+
+- Which background seats exist and how one answers: `brain/background_policy.py`,
+  `brain/resolver.py`, `brain/streaming.py`, `brain/task_seats.py`,
+  `core/protocols.py`, `providers/catalog.py`, `providers/families.py` and
+  `agent_chat/permissions.py`. They can offer the reviewer a seat, take one
+  away, or change what a seat replies.
+- Which seats the person is using (`capacity.occupied`) and which coding CLI a
+  provider runs on (`resolve_runner`): `agent_chat/service.py` and
+  `agent_chat/catalog.py`, and the getter of that service `loop.install` wires
+  in (`_chat_from` in `self_build/code/loop.py`, which reads
+  `agent_chat/app_service.py`). They can make a seat look busy or free; a
+  getter that fails leaves the miss not examined (`no_answer`). Which CLI
+  runs is read once, when the run starts and records its seat: the same answer
+  decides which CLI runs and what it bills.
+- What a coding seat is signed in to and has left (read by `seat.py` when it
+  picks the seat a run is started on): `agent_accounts.py`, `agent_usage.py`,
+  `claude_auth_state.py`, `claude_quota_state.py`, `codex_auth_state.py`,
+  `codex_quota_state.py` and `workspace/agents.py`. They can change which seat
+  a run starts on, not which seat it records.
+- The coding thread the supervisor drives: `agent_chat/events.py`,
+  `agent_chat/runner_cli/`, `society/coding_threads.py` and
+  `self_build/code/runner.py`. They can change what a coding turn does and
+  reports, and so how a run goes, never how its end is counted.
+- `core/trigger_context.py`, the base class of `capacity.ForegroundActive`,
+  which `capacity.answer` never raises, and `i18n/`, the language of the
+  reviewer's `why`.
+- What the learning round of Folio's own rules (`policy.learn`) goes through:
+  the self-change registry, its gate and its store, and the kernel's
+  sequential test, all kernel code, and the modules outside the kernel they
+  import: `agent_chat/activity_recovery.py`, `agent_chat/blob_offload.py`,
+  `agent_chat/handoff_store.py`, `agent_chat/runner_api.py`,
+  `agent_chat/session_reader.py`, `agent_chat/store_schema.py`,
+  `agent_chat/store_search.py`, `agent_chat/store_selection.py`,
+  `agent_chat/store_thread_prs.py`, `agent_chat/thread_groups.py`,
+  `agent_chat/thread_marks.py`, `agent_chat/turn_errors.py`,
+  `agentic_ide/git_local.py`, `agentic_ide/git_ops.py`,
+  `agentic_ide/github_link.py`, `agentic_ide/session_branches.py`,
+  `brain/action_honesty.py`, `cli_ctl/client.py`, `core/app_call.py`,
+  `core/branding.py`, `core/chat_turn.py`, `core/config.py`,
+  `core/git_safe.py`, `core/paths.py`, `core/process_utils.py`,
+  `core/runtime_refs.py`, `core/sqlite_tuning.py`, `core/tool_read_only.py`,
+  `mcp/dodaios_tools_server.py`, `mcp/env_isolation.py`,
+  `memory/learning/guard.py`, `orchestrator/jobs.py`,
+  `plugins/tool/connected_operations.py`, `self_build/code/brief.py`,
+  `self_build/code/gitcmd.py`, `skills/authoring/draft_writer.py`,
+  `skills/creator_service.py`, `society/inherit.py` and `society/roster.py`.
+  `goals.py` and `record.py` read only the values in effect
+  (`policy.current`), within the limits `policy.py` declares; these modules
+  can change whether the registry lets a learned value in, and so which goal
+  the record asks for and how a kind of work stands, never a value's limits
+  and never how a cause is found.
+
+None of them can change a cause: the seats that built the window's runs come
+from what the runs recorded and are passed over in kernel code before any seat
+is asked, an answer from one is refused, and the cause is the one Python
+accepts from the quotes in what kernel code stored. So whatever they say, a
+miss ends not examined at worst; its builder never reviews it and its cause
+never changes. A test walks every import of `autopsy.py` and `goals.py`,
+inside functions too and on through the kernel modules they import, and fails
+on a module outside the kernel this list does not name. <!-- rule: autopsy.outside-the-kernel-named -->
+
+`Folio.learn` leaves each waiting goal with its case, once, however often the
+project is learned before `Folio.autopsies` runs (a discard learns it again):
+the goal is reviewed once. A review of a project's goals and the end of a <!-- rule: autopsy.reviewed-once --> <!-- rule: autopsy.ended-once -->
+reviewed miss never run at once: both take one lock, in the worker threads they
+run in, so a discard's review waits while a follow-up opens. A project switched <!-- rule: autopsy.review-and-end-take-one-lock -->
+off or gone ends its open goals without that lock (`goals.give_up`), but opens
+none, so one goal of a kind is open at a time. With no goal waiting, `Folio.autopsies` reads
+nothing and a pass costs nothing more. Ending a waiting goal reads nothing more <!-- rule: autopsy.no-goal-waiting-reads-nothing -->
+either: only an execution's follow-up reads anything, from
+`folio.db`, what a new goal reads when it opens (the newest moment the record
+knows, its prediction, and the missed window's ids for its trigger).
+
+`GET /api/folio` carries the cause and everything above in the goal's
+`reason`; the page does not show it yet. <!-- rule: autopsy.api-carries-the-cause -->
+
+What reaches the reviewer with today's three kinds of goal, each opened only
+after a poor record. A level goal does when its window falls far below its
+baseline. With 5 runs before it, a project below a level has at best 3
+clean of them, and at that rate a window of 0 clean of 5 turns up once in 98
+windows (reviewed), 1 of 5 once in 11 (chance). With only 3 before it, at best <!-- rule: autopsy.a-level-goal-far-below-is-reviewed -->
+2 of 3, the highest rate of a baseline below a level that is compared at all (one
+of 1 or 2 runs is too few and always chance): then 1 of 5 turns up once in 22
+(11 in 243) and is reviewed too. A source goal (4 proposals, at most 2
+of 4 not declined before it) and a nudges goal (5 runs, at most 2 of 5 with at
+most 1 follow-up order before it) never do: even their worst window turns up
+once in 16 and once in 13 at their baseline's rate. With so few runs that is
+what chance looks like, and such a miss leaves no lesson.
+
 What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
 how the metric is counted.
+
+Nor can Folio's learned rules (`policy.py`, #2355) move what a goal is
+measured with. `goals.py` opens a source or a follow-up goal with the values
+it ships with (`SOURCE_LOOK`, `SOURCE_OPEN_AT`, `SOURCE_TARGET`,
+`SOURCE_SPAN`, `NUDGES_LOOK`, `NUDGES_OPEN_ABOVE`, `NUDGES_TARGET` and
+`NUDGES_SPAN`, the defaults of the policy's `goal.*` settings), never with the
+policy in effect: a goal's target, its window, its baseline and its
+guardrail's, and the rows the chance test reads before it, stay what Folio
+ships with whatever the policy's store holds. A level goal's come from
+`capability.py` (`WINDOW`, `NEED_CLEAN`), which reads no policy value. <!-- rule: goals.yardstick-as-shipped -->
+
+Nothing else on the way from a goal to its cause reads one that could:
+`autopsy.py`, `capability.py` and `store.py` read none; `record.py` reads
+`cell.*` only for how a kind of work stands for the choice and the page,
+`rest.after` and `rest.days` only to rest a source (what Folio starts, never
+how anything is counted), and `record.NEWEST` is the policy's upper limits, a
+constant. And a value of a setting the decision log cannot measure
+(`replayed=False`: `rest.after`, `rest.days`, `cell.rest_after` and every
+`goal.*`) is never in effect: the learner never proposes one, the registry's
+gate refuses one, and one written into the policy's store anyway rests
+(`unmeasured`). <!-- rule: goals.unmeasured-values-rest -->
+
+Every decision about Folio's own work is read from `folio.db` itself, never
+from a page of it. A page is read only for what the overview shows: its
+*History* (the newest 120 runs and 300 proposals), the counts of each source
+(the project's 800 newest proposals, `record.PROPOSALS_READ`), a project's
+counts of proposals by state (its 400 newest), the newest 40 lessons, the
+newest 50 investigations of each project, an unfinished run's newest 80
+journal lines, and a project's goals (of its newest 60, the open ones and the
+newest settled, 12 in all, `goals.page`; an open goal's progress is read from
+`folio.db`). Research reads its own pages for the prompts it writes: the newest
+60 proposals, which also tell whether a round may be skipped, 40 for the
+question that decides an investigation, the newest 50 investigations and 12
+lessons. Which
+run starts next reads every proposal waiting in its project (by state, over
+an index), the project's level, the rests, and for each kind of work among
+the waiting proposals its counts and its newest 10 runs (`record.cells`); it
+runs in a worker thread, and each of these reads costs what its rule reads
+(the counts of 20,000 runs of one kind are read over their index in about 2
+ms), never the event loop's time. A source's rest reads the source's last 3 <!-- rule: choice.from-folio-db --> <!-- rule: choice.off-the-event-loop --> <!-- rule: choice.over-indexes -->
+decided proposals and a merge after the rest began. The project's level comes from the last 5 counted runs of each
+level; which goal the record asks for from the last runs or proposals each
+rule looks at (the last 5 of the level, the last 4 decided proposals of each
+source, the last 5 settled runs), all of them up to the moment a new goal
+would count from. A goal that opens holds exactly the rows its rule looked at: <!-- rule: goals.asked-for-from-folio-db --> <!-- rule: goals.nudges-asked-on-five -->
+its baseline, the ids behind its trigger and its guardrail's baseline. Its <!-- rule: goals.holds-the-rows-its-rule-read -->
+prediction counts every row of what it counts up to that moment; that is the
+one read whose cost grows with the record (about 10 ms for every 1,000 runs,
+in a worker thread), and it is made only when a goal opens. Then its window
+(the first `span` of what it counts that ended after it opened), and once the
+window is full and short of its target, what its baseline counted and the runs
+around its window that can end or break a stretch, from the last run that got
+through the judge before the window's first run to the first one after its
+last. Each is read by end time (`FolioStore.runs_ended` and `proposals_ended`: <!-- rule: goals.window-from-folio-db --> <!-- rule: goals.baseline-from-folio-db --> <!-- rule: autopsy.stretch-from-folio-db --> <!-- rule: autopsy.stretch-starts-at-the-last-got-through --> <!-- rule: autopsy.stretch-since-boundary --> <!-- rule: autopsy.stretch-ends-at-the-first-got-through --> <!-- rule: autopsy.stretch-read-between-its-ends -->
+a project, states, a level or a source, ended after or up to a moment, the
+oldest or the newest first, a limit) over an index, bounded by what the rule
+counts: the window's span, the baseline's size, the runs between those two
+that got through the judge. So however far back they lie the project's level, <!-- rule: autopsy.read-over-an-index -->
+which goal opens, a goal's numbers, the page's progress and the cause of a
+miss stay the same, and every read but the prediction costs what the rule
+counts, never the whole record. A number the page shows about a decision (the
+level, a goal's progress, its prediction) comes from the same read as the
+decision. Rows are read in one order everywhere, in every read of the store as
+in Python: by the moment they ended, then by their id among those that ended
+in the same millisecond (`store.end_key`); the newest first is the same order
+turned round, and the overview's lists keep it among rows of one millisecond. <!-- rule: autopsy.one-order-everywhere --> <!-- rule: autopsy.page-keeps-the-order -->
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as
@@ -584,6 +870,157 @@ that kind. A goal of that kind that is already open stays open; its bet
 stands. While the level kind rests, a level goal is not `superseded` when the
 project falls a level: no goal for the new level takes its place, so it stays
 open.
+
+#### Rules and their guards
+
+Each rule above ends with a marker that names it (`<!-- rule: <id> -->`, unseen on the
+rendered page). Here each names the test that shows it and the mutants of
+`scripts/ci/folio_mutation_check.py` that break it, which that test kills
+(`tests/unit/folio/test_folio_rule_map.py` checks every such table).
+
+| Rule | Test | Mutant |
+| --- | --- | --- |
+| `store.old-run-cell` | `tests/unit/folio/test_folio_autopsy.py::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then` | `cells-not-migrated` |
+| `store.old-run-level` | `tests/unit/folio/test_folio_autopsy.py::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then` | `old-level-zero-kept`, `old-runs-at-level-one` |
+| `store.old-run-ends` | `tests/unit/folio/test_folio_autopsy.py::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then` | `ends-not-migrated` |
+| `store.migration-in-one-transaction` | `tests/unit/folio/test_folio_autopsy.py::test_a_file_whose_opening_stopped_midway_is_brought_up_to_date_when_it_opens_again` | `migration-commits-before-the-fill` |
+| `level.declined-not-counted` | `tests/unit/folio/test_folio_learning.py::test_declined_runs_count_in_neither_direction_of_the_level` | `last-runs-read-declined` |
+| `level.run-keeps-its-cell-and-level` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies` | `run-level-not-recorded` |
+| `level.run-keeps-its-cell-and-level` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_keeps_its_level_when_folio_db_opens_again` | `cell-moves-after-open` |
+| `level.read-by-the-runs-level` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies` | `level-not-read` |
+| `level.old-run-without-a-cell` | `tests/unit/folio/test_folio_autopsy.py::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then` | `old-runs-at-level-one` |
+| `level.from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db` | `level-from-the-page` |
+| `level.from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_project_rises_past_level_3_on_its_level_3_runs` | `level-3-runs-unread` |
+| `level.shown-with-its-counts` | `tests/unit/folio/test_folio_autopsy.py::test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db` | `level-counts-every-run-given` |
+| `level.stopped-not-counted` | `tests/unit/folio/test_folio_learning.py::test_declined_runs_count_in_neither_direction_of_the_level` | `last-runs-read-stopped` |
+| `record.cell-counts-every-run` | `tests/unit/folio/test_folio_learning.py::test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten` | `older-runs-not-counted`, `nudges-of-the-newest-only` |
+| `record.cell-counts-every-run` | `tests/unit/folio/test_folio_learning.py::test_how_a_run_ended_is_counted_as_it_was_saved` | `corrected-not-kept`, `nudges-not-kept` |
+| `record.counted-over-an-index` | `tests/unit/folio/test_folio_autopsy.py::test_the_choice_reads_each_kind_of_work_over_its_indexes` | `no-index-runs-ends`, `no-index-runs-cell` |
+| `record.counted-over-an-index` | `tests/unit/folio/test_folio_learning.py::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests` | `newest-too-few` |
+| `record.page-and-choice-read-one-cell` | `tests/unit/folio/test_folio_autopsy.py::test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so` | `page-cells-from-the-page`, `cells-from-the-page` |
+| `rest.read-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_rests_by_its_last_decided_proposals_however_far_back` | `rest-from-the-page`, `rest-ends-by-the-page` |
+| `goals.follow-up-trigger` | `tests/unit/folio/test_folio_autopsy.py::test_a_failed_execution_opens_a_follow_up_that_names_its_parent` | `follow-up-trigger-unnamed` |
+| `goals.prediction-counts-every-row` | `tests/unit/folio/test_folio_autopsy.py::test_a_prediction_counts_every_run_of_its_level_however_many` | `prediction-from-the-last-400` |
+| `goals.prediction-counts-every-row` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies` | `prediction-from-the-page` |
+| `goals.follow-up-guardrails` | `tests/unit/folio/test_folio_autopsy.py::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows` | `follow-up-guardrails-from-its-miss` |
+| `goals.follow-up-parent` | `tests/unit/folio/test_folio_autopsy.py::test_a_failed_execution_opens_a_follow_up_that_names_its_parent` | `follow-up-orphan` |
+| `goals.missed-leaves-a-lesson` | `tests/unit/folio/test_folio_autopsy.py::test_each_cause_the_reviewer_proves_ends_the_goal` | `miss-teaches-nothing` |
+| `goals.missed-leaves-a-lesson` | `tests/unit/folio/test_folio_world_scenarios.py::test_goals_end_as_the_doc_says` | `chance-teaches` |
+| `goals.missed-leaves-a-lesson` | `tests/unit/folio/test_folio_autopsy.py::test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer` | `lesson-left-off-the-goal` |
+| `goals.above-a-resting-level-given-up` | `tests/unit/folio/test_folio_autopsy.py::test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds` | `replaced-level-goal-left-open` |
+| `autopsy.wrong-goal-rests-its-kind` | `tests/unit/folio/test_folio_autopsy.py::test_a_wrong_goal_rests_that_kind_of_goal` | `wrong-goal-not-rested`, `rest-too-short`, `rest-ignored` |
+| `autopsy.wrong-goal-rests-its-kind` | `tests/unit/folio/test_folio_autopsy.py::test_a_rest_is_kept_for_its_kind_and_subject_however_many_goals_ended_since` | `rest-keyed-by-kind` |
+| `autopsy.rest-ends-at-until` | `tests/unit/folio/test_folio_autopsy.py::test_a_wrong_goal_rests_that_kind_of_goal` | `rest-past-its-end` |
+| `autopsy.rest-read-however-many` | `tests/unit/folio/test_folio_autopsy.py::test_a_rest_is_kept_for_its_kind_and_subject_however_many_goals_ended_since` | `rest-read-from-a-page` |
+| `autopsy.rest-read-however-many` | `tests/unit/folio/test_folio_autopsy.py::test_a_wrong_goal_rests_that_kind_of_goal` | `rest-read-from-nothing` |
+| `autopsy.only-a-wrong-goal-rests` | `tests/unit/folio/test_folio_autopsy.py::test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal` | `wrong-plan-rests`, `execution-rests`, `surroundings-rests` |
+| `autopsy.wrong-plan-lesson` | `tests/unit/folio/test_folio_autopsy.py::test_a_lesson_names_the_proved_cause_and_its_first_quote` | `lesson-without-cause`, `lesson-quotes-the-last` |
+| `autopsy.execution-follow-up` | `tests/unit/folio/test_folio_autopsy.py::test_a_failed_execution_opens_a_follow_up_that_names_its_parent` | `execution-opens-nothing`, `follow-up-counts-the-missed-window`, `follow-up-baseline-from-its-miss` |
+| `autopsy.surroundings-teach-nothing` | `tests/unit/folio/test_folio_world_scenarios.py::test_goals_end_as_the_doc_says` | `chance-teaches` |
+| `autopsy.chance-teaches-nothing` | `tests/unit/folio/test_folio_world_scenarios.py::test_goals_end_as_the_doc_says` | `chance-teaches` |
+| `autopsy.not-examined-lesson` | `tests/unit/folio/test_folio_autopsy.py::test_each_cause_the_reviewer_proves_ends_the_goal` | `miss-teaches-nothing` |
+| `autopsy.surroundings-at-least-half` | `tests/unit/folio/test_folio_autopsy.py::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings` | `surroundings-from-one-run` |
+| `autopsy.surroundings-at-least-half` | `tests/unit/folio/test_folio_autopsy.py::test_exactly_half_a_window_in_a_broken_stretch_is_the_surroundings` | `exactly-half-not-surroundings` |
+| `autopsy.surroundings-at-least-half` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goals_surroundings_count_its_proposals_not_only_their_runs` | `surroundings-against-the-runs` |
+| `autopsy.stretch-ends-at-a-run-that-got-through` | `tests/unit/folio/test_folio_autopsy.py::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings` | `merge-does-not-end-the-stretch` |
+| `autopsy.stretch-ends-at-a-run-that-got-through` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_closed_in_review_ends_a_broken_stretch` | `closed-does-not-end-the-stretch` |
+| `autopsy.held-run-breaks-its-stretch` | `tests/unit/folio/test_folio_autopsy.py::test_a_window_behind_a_coding_cli_that_kept_failing_is_the_surroundings` | `held-run-not-broken` |
+| `autopsy.held-run-breaks-its-stretch` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_missed_goal_gets_its_planted_cause` | `surroundings-blind` |
+| `autopsy.turn-errors-break-the-stretch` | `tests/unit/folio/test_folio_autopsy.py::test_turns_that_ended_in_errors_of_the_coding_cli_are_the_surroundings` | `turn-errors-not-broken` |
+| `autopsy.turn-errors-break-the-stretch` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_outside_the_window_that_failed_on_the_coding_cli_breaks_its_stretch` | `stretch-reads-no-failures` |
+| `autopsy.no-run-no-stretch` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goals_window_runs_and_titles_are_its_own_however_many_came_since` | `window-runs-not-by-id` |
+| `autopsy.broke-before-the-goal` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window` | `stretch-broken-before-the-goal`, `stretch-broken-when-the-goal-opened` |
+| `autopsy.usage-limit-breaks-nothing` | `tests/unit/folio/test_folio_autopsy.py::test_a_usage_limit_is_not_the_surroundings` | `usage-limit-breaks-the-stretch` |
+| `autopsy.surroundings-checked-first` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_missed_goal_gets_its_planted_cause` | `chance-before-surroundings`, `everything-chance` |
+| `autopsy.chance-at-the-baselines-rate` | `tests/unit/folio/test_folio_autopsy.py::test_chance_is_a_window_this_low_more_often_than_once_in_twenty` | `chance-at-once-in-twenty`, `chance-level-higher`, `chance-level-lower` |
+| `autopsy.chance-at-the-baselines-rate` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_missed_goal_gets_its_planted_cause` | `chance-rule-dropped` |
+| `autopsy.chance-at-the-baselines-rate` | `tests/unit/folio/test_folio_autopsy.py::test_a_miss_within_what_the_runs_before_explain_is_chance_and_teaches_nothing` | `chance-threshold-flipped` |
+| `autopsy.chance-bar-holds` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_missed_goal_gets_its_planted_cause` | `chance-bar-at-one-half` |
+| `autopsy.baseline-ended-before-the-goal` | `tests/unit/folio/test_folio_autopsy.py::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below` | `before-boundary`, `chance-rate-pooled` |
+| `autopsy.follow-up-read-at-its-goals-baseline` | `tests/unit/folio/test_folio_autopsy.py::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows` | `follow-up-judged-by-its-miss` |
+| `autopsy.follow-up-read-at-its-goals-baseline` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_that_took_the_place_of_another_is_judged_by_its_own_baseline` | `any-parent-keeps-its-baseline` |
+| `autopsy.follow-up-missed-again-is-reviewed` | `tests/unit/folio/test_folio_autopsy.py::test_a_follow_up_missed_again_goes_to_its_reviewer` | `follow-up-missed-again-by-chance` |
+| `autopsy.too-few-before-is-chance` | `tests/unit/folio/test_folio_autopsy.py::test_fewer_than_three_runs_before_the_goal_is_too_few_to_compare` | `before-needed-four`, `before-needed-two` |
+| `autopsy.too-few-before-is-chance` | `tests/unit/folio/test_folio_autopsy.py::test_too_few_runs_before_the_goal_is_chance` | `too-few-not-chance` |
+| `autopsy.what-went-the-goals-way` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goal_counts_the_proposals_that_were_not_declined` | `bad-proposals-inverted` |
+| `autopsy.what-went-the-goals-way` | `tests/unit/folio/test_folio_autopsy.py::test_a_nudges_goal_counts_the_runs_with_at_most_its_target_of_follow_ups` | `nudges-flipped` |
+| `autopsy.taken-in-end-order` | `tests/unit/folio/test_folio_autopsy.py::test_a_broken_stretch_follows_the_moment_runs_ended_not_their_ids` | `stretch-by-run-id` |
+| `autopsy.miss-waits-for-its-reviewer` | `tests/unit/folio/test_folio_autopsy.py::test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer` | `miss-not-deferred` |
+| `autopsy.asked-in-the-same-pass` | `tests/unit/folio/test_folio_autopsy.py::test_a_pass_that_is_not_paused_asks_the_reviewer` | `tick-skips-autopsies` |
+| `autopsy.asked-by-the-app` | `tests/unit/folio/test_folio_autopsy.py::test_the_app_asks_a_reviewer_on_the_configured_seats` | `examine-not-wired` |
+| `autopsy.asked-by-the-app` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs` | `reviewer-ignores-the-background-seats` |
+| `autopsy.one-small-call` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language` | `review-tokens-wide` |
+| `autopsy.every-projects-goals-reach-the-reviewer` | `tests/unit/folio/test_folio_autopsy.py::test_learn_leaves_every_projects_waiting_goals_for_the_reviewer` | `learn-keeps-the-last-project` |
+| `autopsy.one-pass-ends-every-waiting-goal` | `tests/unit/folio/test_folio_autopsy.py::test_one_pass_ends_every_waiting_goal_the_reviewer_proves` | `autopsies-stop-after-the-first` |
+| `autopsy.reviewer-built-no-run` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs` | `builder-reviews` |
+| `autopsy.reviewer-built-no-run` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_records_the_seat_its_coding_cli_bills` | `recorded-seat-not-avoided` |
+| `autopsy.run-records-its-seat` | `tests/unit/folio/test_folio_autopsy.py::test_a_run_records_the_seat_its_coding_cli_bills` | `run-seat-not-recorded` |
+| `autopsy.busy-seat-not-asked` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs` | `busy-seat-reviews` |
+| `autopsy.busy-seat-not-asked` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_leaves_a_seat_the_person_takes_while_it_answers` | `reviewer-keeps-the-seat` |
+| `autopsy.app-tells-the-busy-seats` | `tests/unit/folio/test_folio_autopsy.py::test_the_app_tells_its_reviewer_the_seats_the_person_is_busy_on` | `busy-seats-not-told`, `research-seats-not-told` |
+| `autopsy.shown-each-runs-title` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut` | `title-uncut` |
+| `autopsy.shown-each-runs-title` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goals_window_runs_and_titles_are_its_own_however_many_came_since` | `titles-not-by-id` |
+| `autopsy.shown-how-each-run-ended` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut` | `outcome-hidden`, `follow-ups-hidden` |
+| `autopsy.shown-how-each-run-ended` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language` | `prompt-without-runs` |
+| `autopsy.shown-the-newest-journal-lines` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut` | `journal-lines-forty`, `journal-oldest-lines`, `line-chars-wide`, `journal-lines-uncut` |
+| `autopsy.shown-the-note-and-summary-cut` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut` | `note-uncut`, `summary-uncut`, `note-chars-wide` |
+| `autopsy.reviewer-names-a-cause-with-quotes` | `tests/unit/folio/test_folio_autopsy.py::test_a_cause_without_a_quote_in_the_stored_text_is_refused` | `reviewer-names-chance` |
+| `autopsy.reviewer-names-a-cause-with-quotes` | `tests/unit/folio/test_folio_autopsy.py::test_the_answer_the_reviewer_is_asked_for_is_the_one_python_reads` | `prompt-asks-another-shape` |
+| `autopsy.quote-is-in-what-folio-recorded` | `tests/unit/folio/test_folio_autopsy.py::test_a_cause_without_a_quote_in_the_stored_text_is_refused` | `quote-unchecked`, `quote-from-any-run` |
+| `autopsy.quote-is-in-what-folio-recorded` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut` | `journal-read-from-a-page` |
+| `autopsy.quote-at-least-12` | `tests/unit/folio/test_folio_autopsy.py::test_a_quote_is_at_least_twelve_characters` | `min-quote-longer`, `min-quote-shorter` |
+| `autopsy.quote-at-least-12` | `tests/unit/folio/test_folio_autopsy.py::test_a_cause_without_a_quote_in_the_stored_text_is_refused` | `short-quote-accepted` |
+| `autopsy.every-quote-checked-whole` | `tests/unit/folio/test_folio_autopsy.py::test_every_quote_is_checked_and_the_goal_keeps_the_first_three` | `only-three-quotes-checked` |
+| `autopsy.every-quote-checked-whole` | `tests/unit/folio/test_folio_autopsy.py::test_a_quote_is_checked_whole_and_kept_cut` | `quote-cut-before-check` |
+| `autopsy.summary-never-evidence` | `tests/unit/folio/test_folio_autopsy.py::test_a_quote_comes_from_what_folio_recorded_case_and_spacing_aside` | `summary-quotable` |
+| `autopsy.builders-answer-refused` | `tests/unit/folio/test_folio_autopsy.py::test_an_answer_from_a_seat_that_built_a_run_proves_nothing` | `builders-answer-accepted` |
+| `autopsy.goal-keeps-the-first-3-quotes` | `tests/unit/folio/test_folio_autopsy.py::test_every_quote_is_checked_and_the_goal_keeps_the_first_three` | `every-quote-kept` |
+| `autopsy.goal-keeps-the-first-3-quotes` | `tests/unit/folio/test_folio_autopsy.py::test_a_quote_is_checked_whole_and_kept_cut` | `quote-uncut` |
+| `autopsy.goal-keeps-why` | `tests/unit/folio/test_folio_autopsy.py::test_a_quote_is_checked_whole_and_kept_cut` | `why-uncut` |
+| `autopsy.goal-keeps-why` | `tests/unit/folio/test_folio_autopsy.py::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language` | `why-not-in-the-persons-language` |
+| `autopsy.no-seat` | `tests/unit/folio/test_folio_autopsy.py::test_an_answer_from_a_seat_that_built_a_run_proves_nothing` | `unknown-seat-asked` |
+| `autopsy.no-seat` | `tests/unit/folio/test_folio_autopsy.py::test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat` | `failed-seat-is-no-seat` |
+| `autopsy.no-answer` | `tests/unit/folio/test_folio_autopsy.py::test_a_reply_that_holds_no_json_object_is_not_answered` | `non-json-is-no-cause` |
+| `autopsy.no-quote` | `tests/unit/folio/test_folio_autopsy.py::test_a_cause_without_a_quote_in_the_stored_text_is_refused` | `no-evidence-accepted`, `evidence-without-a-quote-skipped` |
+| `autopsy.run-not-in-window` | `tests/unit/folio/test_folio_autopsy.py::test_a_cause_without_a_quote_in_the_stored_text_is_refused` | `run-outside-the-window-unnamed` |
+| `autopsy.nothing-to-quote` | `tests/unit/folio/test_folio_autopsy.py::test_without_a_free_seat_or_an_answer_the_goal_is_not_examined` | `nothing-to-quote-asked` |
+| `autopsy.no-reviewer` | `tests/unit/folio/test_folio_autopsy.py::test_a_folio_that_asks_no_model_ends_such_a_miss_at_once_even_paused` | `no-reviewer-waits` |
+| `autopsy.switched-off-judged-not-given-up` | `tests/unit/folio/test_folio_autopsy.py::test_a_waiting_goal_of_a_project_switched_off_is_judged_not_given_up` | `switched-off-goal-given-up` |
+| `autopsy.blocked-project-waits` | `tests/unit/folio/test_folio_autopsy.py::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause` | `blocked-project-reviewed` |
+| `autopsy.outside-the-kernel-named` | none (which modules a verdict reads through is structure, not behaviour: `test_every_module_a_verdict_reads_through_is_kernel_or_named` walks the imports, and it imports the coding threads, which the light `folio-mutants` job does not install, so no mutant can be judged by it) | none |
+| `autopsy.reviewed-once` | `tests/unit/folio/test_folio_autopsy.py::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause` | `reviewed-twice` |
+| `autopsy.reviewed-once` | `tests/unit/folio/test_folio_autopsy.py::test_a_waiting_goal_learned_again_in_the_same_pass_is_reviewed_once` | `reviewed-twice-when-learned-twice` |
+| `autopsy.ended-once` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_settled_twice_opens_one_follow_up` | `settled-twice` |
+| `autopsy.review-and-end-take-one-lock` | `tests/unit/folio/test_folio_autopsy.py::test_a_discard_while_a_missed_goal_ends_opens_no_second_goal_of_its_kind` | `review-unlocked`, `settle-unlocked` |
+| `autopsy.no-goal-waiting-reads-nothing` | `tests/unit/folio/test_folio_autopsy.py::test_a_pass_with_no_goal_waiting_reads_nothing_more` | `autopsies-read-the-record` |
+| `autopsy.api-carries-the-cause` | `tests/unit/folio/test_folio_autopsy.py::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause` | `autopsy-not-published` |
+| `autopsy.api-carries-the-cause` | `tests/unit/folio/test_folio_autopsy.py::test_a_review_that_ends_one_goal_says_so_while_another_waits` | `review-forgets-what-ended` |
+| `autopsy.a-level-goal-far-below-is-reviewed` | `tests/unit/folio/test_folio_autopsy.py::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below` | `chance-rate-pooled`, `before-boundary` |
+| `choice.from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_lies` | `cells-from-the-page`, `pool-from-the-page` |
+| `choice.from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so` | `resting-cells-from-the-page` |
+| `choice.from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_the_level_lets_work_start_as_folio_db_says_however_old_its_runs` | `free-level-from-the-page` |
+| `choice.off-the-event-loop` | `tests/unit/folio/test_folio_autopsy.py::test_the_choice_of_the_next_run_reads_folio_db_off_the_event_loop` | `choice-on-the-loop` |
+| `choice.over-indexes` | `tests/unit/folio/test_folio_autopsy.py::test_the_choice_reads_each_kind_of_work_over_its_indexes` | `no-index-runs-cell`, `no-index-runs-ends`, `no-index-runs-started`, `no-index-proposals-waiting` |
+| `goals.asked-for-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goal_is_asked_for_and_opens_from_folio_db` | `source-rule-from-the-page` |
+| `goals.asked-for-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_nudges_goal_is_asked_for_and_opens_from_folio_db` | `nudges-rule-from-the-page` |
+| `goals.nudges-asked-on-five` | `tests/unit/folio/test_folio_autopsy.py::test_a_nudges_goal_needs_five_settled_runs_to_be_asked_for` | `nudges-asked-for-on-fewer` |
+| `goals.holds-the-rows-its-rule-read` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies` | `level-goal-holds-nothing` |
+| `goals.holds-the-rows-its-rule-read` | `tests/unit/folio/test_folio_autopsy.py::test_a_source_goal_is_asked_for_and_opens_from_folio_db` | `source-rule-reads-the-page-its-goal-the-table` |
+| `goals.window-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie` | `window-from-the-page` |
+| `goals.window-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_what_ended_is_read_by_level_or_source_and_end_time` | `ended-at-the-moment-counts-after` |
+| `goals.baseline-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie` | `baseline-from-the-page` |
+| `autopsy.stretch-from-folio-db` | `tests/unit/folio/test_folio_autopsy.py::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie` | `stretch-from-the-page` |
+| `autopsy.stretch-starts-at-the-last-got-through` | `tests/unit/folio/test_folio_autopsy.py::test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time` | `stretch-starts-at-the-goal`, `stretch-starts-at-the-first` |
+| `autopsy.stretch-since-boundary` | `tests/unit/folio/test_folio_autopsy.py::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary` | `stretch-since-at-its-millisecond`, `stretch-since-to-the-first` |
+| `autopsy.stretch-ends-at-the-first-got-through` | `tests/unit/folio/test_folio_autopsy.py::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary` | `stretch-until-before-the-through`, `stretch-through-from-before-the-last` |
+| `autopsy.stretch-ends-at-the-first-got-through` | `tests/unit/folio/test_folio_autopsy.py::test_a_stretch_runs_on_past_the_windows_last_run_to_the_next_that_got_through` | `stretch-stops-at-the-window` |
+| `autopsy.stretch-read-between-its-ends` | `tests/unit/folio/test_folio_autopsy.py::test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it` | `stretch-read-to-the-end`, `stretch-read-from-the-goal` |
+| `autopsy.read-over-an-index` | `tests/unit/folio/test_folio_autopsy.py::test_what_ended_is_read_over_its_index` | `no-index-runs-ended`, `no-index-runs-level`, `no-index-proposals-ended`, `no-index-proposals-source` |
+| `autopsy.one-order-everywhere` | `tests/unit/folio/test_folio_autopsy.py::test_runs_that_end_in_the_same_millisecond_follow_their_ids` | `ties-by-insertion`, `ties-against-python` |
+| `autopsy.page-keeps-the-order` | `tests/unit/folio/test_folio_autopsy.py::test_what_ended_is_read_by_level_or_source_and_end_time` | `page-ties-unordered`, `page-proposal-ties-unordered` |
+| `goals.yardstick-as-shipped` | `tests/unit/folio/test_folio_learning.py::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with[in-effect]` | `goal-target-from-the-policy`, `goal-look-from-the-policy` |
+| `goals.unmeasured-values-rest` | `tests/unit/folio/test_folio_policy_rules.py::test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one[rest.after-4]` | `unmeasured-value-in-effect` |
+| `check.ruff-runs-or-the-check-stops` | `tests/unit/ci/test_folio_mutation_check.py::test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names[ruff-not-installed]` | `ruff-failure-reads-as-no-names` |
 
 ### Was it worth it? (`worth.py`)
 
@@ -1392,6 +1829,10 @@ force for nothing.
   of calibration, and a learned value is judged by its clean merges alone.
 - The choice's numbers as shipped were set against a simulated project, not
   measured on real ones; the rule learner may move them only by measurement.
+- The cause of a missed goal rests a kind of goal, opens a follow-up or leaves a
+  lesson, and changes no rule; it is in the API, not on the page.
+- A goal's prediction is stored and shown, but not yet scored: nothing compares
+  predictions with results over many goals.
 - No setting switches a single source off. A `source` goal is given up when
   its project is switched off or its source leaves the list Folio answers for.
 - A goal steers only the choice of the next run. What acts on the record is
@@ -1446,7 +1887,10 @@ one, and for an entry whose test or mutant is gone. Its mutants are in the
 verification harness. Folio's own choice, goal, record, lesson, build and judge
 code runs for thousands of steps against a simulated project whose kinds of
 work have a planted nature (learnable, noise, mastered, decaying, impossible),
-on a simulated clock and a seed. One scenario per roadmap property, baselines a
+on a simulated clock and a seed. A world has no free seat for the reviewer of
+a missed goal; each cause, the evidence rule and the seat are tested with a
+scripted reviewer in `test_folio_autopsy.py`, whose mutants (area `autopsy`)
+it judges. One scenario per roadmap property, baselines a
 new choice rule must beat, property tests for the rules of this page, and a
 mutation check (`scripts/ci/folio_mutation_check.py`, the `folio-mutants` gate)
 that plants faults in a copy of `dodaios/folio/` and fails unless the harness

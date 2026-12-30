@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from .autopsy import Examine
 from .github import PullHost
 from .store import FolioStore
 from .supervisor import Assess
@@ -51,6 +52,9 @@ class Deps:
     changed: Callable[[], None] = lambda: None
     #: Runs the person asked to stop.
     stopping: set[str] = field(default_factory=set)
+    #: Asks a reviewer why a goal was missed (``autopsy.ask`` live, a script in tests).
+    #: ``None``: nobody is asked, and a miss the counts cannot explain is not examined.
+    examine: Examine | None = None
 
     def paused(self) -> bool:
         return self.store.meta(META_PAUSED) == "1"

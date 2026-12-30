@@ -749,8 +749,10 @@ class PolicyStore:
 def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
     """What the stored texts mean today: an entry each, and the policy they make.
 
-    An entry whose name this version does not know, whose value is outside today's limits
-    or that cannot stand beside the others rests (``dormant``) and has no effect. Values
+    An entry whose name this version does not know, of a setting the decision log cannot
+    measure (``replayed=False``: the rests and the goals' numbers), whose value is outside
+    today's limits or that cannot stand beside the others rests (``dormant``) and has no
+    effect. Values
     are first taken together, since two of them may only stand beside each other (a
     longer window with more clean runs); only when the whole set breaks a limit between
     values are they taken one by one, as many kept as fit beside each other.
@@ -767,6 +769,13 @@ def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
         if setting is None:
             unknown = PolicyError("this version has no such setting", code="unknown")
             entries[name] = _resting_entry(name, value, unknown, {})
+            continue
+        if not setting.replayed:  # what nothing measures keeps the value it ships with
+            unmeasured = PolicyError(
+                f"nothing can measure a change of {name}: it keeps the value it ships with",
+                code="unmeasured",
+            )
+            entries[name] = _resting_entry(name, value, unmeasured, {})
             continue
         try:
             found[name] = setting.coerce(value)

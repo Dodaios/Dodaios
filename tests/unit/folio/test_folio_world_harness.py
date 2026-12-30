@@ -231,7 +231,7 @@ def test_the_facts_cache_never_serves_stale_rows() -> None:
 
     def honest(world: World) -> Choice | None:
         for key in world.names:
-            served.append(world.folio._facts(key) == world._read_facts(key))
+            served.append(world._facts(key) == world._read_facts(key))
         return production(world)
 
     World(_small(4), honest).run()

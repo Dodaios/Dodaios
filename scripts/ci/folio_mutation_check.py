@@ -11,7 +11,10 @@ covers one rule of the choice, the record, the goals, the lessons or the judge
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
 simulated world; its mutants (area ``map``) are judged by its own tests on real
 git repositories, ``test_capabilities.py`` and ``test_reachable.py``. The same
-holds for the charter (``charter.py``, area ``charter``, ``test_charter.py``).
+holds for the charter (``charter.py``, area ``charter``, ``test_charter.py``). Nor is
+the reviewer of a missed goal (a world has no free seat for one): the mutants of the
+autopsy's evidence rule, seat and reactions (area ``autopsy``) are judged by
+``test_folio_autopsy.py`` with a scripted reviewer, its counts by the worlds too.
 
 Before the mutants it proves two things about the harness itself:
 
@@ -72,6 +75,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_autopsy.py",
     "tests/unit/folio/test_charter.py",
     "tests/unit/folio/test_folio_worth.py",
     "tests/unit/folio/test_folio_decisions.py",
@@ -88,6 +92,20 @@ JOBS = 2
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
 KILLED = 1
+#: A failure the planted text itself causes: it names what the code does not have, so the
+#: mutant never ran and its rule was never tested. Such a "kill" fails the gate.
+NOT_PLANTED = re.compile(
+    r"^E +(?:NameError|UnboundLocalError|ImportError|ModuleNotFoundError|SyntaxError)\b",
+    re.MULTILINE,
+)
+#: The same, raised on a planted line itself: an attribute the code does not have, or a call
+#: it does not take. pytest ends each failure's traceback with ``path:line: Error``, the
+#: innermost frame.
+PLANTED_CRASHES: tuple[str, ...] = ("AttributeError", "TypeError")
+_RAISED_AT = re.compile(r"^(?P<path>.+\.py):(?P<line>\d+): (?P<error>\w+)$", re.MULTILINE)
+#: Names the planted text uses that nothing defines (ruff's undefined-name rules): such a
+#: mutant is not planted, and its tests are not run.
+UNDEFINED = ("F821", "F822", "F823")
 
 _SCENARIOS = "tests/unit/folio/test_folio_world_scenarios.py"
 _PROPERTIES = "tests/unit/folio/test_folio_world_properties.py"
@@ -98,6 +116,15 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _PART = f"{_MAP}::test_each_part_of_a_stop_rule_decides_a_reading"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Why a goal was missed, with a scripted reviewer (#2348).
+_AUTOPSY = "tests/unit/folio/test_folio_autopsy.py"
+#: The ids of a page of the record (its newest 400 runs and 800 proposals, as Folio read it
+#: for every list before): what a mutant that reads a verdict from that page keeps of the
+#: rows ``folio.db`` holds.
+_PAGE = (
+    "{row.id for row in [*store.runs(project=goal.project, limit=400),"
+    " *store.proposals(project=goal.project, limit=record.PROPOSALS_READ)]}"
+)
 #: A refused merge, then each way the run ended, without a coding run: the gate's light
 #: environment cannot drive one (#2347).
 _REFUSED = "test_the_page_says_a_refusal_only_for_a_run_that_has_not_merged_without_a_note"
@@ -155,9 +182,9 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``policy`` (Folio's own rules,
-    #: their gate and their learner, #2355), ``map`` (the capability map), ``charter`` or
-    #: ``worth`` (the weekly question about worth).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``autopsy`` (why a goal was
+    #: missed), ``policy`` (Folio's own rules, their gate and their learner, #2355), ``map``
+    #: (the capability map), ``charter`` or ``worth`` (the weekly question about worth).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -397,8 +424,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "declined-still-learned",
         "choice",
         "choice.py",
-        'in cell.outcomes):\n        return "flat"\n',
-        'in cell.outcomes):\n        return "learning"\n',
+        'cell.count("declined") == cell.settled:\n        return "flat"\n',
+        'cell.count("declined") == cell.settled:\n        return "learning"\n',
         (f"{_LEARNING}::test_work_that_shows_no_learning_progress_comes_last",),
         "a kind of work the coding agent declined every time is no learning field",
     ),
@@ -460,8 +487,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "any-declined-flat",
         "choice",
         "choice.py",
-        'if all(outcome == "declined" for outcome in cell.outcomes):',
-        'if any(outcome == "declined" for outcome in cell.outcomes):',
+        'if cell.count("declined") == cell.settled:',
+        'if cell.count("declined") > 0:',
         (f"{_LEARNING}::test_one_declined_run_among_merges_leaves_a_kind_of_work_learning",),
         "only a kind of work declined every time is flat for it; one declined run is not",
     ),
@@ -697,8 +724,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "page-rest-at-time-zero",
         "record",
         "loop.py",
-        "record.to_json(runs, proposals, rests, stamp)",
-        "record.to_json(runs, proposals, rests, 0)",
+        "record.to_json(cells, proposals, rests, stamp)",
+        "record.to_json(cells, proposals, rests, 0)",
         (f"{_LEARNING}::test_a_kind_of_work_that_never_merges_rests_until_the_person_seals_it",),
         "a cell's rest ends 14 days after its newest settled run, on the page too",
     ),
@@ -714,9 +741,15 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "oldest-first",
         "record",
-        "record.py",
-        "key=lambda r: r.updated_ms, reverse=True)",
-        "key=lambda r: r.updated_ms)",
+        "store.py",
+        "                runs.extend(self.runs_ended(project, states=states, cell=cell, "
+        "limit=newest))\n",
+        "                runs.extend(\n"
+        "                    self.runs_ended(\n"
+        "                        project, states=states, cell=cell, oldest_first=True, "
+        "limit=newest\n"
+        "                    )\n"
+        "                )\n",
         (f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",),
         "a cell's outcomes are counted newest first",
     ),
@@ -733,9 +766,12 @@ MUTANTS: tuple[Mutant, ...] = (
         "merge-does-not-end-rest",
         "record",
         "record.py",
-        'p.state == "merged" and p.updated_ms > rest.since_ms for p in row',
-        'p.state == "merged" and p.updated_ms < rest.since_ms for p in row',
-        (f"{_SCENARIOS}::test_a_resting_source_is_never_chosen",),
+        '            project, states=("merged",), source=source, after_ms=rest.since_ms, limit=1\n',
+        '            project, states=("merged",), source=source, until_ms=rest.since_ms, limit=1\n',
+        (
+            f"{_SCENARIOS}::test_a_resting_source_is_never_chosen",
+            f"{_AUTOPSY}::test_a_source_rests_by_its_last_decided_proposals_however_far_back",
+        ),
         "a merge of one of the source's proposals ends the rest at once",
     ),
     Mutant(
@@ -961,8 +997,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "window-reaches-back",
         "goals",
         "goals.py",
-        "after = [item for item in found if item.updated_ms > goal.after_ms]",
-        "after = list(found)",
+        "    return _rows(store, goal, after_ms=goal.after_ms, oldest_first=True,"
+        " limit=goal.span)\n",
+        "    return _rows(store, goal, oldest_first=True, limit=goal.span)\n",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "only what ends after the goal was opened counts",
     ),
@@ -984,15 +1021,1805 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "at most 2 goals are open per project",
     ),
+    # ------------------------------------------------------------ autopsy (#2348)
+    Mutant(
+        "surroundings-blind",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if True:\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "a miss while the coding CLI kept failing is put down to the surroundings",
+    ),
+    Mutant(
+        "surroundings-from-one-run",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if not hit:\n",
+        (
+            f"{_AUTOPSY}::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings",
+        ),
+        "the surroundings take at least half the window",
+    ),
+    Mutant(
+        "exactly-half-not-surroundings",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if not hit or 2 * len(hit) <= len(window):\n",
+        (f"{_AUTOPSY}::test_exactly_half_a_window_in_a_broken_stretch_is_the_surroundings",),
+        "the surroundings take at least half the window: half is enough",
+    ),
+    Mutant(
+        "merge-does-not-end-the-stretch",
+        "autopsy",
+        "autopsy.py",
+        "        if run.state in GOT_THROUGH:\n            stretch += 1\n            continue\n",
+        "        if run.state in GOT_THROUGH:\n            continue\n",
+        (
+            f"{_AUTOPSY}::test_less_than_half_the_window_in_a_broken_stretch_is_not_the_surroundings",
+        ),
+        "a run that got through the judge ends a broken stretch",
+    ),
+    Mutant(
+        "closed-does-not-end-the-stretch",
+        "autopsy",
+        "autopsy.py",
+        'GOT_THROUGH: Final[frozenset[str]] = frozenset({"merged", "closed"})\n',
+        'GOT_THROUGH: Final[frozenset[str]] = frozenset({"merged"})\n',
+        (f"{_AUTOPSY}::test_a_run_closed_in_review_ends_a_broken_stretch",),
+        "a run closed in review got through the judge: it ends a broken stretch",
+    ),
+    Mutant(
+        "held-run-not-broken",
+        "autopsy",
+        "autopsy.py",
+        "        return run.note.startswith(CLI_KEPT_FAILING)\n",
+        "        return False\n",
+        (f"{_AUTOPSY}::test_a_window_behind_a_coding_cli_that_kept_failing_is_the_surroundings",),
+        "a run held because its coding CLI kept failing breaks its stretch",
+    ),
+    Mutant(
+        "stretch-broken-before-the-goal",
+        "autopsy",
+        "autopsy.py",
+        "        if broke(run) and run.updated_ms > since:\n",
+        "        if broke(run):\n",
+        (
+            f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+            f"{_AUTOPSY}::test_a_run_that_broke_before_a_source_goal_opened_breaks_no_stretch_of_its_window",
+        ),
+        "a run that broke before the goal opened did nothing to its window",
+    ),
+    Mutant(
+        "stretch-broken-when-the-goal-opened",
+        "autopsy",
+        "autopsy.py",
+        "        if broke(run) and run.updated_ms > since:\n",
+        "        if broke(run) and run.updated_ms >= since:\n",
+        (
+            f"{_AUTOPSY}::test_a_run_that_broke_before_the_goal_opened_says_nothing_about_its_window",
+            f"{_AUTOPSY}::test_a_run_that_broke_before_a_source_goal_opened_breaks_no_stretch_of_its_window",
+        ),
+        "the last run the goal's baseline counted ended before its window: it breaks no stretch",
+    ),
+    Mutant(
+        "turn-errors-not-broken",
+        "autopsy",
+        "autopsy.py",
+        '    return run.state == "failed" and TURN_ERROR in run.note\n',
+        "    return False\n",
+        (f"{_AUTOPSY}::test_turns_that_ended_in_errors_of_the_coding_cli_are_the_surroundings",),
+        "a run that failed after errors of the coding CLI breaks its stretch",
+    ),
+    Mutant(
+        "stretch-by-run-id",
+        "autopsy",
+        "autopsy.py",
+        "    ended = sorted((r for r in runs if r.state in ENDED), key=end_key)\n",
+        "    ended = sorted((r for r in runs if r.state in ENDED), key=lambda r: r.id)\n",
+        (f"{_AUTOPSY}::test_a_broken_stretch_follows_the_moment_runs_ended_not_their_ids",),
+        "a broken stretch runs between runs in the order they ended",
+    ),
+    Mutant(
+        "chance-before-surroundings",
+        "autopsy",
+        "autopsy.py",
+        "    return surroundings(window, runs, goal.after_ms) or chance(goal, window, before)\n",
+        "    return chance(goal, window, before) or surroundings(window, runs, goal.after_ms)\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "the surroundings are checked before chance",
+    ),
+    Mutant(
+        "chance-bar-at-one-half",
+        "autopsy",
+        "autopsy.py",
+        "CHANCE_LEVEL: Final[float] = 0.05\n",
+        "CHANCE_LEVEL: Final[float] = 0.5\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "a miss among coin flips goes to the reviewer no more often than the bar of 1 in 20 says",
+    ),
+    Mutant(
+        "chance-rule-dropped",
+        "autopsy",
+        "autopsy.py",
+        "    return surroundings(window, runs, goal.after_ms) or chance(goal, window, before)\n",
+        "    return surroundings(window, runs, goal.after_ms)\n",
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "a miss within what the runs before explain is put down to chance by the counts",
+    ),
+    Mutant(
+        "everything-chance",
+        "autopsy",
+        "autopsy.py",
+        "    return surroundings(window, runs, goal.after_ms) or chance(goal, window, before)\n",
+        '    return Finding("chance", by="counts")\n',
+        (f"{_SCENARIOS}::test_a_missed_goal_gets_its_planted_cause",),
+        "a miss the broken surroundings explain is never put down to chance",
+    ),
+    Mutant(
+        "chance-threshold-flipped",
+        "autopsy",
+        "autopsy.py",
+        "    if too_few or below(hits, len(window), rate) > CHANCE_LEVEL:\n",
+        "    if too_few or below(hits, len(window), rate) < CHANCE_LEVEL:\n",
+        (
+            f"{_AUTOPSY}::test_a_miss_within_what_the_runs_before_explain_is_chance_and_teaches_nothing",
+        ),
+        "chance when, at the baseline's rate, a window this low turns up more often than once in "
+        "twenty",
+    ),
+    Mutant(
+        "chance-at-once-in-twenty",
+        "autopsy",
+        "autopsy.py",
+        "    if too_few or below(hits, len(window), rate) > CHANCE_LEVEL:\n",
+        "    if too_few or below(hits, len(window), rate) >= CHANCE_LEVEL:\n",
+        (f"{_AUTOPSY}::test_chance_is_a_window_this_low_more_often_than_once_in_twenty",),
+        "chance is a window this low more often than once in twenty: once in twenty is not",
+    ),
+    Mutant(
+        "chance-level-higher",
+        "autopsy",
+        "autopsy.py",
+        "CHANCE_LEVEL: Final[float] = 0.05\n",
+        "CHANCE_LEVEL: Final[float] = 0.06\n",
+        (f"{_AUTOPSY}::test_chance_is_a_window_this_low_more_often_than_once_in_twenty",),
+        "chance is what turns up more often than once in twenty windows",
+    ),
+    Mutant(
+        "chance-level-lower",
+        "autopsy",
+        "autopsy.py",
+        "CHANCE_LEVEL: Final[float] = 0.05\n",
+        "CHANCE_LEVEL: Final[float] = 0.04\n",
+        (f"{_AUTOPSY}::test_chance_is_a_window_this_low_more_often_than_once_in_twenty",),
+        "chance is what turns up more often than once in twenty windows",
+    ),
+    Mutant(
+        "chance-rate-pooled",
+        "autopsy",
+        "autopsy.py",
+        "    rate = Fraction(hits_before, len(before) or 1)\n",
+        "    rate = Fraction(hits + hits_before, len(window) + len(before))\n",
+        (
+            f"{_AUTOPSY}::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below",
+        ),
+        "chance is what the baseline's spread explains: the window is read at the baseline's rate",
+    ),
+    Mutant(
+        "before-boundary",
+        "autopsy",
+        "goals.py",
+        "until_ms=base.after_ms, limit=int(",
+        "until_ms=base.after_ms - 1, limit=int(",
+        (
+            f"{_AUTOPSY}::test_a_level_goal_folio_opened_reaches_its_reviewer_when_its_window_falls_far_below",
+        ),
+        "the baseline is the runs that had ended when the goal opened, the last one included",
+    ),
+    Mutant(
+        "bad-proposals-inverted",
+        "autopsy",
+        "autopsy.py",
+        "        return item.state not in record.UNWANTED\n",
+        "        return item.state in record.UNWANTED\n",
+        (f"{_AUTOPSY}::test_a_source_goal_counts_the_proposals_that_were_not_declined",),
+        "for a source goal, what went its way is a proposal that was not declined or discarded",
+    ),
+    Mutant(
+        "nudges-flipped",
+        "autopsy",
+        "autopsy.py",
+        "        return isinstance(item, Run) and record.nudges_of(item) <= goal.target\n",
+        "        return isinstance(item, Run) and record.nudges_of(item) >= goal.target\n",
+        (f"{_AUTOPSY}::test_a_nudges_goal_counts_the_runs_with_at_most_its_target_of_follow_ups",),
+        "for a nudges goal, what went its way is a run with at most its target of follow-ups",
+    ),
+    Mutant(
+        "too-few-not-chance",
+        "autopsy",
+        "autopsy.py",
+        "    too_few = len(before) < BEFORE_NEEDED\n",
+        "    too_few = False\n",
+        (f"{_AUTOPSY}::test_too_few_runs_before_the_goal_is_chance",),
+        "with fewer than 3 runs before the goal, a miss is chance",
+    ),
+    Mutant(
+        "before-needed-four",
+        "autopsy",
+        "autopsy.py",
+        "BEFORE_NEEDED: Final[int] = 3\n",
+        "BEFORE_NEEDED: Final[int] = 4\n",
+        (f"{_AUTOPSY}::test_fewer_than_three_runs_before_the_goal_is_too_few_to_compare",),
+        "fewer than 3 runs before the goal are too few to compare: 3 are enough",
+    ),
+    Mutant(
+        "before-needed-two",
+        "autopsy",
+        "autopsy.py",
+        "BEFORE_NEEDED: Final[int] = 3\n",
+        "BEFORE_NEEDED: Final[int] = 2\n",
+        (f"{_AUTOPSY}::test_fewer_than_three_runs_before_the_goal_is_too_few_to_compare",),
+        "fewer than 3 runs before the goal are too few to compare",
+    ),
+    Mutant(
+        "quote-unchecked",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        "        if len(said) < MIN_QUOTE_CHARS:\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a cause is accepted only when its quotes are in the stored text",
+    ),
+    Mutant(
+        "quote-from-any-run",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        '        if len(said) < MIN_QUOTE_CHARS or said not in _norm(" '
+        '".join(found.stored.values())):\n',
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a quote is in the text of the run it names",
+    ),
+    Mutant(
+        "short-quote-accepted",
+        "autopsy",
+        "autopsy.py",
+        "        if len(said) < MIN_QUOTE_CHARS or said not in _norm(found.stored[run]):\n",
+        "        if said not in _norm(found.stored[run]):\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a quote is at least 12 characters",
+    ),
+    Mutant(
+        "min-quote-longer",
+        "autopsy",
+        "autopsy.py",
+        "MIN_QUOTE_CHARS: Final[int] = 12\n",
+        "MIN_QUOTE_CHARS: Final[int] = 13\n",
+        (f"{_AUTOPSY}::test_a_quote_is_at_least_twelve_characters",),
+        "a quote of 12 characters is evidence",
+    ),
+    Mutant(
+        "min-quote-shorter",
+        "autopsy",
+        "autopsy.py",
+        "MIN_QUOTE_CHARS: Final[int] = 12\n",
+        "MIN_QUOTE_CHARS: Final[int] = 11\n",
+        (f"{_AUTOPSY}::test_a_quote_is_at_least_twelve_characters",),
+        "a quote is at least 12 characters",
+    ),
+    Mutant(
+        "only-three-quotes-checked",
+        "autopsy",
+        "autopsy.py",
+        "    for item in items:\n",
+        "    for item in items[:MAX_QUOTES]:\n",
+        (f"{_AUTOPSY}::test_every_quote_is_checked_and_the_goal_keeps_the_first_three",),
+        "Python keeps the cause only when every quote is in the text Folio stored for that run",
+    ),
+    Mutant(
+        "every-quote-kept",
+        "autopsy",
+        "autopsy.py",
+        "    evidence = evidence[:MAX_QUOTES]\n",
+        "    evidence = list(evidence)\n",
+        (f"{_AUTOPSY}::test_every_quote_is_checked_and_the_goal_keeps_the_first_three",),
+        "the goal keeps the first 3 quotes",
+    ),
+    Mutant(
+        "quote-uncut",
+        "autopsy",
+        "autopsy.py",
+        '        evidence.append({"run": run, "quote": quote[:QUOTE_CHARS]})\n',
+        '        evidence.append({"run": run, "quote": quote})\n',
+        (f"{_AUTOPSY}::test_a_quote_is_checked_whole_and_kept_cut",),
+        "the goal keeps a quote cut to 300 characters",
+    ),
+    Mutant(
+        "quote-cut-before-check",
+        "autopsy",
+        "autopsy.py",
+        '        quote = " ".join(str(item.get("quote") or "").split())\n',
+        '        quote = " ".join(str(item.get("quote") or "").split())[:QUOTE_CHARS]\n',
+        (f"{_AUTOPSY}::test_a_quote_is_checked_whole_and_kept_cut",),
+        "every character of a quote is checked against the stored text, not only what is kept",
+    ),
+    Mutant(
+        "why-uncut",
+        "autopsy",
+        "autopsy.py",
+        '    why = " ".join(str(answer.get("why") or "").split())[:WHY_CHARS]\n',
+        '    why = " ".join(str(answer.get("why") or "").split())\n',
+        (f"{_AUTOPSY}::test_a_quote_is_checked_whole_and_kept_cut",),
+        "the goal keeps the reviewer's why cut to 300 characters",
+    ),
+    Mutant(
+        "summary-quotable",
+        "autopsy",
+        "autopsy.py",
+        '        stored[run.id] = "\\n".join([*lines, run.note])\n',
+        '        stored[run.id] = "\\n".join([*lines, run.note, summary])\n',
+        (f"{_AUTOPSY}::test_a_quote_comes_from_what_folio_recorded_case_and_spacing_aside",),
+        "a quote comes from the journal or the note, what Folio recorded, never from the coding "
+        "agent's own summary",
+    ),
+    Mutant(
+        "journal-read-from-a-page",
+        "autopsy",
+        "autopsy.py",
+        '        lines = [str(entry["text"]) for entry in store.journal(run.id, limit=None)]\n',
+        '        lines = [str(entry["text"]) for entry in store.journal(run.id)]\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "a quote is checked against every line of the run's journal",
+    ),
+    Mutant(
+        "journal-oldest-lines",
+        "autopsy",
+        "autopsy.py",
+        '                "journal": [line[:LINE_CHARS] for line in lines[-JOURNAL_LINES:]],\n',
+        '                "journal": [line[:LINE_CHARS] for line in lines[:JOURNAL_LINES]],\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the reviewer is shown each run's newest journal lines",
+    ),
+    Mutant(
+        "journal-lines-uncut",
+        "autopsy",
+        "autopsy.py",
+        '                "journal": [line[:LINE_CHARS] for line in lines[-JOURNAL_LINES:]],\n',
+        '                "journal": [line for line in lines[-JOURNAL_LINES:]],\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "each journal line the reviewer is shown is cut",
+    ),
+    Mutant(
+        "journal-lines-forty",
+        "autopsy",
+        "autopsy.py",
+        "JOURNAL_LINES: Final[int] = 12\n",
+        "JOURNAL_LINES: Final[int] = 40\n",
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the reviewer is shown each run's newest 12 journal lines",
+    ),
+    Mutant(
+        "line-chars-wide",
+        "autopsy",
+        "autopsy.py",
+        "LINE_CHARS: Final[int] = 300\n",
+        "LINE_CHARS: Final[int] = 1000\n",
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "each journal line the reviewer is shown is cut at 300 characters",
+    ),
+    Mutant(
+        "note-chars-wide",
+        "autopsy",
+        "autopsy.py",
+        "NOTE_CHARS: Final[int] = 600\n",
+        "NOTE_CHARS: Final[int] = 4000\n",
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the note and the summary the reviewer is shown are cut at 600 characters",
+    ),
+    Mutant(
+        "note-uncut",
+        "autopsy",
+        "autopsy.py",
+        '                "note": run.note[:NOTE_CHARS],\n',
+        '                "note": run.note,\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the note the reviewer is shown is cut at 600 characters",
+    ),
+    Mutant(
+        "summary-uncut",
+        "autopsy",
+        "autopsy.py",
+        '                "summary": summary[:NOTE_CHARS],\n',
+        '                "summary": summary,\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the summary the reviewer is shown is cut at 600 characters",
+    ),
+    Mutant(
+        "title-uncut",
+        "autopsy",
+        "autopsy.py",
+        '                "title": titles.get(run.proposal, "")[:TITLE_CHARS],\n',
+        '                "title": titles.get(run.proposal, ""),\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the title the reviewer is shown is cut at 120 characters",
+    ),
+    Mutant(
+        "outcome-hidden",
+        "autopsy",
+        "autopsy.py",
+        '                "outcome": record.outcome(run) if run.state in record.SETTLED else '
+        "run.state,\n",
+        '                "outcome": "",\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the reviewer is shown how each run ended",
+    ),
+    Mutant(
+        "follow-ups-hidden",
+        "autopsy",
+        "autopsy.py",
+        '                "follow_up_orders": record.nudges_of(run),\n',
+        '                "follow_up_orders": 0,\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_shown_the_newest_journal_lines_of_each_run_each_cut",),
+        "the reviewer is shown how many follow-up orders each run needed",
+    ),
+    Mutant(
+        "prompt-without-runs",
+        "autopsy",
+        "autopsy.py",
+        '    return json.dumps({"goal": found.goal, "runs": list(found.runs)}, '
+        "ensure_ascii=False)\n",
+        '    return json.dumps({"goal": found.goal}, ensure_ascii=False)\n',
+        (f"{_AUTOPSY}::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language",),
+        "the reviewer is shown the goal and every run of its window",
+    ),
+    Mutant(
+        "why-not-in-the-persons-language",
+        "autopsy",
+        "autopsy.py",
+        '        f"{REVIEWER}\\nWrite why in {lang_of(config)}.",\n',
+        "        REVIEWER,\n",
+        (f"{_AUTOPSY}::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language",),
+        "the reviewer writes why in the language the person reads the app in",
+    ),
+    Mutant(
+        "review-tokens-wide",
+        "autopsy",
+        "autopsy.py",
+        "REVIEW_TOKENS: Final[int] = 600\n",
+        "REVIEW_TOKENS: Final[int] = 6000\n",
+        (f"{_AUTOPSY}::test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language",),
+        "the reviewer's answer is one small model call of 600 tokens",
+    ),
+    Mutant(
+        "reviewer-names-chance",
+        "autopsy",
+        "autopsy.py",
+        "    if cause not in REVIEWED:\n",
+        '    if cause not in (*REVIEWED, "chance"):\n',
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "chance is never the reviewer's to name",
+    ),
+    Mutant(
+        "non-json-is-no-cause",
+        "autopsy",
+        "autopsy.py",
+        "    if start < 0 or end <= start:\n        return None\n",
+        "    if start < 0 or end <= start:\n        return {}\n",
+        (f"{_AUTOPSY}::test_a_reply_that_holds_no_json_object_is_not_answered",),
+        "a reply that is not a JSON object is no answer (no_answer), not an answer without a cause",
+    ),
+    Mutant(
+        "nothing-to-quote-asked",
+        "autopsy",
+        "autopsy.py",
+        "    if not any(text.strip() for text in found.stored.values()):\n        return "
+        'not_examined("nothing_to_quote")\n',
+        '    if False:\n        return not_examined("nothing_to_quote")\n',
+        (f"{_AUTOPSY}::test_without_a_free_seat_or_an_answer_the_goal_is_not_examined",),
+        "a window that holds nothing to quote is not examined, and nobody is asked",
+    ),
+    Mutant(
+        "no-evidence-accepted",
+        "autopsy",
+        "autopsy.py",
+        '    if not items:\n        return not_examined("no_quote", seat)\n',
+        '    if False:\n        return not_examined("no_quote", seat)\n',
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a cause without a quote is refused (no_quote)",
+    ),
+    Mutant(
+        "evidence-without-a-quote-skipped",
+        "autopsy",
+        "autopsy.py",
+        '        if not isinstance(item, dict):\n            return not_examined("no_quote", '
+        "seat)\n",
+        "        if not isinstance(item, dict):\n            continue\n",
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "evidence that is no quote refuses the cause (no_quote)",
+    ),
+    Mutant(
+        "run-outside-the-window-unnamed",
+        "autopsy",
+        "autopsy.py",
+        "        if run not in found.stored:\n            return "
+        'not_examined("run_not_in_window", seat)\n',
+        "        if run not in found.stored:\n            return "
+        'not_examined("quote_not_found", seat)\n',
+        (f"{_AUTOPSY}::test_a_cause_without_a_quote_in_the_stored_text_is_refused",),
+        "a quote of a run outside the window refuses the cause (run_not_in_window)",
+    ),
+    Mutant(
+        "builder-reviews",
+        "autopsy",
+        "capacity.py",
+        "        if seat.provider in avoid:\n            continue\n",
+        "        if False:\n            continue\n",
+        (f"{_AUTOPSY}::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs",),
+        "the reviewer sits on a seat that built none of the window's runs",
+    ),
+    Mutant(
+        "builders-answer-accepted",
+        "autopsy",
+        "autopsy.py",
+        '    if seat in found.builders:\n        return not_examined("no_seat")\n',
+        '    if False:\n        return not_examined("no_seat")\n',
+        (f"{_AUTOPSY}::test_an_answer_from_a_seat_that_built_a_run_proves_nothing",),
+        "a cause from a seat that built a run of the window is refused",
+    ),
+    Mutant(
+        "unknown-seat-asked",
+        "autopsy",
+        "autopsy.py",
+        '    if UNKNOWN_SEAT in found.builders:\n        return not_examined("no_seat")\n',
+        '    if False:\n        return not_examined("no_seat")\n',
+        (f"{_AUTOPSY}::test_an_answer_from_a_seat_that_built_a_run_proves_nothing",),
+        "a window with a run whose seat was not recorded is examined by nobody",
+    ),
+    Mutant(
+        "recorded-seat-not-avoided",
+        "autopsy",
+        "autopsy.py",
+        "            builders.update({provider, seat or UNKNOWN_SEAT})\n",
+        "            builders.add(provider)\n",
+        (f"{_AUTOPSY}::test_a_run_records_the_seat_its_coding_cli_bills",),
+        "the seat a run's coding CLI bills, as the run recorded it, is never its reviewer",
+    ),
+    Mutant(
+        "run-seat-not-recorded",
+        "autopsy",
+        "builder.py",
+        '        seat=SEATS.get(str(getattr(chosen, "runner", "")), ("",))[0],\n',
+        "",
+        (f"{_AUTOPSY}::test_a_run_records_the_seat_its_coding_cli_bills",),
+        "each run records the seat its coding CLI bills when it starts",
+    ),
+    Mutant(
+        "failed-seat-is-no-seat",
+        "autopsy",
+        "autopsy.py",
+        "    return (None, seat) if seat else None\n",
+        "    return None\n",
+        (f"{_AUTOPSY}::test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat",),
+        "a free seat that failed is no_answer; no_seat is for no free seat at all",
+    ),
+    Mutant(
+        "busy-seat-reviews",
+        "autopsy",
+        "capacity.py",
+        '            return "*" in active or provider in active\n',
+        '            return "*" in active\n',
+        (f"{_AUTOPSY}::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs",),
+        "a seat busy in the foreground is not asked",
+    ),
+    Mutant(
+        "reviewer-keeps-the-seat",
+        "autopsy",
+        "capacity.py",
+        "            while not work.done() and not busy():\n",
+        "            while not work.done():\n",
+        (f"{_AUTOPSY}::test_the_reviewer_leaves_a_seat_the_person_takes_while_it_answers",),
+        "the reviewer leaves a seat the person takes while it answers, as research does",
+    ),
+    Mutant(
+        "reviewer-ignores-the-background-seats",
+        "autopsy",
+        "capacity.py",
+        "    seats = await asyncio.to_thread(brain.seats, config)\n",
+        "    seats: list[Any] = []\n",
+        (f"{_AUTOPSY}::test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs",),
+        "the reviewer asks the subscription and local seats brain.seats lists",
+    ),
+    Mutant(
+        "miss-not-deferred",
+        "autopsy",
+        "goals.py",
+        "        if waiting is not None:\n            waiting.append(",
+        "        if False:\n            waiting.append(",
+        (f"{_AUTOPSY}::test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer",),
+        "a miss the counts cannot explain waits for its reviewer",
+    ),
+    Mutant(
+        "wrong-goal-not-rested",
+        "autopsy",
+        "goals.py",
+        '    if finding.cause == "wrong_goal":\n        reason["until_ms"]',
+        '    if False:\n        reason["until_ms"]',
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "a wrong goal rests that kind of goal for 14 days",
+    ),
+    Mutant(
+        "rest-too-short",
+        "autopsy",
+        "autopsy.py",
+        "GOAL_REST_MS: Final[int] = record.REST_MS\n",
+        "GOAL_REST_MS: Final[int] = 3_600_000\n",
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "a wrong goal rests that kind of goal for 14 days",
+    ),
+    Mutant(
+        "rest-past-its-end",
+        "autopsy",
+        "store.py",
+        '            where.append("settled_ms > ?")\n',
+        '            where.append("settled_ms >= ?")\n',
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "the rest ends at until_ms",
+    ),
+    Mutant(
+        "rest-read-from-nothing",
+        "autopsy",
+        "autopsy.py",
+        "    since = now - GOAL_REST_MS\n",
+        "    since = now\n",
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "a goal missed for a wrong goal less than 14 days ago rests",
+    ),
+    Mutant(
+        "rest-read-from-a-page",
+        "autopsy",
+        "autopsy.py",
+        "settled_after=since, limit=None)",
+        "settled_after=since, limit=1)",
+        (
+            f"{_AUTOPSY}::test_a_rest_is_kept_for_its_kind_and_subject_however_many_goals_ended_since",
+        ),
+        "a rest is read however many goals were missed after it",
+    ),
+    Mutant(
+        "rest-keyed-by-kind",
+        "autopsy",
+        "goals.py",
+        "    wanted = [goal for goal in asked if (goal.kind, goal.subject) not in rested]\n",
+        "    wanted = [goal for goal in asked if goal.kind not in {kind for kind, _ in rested}]\n",
+        (
+            f"{_AUTOPSY}::test_a_rest_is_kept_for_its_kind_and_subject_however_many_goals_ended_since",
+        ),
+        "a wrong goal rests its kind of goal for its subject only",
+    ),
+    Mutant(
+        "rest-ignored",
+        "autopsy",
+        "goals.py",
+        "    wanted = [goal for goal in asked if (goal.kind, goal.subject) not in rested]\n",
+        "    wanted = asked\n",
+        (f"{_AUTOPSY}::test_a_wrong_goal_rests_that_kind_of_goal",),
+        "no goal of a resting kind opens",
+    ),
+    Mutant(
+        "lesson-without-cause",
+        "autopsy",
+        "goals.py",
+        '    if finding is None or finding.by != "review" or not finding.evidence:\n        '
+        "return said\n",
+        "    if True:\n        return said\n",
+        (f"{_AUTOPSY}::test_a_lesson_names_the_proved_cause_and_its_first_quote",),
+        "the lesson names the cause the reviewer proved, with its first quote",
+    ),
+    Mutant(
+        "lesson-quotes-the-last",
+        "autopsy",
+        "goals.py",
+        "    first, why = finding.evidence[0], CAUSE_WORDS[finding.cause]\n",
+        "    first, why = finding.evidence[-1], CAUSE_WORDS[finding.cause]\n",
+        (f"{_AUTOPSY}::test_a_lesson_names_the_proved_cause_and_its_first_quote",),
+        "the lesson quotes the first quote the reviewer gave",
+    ),
+    Mutant(
+        "execution-opens-nothing",
+        "autopsy",
+        "goals.py",
+        '    if finding.cause != "execution":\n        return None\n',
+        "    if True:\n        return None\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "a goal missed in execution opens a follow-up goal",
+    ),
+    Mutant(
+        "follow-up-orphan",
+        "autopsy",
+        "goals.py",
+        '        parents=[{"kind": "goal", "id": goal.id}],\n',
+        "        parents=[],\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "the follow-up goal names the missed goal as its parent",
+    ),
+    Mutant(
+        "follow-up-trigger-unnamed",
+        "autopsy",
+        "goals.py",
+        '            "kind": autopsy.FOLLOW_UP,\n',
+        '            "kind": "below_top_level",\n',
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "the follow-up goal's trigger.kind is missed_in_execution",
+    ),
+    Mutant(
+        "follow-up-counts-the-missed-window",
+        "autopsy",
+        "goals.py",
+        "        after_ms=_newest(store, goal.project, now),\n",
+        "        after_ms=goal.after_ms,\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "a follow-up is counted from the next runs",
+    ),
+    Mutant(
+        "follow-up-judged-by-its-miss",
+        "autopsy",
+        "goals.py",
+        '    if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:\n',
+        "    if False:\n",
+        (f"{_AUTOPSY}::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows",),
+        "a follow-up is judged against the baseline of the goal it follows, never against the "
+        "window that was missed",
+    ),
+    Mutant(
+        "follow-up-missed-again-by-chance",
+        "autopsy",
+        "goals.py",
+        '    if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:\n',
+        "    if False:\n",
+        (f"{_AUTOPSY}::test_a_follow_up_missed_again_goes_to_its_reviewer",),
+        "a follow-up missed again is read against the bet it repeats: it goes to its reviewer",
+    ),
+    Mutant(
+        "follow-up-baseline-from-its-miss",
+        "autopsy",
+        "goals.py",
+        '        id="",\n        after_ms=_newest(store, goal.project, now),\n',
+        '        id="",\n        baseline={"counted": len(ids), "value": '
+        "_read(goal.metric, window(store, goal))},\n"
+        "        after_ms=_newest(store, goal.project, now),\n",
+        (f"{_AUTOPSY}::test_a_failed_execution_opens_a_follow_up_that_names_its_parent",),
+        "a follow-up keeps the baseline of the goal it follows",
+    ),
+    Mutant(
+        "follow-up-guardrails-from-its-miss",
+        "autopsy",
+        "goals.py",
+        '        id="",\n        after_ms=_newest(store, goal.project, now),\n',
+        '        id="",\n        guardrails=[{"metric": GUARDS[goal.kind], "baseline": '
+        '{"counted": len(ids), "value": _read(GUARDS[goal.kind], window(store, goal))}}],\n'
+        "        after_ms=_newest(store, goal.project, now),\n",
+        (f"{_AUTOPSY}::test_a_follow_up_is_judged_against_the_baseline_of_the_goal_it_follows",),
+        "a follow-up keeps the guardrails of the goal it follows",
+    ),
+    Mutant(
+        "settled-twice",
+        "autopsy",
+        "goals.py",
+        '    if goal.state != "open":\n        return None  # this goal ended already',
+        "    if False:\n        return None  # this goal ended already",
+        (f"{_AUTOPSY}::test_a_goal_settled_twice_opens_one_follow_up",),
+        "a missed goal ends once: nothing its cause decides follows twice",
+    ),
+    Mutant(
+        "switched-off-goal-given-up",
+        "autopsy",
+        "goals.py",
+        '        if ended["counted"] >= goal.span:\n',
+        "        if False:\n",
+        (f"{_AUTOPSY}::test_a_waiting_goal_of_a_project_switched_off_is_judged_not_given_up",),
+        "a waiting goal of a project switched off or gone is judged without a reviewer, not "
+        "given up",
+    ),
+    Mutant(
+        "examine-not-wired",
+        "autopsy",
+        "loop.py",
+        "        examine=examine,\n    )\n",
+        "    )\n",
+        (f"{_AUTOPSY}::test_the_app_asks_a_reviewer_on_the_configured_seats",),
+        "the app asks a reviewer why a goal was missed",
+    ),
+    Mutant(
+        "tick-skips-autopsies",
+        "autopsy",
+        "loop.py",
+        "        await self.autopsies()\n",
+        "        pass\n",
+        (f"{_AUTOPSY}::test_a_pass_that_is_not_paused_asks_the_reviewer",),
+        "each pass that is not paused asks a reviewer why a goal was missed when the counts "
+        "cannot tell",
+    ),
+    Mutant(
+        "autopsy-not-published",
+        "autopsy",
+        "loop.py",
+        "        if ended:\n            self.changed()\n        return ended\n",
+        "        return ended\n",
+        (
+            f"{_AUTOPSY}::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause",
+        ),
+        "a goal its reviewer ended is published to the page",
+    ),
+    Mutant(
+        "blocked-project-reviewed",
+        "autopsy",
+        "loop.py",
+        "            elif project.enabled and not project.blocked:\n                changed = "
+        "self._learn(project, stamp) or changed\n",
+        "            elif project.enabled:\n                changed = self._learn(project, "
+        "stamp) or changed\n",
+        (
+            f"{_AUTOPSY}::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause",
+        ),
+        "a blocked project's waiting goal is not reviewed: it stays open while the project is "
+        "blocked",
+    ),
+    Mutant(
+        "reviewed-twice",
+        "autopsy",
+        "loop.py",
+        "        waiting, self._waiting = self._waiting, {}\n",
+        "        waiting = self._waiting\n",
+        (
+            f"{_AUTOPSY}::test_folio_asks_the_reviewer_after_learning_and_the_page_carries_the_cause",
+        ),
+        "a missed goal is reviewed once",
+    ),
+    Mutant(
+        "autopsies-read-the-record",
+        "autopsy",
+        "loop.py",
+        "        waiting, self._waiting = self._waiting, {}\n",
+        "        waiting, self._waiting = self._waiting, {}\n        self.store.runs(limit=1)\n",
+        (f"{_AUTOPSY}::test_a_pass_with_no_goal_waiting_reads_nothing_more",),
+        "a pass with no goal waiting for its reviewer reads nothing more",
+    ),
+    Mutant(
+        "window-from-the-page",
+        "autopsy",
+        "goals.py",
+        "    return _rows(store, goal, after_ms=goal.after_ms, oldest_first=True,"
+        " limit=goal.span)\n",
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, goal, after_ms=goal.after_ms, oldest_first=True)\n"
+        "    return [row for row in found if row.id in page][: goal.span]\n",
+        (
+            f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",
+            f"{_AUTOPSY}::test_folio_learns_from_the_rows_a_goal_is_judged_by",
+        ),
+        "a goal's window and numbers are read from folio.db, never from the page Folio lists",
+    ),
+    Mutant(
+        "baseline-from-the-page",
+        "autopsy",
+        "goals.py",
+        "    return _rows(store, base, until_ms=base.after_ms,"
+        ' limit=int(base.baseline.get("counted") or 0))\n',
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, base, until_ms=base.after_ms)\n"
+        '    return [row for row in found if row.id in page][: int(base.baseline.get("counted") or'
+        " 0)]\n",
+        (
+            f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",
+            f"{_AUTOPSY}::test_folio_learns_from_the_rows_a_goal_is_judged_by",
+        ),
+        "what a goal's baseline counted is read from folio.db, however far back it lies",
+    ),
+    Mutant(
+        "stretch-from-the-page",
+        "autopsy",
+        "autopsy.py",
+        "    return list({run.id: run for run in [*found, *window]}.values())\n",
+        f"    page = {_PAGE}\n"
+        "    return list({run.id: run for run in [*found, *window] if run.id in page}.values())\n",
+        (f"{_AUTOPSY}::test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie",),
+        "the runs around a goal's window are read from folio.db, however far back they lie",
+    ),
+    Mutant(
+        "run-level-not-recorded",
+        "autopsy",
+        "store.py",
+        "            cell=scope(proposal.source, proposal.kind, proposal.level),\n"
+        "            level=proposal.level,\n",
+        "            cell=scope(proposal.source, proposal.kind, proposal.level),\n            "
+        "level=1,\n",
+        (
+            f"{_AUTOPSY}::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
+        "a run is at the level of its proposal when it opened, recorded on the run",
+    ),
+    Mutant(
+        "level-not-read",
+        "autopsy",
+        "store.py",
+        "        where, args = _narrowed(project, states, level=level, cell=cell)\n",
+        "        where, args = _narrowed(project, states, cell=cell)\n",
+        (
+            f"{_AUTOPSY}::test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
+        "a level goal counts the runs at its level",
+    ),
+    Mutant(
+        "old-runs-at-level-one",
+        "autopsy",
+        "store.py",
+        '        self._add_run_columns({"level": "INTEGER NOT NULL DEFAULT 1"}, _RUN_LEVEL)\n',
+        '        self._add_run_columns({"level": "INTEGER NOT NULL DEFAULT 1"}, "SELECT 1")\n',
+        (f"{_AUTOPSY}::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then",),
+        "a run from before runs held their level is read at the level it was read at then",
+    ),
+    Mutant(
+        "ties-by-insertion",
+        "autopsy",
+        "store.py",
+        '                f" ORDER BY updated_ms {order}, id {order} LIMIT ?",\n',
+        '                f" ORDER BY updated_ms {order}, rowid {order} LIMIT ?",\n',
+        (
+            f"{_AUTOPSY}::test_runs_that_end_in_the_same_millisecond_follow_their_ids",
+            f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",
+        ),
+        "rows that end in the same millisecond are read by their id, in SQL as in Python",
+    ),
+    Mutant(
+        "page-ties-unordered",
+        "autopsy",
+        "store.py",
+        'ORDER BY updated_ms DESC, id DESC LIMIT ?",  # noqa: S608',
+        'ORDER BY updated_ms DESC LIMIT ?",  # noqa: S608',
+        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "the page Folio lists reads runs in the order every other read does",
+    ),
+    Mutant(
+        "page-proposal-ties-unordered",
+        "autopsy",
+        "store.py",
+        '                " ORDER BY updated_ms DESC, id DESC LIMIT ?",\n',
+        '                " ORDER BY updated_ms DESC LIMIT ?",\n',
+        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "the page Folio lists reads proposals in the order every other read does",
+    ),
+    Mutant(
+        "ties-against-python",
+        "autopsy",
+        "store.py",
+        "    return (row.updated_ms, row.id)\n",
+        '    return (row.updated_ms, "")\n',
+        (
+            f"{_AUTOPSY}::test_a_held_run_and_a_merge_in_the_same_millisecond_follow_their_ids",
+            f"{_AUTOPSY}::test_runs_that_end_in_the_same_millisecond_follow_their_ids",
+        ),
+        "Python orders rows that end in the same millisecond by their id, as SQL does",
+    ),
+    Mutant(
+        "ended-at-the-moment-counts-after",
+        "autopsy",
+        "store.py",
+        '            where.append("updated_ms > ?")\n            args.append(after_ms)\n',
+        '            where.append("updated_ms >= ?")\n            args.append(after_ms)\n',
+        (f"{_AUTOPSY}::test_what_ended_is_read_by_level_or_source_and_end_time",),
+        "a goal's window is what ended after it opened, never at that moment",
+    ),
+    Mutant(
+        "lesson-left-off-the-goal",
+        "autopsy",
+        "goals.py",
+        '        reason["lesson"] = taught  # the goal names the lesson it left\n',
+        "        pass\n",
+        (f"{_AUTOPSY}::test_a_miss_far_behind_the_runs_before_waits_for_its_reviewer",),
+        "a missed goal that leaves a lesson names it in its reason",
+    ),
+    Mutant(
+        "level-from-the-page",
+        "autopsy",
+        "capability.py",
+        "    return [\n        run\n        for step in range(1, TOP)\n"
+        "        for run in store.runs_ended(\n"
+        "            project, states=COUNTED, level=step, until_ms=until_ms, limit=WINDOW\n"
+        "        )\n    ]\n",
+        "    page = {run.id for run in store.runs(project=project, limit=400)}\n"
+        "    return [\n        run\n        for step in range(1, TOP)\n        for run in [\n"
+        "            run\n"
+        "            for run in store.runs_ended(\n"
+        "                project, states=COUNTED, level=step, until_ms=until_ms\n"
+        "            )\n"
+        "            if run.id in page\n        ][:WINDOW]\n    ]\n",
+        (
+            f"{_AUTOPSY}::test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db",
+            f"{_AUTOPSY}::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies",
+        ),
+        "the project's level is decided from folio.db, never from the page Folio lists",
+    ),
+    Mutant(
+        "level-counts-every-run-given",
+        "autopsy",
+        "capability.py",
+        '        "settled": len(looked),\n',
+        '        "settled": len(settled),\n',
+        (f"{_AUTOPSY}::test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db",),
+        "the page shows the level with the counts it was decided from",
+    ),
+    Mutant(
+        "level-goal-holds-nothing",
+        "autopsy",
+        "goals.py",
+        "        wanted.append(_looked(goal, [run for run in levels if run.level == level_now]))\n",
+        "        wanted.append(goal)\n",
+        (f"{_AUTOPSY}::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies",),
+        "a goal holds the rows its rule looked at from when it opens: its baseline, the ids "
+        "behind its trigger and its guardrail's baseline",
+    ),
+    Mutant(
+        "source-rule-from-the-page",
+        "autopsy",
+        "goals.py",
+        "        last = _last(store, goal, until_ms, SOURCE_LOOK)\n"
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
+        "        page = {\n"
+        "            p.id for p in store.proposals(project=project, limit=record.PROPOSALS_READ)\n"
+        "        }\n"
+        "        last = [p for p in _rows(store, goal, until_ms=until_ms) if p.id in page][:4]\n"
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
+        (f"{_AUTOPSY}::test_a_source_goal_is_asked_for_and_opens_from_folio_db",),
+        "which source goal the record asks for, and what it holds, are read from folio.db",
+    ),
+    Mutant(
+        "source-rule-reads-the-page-its-goal-the-table",
+        "autopsy",
+        "goals.py",
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
+        "        page = store.proposals(project=project, limit=record.PROPOSALS_READ)\n"
+        "        looked = [p for p in page if p.source == source and p.state in record.DECIDED][\n"
+        "            :SOURCE_LOOK\n"
+        "        ]\n"
+        "        unwanted = [p for p in looked if p.state in record.UNWANTED]\n",
+        (f"{_AUTOPSY}::test_a_source_goal_is_asked_for_and_opens_from_folio_db",),
+        "a goal never holds rows its rule did not look at: the rule and the goal read the "
+        "same rows of folio.db",
+    ),
+    Mutant(
+        "nudges-rule-from-the-page",
+        "autopsy",
+        "goals.py",
+        "    ended = last[:NUDGES_LOOK]\n",
+        "    ended = [r for r in store.runs(project=project, limit=400) if r.state in "
+        "record.SETTLED][\n"
+        "        :5\n"
+        "    ]\n",
+        (f"{_AUTOPSY}::test_a_nudges_goal_is_asked_for_and_opens_from_folio_db",),
+        "whether a nudges goal is asked for is read from folio.db",
+    ),
+    Mutant(
+        "prediction-from-the-page",
+        "autopsy",
+        "goals.py",
+        "    return predict(goal.metric, goal.span, _rows(store, goal, until_ms=goal.after_ms))\n",
+        f"    page = {_PAGE}\n"
+        "    found = _rows(store, goal, until_ms=goal.after_ms)\n"
+        "    return predict(goal.metric, goal.span, [row for row in found if row.id in page])\n",
+        (
+            f"{_AUTOPSY}::test_a_goal_opens_with_the_baseline_of_its_level_however_far_back_it_lies",
+            f"{_AUTOPSY}::test_a_source_goal_is_asked_for_and_opens_from_folio_db",
+        ),
+        "a goal's prediction is counted from folio.db, never from the page Folio lists",
+    ),
+    Mutant(
+        "prediction-from-the-last-400",
+        "autopsy",
+        "goals.py",
+        "    return predict(goal.metric, goal.span, _rows(store, goal, until_ms=goal.after_ms))\n",
+        "    found = _rows(store, goal, until_ms=goal.after_ms, limit=400)\n"
+        "    return predict(goal.metric, goal.span, found)\n",
+        (f"{_AUTOPSY}::test_a_prediction_counts_every_run_of_its_level_however_many",),
+        "a prediction's record is every counted run at that level that had ended",
+    ),
+    Mutant(
+        "nudges-window-counts-the-level",
+        "autopsy",
+        "goals.py",
+        "    return store.runs_ended(goal.project, states=record.SETTLED, **within)\n",
+        "    return store.runs_ended(goal.project, states=capability.COUNTED, **within)\n",
+        (f"{_AUTOPSY}::test_a_nudges_goal_counts_every_settled_run_the_declined_ones_too",),
+        "a nudges goal counts every settled run, declined ones too",
+    ),
+    Mutant(
+        "cell-moves-after-open",
+        "autopsy",
+        "store.py",
+        "        self._add_run_cells()\n",
+        "        self._add_run_cells()\n"
+        '        self._conn.execute(f"UPDATE runs SET cell = COALESCE(({_PROPOSAL_CELL}), '
+        "'')\")\n",
+        (f"{_AUTOPSY}::test_a_run_keeps_its_level_when_folio_db_opens_again",),
+        "a run is in the kind of work it opened in, whatever its proposal says since",
+    ),
+    Mutant(
+        "cells-from-the-page",
+        "choice",
+        "store.py",
+        "        where, args = _narrowed(project, states)\n        if cells is None:\n",
+        "        where, args = _narrowed(\n"
+        "            project, states, [run.id for run in self.runs(project=project, limit=400)]\n"
+        "        )\n        if cells is None:\n",
+        (
+            f"{_AUTOPSY}::test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_lies",
+            f"{_AUTOPSY}::test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so",
+        ),
+        "each kind of work the choice weighs is read from folio.db, however far back its runs lie",
+    ),
+    Mutant(
+        "pool-from-the-page",
+        "choice",
+        "loop.py",
+        '            for p in store.proposals(project=project.key, states=("proposed",), '
+        "limit=None)\n",
+        "            for p in store.proposals(project=project.key, limit=record.PROPOSALS_READ)\n"
+        '            if p.state == "proposed"\n',
+        (
+            f"{_AUTOPSY}::test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_lies",
+        ),
+        "every proposal waiting now may start, however many came after it",
+    ),
+    Mutant(
+        "resting-cells-from-the-page",
+        "choice",
+        "loop.py",
+        "        resting_cells = record.resting_cells(cells, stamp)\n",
+        "        page = {run.id for run in store.runs(project=project.key, limit=400)}\n"
+        "        resting_cells = record.resting_cells(\n"
+        "            {key: cell for key, cell in cells.items() if set(cell.runs) & page}, stamp\n"
+        "        )\n",
+        (
+            f"{_AUTOPSY}::test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so",
+        ),
+        "a kind of work rests by its runs in folio.db, however far back they lie",
+    ),
+    Mutant(
+        "page-cells-from-the-page",
+        "record",
+        "loop.py",
+        "        cells = record.cells(store, project.key)\n",
+        "        page = {run.id for run in store.runs(project=project.key, limit=400)}\n"
+        "        cells = {\n"
+        "            key: cell\n"
+        "            for key, cell in record.cells(store, project.key).items()\n"
+        "            if set(cell.runs) & page\n"
+        "        }\n",
+        (
+            f"{_AUTOPSY}::test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so",
+        ),
+        "the page's kinds of work are the choice's, read from folio.db",
+    ),
+    Mutant(
+        "free-level-from-the-page",
+        "choice",
+        "loop.py",
+        '        level_now = int(self._level(project.key)["now"])\n',
+        "        level_now = int(capability.level(store.runs(project=project.key, "
+        'limit=400))["now"])\n',
+        (f"{_AUTOPSY}::test_the_level_lets_work_start_as_folio_db_says_however_old_its_runs",),
+        "the level that lets work start by itself is read from folio.db",
+    ),
+    Mutant(
+        "page-level-from-the-page",
+        "record",
+        "loop.py",
+        '            "level": int(self._level(project.key)["now"]),\n',
+        '            "level": int(capability.level(store.runs(project=project.key, '
+        'limit=400))["now"]),\n',
+        (f"{_AUTOPSY}::test_the_level_lets_work_start_as_folio_db_says_however_old_its_runs",),
+        "the page says a proposal waits by the level folio.db gives",
+    ),
+    Mutant(
+        "rest-from-the-page",
+        "record",
+        "record.py",
+        "        streak = decided(store, project, source, limit=after)\n",
+        "        streak = [\n"
+        "            p\n"
+        "            for p in store.proposals(project=project, limit=PROPOSALS_READ)\n"
+        "            if p.source == source and p.state in DECIDED\n"
+        "        ][:after]\n",
+        (f"{_AUTOPSY}::test_a_source_rests_by_its_last_decided_proposals_however_far_back",),
+        "a source rests by its last decided proposals in folio.db, as its goal reads them",
+    ),
+    Mutant(
+        "rest-ends-by-the-page",
+        "record",
+        "record.py",
+        "        if rest is not None and store.proposals_ended(\n"
+        '            project, states=("merged",), source=source, after_ms=rest.since_ms, limit=1\n'
+        "        ):\n",
+        "        if rest is not None and any(\n"
+        '            p.source == source and p.state == "merged" and p.updated_ms > rest.since_ms\n'
+        "            for p in store.proposals(project=project, limit=PROPOSALS_READ)\n"
+        "        ):\n",
+        (f"{_AUTOPSY}::test_a_source_rests_by_its_last_decided_proposals_however_far_back",),
+        "a merge after a rest began ends it, read from folio.db",
+    ),
+    Mutant(
+        "migration-commits-before-the-fill",
+        "record",
+        "store.py",
+        '                self._conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")\n',
+        '                self._conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")\n'
+        "                self._conn.commit()\n",
+        (
+            f"{_AUTOPSY}::test_a_file_whose_opening_stopped_midway_is_brought_up_to_date_when_it_opens_again",
+        ),
+        "a column of a file from before is added and filled in one transaction",
+    ),
+    Mutant(
+        "cells-not-migrated",
+        "record",
+        "store.py",
+        "            f\"UPDATE runs SET cell = COALESCE(({_PROPOSAL_CELL}), '')\",  # noqa: S608 - "
+        "fixed clause\n",
+        '            "SELECT 1",\n',
+        (f"{_AUTOPSY}::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then",),
+        "a run from before runs kept their cell is in the cell of its proposal",
+    ),
+    Mutant(
+        "old-level-zero-kept",
+        "record",
+        "store.py",
+        "    \" CASE WHEN json_valid(data) THEN NULLIF(CAST(json_extract(data, '$.level') AS "
+        'INTEGER), 0)"\n',
+        "    \" CASE WHEN json_valid(data) THEN CAST(json_extract(data, '$.level') AS INTEGER)\"\n",
+        (f"{_AUTOPSY}::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then",),
+        "a run from before that kept a level of 0 or none is read at level 1, as it was then",
+    ),
+    Mutant(
+        "corrected-not-kept",
+        "record",
+        "store.py",
+        "                    int(corrected(run.data)),\n",
+        "                    0,\n",
+        (f"{_LEARNING}::test_how_a_run_ended_is_counted_as_it_was_saved",),
+        "a cell's counts tell a merge the person changed from one merged as built",
+    ),
+    Mutant(
+        "nudges-not-kept",
+        "record",
+        "store.py",
+        "                    nudges(run.data),\n                    run.id,\n",
+        "                    0,\n                    run.id,\n",
+        (f"{_LEARNING}::test_how_a_run_ended_is_counted_as_it_was_saved",),
+        "a cell's median of follow-up orders is of the orders its runs needed",
+    ),
+    Mutant(
+        "ends-not-migrated",
+        "record",
+        "store.py",
+        "            if fill is None:\n                self._fill_run_ends()\n",
+        "            if fill is None:\n                pass\n",
+        (f"{_AUTOPSY}::test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then",),
+        "a run from before is counted by the follow-up orders and corrections its data holds",
+    ),
+    Mutant(
+        "no-index-runs-cell",
+        "choice",
+        "store.py",
+        '            "CREATE INDEX IF NOT EXISTS runs_cell ON runs(project, cell, updated_ms,'
+        ' id)"\n',
+        '            "SELECT 1"\n',
+        (f"{_AUTOPSY}::test_the_choice_reads_each_kind_of_work_over_its_indexes",),
+        "a kind of work's newest runs are read over an index",
+    ),
+    Mutant(
+        "no-index-runs-ends",
+        "choice",
+        "store.py",
+        '            "CREATE INDEX IF NOT EXISTS runs_ends ON runs(project, cell, state, corrected,'
+        ' nudges)"\n',
+        '            "CREATE INDEX IF NOT EXISTS runs_ends ON runs(project, cell, state)"\n',
+        (f"{_AUTOPSY}::test_the_choice_reads_each_kind_of_work_over_its_indexes",),
+        "a kind of work's runs are counted over an index, no run itself read",
+    ),
+    Mutant(
+        "no-index-runs-started",
+        "choice",
+        "store.py",
+        "CREATE INDEX IF NOT EXISTS runs_started ON runs(project, started_ms);\n",
+        "",
+        (f"{_AUTOPSY}::test_the_choice_reads_each_kind_of_work_over_its_indexes",),
+        "the runs a project started in the last day are counted over an index",
+    ),
+    Mutant(
+        "no-index-proposals-waiting",
+        "choice",
+        "store.py",
+        "CREATE INDEX IF NOT EXISTS proposals_waiting ON proposals(project, state, updated_ms,"
+        " id);\n",
+        "",
+        (f"{_AUTOPSY}::test_the_choice_reads_each_kind_of_work_over_its_indexes",),
+        "the proposals waiting in a project are read over an index",
+    ),
+    Mutant(
+        "older-runs-not-counted",
+        "record",
+        "record.py",
+        "            older=tuple(ends[name] - shown.count(name) for name in OUTCOMES),\n",
+        "            older=(),\n",
+        (
+            f"{_AUTOPSY}::test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_lies",
+            f"{_LEARNING}::test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten",
+        ),
+        "a cell counts every one of its settled runs, past the newest it reads one by one",
+    ),
+    Mutant(
+        "nudges-of-the-newest-only",
+        "record",
+        "record.py",
+        "            nudges=median(list(needed.elements())),\n",
+        "            nudges=median([nudges_of(run) for run in newest]),\n",
+        (f"{_LEARNING}::test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten",),
+        "a cell's median of follow-up orders is over every one of its settled runs",
+    ),
+    Mutant(
+        "newest-too-few",
+        "record",
+        "record.py",
+        '        2 * policy.INDEX["cell.mastered_span"].high,\n'
+        '        2 * policy.INDEX["cell.progress_span"].high,\n'
+        '        policy.INDEX["cell.rest_after"].high,\n'
+        "        LAST_RUNS,\n",
+        "        2 * MASTERED_SPAN - 1,\n        0,\n",
+        (
+            f"{_LEARNING}::test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests",
+        ),
+        "a cell reads one by one as many newest runs as its longest rule looks at",
+    ),
+    Mutant(
+        "sealed-ties-by-the-store",
+        "choice",
+        "loop.py",
+        "            first = min(sealed, key=end_key)\n",
+        "            first = min(sealed, key=lambda p: p.updated_ms)\n",
+        (
+            f"{_LEARNING}::test_what_the_person_sealed_starts_oldest_first_and_by_id_in_one_millisecond",
+        ),
+        "sealed work starts in the order every read of the store gives",
+    ),
+    Mutant(
+        "choice-on-the-loop",
+        "choice",
+        "loop.py",
+        "        chosen = await asyncio.to_thread(self._next)\n",
+        "        chosen = self._next()\n",
+        (f"{_AUTOPSY}::test_the_choice_of_the_next_run_reads_folio_db_off_the_event_loop",),
+        "the choice reads folio.db in a worker thread, never on the event loop",
+    ),
+    Mutant(
+        "review-unlocked",
+        "autopsy",
+        "loop.py",
+        "        with self._judging:\n            changed = goals.review(",
+        "        if self._judging:\n            changed = goals.review(",
+        (f"{_AUTOPSY}::test_a_discard_while_a_missed_goal_ends_opens_no_second_goal_of_its_kind",),
+        "a discard's review waits while a missed goal ends: one goal of a kind",
+    ),
+    Mutant(
+        "settle-unlocked",
+        "autopsy",
+        "loop.py",
+        "        with self._judging:\n            goals.settle_missed(",
+        "        if self._judging:\n            goals.settle_missed(",
+        (f"{_AUTOPSY}::test_a_discard_while_a_missed_goal_ends_opens_no_second_goal_of_its_kind",),
+        "a missed goal ends, and its follow-up opens, while no review runs: one goal of a kind",
+    ),
+    Mutant(
+        "autopsies-stop-after-the-first",
+        "autopsy",
+        "loop.py",
+        "            ended = await asyncio.to_thread(self._settle_missed, goal, result, finding) "
+        "or ended\n",
+        "            ended = ended or await asyncio.to_thread(self._settle_missed, goal, result, "
+        "finding)\n",
+        (f"{_AUTOPSY}::test_one_pass_ends_every_waiting_goal_the_reviewer_proves",),
+        "one pass ends every waiting goal its reviewer answered for",
+    ),
+    Mutant(
+        "any-parent-keeps-its-baseline",
+        "autopsy",
+        "goals.py",
+        '    if goal.trigger.get("kind") == autopsy.FOLLOW_UP and goal.parents:\n',
+        "    if goal.parents:\n",
+        (f"{_AUTOPSY}::test_a_goal_that_took_the_place_of_another_is_judged_by_its_own_baseline",),
+        "only a follow-up is judged by the baseline of the goal it follows",
+    ),
+    Mutant(
+        "wrong-plan-rests",
+        "autopsy",
+        "autopsy.py",
+        '        if goal.reason.get("cause") == "wrong_goal"\n',
+        '        if goal.reason.get("cause") in ("wrong_goal", "wrong_plan")\n',
+        (f"{_AUTOPSY}::test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal",),
+        "only a wrong goal rests its kind of goal",
+    ),
+    Mutant(
+        "execution-rests",
+        "autopsy",
+        "autopsy.py",
+        '        if goal.reason.get("cause") == "wrong_goal"\n',
+        '        if goal.reason.get("cause") in ("wrong_goal", "execution")\n',
+        (f"{_AUTOPSY}::test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal",),
+        "a miss of the coding agent's execution rests no kind of goal",
+    ),
+    Mutant(
+        "surroundings-rests",
+        "autopsy",
+        "autopsy.py",
+        '        if goal.reason.get("cause") == "wrong_goal"\n',
+        '        if goal.reason.get("cause") in ("wrong_goal", "surroundings")\n',
+        (f"{_AUTOPSY}::test_no_cause_but_a_wrong_goal_rests_a_kind_of_goal",),
+        "a miss of broken surroundings rests no kind of goal",
+    ),
+    Mutant(
+        "last-runs-read-declined",
+        "autopsy",
+        "capability.py",
+        "            project, states=COUNTED, level=step, until_ms=until_ms, limit=WINDOW\n",
+        '            project, states=COUNTED | {"declined"}, level=step, until_ms=until_ms,'
+        " limit=WINDOW\n",
+        (f"{_LEARNING}::test_declined_runs_count_in_neither_direction_of_the_level",),
+        "a declined run counts in neither direction of the level, also in folio.db's read",
+    ),
+    Mutant(
+        "stretch-until-before-the-through",
+        "autopsy",
+        "autopsy.py",
+        "        until_ms=through[0].updated_ms if through else None,\n",
+        "        until_ms=through[0].updated_ms - 1 if through else None,\n",
+        (f"{_AUTOPSY}::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary",),
+        "the stretch around a window is read up to the first run that got through after it, "
+        "those of its millisecond by id",
+    ),
+    Mutant(
+        "stretch-starts-at-the-goal",
+        "autopsy",
+        "autopsy.py",
+        "    start = min(first - 1, goal.after_ms)\n",
+        "    start = goal.after_ms\n",
+        (
+            f"{_AUTOPSY}::test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time",
+        ),
+        "the stretch around a window starts at the last run that got through before its first",
+    ),
+    Mutant(
+        "stretch-starts-at-the-first",
+        "autopsy",
+        "autopsy.py",
+        "    start = min(first - 1, goal.after_ms)\n",
+        "    start = min(first, goal.after_ms)\n",
+        (
+            f"{_AUTOPSY}::test_a_window_run_that_ended_before_its_goal_is_in_the_stretch_of_its_own_time",
+        ),
+        "the stretch read holds every run of the millisecond the window's first run ended in",
+    ),
+    Mutant(
+        "stretch-read-to-the-end",
+        "autopsy",
+        "autopsy.py",
+        "        until_ms=through[0].updated_ms if through else None,\n",
+        "        until_ms=None,\n",
+        (
+            f"{_AUTOPSY}::test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it",
+        ),
+        "the stretch read stops at the first run that got through after the window",
+    ),
+    Mutant(
+        "stretch-read-from-the-goal",
+        "autopsy",
+        "autopsy.py",
+        "        after_ms=since[0].updated_ms - 1 if since else start,\n",
+        "        after_ms=start,\n",
+        (
+            f"{_AUTOPSY}::test_the_runs_around_a_window_are_those_between_the_runs_that_got_through_next_to_it",
+        ),
+        "the stretch read starts at the last run that got through before the window",
+    ),
+    Mutant(
+        "last-runs-read-stopped",
+        "autopsy",
+        "capability.py",
+        "            project, states=COUNTED, level=step, until_ms=until_ms, limit=WINDOW\n",
+        '            project, states=COUNTED | {"stopped"}, level=step, until_ms=until_ms,'
+        " limit=WINDOW\n",
+        (f"{_LEARNING}::test_declined_runs_count_in_neither_direction_of_the_level",),
+        "a stopped run counts in neither direction of the level, also in folio.db's read",
+    ),
+    Mutant(
+        "usage-limit-breaks-the-stretch",
+        "autopsy",
+        "autopsy.py",
+        "        return run.note.startswith(CLI_KEPT_FAILING)\n",
+        '        return run.note.startswith("the coding CLI")\n',
+        (f"{_AUTOPSY}::test_a_usage_limit_is_not_the_surroundings",),
+        "a usage limit is not a broken stretch",
+    ),
+    Mutant(
+        "goal-target-from-the-policy",
+        "goals",
+        "goals.py",
+        "            target=SOURCE_TARGET,\n            span=SOURCE_SPAN,\n",
+        '            target=int(policy.current().get("goal.source_target")),\n'
+        '            span=int(policy.current().get("goal.source_span")),\n',
+        (f"{_LEARNING}::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with",),
+        "a goal's target and window are the values Folio ships with, never the policy's",
+    ),
+    Mutant(
+        "goal-look-from-the-policy",
+        "goals",
+        "goals.py",
+        "        last = _last(store, goal, until_ms, SOURCE_LOOK)\n"
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n"
+        "        if len(unwanted) >= SOURCE_OPEN_AT:\n"
+        "            wanted.append(_looked(goal, last, SOURCE_LOOK))\n",
+        '        look = int(policy.current().get("goal.source_look"))\n'
+        "        last = _last(store, goal, until_ms, look)\n"
+        "        unwanted = [p for p in last[:look] if p.state in record.UNWANTED]\n"
+        "        if len(unwanted) >= SOURCE_OPEN_AT:\n"
+        "            wanted.append(_looked(goal, last, look))\n",
+        (f"{_LEARNING}::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with",),
+        "a goal's baseline counts the look Folio ships with, never the policy's",
+    ),
+    Mutant(
+        "unmeasured-value-in-effect",
+        "policy",
+        "policy.py",
+        "        if not setting.replayed:  # what nothing measures keeps the value it ships with\n",
+        "        if False:  # what nothing measures keeps the value it ships with\n",
+        (f"{_RULES}::test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one",),
+        "the rests and the goals' numbers keep the values they ship with until a measurement"
+        " for them exists",
+    ),
+    Mutant(
+        "research-seats-not-told",
+        "autopsy",
+        "loop.py",
+        "        occupied_seats=occupied,\n",
+        "        occupied_seats=set,\n",
+        (f"{_AUTOPSY}::test_the_app_tells_its_reviewer_the_seats_the_person_is_busy_on",),
+        "research never takes a seat the person is using either",
+    ),
+    Mutant(
+        "review-forgets-what-ended",
+        "autopsy",
+        "goals.py",
+        "            changed = changed or ended\n",
+        "            changed = ended\n",
+        (f"{_AUTOPSY}::test_a_review_that_ends_one_goal_says_so_while_another_waits",),
+        "a review that ended a goal says so, whatever the goals after it did",
+    ),
+    Mutant(
+        "stretch-since-at-its-millisecond",
+        "autopsy",
+        "autopsy.py",
+        "        after_ms=since[0].updated_ms - 1 if since else start,\n",
+        "        after_ms=since[0].updated_ms if since else start,\n",
+        (f"{_AUTOPSY}::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary",),
+        "the stretch around a window starts with the run that got through, by end and id",
+    ),
+    Mutant(
+        "stretch-since-to-the-first",
+        "autopsy",
+        "autopsy.py",
+        "        goal.project, states=GOT_THROUGH, after_ms=start, until_ms=first - 1, limit=1\n",
+        "        goal.project, states=GOT_THROUGH, after_ms=start, until_ms=first, limit=1\n",
+        (f"{_AUTOPSY}::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary",),
+        "the run a stretch starts from got through before the window's first run ended",
+    ),
+    Mutant(
+        "stretch-through-from-before-the-last",
+        "autopsy",
+        "autopsy.py",
+        "        goal.project, states=GOT_THROUGH, after_ms=last, oldest_first=True, limit=1\n",
+        "        goal.project, states=GOT_THROUGH, after_ms=last - 1, oldest_first=True, limit=1\n",
+        (f"{_AUTOPSY}::test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary",),
+        "the run a stretch ends at got through after the window's last run ended",
+    ),
+    Mutant(
+        "level-3-runs-unread",
+        "autopsy",
+        "capability.py",
+        "        for step in range(1, TOP)\n        for run in store.runs_ended(\n",
+        "        for step in range(1, TOP - 1)\n        for run in store.runs_ended(\n",
+        (f"{_AUTOPSY}::test_a_project_rises_past_level_3_on_its_level_3_runs",),
+        "a project rises past level 3 on its last level-3 runs",
+    ),
+    Mutant(
+        "nudges-asked-for-on-fewer",
+        "goals",
+        "goals.py",
+        "    if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:\n",
+        "    if middle > NUDGES_OPEN_ABOVE:\n",
+        (f"{_AUTOPSY}::test_a_nudges_goal_needs_five_settled_runs_to_be_asked_for",),
+        "a nudges goal is asked for on the last 5 settled runs, never fewer",
+    ),
+    Mutant(
+        "no-index-runs-ended",
+        "autopsy",
+        "store.py",
+        "CREATE INDEX IF NOT EXISTS runs_ended ON runs(project, updated_ms, id);\n",
+        "",
+        (f"{_AUTOPSY}::test_what_ended_is_read_over_its_index",),
+        "what ended is read over an index, bounded by what the rule counts",
+    ),
+    Mutant(
+        "no-index-runs-level",
+        "autopsy",
+        "store.py",
+        '        self._conn.execute(\n            "CREATE INDEX IF NOT EXISTS runs_level ON runs'
+        '(project, level, updated_ms, id)"\n        )\n',
+        "",
+        (f"{_AUTOPSY}::test_what_ended_is_read_over_its_index",),
+        "the runs of a level are read over an index, bounded by what the rule counts",
+    ),
+    Mutant(
+        "no-index-proposals-ended",
+        "autopsy",
+        "store.py",
+        "CREATE INDEX IF NOT EXISTS proposals_ended ON proposals(project, updated_ms, id);\n",
+        "",
+        (f"{_AUTOPSY}::test_what_ended_is_read_over_its_index",),
+        "decided proposals are read over an index, bounded by what the rule counts",
+    ),
+    Mutant(
+        "no-index-proposals-source",
+        "autopsy",
+        "store.py",
+        "CREATE INDEX IF NOT EXISTS proposals_source ON proposals(project, source, updated_ms,"
+        " id);\n",
+        "",
+        (f"{_AUTOPSY}::test_what_ended_is_read_over_its_index",),
+        "the proposals of a source are read over an index, bounded by what the rule counts",
+    ),
+    Mutant(
+        "window-runs-not-by-id",
+        "autopsy",
+        "store.py",
+        "        where, args = _narrowed(project, states, ids)\n"
+        "        if updated_after is not None:\n",
+        "        where, args = _narrowed(project, states)\n        if updated_after is not None:\n",
+        (
+            f"{_AUTOPSY}::test_a_source_goals_window_runs_and_titles_are_its_own_however_many_came_since",
+        ),
+        "the runs of a source goal's window are its proposals' own runs",
+    ),
+    Mutant(
+        "titles-not-by-id",
+        "autopsy",
+        "autopsy.py",
+        "    found = store.proposals(project=goal.project, ids=asked, limit=len(asked))",
+        "    found = store.proposals(project=goal.project, limit=len(asked))",
+        (
+            f"{_AUTOPSY}::test_a_source_goals_window_runs_and_titles_are_its_own_however_many_came_since",
+        ),
+        "the reviewer is shown each run with the title of its own work",
+    ),
+    Mutant(
+        "stretch-stops-at-the-window",
+        "autopsy",
+        "autopsy.py",
+        "        until_ms=through[0].updated_ms if through else None,\n",
+        "        until_ms=last,\n",
+        (
+            f"{_AUTOPSY}::test_a_stretch_runs_on_past_the_windows_last_run_to_the_next_that_got_through",
+        ),
+        "a broken stretch runs from one run that got through the judge to the next",
+    ),
+    Mutant(
+        "stretch-reads-no-failures",
+        "autopsy",
+        "autopsy.py",
+        "        states=STRETCH,\n",
+        '        states=GOT_THROUGH | {"stopped"},\n',
+        (
+            f"{_AUTOPSY}::test_a_run_outside_the_window_that_failed_on_the_coding_cli_breaks_its_stretch",
+        ),
+        "a run that failed after errors of the coding CLI breaks its stretch, in the window or not",
+    ),
+    Mutant(
+        "surroundings-against-the-runs",
+        "autopsy",
+        "autopsy.py",
+        "    if not hit or 2 * len(hit) < len(window):\n",
+        "    if not hit or 2 * len(hit) < len(runs_of(window, runs)):\n",
+        (f"{_AUTOPSY}::test_a_source_goals_surroundings_count_its_proposals_not_only_their_runs",),
+        "surroundings when at least half of the window's items (its runs, or a source goal's "
+        "proposals) ended in a broken stretch",
+    ),
+    Mutant(
+        "prompt-asks-another-shape",
+        "autopsy",
+        "autopsy.py",
+        '{"cause": "<one of the four>", "evidence": [{"run": "<run id>",'
+        ' "quote": "<exact passage>"}],',
+        '{"cause": "<one of the four>", "quotes": [{"id": "<run id>", "text": "<exact passage>"}],',
+        (f"{_AUTOPSY}::test_the_answer_the_reviewer_is_asked_for_is_the_one_python_reads",),
+        "the reviewer is asked for the answer Python reads",
+    ),
+    Mutant(
+        "reviewed-twice-when-learned-twice",
+        "autopsy",
+        "loop.py",
+        "                self._waiting[goal.id] = (\n",
+        '                self._waiting[f"{goal.id}:{len(self._waiting)}"] = (\n',
+        (f"{_AUTOPSY}::test_a_waiting_goal_learned_again_in_the_same_pass_is_reviewed_once",),
+        "a waiting goal is reviewed once, however often its project was learned",
+    ),
+    Mutant(
+        "learn-keeps-the-last-project",
+        "autopsy",
+        "loop.py",
+        "        waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else"
+        " None\n",
+        "        waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else"
+        " None\n        self._waiting = {}\n",
+        (f"{_AUTOPSY}::test_learn_leaves_every_projects_waiting_goals_for_the_reviewer",),
+        "every project's waiting goals reach the reviewer",
+    ),
+    Mutant(
+        "no-reviewer-waits",
+        "autopsy",
+        "loop.py",
+        "        waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else"
+        " None\n",
+        "        waiting: list[goals.Waiting] | None = []\n",
+        (f"{_AUTOPSY}::test_a_folio_that_asks_no_model_ends_such_a_miss_at_once_even_paused",),
+        "a Folio that asks no model ends such a goal at once with no_reviewer",
+    ),
+    Mutant(
+        "busy-seats-not-told",
+        "autopsy",
+        "loop.py",
+        "        return await autopsy.ask(config(), case, occupied_seats=occupied)\n",
+        "        return await autopsy.ask(config(), case, occupied_seats=set)\n",
+        (f"{_AUTOPSY}::test_the_app_tells_its_reviewer_the_seats_the_person_is_busy_on",),
+        "the reviewer never takes a seat the person is using",
+    ),
+    Mutant(
+        "replaced-level-goal-left-open",
+        "goals",
+        "goals.py",
+        "    for gone in left:\n        store.settle_goal(",
+        "    for gone in []:\n        store.settle_goal(",
+        (f"{_AUTOPSY}::test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds",),
+        "a level goal above the project's level is superseded or given up: at most 2 are open",
+    ),
     # ------------------------------------------------------------ lessons
     Mutant(
         "miss-teaches-nothing",
         "lessons",
         "goals.py",
-        'if store.settle_goal(goal, state, result, now, reason=reason).state == "missed":',
-        'if store.settle_goal(goal, state, result, now, reason=reason).state == "met":',
+        "    if taught:\n        store.add_lesson(",
+        "    if False:\n        store.add_lesson(",
+        (f"{_AUTOPSY}::test_each_cause_the_reviewer_proves_ends_the_goal",),
+        "a goal missed for a cause other than chance or the surroundings leaves a lesson",
+    ),
+    Mutant(
+        "chance-teaches",
+        "lessons",
+        "goals.py",
+        "    taught = lesson(goal, result, finding) if finding.cause not in autopsy.UNTAUGHT else",
+        "    taught = lesson(goal, result, finding) if True else",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
-        "a missed goal leaves a lesson, and no other end does",
+        "chance and the surroundings never write a lesson",
     ),
     Mutant(
         "recall-finds-nothing",
@@ -2650,7 +4477,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-rest-ignored",
         "worth",
         "goals.py",
-        "wanted = [goal for goal in wanted if goal.kind not in rested]",
+        "wanted = [goal for goal in wanted if goal.kind not in unworthy]",
         "wanted = list(wanted)",
         (
             f"{_SCENARIOS}::test_not_worth_it_twice_in_a_row_rests_the_kind_of_goal",
@@ -2783,8 +4610,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-level-rest-opens-level",
         "worth",
         "goals.py",
-        "wanted = [goal for goal in wanted if goal.kind not in rested]",
-        'wanted = [goal for goal in wanted if goal.kind not in rested or goal.kind == "level"]',
+        "wanted = [goal for goal in wanted if goal.kind not in unworthy]",
+        'wanted = [goal for goal in wanted if goal.kind not in unworthy or goal.kind == "level"]',
         (f"{_WORTH}::test_while_the_level_kind_rests_no_level_goal_opens",),
         "while the level kind rests, no level goal opens",
     ),
@@ -2946,8 +4773,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-any-rest-keeps-the-level-goal",
         "worth",
         "goals.py",
-        'if "level" in rested:',
-        "if rested:",
+        'if "level" in unworthy:',
+        "if unworthy:",
         (f"{_WORTH}::test_a_resting_kind_other_than_level_still_lets_the_level_goal_be_replaced",),
         "only while the level kind rests is a level goal kept when the project falls a level",
     ),
@@ -2982,8 +4809,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-reader-ignores-the-period",
         "worth",
         "loop.py",
-        "updated_after=since_ms,",
-        "updated_after=None,",
+        "after_ms=since_ms)",
+        "after_ms=None)",
         (f"{_WORTH}::test_a_pass_reads_what_finished_in_the_period_never_the_whole_history",),
         "Folio's pass reads only what finished in the period, never the whole history",
     ),
@@ -2991,8 +4818,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-runs-read-without-index",
         "worth",
         "store.py",
-        "CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms);\n",
-        "",
+        '"CREATE INDEX IF NOT EXISTS runs_project ON runs(project, state, updated_ms, id)"',
+        '"SELECT 1"',
         (f"{_WORTH}::test_a_pass_reads_what_finished_in_the_period_never_the_whole_history",),
         "Folio's pass reads only what finished in the period, never the whole history",
     ),
@@ -3022,8 +4849,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-reader-starts-a-day-late",
         "worth",
         "loop.py",
-        "updated_after=since_ms,",
-        "updated_after=since_ms + 86_400_000,",
+        "after_ms=since_ms)",
+        "after_ms=since_ms + 86_400_000)",
         (f"{_WORTH}::test_folio_s_pass_asks_about_a_run_merged_up_to_fourteen_days_ago",),
         "Folio's own pass asks about a run merged in the last 14 days",
     ),
@@ -3393,8 +5220,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth-rest-every-project",
         "worth",
         "goals.py",
-        "rested = worth.resting(store, project, now)",
-        'rested = worth.resting(store, "", now)',
+        "unworthy = worth.resting(store, project, now)",
+        'unworthy = worth.resting(store, "", now)',
         (f"{_WORTH}::test_two_not_worth_in_a_row_rest_the_kind_of_goal",),
         "a kind of goal rests in its own project",
     ),
@@ -4510,8 +6337,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "decisions.py",
         "KEEP: Final[int] = 500",
         "KEEP: Final[int] = 300",
-        (f"{_DECISIONS}::test_the_bound_folio_keeps_is_more_than_the_record_reads",),
-        "the log keeps more decisions per project than the record reads runs",
+        (f"{_DECISIONS}::test_the_bound_folio_keeps_holds_four_months_of_its_own_choices",),
+        "the log keeps four months of a project's own choices at the cap of four a day",
     ),
     Mutant(
         "log-keeps-499",
@@ -5766,11 +7593,36 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
 )
 
+#: Faults planted in this check itself (``file`` relative to ``scripts/ci/``), not in
+#: Folio: a guard of the check that stopped guarding would let a mutant above pass unseen.
+#: ``test_folio_mutation_check.py`` runs each one's ``tests`` against the check with it
+#: planted, and one must fail.
+CHECK_MUTANTS: tuple[Mutant, ...] = (
+    Mutant(
+        "ruff-failure-reads-as-no-names",
+        "check",
+        "folio_mutation_check.py",
+        "        return proc.stdout.strip()\n    raise RuntimeError(\n",
+        '        return proc.stdout.strip()\n    return ""\n    raise RuntimeError(\n',
+        (
+            "tests/unit/ci/test_folio_mutation_check.py::"
+            "test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names",
+        ),
+        "ruff that cannot run stops the planting guard; it never finds no undefined names",
+    ),
+)
+
 #: The worlds whose fingerprints must match across processes.
 FINGERPRINTED: tuple[tuple[str, int], ...] = (("busy_life", 1), ("gamed_nudges", 2))
 
 
 # ------------------------------------------------------------------ planting
+
+
+def planted_lines(mutant: Mutant, text: str) -> range:
+    """The lines of ``mutant``'s file, before planting ``text``, that its replacement fills."""
+    first = text.count("\n", 0, text.index(mutant.find)) + 1
+    return range(first, first + mutant.replace.count("\n") + 1)
 
 
 def plant(mutant: Mutant | None, source: Path, into: Path) -> Path:
@@ -5856,6 +7708,10 @@ class Outcome:
     #: The first line pytest marked ``E`` for the failure: how the harness saw the fault.
     seen: str
     tail: str
+    #: The planted text never ran as code: a name it uses that nothing defines
+    #: (:data:`UNDEFINED`, its tests then not run), a failure on :data:`NOT_PLANTED`, or
+    #: one of :data:`PLANTED_CRASHES` raised on a planted line (:func:`raised_on`).
+    crashed: bool = False
 
 
 def _env(hash_seed: str) -> dict[str, str]:
@@ -5891,14 +7747,68 @@ _FAILED = re.compile(r"^FAILED (\S+)", re.MULTILINE)
 _ERROR_LINE = re.compile(r"^E +(.+)$", re.MULTILINE)
 
 
+#: How the planting guard runs ruff: as a module of this interpreter.
+RUFF: tuple[str, ...] = (sys.executable, "-m", "ruff")
+
+
+def undefined_names(path: Path, ruff: Sequence[str] = RUFF) -> str:
+    """What ruff's undefined-name rules (:data:`UNDEFINED`) find in ``path``; empty: none.
+
+    Ruff that cannot be started, or that fails without naming a finding (as ``python -m
+    ruff`` does where ruff is not installed), raises: that is never "no names"."""
+    needed = "ruff is needed for the planting guard (docs/folio-verification.md)"
+    try:
+        proc = subprocess.run(  # noqa: S603 - our own interpreter and ruff
+            [*ruff, "check", "--isolated", "--no-cache"]
+            + ["--select", ",".join(UNDEFINED), "--output-format", "concise", str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"{needed}; it cannot be started: {exc}") from exc
+    if proc.returncode == 0:
+        return ""
+    if proc.returncode == 1 and proc.stdout.strip():
+        return proc.stdout.strip()
+    raise RuntimeError(
+        f"{needed}; it did not check {path} (exit {proc.returncode}): "
+        f"{proc.stderr.strip()[:300] or 'no output'}"
+    )
+
+
+def raised_on(output: str, path: Path, lines: range) -> bool:
+    """Did a failure in ``output`` end in one of :data:`PLANTED_CRASHES` on one of ``lines``
+    of ``path``?"""
+    return any(
+        found["error"] in PLANTED_CRASHES
+        and int(found["line"]) in lines
+        and Path(found["path"].strip()).resolve() == path.resolve()
+        for found in _RAISED_AT.finditer(output)
+    )
+
+
 def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
-    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none)."""
+    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none). A
+    mutant whose planted text uses a name nothing defines is not run (``crashed``)."""
     name = mutant.name if mutant else "(no mutant)"
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="folio-mutant-") as tmp:
         copy = plant(mutant, SOURCE, Path(tmp))
+        target = copy / mutant.file if mutant else copy
+        lacking = undefined_names(target) if mutant else ""
+        if lacking:
+            named = lacking.splitlines()[0][:90]
+            return Outcome(name, KILLED, time.monotonic() - started, "", named, lacking, True)
         args = ["--worker", str(copy), "--", "-x", "-q", "-p", "no:cacheprovider", *tests]
         code, output = _call(args)
+        crashed = bool(NOT_PLANTED.search(output))
+        if mutant is not None:
+            lines = planted_lines(mutant, (SOURCE / mutant.file).read_text(encoding="utf-8"))
+            crashed = crashed or raised_on(output, target, lines)
     found = _FAILED.findall(output)
     seen = _ERROR_LINE.findall(output)
     return Outcome(
@@ -5908,6 +7818,7 @@ def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
         found[0] if found else "",
         seen[0].strip()[:90] if seen else "",
         output[-3000:],
+        crashed,
     )
 
 
@@ -5973,7 +7884,9 @@ def _report(outcomes: list[Outcome], mutants: Sequence[Mutant]) -> bool:
     ok = True
     for outcome in outcomes:
         mutant = by_name[outcome.name]
-        if outcome.code == KILLED:
+        if outcome.crashed:
+            result, ok = "NOT PLANTED", False
+        elif outcome.code == KILLED:
             result = "killed"
         elif outcome.code == 0:
             result, ok = "SURVIVED", False
@@ -5984,7 +7897,7 @@ def _report(outcomes: list[Outcome], mutants: Sequence[Mutant]) -> bool:
         cells = (outcome.name, mutant.area, result, test, how, f"{outcome.seconds:.1f}")
         print("| " + " | ".join(cells) + " |")
     for outcome in outcomes:
-        if outcome.code != KILLED:
+        if outcome.code != KILLED or outcome.crashed:
             print(f"\n--- {outcome.name} ({by_name[outcome.name].breaks}) ---\n{outcome.tail}")
     return ok
 
@@ -6060,7 +7973,7 @@ def main(argv: list[str] | None = None) -> int:
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         outcomes = list(pool.map(lambda m: run_tests(m, m.tests), chosen))
     ok = _report(outcomes, chosen)
-    killed = sum(1 for o in outcomes if o.code == KILLED)
+    killed = sum(1 for o in outcomes if o.code == KILLED and not o.crashed)
     print(f"\n{killed} of {len(chosen)} mutants killed")
     return 0 if ok else 1
 

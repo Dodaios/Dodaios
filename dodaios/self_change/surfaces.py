@@ -114,6 +114,7 @@ CORE_PATHS: Final[tuple[str, ...]] = (
 #: that list, and these files are everyday work for a coding agent the person sent.)
 EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/store.py",
+    "dodaios/core/redact.py",  # the mask every record of a run is written through
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",
@@ -125,6 +126,10 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/folio/choice.py",
     "dodaios/folio/capability.py",
     ".github/workflows/*",
+    # What Folio is measured with: a learner never moves the bar it is judged by.
+    # Every Folio module records or judges Folio's own work, so each one is kernel.
+    "dodaios/folio/*",
+    "dodaios/self_build/code/seat.py",  # the seat a Folio run bills: never its reviewer
 )
 
 #: Settings that decide who is in charge or how the assistant is judged.
