@@ -767,7 +767,10 @@ finished piece of work. It is all counting; no model is asked.
   work, by the moment it finished (a goal ended, a run was merged), not the
   moment it started.
 - **When**: at most one question in 7 days, counted from the moment the last
-  one was asked, answered or not. Never while the switch is off. Never while a
+  one was asked, answered or not. Two processes over the same file that ask at
+  the same moment ask once: the question is written by one statement that asks
+  only while none keeps it waiting, so the second asks nothing. Never while the
+  switch is off. Never while a
   run of a project Folio looks after waits for the person's review; a question
   that is already open is not shown then either. A run of a project that was
   switched off, is gone or is no longer active holds nothing back: the page no

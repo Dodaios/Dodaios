@@ -211,6 +211,13 @@ RULES: tuple[Rule, ...] = (
         ),
     ),
     Rule(
+        "Two processes over the same file that ask at the same moment ask once: the question"
+        " is written by one statement that asks only while none keeps it waiting, so the"
+        " second asks nothing.",
+        (W + "test_two_processes_that_ask_at_the_same_moment_ask_once",),
+        ("worth-asked-twice-at-once",),
+    ),
+    Rule(
         "Never while the switch is off.",
         (
             W + "test_the_switch_turns_the_question_off_and_changes_nothing_else",
