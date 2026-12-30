@@ -8,17 +8,18 @@ environment did that program and those above it start, and which of them did the
 for an agent. The last it remembers itself (:func:`remember`): a program can take the place of
 the shell the app started, without its environment, and not every system shows that.
 
-The processes that hold the app's terminals and turns look the same way who connects
-(:func:`an_agents`), so this module loads next to nothing.
+The processes that hold the app's terminals and turns look the same way who connects, so this
+module loads next to nothing; they take nobody they cannot find and read (:func:`an_agents`).
 
 What stays unseen: a program that was started without the variable and whose own parents have
 ended, so that nothing leads from it to one that has it, and one that hides from its own
 account while one of the person's hides there too. Whoever is not seen counts as the person,
-as if nobody had looked.
+as if nobody had looked; a host refuses the second.
 """
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import logging
 import os
@@ -67,6 +68,8 @@ GONE: Final[int] = 0
 #: asking one program is much cheaper than asking all.
 _CALLED: list[int] = []
 _MAX_CALLED: Final[int] = 8
+#: What a process runs short of, while the system still has its list of connections.
+_SHORT_OF: Final = frozenset({errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOBUFS})
 
 _End = tuple[str, int]
 
@@ -178,10 +181,13 @@ def an_agents_copy() -> bool:
     return any(map(told_by, told)) and not shares_files_with(told)
 
 
-def environments(pid: int | None = None, *, stop: int = -1) -> list[Mapping[str, str]]:
+def environments(
+    pid: int | None = None, *, stop: int = -1, strict: bool = False
+) -> list[Mapping[str, str]]:
     """What program ``pid`` (this one) and those above it were started with, nearest first,
     up to the program ``stop``, which is left out. What the app remembers of one stands before
-    what that shows; a host knows the app by it, and looks no further."""
+    what that shows; a host knows the app by it, and looks no further. ``strict`` raises what
+    ends the walk early, but a program that belongs to another account or to the system."""
     import psutil
 
     found: list[Mapping[str, str]] = []
@@ -195,11 +201,17 @@ def environments(pid: int | None = None, *, stop: int = -1) -> list[Mapping[str,
                 found.append(told)
             try:
                 found.append(program.environ())
-            except (psutil.Error, OSError):  # another account's, or gone: it says nothing
+            except psutil.AccessDenied:  # another account's, or the system's: it says nothing
                 pass
+            except (psutil.Error, OSError):  # gone, or nothing can be read now
+                if strict:
+                    raise
             program = program.parent()
-    except (psutil.Error, OSError):  # ended meanwhile, or no process list on this system
+    except psutil.AccessDenied:  # the system's own programs above
         pass
+    except (psutil.Error, OSError):  # ended meanwhile, or no process list on this system
+        if strict:
+            raise
     return found
 
 
@@ -234,15 +246,59 @@ def told_to(scope: Mapping[str, Any]) -> list[Mapping[str, str]] | None:
 
 
 def an_agents(line: Any) -> bool:
-    """For a host: whether the program at the other end of ``line`` is an agent's, or did not
-    stay to be looked at. Blocking."""
-    ends = {PEER_SCOPE_KEY: line.get_extra_info("peername")}
-    try:
-        told = told_to({**ends, "server": line.get_extra_info("sockname")})
-    except Exception:  # broad-except: a system nobody tried must not lock the app out
-        logging.getLogger(__name__).warning("the program behind a line is unknown", exc_info=True)
+    """For a host: whether the program at the other end of ``line`` may be an agent's.
+
+    Only a program that is found, whose start and the start of those above it are read, and
+    that still holds its end of the line open after that, is taken for the person's. One that
+    did not stay to be looked at, that the system lists without naming, or that cannot be read
+    while the host looks, is not; what belongs to another account or to the system is left
+    unread. On a system that lists no connections (:func:`can_look`),
+    nobody is looked at. Blocking.
+    """
+    import psutil
+
+    if not can_look():
         return False
-    return told is None or any(map(told_by, told))
+    ends = (_end(line.get_extra_info("peername")), _end(line.get_extra_info("sockname")))
+    try:
+        pid = program_of({PEER_SCOPE_KEY: ends[0], "server": ends[1]})
+        if pid is None or pid == GONE:
+            return True
+        program = psutil.Process(pid)
+        told = environments(pid, stop=os.getpid(), strict=True)
+        if any(map(told_by, told)):
+            return True
+        held = _between(program.net_connections("tcp"), *ends)  # still that program's, open
+        return held is None or held.status != psutil.CONN_ESTABLISHED
+    except psutil.NoSuchProcess:  # it ended while it was looked at
+        return True
+    except Exception:  # broad-except: who cannot be looked at gets nothing done
+        logging.getLogger(__name__).warning("the program behind a line is unknown", exc_info=True)
+        return True
+
+
+@lru_cache(maxsize=1)
+def can_look() -> bool:
+    """Whether this system lists the connections of this account's programs. A host asks when
+    it starts: one whose files run out later must not take itself for a system without a list."""
+    import psutil
+
+    try:
+        psutil.net_connections("tcp")
+    except (psutil.AccessDenied, MemoryError):  # macOS: program by program; or short of memory
+        return True
+    except OSError as failed:
+        if failed.errno in _SHORT_OF:  # this process is, not the system: the look refuses
+            return True
+        logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
+        return False
+    except Exception:  # broad-except: one program lists nothing (macOS), or an untried system
+        try:
+            psutil.Process().net_connections("tcp")
+        except Exception:  # broad-except: a system nobody tried must not lock the app out
+            logging.getLogger(__name__).warning("no connections are listed here", exc_info=True)
+            return False
+    return True
 
 
 def _hidden(client: _End, server: _End) -> list[int]:
@@ -290,34 +346,35 @@ def _end(address: Any) -> _End | None:
         return None
 
 
+def _between(connections: Iterable[Any], here: _End | None, there: _End | None) -> Any | None:
+    return next((c for c in connections if _end(c.laddr) == here and _end(c.raddr) == there), None)
+
+
 def _holder(client: _End, server: _End) -> int | None:
     import psutil
-
-    def between(connections: Iterable[Any], here: _End, there: _End) -> Any | None:
-        return next(
-            (c for c in connections if _end(c.laddr) == here and _end(c.raddr) == there), None
-        )
 
     def asked(pid: int) -> int | None:
         try:
             its_own = psutil.Process(pid).net_connections("tcp")
-        except (psutil.Error, OSError):  # it ended, or it is another account's
+        except (psutil.Error, OSError, RuntimeError):  # it ended, is another's, or has no files
             return None
-        return pid if between(its_own, client, server) else None
+        return pid if _between(its_own, client, server) else None
 
     if known := next(filter(None, map(asked, tuple(_CALLED))), None):
         return known
     try:
         every = psutil.net_connections("tcp")
-    except psutil.AccessDenied:  # macOS shows an ordinary account its own programs, one by one
+    except (psutil.AccessDenied, RuntimeError):
+        # macOS shows an ordinary account its own programs, one by one, and stops at one that
+        # has no files open
         return next(filter(None, map(asked, psutil.pids())), None)
-    except (OSError, RuntimeError):  # no such table on this system
+    except OSError:  # no such table on this system
         return None
-    if found := between(every, client, server):
+    if found := _between(every, client, server):
         # Windows goes on naming a program that has ended.
         pid = found.pid if found.pid and psutil.pid_exists(found.pid) else None
         return pid or (None if found.status == psutil.CONN_ESTABLISHED else GONE)
-    here = between(every, server, client)
+    here = _between(every, server, client)
     if sys.platform == "win32" and here and here.status == psutil.CONN_ESTABLISHED:
         return None  # a program in the Linux subsystem, whose end Windows does not list
     # Without the app's own port either, the table says nothing.
