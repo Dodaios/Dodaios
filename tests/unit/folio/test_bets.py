@@ -8,6 +8,8 @@ nothing reaches the network.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import importlib
 import importlib.util
 import json
@@ -18,6 +20,8 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from dodaios.folio import bet_steps, bets, builder, charter, review
 from dodaios.folio.choice import Candidate
@@ -3159,29 +3163,51 @@ async def test_folio_takes_a_building_prototypes_own_pull_request_out_of_the_que
 
 
 @pytest.mark.parametrize(
-    ("column", "value"),
+    ("column", "value", "named"),
     [
-        ("measure", "not json"),
-        ("measure", "{}"),
-        ("case_json", "[1]"),
-        ("data", "{"),
-        ("trial_ms", "x"),
-        ("stage", "lost"),
+        ("measure", "not json", "measure"),
+        ("measure", "{}", "measure"),
+        ("case_json", "[1]", "case"),
+        ("data", "{", "data"),
+        ("trial_ms", "x", "trial_ms"),
+        ("stage", "lost", "stage"),
+        ("result", '{"code": NaN}', "result"),
+        # JSON of another shape than its writer writes: each key is read by one shape.
+        ("data", '{"trial": {"proposal": "T", "landed_ms": 5, "deadline_ms": "x"}}', "data.trial"),
+        ("data", '{"trial": {"proposal": "T", "landed_ms": 5}}', "data.trial"),
+        ("data", '{"trial": "T"}', "data.trial"),
+        ("data", '{"decisions": 3}', "data.decisions"),
+        ("data", '{"decisions": [{"step": "trial"}]}', "data.decisions"),
+        ("data", '{"prototype": ["x"]}', "data.prototype"),
+        ("data", '{"reading": 5}', "data.reading"),
+        ("data", '{"reading": {"count": "two"}}', "data.reading"),
+        ("data", '{"removal": {"proposal": 7}}', "data.removal"),
+        (
+            "data",
+            '{"measured": {"code": "ended", "count": 1, "at_least": 2, "days": 7}}',
+            "data.measured",
+        ),
+        ("data", '{"measured": {"code": "unused", "days": 7}}', "data.measured"),
+        ("data", '{"uses": [1, "2"]}', "data.uses"),
+        ("data", '{"work": {"trial": 1}}', "data.work"),
+        ("data", '{"asked_ms": true}', "data.asked_ms"),
     ],
 )
 async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
-    world: World, tmp_path: Path, column: str, value: str
+    world: World, tmp_path: Path, column: str, value: str, named: str
 ) -> None:
     key = await confirmed(world, tmp_path, mode=2)
     store = world.store
     damaged = bets.open_case(store, key, "Week export", case())
     ready_prototype(store, damaged)
     bets.go_trial(store, damaged.id, say=say)
-    end_work(store, work_of(store, damaged, "trial"), "merged", base="main")
+    trial = work_of(store, damaged, "trial")
+    end_work(store, trial, "merged", base="main")
     healthy = bets.open_case(store, "p2", "Other", case(title="Other"))
     ready_prototype(store, healthy)
     conn, _lock = store.database()
     conn.execute("DROP TRIGGER IF EXISTS bets_keep_their_measure")  # damage, not a write
+    value = value.replace('"T"', json.dumps(trial.id))
     conn.execute(f"UPDATE bets SET {column} = ? WHERE id = ?", (value, damaged.id))  # noqa: S608
     conn.commit()
     before = conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone()
@@ -3190,9 +3216,10 @@ async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
     assert (bets.get(store, healthy.id) or healthy).data["prototype"]["ready"]
     assert conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone() == before
     held = bets.get(store, damaged.id)
-    assert held is not None and held.unreadable
+    assert held is not None and named in held.unreadable, held.unreadable
     shown = {b["id"]: b for b in bets.page(store, key)["bets"]}
-    assert shown[damaged.id]["unreadable"]
+    assert named in shown[damaged.id]["unreadable"]
+    json.dumps(bets.page(store, key), allow_nan=False)  # the page can be answered
     for step in ("end", "trial", "shelve", "restore"):
         with pytest.raises(bets.Refused, match="bet_unreadable"):
             await bet_steps.decide(world.folio, damaged.id, step)
@@ -3201,6 +3228,136 @@ async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
     if column != "stage":
         dropped = await bet_steps.decide(world.folio, damaged.id, "drop")
         assert (dropped["stage"], dropped["result"]) == ("dropped", {"code": "unreadable"})
+        after = conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone()
+        # Only its end is written (stage, result, ended_ms, updated_ms; version aside).
+        kept = [n for n in range(len(before)) if n not in (7, 10, 12, 14, 15)]
+        assert [after[n] for n in kept] == [before[n] for n in kept], "its cells as they were"
+
+
+#: Any value a damaged or hand-edited cell may hold (NaN aside: that is no JSON).
+ANY_JSON = st.recursive(
+    st.none()
+    | st.booleans()
+    | st.integers()
+    | st.floats(allow_nan=False, allow_infinity=False)
+    | st.text(max_size=6),
+    lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=8), inner),
+    max_leaves=5,
+)
+#: Every key of a bet's data and the fields each holds, as their writers write them.
+DATA_FIELDS: dict[str, tuple[str, ...]] = {
+    "prototype": ("proposal", "ready", "run", "branch", "host", "pr", "established"),
+    "trial": ("proposal", "run", "baseline", "landed_ms", "deadline_ms"),
+    "reading": ("count", "at_ms"),
+    "removal": ("proposal", "tries", "trial_run", "waits"),
+    "measured": ("count", "at_least", "days", "kind", "code", "day"),
+    "removed": ("count", "at_least", "days", "kind", "code", "day", "removal_run"),
+    "restore": ("proposal", "ended"),
+}
+
+
+def any_data(refs: list[str]) -> st.SearchStrategy[dict[str, Any]]:
+    """A bet's data with arbitrary JSON in every key and every field, or naming work that
+    exists (``refs``) and the words its fields hold."""
+    value = ANY_JSON | st.sampled_from([*refs, "ended", "unused", "shelved", "github"])
+
+    def record(fields: tuple[str, ...]) -> st.SearchStrategy[Any]:
+        return ANY_JSON | st.fixed_dictionaries({}, optional=dict.fromkeys(fields, value))
+
+    keys: dict[str, st.SearchStrategy[Any]] = {k: record(f) for k, f in DATA_FIELDS.items()}
+    keys["decisions"] = ANY_JSON | st.lists(record(("step", "at_ms")), max_size=3)
+    keys["work"] = ANY_JSON | st.lists(value, max_size=3)
+    keys["uses"] = ANY_JSON | st.lists(value, max_size=3)
+    keys["asked_ms"] = keys["unreadable"] = value
+    return st.fixed_dictionaries({}, optional=keys)
+
+
+def test_no_shape_of_a_bets_data_stops_the_pass_the_page_or_a_step(store: FolioStore) -> None:
+    """Whatever JSON a bet's data holds, in any key or field and at any stage, Folio's pass,
+    the page, every step and the drop either work or refuse with a code: nothing raises
+    anything else, and the page can always be answered (strict JSON)."""
+    refs: list[str] = []
+    for kind, state in (
+        ("prototype", "review"),
+        ("prototype", "merged"),
+        ("feature", "merged"),
+        ("feature", ""),
+        ("chore", "failed"),
+        ("chore", "declined"),
+    ):
+        work = store.add_proposal(
+            Proposal(
+                id="",
+                project="real",
+                source=bets.SOURCE,
+                kind=kind,
+                title="t",
+                prompt="p",
+                sealed=True,
+                dedupe=f"real:{len(refs)}",
+            )
+        )
+        assert work is not None
+        refs.append(work.id)
+        if state:
+            run = end_work(store, work, state, branch="dodaios/x", base="", summary="s")
+            refs.append(run.id)
+        else:
+            store.update_proposal(work.id, state="queued")
+    prototype = store.run(refs[1])
+    assert prototype is not None
+    title, sound, uses = bets.check_case(case()["title"], case())
+    refs_measure = {"kind": "references", "at_least": 2, "days": 7, "name": "week_export"}
+
+    @settings(max_examples=200, derandomize=True, database=None, deadline=None)
+    @given(
+        stage=st.sampled_from(bets.STAGES),
+        data=any_data(refs),
+        measure=st.sampled_from([uses, refs_measure]),
+        trial_ms=st.sampled_from([0, 1_000]),
+        stamp=st.sampled_from([2_000, 50 * DAY, 10**13]),
+    )
+    def check(
+        stage: str, data: dict[str, Any], measure: dict[str, Any], trial_ms: int, stamp: int
+    ) -> None:
+        project = bets.new_id()
+        bet = bets.Bet(
+            id=bets.new_id(),
+            project=project,
+            title=title,
+            case=sound,
+            measure=measure,
+            stage=stage,
+            removal={"prompt": "Remove it."},
+            data=data,
+            trial_ms=trial_ms,
+            created_ms=1,
+            updated_ms=1,
+        )
+        bets._insert(store, bet)
+        held = bets.get(store, bet.id)
+        assert held is not None
+        json.dumps(bets.to_json(held), allow_nan=False)
+        json.dumps(bets.page(store, project, stamp), allow_nan=False)
+        bets.review(store, project_of(project), say=say, stamp=stamp)
+        bets._merged_at_close(store, dataclasses.replace(prototype, project=project), say, stamp)
+        raw = {**case(), "measure": measure}
+        for step in (
+            lambda: bets.note_use(store, bet.id, stamp=stamp),
+            lambda: bets.edit_case(store, bet.id, title, raw, stamp=stamp),
+            lambda: bets.end_trial(store, bet.id, say=say, stamp=stamp),
+            lambda: bets.restore(store, bet.id, say=say, stamp=stamp),
+            lambda: bets.go_trial(store, bet.id, say=say, stamp=stamp),
+            lambda: bets.shelve(store, bet.id, say=say, stamp=stamp),
+            lambda: bets.go_prototype(store, bet.id, say=say, in_force=None, stamp=stamp),
+            lambda: bets.drop(store, bet.id, stamp=stamp),
+        ):
+            with contextlib.suppress(bets.Refused):
+                step()
+        bets.review(store, project_of(project), say=say, stamp=stamp + 1)
+        json.dumps(bets.page(store, project, stamp), allow_nan=False)
+
+    check()
 
 
 def test_a_bet_that_cannot_be_read_ended_is_not_dropped_again(store: FolioStore) -> None:

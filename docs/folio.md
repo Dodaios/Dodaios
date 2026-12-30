@@ -1026,13 +1026,18 @@ in between is not overwritten, and the pass reads it again next time
 bet the pass cannot write (a guard of the table refused it, a refusal of its
 work) is logged and waits; the other bets and the rest of the pass go on, and
 so does a pass whose `bets` table cannot be read at all. A bet whose row cannot
-be read (a cell that is not JSON or not a number, a stage Folio does not know,
-a case or measure that no longer passes its check) is left as it is: the pass
-logs it once and goes on with every other bet and project, the page names the
-damaged cells (`unreadable`), every step and use on it is refused
+be read (a cell that is not JSON, NaN included, or not a number, a stage Folio
+does not know, a case or measure that no longer passes its check, or a key of
+its data of another shape than the one place that writes it writes: a record
+with a field of another type, an ended trial's counts without their day, a
+landing without its deadline, a list with an item of another kind) is left as
+it is: the pass logs it once and goes on with every other bet and project, the
+page names the damaged cells and keys (`unreadable`: `measure`, `data.trial`,
+...) and shows the bet without those keys, every step and use on it is refused
 (`bet_unreadable`), and the person's way out is to drop it, at any open stage:
-it ends `dropped` with code `unreadable`, its cells as they were, and the work
-it queued is in the list as any other. A `folio.db` whose `bets` table an
+it ends `dropped` with code `unreadable`, its cells as they were (only its
+stage, result and times are written), and the work it queued is in the list as
+any other. A `folio.db` whose `bets` table an
 earlier version made gets the columns it lacks on its first open, and its
 guard of an ended bet anew.
 
@@ -1090,8 +1095,8 @@ fields above with `services`, `switch` and `new_place`; `measure` is `{kind,
 at_least, days, name}`; `removal.waits` is `failed` or `declined` once a
 removal waits for the person; `reading` is "x of n", the use counted so far
 of the use that keeps it, and `unreadable` says git could not say at the
-trial's end; the bet's own `unreadable` names the cells of its row that cannot
-be read (empty when it is whole); `decisions` are the person's steps `{step, at_ms}`; `result` is
+trial's end; the bet's own `unreadable` names the cells of its row and the keys
+of its data (`data.<key>`) that cannot be read (empty when it is whole); `decisions` are the person's steps `{step, at_ms}`; `result` is
 empty while the bet is open and then `{code, ...}`. The codes: `dropped`,
 `unreadable` (dropped as it could not be read);
 `shelved`, `prototype_failed`, `prototype_declined`, `prototype_closed`,
