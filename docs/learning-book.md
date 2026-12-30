@@ -181,8 +181,8 @@ Self-improvement's `bench.db` (where its stop is kept) and `folio.db`. It also
 holds whether learning runs. So a change in any one of them is read on the
 next request. What changes with the clock alone, such as a memory whose end
 date passes, waits for the cache: an answer older than 20 seconds is served
-once more while the book is read again. `now_ms` is always the time of the
-request.
+once more while the book is read again, and one ten minutes old is not served
+at all: the book is read first. `now_ms` is always the time of the request.
 
 The route only reads. "Take back", "Lock" and each loop's button are the loops'
 own routes, named in the entry and called by the page:
@@ -240,9 +240,11 @@ routes; memories the vault ended, replaced, imported or purged by a tombstone;
 the vault's read window and its 200 memories; quotes shortened as the profile
 shortens them, 220 characters kept whole and 221 shortened; the same question
 answered from the cache at the time it is asked, and a change in any one store,
-or one loop's button alone, seen on the next read; a how-to taken back from the
-book, ended or forgotten on the Memory page, taken back twice, and older than
-the vault's read window; a fact learned with an end already past; the real
+or one loop's button alone, seen on the next read; a question that differs in
+any one parameter read anew; a memory whose end date passed read again once the
+answer is 20 seconds old, and first once it is ten minutes old; a how-to taken
+back from the book, ended or forgotten on the Memory page, taken back twice, and
+older than the vault's read window, alone or with others; a fact learned with an end already past; the real
 notebook with the same words in two notebooks, stamped in one second, as two
 ids; changes taken back by the person and by the gate; builds that never went
 live),

@@ -7,6 +7,8 @@ self-build ledger, the self-improvement sandbox two rounds in, and a
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -20,6 +22,7 @@ from fastapi.testclient import TestClient
 
 import dodaios.folio as folio_package
 import dodaios.self_build as self_build_package
+from dodaios.core import swr_cache
 from dodaios.core.config import SelfBuildConfig
 from dodaios.folio.context import META_CONFIRMED, META_PAUSED
 from dodaios.folio.store import FolioStore
@@ -401,6 +404,117 @@ def test_the_same_question_again_is_answered_from_the_cache_at_the_time_it_is_as
     assert len(reads) == 2
 
 
+#: Long after anything the world wrote.
+_LATER_MS = int(datetime(2100, 1, 1, tzinfo=UTC).timestamp() * 1000)
+
+#: Each parameter of ``GET /api/learning-book``: a value, another one, and whether an
+#: answer is the one to that other value. A parameter the route gains needs its line here.
+_ANOTHER_VALUE: dict[str, tuple[Any, Any, Callable[[dict[str, Any]], bool]]] = {
+    "since_ms": (
+        0,
+        _LATER_MS,
+        lambda body: body["since"] == {"since_ms": _LATER_MS, "learned": 0, "changed": 0},
+    ),
+    "before_ms": (
+        None,
+        1,
+        lambda body: body["learned"]["entries"] == body["changed"]["entries"] == [],
+    ),
+    "track": (None, "learned", lambda body: body["changed"] is None),
+    "loop": (None, "memory", lambda body: {r["loop"] for r in rows(body).values()} == {"memory"}),
+    "limit": (
+        None,
+        1,
+        lambda body: (
+            body["page_size"] == 1 and len(body["changed"]["entries"]) < body["changed"]["total"]
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        name
+        for name in inspect.signature(learning_book_routes.get_book).parameters
+        if name != "request"
+    ],
+)
+def test_a_question_that_differs_in_any_one_parameter_is_read_anew_and_then_cached(
+    world, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Every parameter the route takes is part of its cache key: another value is
+    another question, read anew and answered for that value, and each question
+    asked again is answered from the cache."""
+    assert name in _ANOTHER_VALUE, f"the route takes {name!r}: say how another value shows"
+    first, other, answers_other = _ANOTHER_VALUE[name]
+    reads = _counted_reads(monkeypatch)
+
+    def ask(value: Any) -> dict[str, Any]:
+        return {**book(world.http, **({} if value is None else {name: value})), "now_ms": 0}
+
+    one = ask(first)
+    assert ask(first) == one and len(reads) == 1
+    two = ask(other)
+    assert len(reads) == 2
+    assert answers_other(two) and not answers_other(one)
+    assert ask(other) == two and ask(first) == one and len(reads) == 2
+
+
+async def _refreshed() -> None:
+    """The cache's read in the background, if one began, has ended (run on the app's loop)."""
+    await asyncio.gather(*learning_book_routes._BOOK_SWR._bg_tasks)
+
+
+@pytest.mark.parametrize(
+    ("age_s", "states", "read"),
+    [
+        (19.999, ["in_effect", "in_effect"], 1),  # young: served, nothing read
+        (20.0, ["in_effect", "archived"], 2),  # served once more while it is read again
+        (599.999, ["in_effect", "archived"], 2),
+        (600.0, ["archived", "archived"], 2),  # too old to serve: read first
+    ],
+)
+def test_what_changes_with_the_clock_alone_is_read_once_the_answer_is_20_seconds_old(
+    world,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    age_s: float,
+    states: list[str],
+    read: int,
+) -> None:
+    """docs/learning-book.md: a memory whose end date passes changes no store, so it
+    waits for the cache. An answer 20 seconds old is served once more while the book
+    is read again; one ten minutes old is not served at all."""
+    now = ["2026-03-01T08:00:00+00:00"]
+    vault = MemoryVault(tmp_path / "clocked.db", clock=lambda: now[0])
+    monkeypatch.setattr(vault_runtime, "active", lambda: vault)
+    vault.remember(
+        "Is in a meeting until nine.",
+        "profile",
+        origin="inferred",
+        valid_to="2026-03-01T09:00:00+00:00",
+    )
+    clock = [1000.0]  # the cache's own clock
+    monkeypatch.setattr(swr_cache, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    reads = _counted_reads(monkeypatch)
+
+    with world.http as http:
+
+        def state() -> str:
+            (row,) = book(http, loop="memory", track="learned")["learned"]["entries"]
+            assert row["what"] == "Is in a meeting until nine."
+            http.portal.call(_refreshed)
+            return str(row["state"])
+
+        assert state() == "in_effect" and len(reads) == 1
+        now[0] = "2026-03-01T10:00:00+00:00"  # its end passed; nothing was written
+        clock[0] += age_s
+        assert [state(), state()] == states
+    assert len(reads) == read
+    vault.close()
+
+
 def _learned(body: dict[str, Any]) -> set[str]:
     return {row["what"] for row in body["learned"]["entries"]}
 
@@ -726,14 +840,14 @@ def test_a_change_taken_back_stays_listed_however_many_rows_came_after_it(
 HOW_TO = "The calendar tool needs the date as 2026-03-14, not as 14 March."
 
 
-def _how_to(vault: MemoryVault, registry: Any) -> Any:
+def _how_to(vault: MemoryVault, registry: Any, words: str = HOW_TO) -> Any:
     """A how-to the assistant wrote for itself, adopted by the registry's nightly sync."""
     from dodaios.rsi import adopt
     from dodaios.self_change.wiring import _revert_lesson
 
     registry.register_reverter(adopt.PREFIX, _revert_lesson)
     note = vault.remember(
-        HOW_TO,
+        words,
         "procedural",
         origin="inferred",
         source={"note": "how_to", "trigger": "a tool failed"},
@@ -905,6 +1019,28 @@ def test_a_how_to_older_than_the_vaults_read_window_is_still_the_memorys_note(wo
     # Forgotten: erased from the memory, so from the book, and not listed from the registry.
     assert vault.forget(note.id) == 1
     assert not [r for r in everything(world.http) if r["what"] == HOW_TO or r["kind"] == "note"]
+
+
+def test_every_how_to_older_than_the_vaults_read_window_is_listed(world) -> None:
+    """The memory reads all the notes the registry keeps by their ids, not only the first."""
+    vault, registry = world.vault, world.box.registry
+    words = [HOW_TO, "Pass dates as ISO.", "Quote paths that hold a space."]
+    notes = {note.id: note for note in (_how_to(vault, registry, said) for said in words)}
+    other = vault.remember("Something else.", "profile", origin="inferred").memory
+    for i in range(learning_book_routes._VAULT_AUDIT_ROWS):
+        vault.pin(other.id, pinned=i % 2 == 0)
+    assert not set(notes) & {r["id"] for r in learning_book_routes._vault_memories(vault)}
+
+    listed = {r["source"]["ref"]: r for r in everything(world.http) if r["kind"] == "note"}
+    assert sorted(listed) == sorted(notes)
+    for memory_id, row in listed.items():
+        change = registry.store.by_ref(f"lesson:{memory_id}")
+        assert (row["what"], row["state"]) == (notes[memory_id].text, "in_effect")
+        assert row["actions"]["take_back"]["path"] == (
+            f"/api/self-improvement/changes/{change.id}/undo"
+        )
+    memory = next(h for h in book(world.http)["loops"] if h["loop"] == "memory")
+    assert memory["entries"] == len(notes)
 
 
 def test_a_build_that_never_went_live_is_not_listed(world) -> None:
