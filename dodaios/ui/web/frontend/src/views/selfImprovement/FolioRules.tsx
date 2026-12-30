@@ -1,27 +1,30 @@
 /**
  * Folio's own rules on the Self-improvement page, as a plain list: the rules in effect
  * against the fixed rule first, then every value of them that waits, is on trial, is kept
- * or rests, the newest first. A row is a state icon, a title on one line and one quiet
- * line of facts ending in the time; it opens its detail over the list. The rules' row
- * opens their counts, the calibration and the decision log; a value's row opens its
- * change's case file, where it can be taken back and locked. Folio's values are listed
- * here only, never again under "In effect" or "Waiting to be measured".
+ * or rests, the newest first; six rows, the rest behind "View all". A row is a state icon,
+ * a title on one line and one quiet line of facts ending in the time; it opens its detail
+ * over the list. The rules' row opens their counts and the decision log; a value's row
+ * opens its change's case file, where it can be taken back and locked. Folio's values are
+ * listed here only, never again under "In effect" or "Waiting to be measured".
  *
- * The section shows only when there is something to tell: a value of Folio's rules, or a
- * decision drawn by lot the learner could learn from.
+ * The section shows only when there is something to tell: a value of Folio's rules that
+ * waits, is in effect or rests.
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, FlaskConical, Hourglass, ShieldAlert, X, type LucideIcon } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import type { FolioRuleChange, FolioRules } from "@/lib/selfImprovementApi";
+import type { FolioMeasure, FolioRuleChange, FolioRules } from "@/lib/selfImprovementApi";
 import { cn } from "@/lib/utils";
+import { TextLink } from "../folio/parts";
 import { Section } from "../selfBuild/List";
 import { relativeTime } from "../selfBuild/shared";
 import { LockMark } from "./LockControl";
 import { folioCertainty, folioCounts, folioGuard, folioTitle, folioValue, guardFell } from "./folioRules";
-import { fmtValue, wordFor } from "./words";
+import { wordFor } from "./words";
 
 const LIST = "divide-y divide-border overflow-hidden rounded-md border border-border bg-card";
+/** Rows a section shows before "View all". */
+export const SECTION_HEAD = 6;
 
 /** What the page selects to open the rules' own detail (a change opens by its id). */
 export const FOLIO_RULES_ID = "folio-rules";
@@ -31,6 +34,7 @@ type T = (key: string) => string;
 /** Glyph and tone together: a state is never told by colour alone. */
 const ICONS: Record<string, { icon: LucideIcon; tone: string }> = {
   fixed: { icon: Circle, tone: "text-muted-foreground" },
+  unmeasured: { icon: Hourglass, tone: "text-muted-foreground" },
   too_few: { icon: Hourglass, tone: "text-muted-foreground" },
   unclear: { icon: CircleDashed, tone: "text-warning" },
   better: { icon: CircleCheck, tone: "text-success" },
@@ -47,18 +51,19 @@ function StateIcon({ state }: { state: string }) {
   return <Icon aria-hidden strokeWidth={1.75} className={cn("mt-[3px] h-4 w-4 shrink-0", tone)} />;
 }
 
-/** Is there anything to tell about Folio's rules? A value of them, or a decision drawn by lot. */
+/** Is there anything to tell about Folio's rules? A value of them that waits, is in effect or rests. */
 export function showsFolioRules(rules: FolioRules | null | undefined): rules is FolioRules {
-  return Boolean(rules && (rules.changes.length > 0 || (rules.resting?.length ?? 0) > 0 || rules.log.lot > 0));
+  return Boolean(rules && (rules.changes.length > 0 || (rules.resting?.length ?? 0) > 0 || rules.learned_differs));
 }
 
 /**
- * Where the rules in effect stand: the fixed rule, too few decisions to tell, the
- * guardrail fell (turned down whatever the counts say), or where the range lies.
+ * Where the rules in effect stand: the fixed rule, not measured yet, too few decisions to
+ * tell, the guardrail fell (turned down whatever the counts say), or where the range lies.
  */
 export function rulesState(rules: FolioRules): string {
   const measure = rules.measure;
-  if (!measure.learned_differs) return "fixed";
+  if (!rules.learned_differs) return "fixed";
+  if (!measure) return "unmeasured";
   if (guardFell(measure)) return "guard";
   if (measure.too_few) return "too_few";
   if (!measure.certain) return "unclear";
@@ -67,16 +72,12 @@ export function rulesState(rules: FolioRules): string {
 
 /** The facts of the rules' row, without the time: one of them names where they stand. */
 export function rulesFacts(t: T, rules: FolioRules): string[] {
-  const measure = rules.measure;
   const state = rulesState(rules);
-  if (state === "fixed") {
-    return [t("self_improvement.folio.fixed_short"), fill(t("self_improvement.folio.log"), rules.log)];
-  }
-  if (state === "guard") {
-    return [fill(t("self_improvement.folio.guard_short"), { ...measure.mastered })];
-  }
-  const where = folioCertainty(t, measure, measure.low, measure.high);
-  return [folioCounts(t, measure), where].filter(Boolean);
+  if (state === "fixed") return [t("self_improvement.folio.fixed_short"), fill(t("self_improvement.folio.log"), rules.log)];
+  if (state === "unmeasured") return [t("self_improvement.folio.unmeasured")];
+  const measure = rules.measure as FolioMeasure;
+  if (state === "guard") return [fill(t("self_improvement.folio.guard_short"), { ...measure.mastered })];
+  return [folioCounts(t, measure), folioCertainty(t, measure, measure.low, measure.high)].filter(Boolean);
 }
 
 /** A value's state on this list: resting when it has no effect, else its change's state. */
@@ -156,13 +157,21 @@ export function FolioRulesSection({
   onSelect: (id: string) => void;
 }) {
   const t = useT();
+  const [whole, setWhole] = useState(false);
   const state = rulesState(rules);
   // The newest first: a value that just moved is the one a person looks for.
   const changes = [...rules.changes].sort((a, b) => b.since_ms - a.since_ms);
-  const inEffect = changes.filter((c) => c.state === "trial" || c.state === "live").length;
   const round = rules.last_round_ms ? relativeTime(rules.last_round_ms, locale, now) : t("self_improvement.folio.round_none");
+  // The rules' row stands first and counts as one of the six.
+  const open = whole || changes.slice(SECTION_HEAD - 1).some((c) => c.id === selectedId);
+  const shown = open ? changes : changes.slice(0, SECTION_HEAD - 1);
+  const more = changes.length + 1 > SECTION_HEAD && (
+    <TextLink aria-expanded={open} onClick={() => setWhole(!open)} data-testid="si-folio-view-all">
+      {t(open ? "self_improvement.folio.view_fewer" : "self_improvement.folio.view_all")}
+    </TextLink>
+  );
   return (
-    <Section id="si-folio" title={t("self_improvement.folio.title")} count={inEffect || undefined}>
+    <Section id="si-folio" title={t("self_improvement.folio.title")} aside={more || undefined}>
       <ul className={LIST}>
         <FolioRow
           testId="si-folio-measure"
@@ -172,15 +181,15 @@ export function FolioRulesSection({
           selected={selectedId === FOLIO_RULES_ID}
           onOpen={() => onSelect(FOLIO_RULES_ID)}
         />
-        {changes.map((change) => {
-          const shown = changeState(change);
-          const word = shown === "resting" ? t("self_improvement.folio.rests_short") : wordFor(t, "state_word", String(change.state));
+        {shown.map((change) => {
+          const look = changeState(change);
+          const word = look === "resting" ? t("self_improvement.folio.rests_short") : wordFor(t, "state_word", String(change.state));
           return (
             <FolioRow
               key={change.id}
               testId="si-folio-change"
               data={{ "change-id": change.id, name: change.target, locked: change.locked ? "true" : undefined }}
-              state={shown}
+              state={look}
               title={folioTitle(t, change.target)}
               meta={
                 <Meta
@@ -209,23 +218,7 @@ function Field({ label, children, testId }: { label: string; children: ReactNode
   );
 }
 
-function Quiet({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-muted-foreground">{children}</p>;
-}
-
-/** The calibration in counts: before the first learned value and since, "x of n". */
-export function calibrationWords(t: T, rules: FolioRules, locale: string): string {
-  const found = rules.calibration;
-  if (!found.before.of && !found.after?.of) return t("self_improvement.folio.calibration_none");
-  return [
-    fill(t("self_improvement.folio.calibration_before"), { ...found.before, band: fmtValue(found.close, locale) }),
-    found.after ? fill(t("self_improvement.folio.calibration_after"), found.after) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** The rules' own detail: their counts against the fixed rule, the calibration, the log. */
+/** The rules' own detail: their counts against the fixed rule, and the decision log. */
 export function FolioRulesDetail({
   rules,
   locale,
@@ -240,11 +233,39 @@ export function FolioRulesDetail({
   const t = useT();
   const measure = rules.measure;
   const state = rulesState(rules);
-  const guard = measure.learned_differs ? folioGuard(t, measure) : "";
-  const where = measure.learned_differs && !guard ? folioCertainty(t, measure, measure.low, measure.high) : "";
+  const guard = state === "guard" ? folioGuard(t, measure ?? undefined) : "";
+  const where = measure && state !== "guard" ? folioCertainty(t, measure, measure.low, measure.high) : "";
   const round = rules.last_round_ms
     ? fill(t("self_improvement.folio.round_last"), { when: relativeTime(rules.last_round_ms, locale, now) })
     : t("self_improvement.folio.round_none");
+  let against: ReactNode;
+  if (state === "fixed") {
+    against = (
+      <p className="text-base text-foreground" data-testid="si-folio-fixed">
+        {t("self_improvement.folio.fixed_in_effect")}
+      </p>
+    );
+  } else if (!measure) {
+    against = (
+      <p className="text-base text-foreground" data-testid="si-folio-unmeasured">
+        {t("self_improvement.folio.unmeasured")}
+      </p>
+    );
+  } else {
+    against = (
+      <>
+        <p className="text-base tabular-nums text-foreground" data-testid="si-folio-counts">
+          {folioCounts(t, measure)}
+        </p>
+        {where && <p className="text-sm text-muted-foreground">{where}</p>}
+        {guard && (
+          <p className="text-sm text-foreground" data-testid="si-folio-guard">
+            {guard}
+          </p>
+        )}
+      </>
+    );
+  }
   return (
     <article data-testid="si-folio-detail" data-state={state} className="flex min-h-0 flex-col rounded-md border border-border bg-card">
       <header className="border-b border-border px-6 pb-5 pt-5">
@@ -264,33 +285,11 @@ export function FolioRulesDetail({
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <dl className="space-y-6">
           <Field label={t("self_improvement.folio.field_measure")} testId="si-folio-detail-measure">
-            {measure.learned_differs ? (
-              <>
-                <p className="text-base tabular-nums text-foreground" data-testid="si-folio-counts">
-                  {folioCounts(t, measure)}
-                </p>
-                {where && <Quiet>{where}</Quiet>}
-                {guard && (
-                  <p className="text-sm text-foreground" data-testid="si-folio-guard">
-                    {guard}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="text-base text-foreground" data-testid="si-folio-fixed">
-                {t("self_improvement.folio.fixed_in_effect")}
-              </p>
-            )}
-          </Field>
-          <Field label={t("self_improvement.folio.calibration_title")} testId="si-folio-calibration">
-            <p className="text-base tabular-nums text-foreground" data-testid="si-folio-calibration-counts">
-              {calibrationWords(t, rules, locale)}
-            </p>
-            <Quiet>{t("self_improvement.folio.calibration_note")}</Quiet>
+            {against}
           </Field>
           <Field label={t("self_improvement.folio.log_title")} testId="si-folio-log">
             <p className="text-base tabular-nums text-foreground">{fill(t("self_improvement.folio.log"), rules.log)}</p>
-            <Quiet>{round}</Quiet>
+            <p className="text-sm text-muted-foreground">{round}</p>
           </Field>
           {(rules.resting?.length ?? 0) > 0 && (
             <Field label={t("self_improvement.folio.field_resting")} testId="si-folio-resting">
@@ -300,7 +299,6 @@ export function FolioRulesDetail({
                   <p className="font-mono text-xs leading-relaxed text-muted-foreground">{entry.why}</p>
                 </div>
               ))}
-              <Quiet>{t("self_improvement.folio.rests")}</Quiet>
             </Field>
           )}
         </dl>

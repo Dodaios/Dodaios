@@ -69,11 +69,11 @@ export interface FolioCounts {
 
 /** One value of Folio's rules as the page reads it (`overview` in dodaios/folio/policy.py). */
 export interface FolioSetting {
-  /** e.g. `cell.mastered_span`; an order (`choice.order`, `choice.sources`) is a list of names. */
+  /** e.g. `cell.mastered_span`; an order (`choice.standings`, `choice.sources`) is a list of names. */
   name: string;
   value: unknown;
   default: unknown;
-  /** `order`, `runs`, `proposals`, `orders` or `days`. */
+  /** `order`, `runs`, `proposals`, `orders`, `days` or `weight`. */
   unit: string;
   /** True when the value in effect is not the fixed one. */
   learned: boolean;
@@ -101,38 +101,37 @@ export interface FolioRuleChange {
 export interface FolioRestingValue {
   name: string;
   value: unknown;
-  base: unknown;
   status: "dormant" | string;
   why: string;
 }
 
+/** The rules in effect against the fixed rule, as the last learning round measured them. */
+export type FolioMeasure = FolioCounts & {
+  low: number;
+  high: number;
+  /** False while the range includes zero: "not certain yet". */
+  certain: boolean;
+  /** False while the fixed rule is in effect: then both sides are the same rule. */
+  learned_differs: boolean;
+};
+
 /** Folio's own rules on the Self-improvement page (`folio_policy` of the overview). */
 export interface FolioRules {
   settings: FolioSetting[];
+  /** Every value that waits, is on trial or is kept, the newest first. */
   changes: FolioRuleChange[];
-  /** The rules in effect against the fixed rule, on the gate's half of the decisions drawn by lot. */
-  measure: FolioCounts & {
-    low: number;
-    high: number;
-    /** False while the range includes zero: "not certain yet". */
-    certain: boolean;
-    /** False while the fixed rule is in effect: then both sides are the same rule. */
-    learned_differs: boolean;
-  };
+  /** A learned value is in effect: the rules differ from the fixed rule. */
+  learned_differs: boolean;
+  /**
+   * The rules in effect against the fixed rule, on the gate's half of the decisions drawn by
+   * lot, as the last learning round measured them; null while no round measured these rules
+   * (none ran yet, or the person took a value back since).
+   */
+  measure: FolioMeasure | null;
+  /** The decision log when the last round read it. */
   log: { decisions: number; lot: number };
   /** Stored values with no effect in this version. */
   resting?: FolioRestingValue[];
-  /**
-   * How often a goal's prediction came within `close` of its result (the Folio page's own
-   * measure, #2353), before the first learned value and since; `at_ms`: when the newest
-   * counted goal ended. Shown only: it decides nothing.
-   */
-  calibration: {
-    close: number;
-    before: { hit: number; of: number };
-    after: { hit: number; of: number } | null;
-    at_ms?: number;
-  };
   /** When the learner last looked; 0 before its first round. */
   last_round_ms: number;
   round_ms: number;

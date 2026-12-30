@@ -960,12 +960,12 @@ describe("LearningBookView numbers", () => {
     const change = {
       id: "f1",
       surface: "folio_policy",
-      target: "choice.order",
+      target: "choice.sources",
       state: "trial",
-      before: ["fewest", "uncertain"],
-      after: ["uncertain", "fewest"],
-      default: ["fewest", "uncertain"],
-      doc: "Which preference decides first: the fewest settled runs, or the least certain.",
+      before: ["issue", "scout", "signal", "idea"],
+      after: ["scout", "issue", "signal", "idea"],
+      default: ["issue", "scout", "signal", "idea"],
+      doc: "Among equal kinds of work, whose proposal starts first.",
     };
     const folio = { ...changeEntry("f1", change, admitted), kind: "folio_policy" };
     installFetch(book({ changed: { entries: [folio], total: 1, next_before_ms: null } }));
@@ -973,7 +973,7 @@ describe("LearningBookView numbers", () => {
     await rows();
     const detail = await openDetail(folio.id);
     expect(detail.getByTestId("lb-detail-what").textContent).toBe(
-      "Which preference decides first: fewest settled runs, then least certain → least certain, then fewest settled runs",
+      "Whose proposals start first among equal work: open issues, then found in the code, then team talk, then ideas → found in the code, then open issues, then team talk, then ideas",
     );
     expect(detail.getByTestId("lb-expected").textContent).toBe(
       "To keep what let it in: merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24.",

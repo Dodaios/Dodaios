@@ -2,10 +2,10 @@
  * Folio's own rules on the Self-improvement page, a plain list: the rules in effect
  * against the fixed rule in counts ("x of n", never points), "not certain yet" while the
  * range includes zero, too few decisions said to be too few, the guardrail when it fell
- * (and nothing that contradicts it); every value of them once, the newest first, opening
- * its case file where it can be taken back and locked; a candidate that waits and is
- * never applied; a value with no effect in this version said so; and no section at all
- * while there is nothing to tell.
+ * (and nothing that contradicts it); every value of them once, the newest first, six rows
+ * and the rest behind "View all", opening its case file where it can be taken back and
+ * locked; a candidate that waits and is never applied; a value with no effect in this
+ * version said so; and no section at all while there is nothing to tell.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,7 +14,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { SelfImprovementView } from "@/views/SelfImprovementView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
 import { folioValue } from "@/views/selfImprovement/folioRules";
-import type { FolioCounts, FolioRules, LearnedChange, Measurement, SelfImprovementOverview } from "@/lib/selfImprovementApi";
+import type { FolioCounts, FolioMeasure, FolioRules, LearnedChange, Measurement, SelfImprovementOverview } from "@/lib/selfImprovementApi";
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -53,10 +53,10 @@ function learned(overrides: Partial<LearnedChange> = {}): LearnedChange {
     target: "cell.mastered_span",
     state: "trial",
     author: "folio-learner",
-    reason: "cell.mastered_span 5 -> 6: 9 against 6 of 24 decisions drawn by lot in the learner's half",
+    reason: "on the practice decisions its runs ended clean 3 more times",
     since_ms: NOW - 2 * DAY,
     before: 5,
-    after: 6,
+    after: 4,
     default: 5,
     doc: "Over how many of its last settled runs a kind of work is called mastered.",
     admitted: ADMITTED,
@@ -67,17 +67,19 @@ function learned(overrides: Partial<LearnedChange> = {}): LearnedChange {
   };
 }
 
-function rules(overrides: Partial<FolioRules> = {}, measure: Partial<FolioRules["measure"]> = {}): FolioRules {
+const STANDINGS = ["new", "losing", "due", "learning", "mastered", "flat"];
+
+function rules(overrides: Partial<FolioRules> = {}, measure: Partial<FolioMeasure> = {}): FolioRules {
   return {
     settings: [
-      { name: "choice.order", value: ["fewest", "uncertain"], default: ["fewest", "uncertain"], unit: "order", learned: false, replayed: true, low: null, high: null },
-      { name: "cell.mastered_span", value: 6, default: 5, unit: "runs", learned: true, replayed: true, low: 3, high: 10 },
+      { name: "choice.standings", value: STANDINGS, default: STANDINGS, unit: "order", learned: false, replayed: true, low: null, high: null },
+      { name: "cell.mastered_span", value: 4, default: 5, unit: "runs", learned: true, replayed: true, low: 3, high: 5 },
       { name: "rest.days", value: 14, default: 14, unit: "days", learned: false, replayed: false, low: 3, high: 30 },
     ],
-    changes: [{ id: "f1", target: "cell.mastered_span", state: "trial", before: 5, after: 6, default: 5, since_ms: NOW - 2 * DAY, locked: false }],
+    changes: [{ id: "f1", target: "cell.mastered_span", state: "trial", before: 5, after: 4, default: 5, since_ms: NOW - 2 * DAY, locked: false }],
+    learned_differs: true,
     measure: { ...counts({ decisions: 30, learned: { agree: 14, clean: 7 }, fixed: { agree: 12, clean: 6 } }), low: -0.1, high: 0.2, certain: false, learned_differs: true, ...measure },
     log: { decisions: 61, lot: 33 },
-    calibration: { close: 0.5, before: { hit: 3, of: 5 }, after: { hit: 2, of: 2 }, at_ms: NOW - DAY },
     last_round_ms: NOW - 3 * 3_600_000,
     round_ms: 72_000_000,
     ...overrides,
@@ -166,21 +168,18 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].dataset.state).toBe("trial");
     expect(rows[0].textContent).toContain("Last runs a kind of work is judged mastered over");
-    expect(within(rows[0]).getByTestId("si-folio-change-meta").textContent).toBe("6 · On trial · 2 days ago");
+    expect(within(rows[0]).getByTestId("si-folio-change-meta").textContent).toBe("4 · On trial · 2 days ago");
 
-    // The calibration and the log are in the rules' own detail.
+    // The counts and the log are in the rules' own detail; nothing is said beyond them.
     fireEvent.click(measure);
     const detail = await screen.findByTestId("si-folio-detail");
     expect(within(detail).getByTestId("si-folio-counts").textContent).toBe(
       "merged as built in 7 of 30 decisions drawn by lot, the fixed rule in 6 of 30",
     );
     expect(detail.textContent).toContain("not certain yet");
-    expect(within(detail).getByTestId("si-folio-calibration-counts").textContent).toBe(
-      "within 0.5 of the result in 3 of 5 goals before anything was learned · 2 of 2 since",
-    );
-    expect(within(detail).getByTestId("si-folio-calibration").textContent).toContain("it decides nothing");
     expect(within(detail).getByTestId("si-folio-log").textContent).toContain("61 decisions, 33 of them drawn by lot");
     expect(within(detail).queryByTestId("si-folio-guard")).toBeNull();
+    expect(detail.textContent).not.toMatch(/predicted|calibration|%/i);
   });
 
   it("lists a learned value once, in its own section, and takes it back and locks it from its case file", async () => {
@@ -193,13 +192,13 @@ describe("Folio's own rules on the Self-improvement page", () => {
 
     fireEvent.click(row);
     const detail = await screen.findByTestId("si-change-detail");
-    expect(within(detail).getByTestId("si-detail-values").textContent).toBe("5 → 6");
+    expect(within(detail).getByTestId("si-detail-values").textContent).toBe("5 → 4");
     expect(detail.textContent).toContain("As shipped: 5");
     expect(within(detail).getByTestId("si-detail-folio-admitted").textContent).toBe(
       "merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24, better than the fixed rule",
     );
     expect(detail.textContent).toContain("Replayed on 24 decisions drawn by lot that the learner never saw");
-    expect(detail.textContent).toContain("compared with the fixed rule on every new decision");
+    expect(detail.textContent).toContain("against the fixed rule and against the rules without it");
     expect(detail.textContent).toContain("Folio's rule learner");
 
     fireEvent.click(within(detail).getByTestId("si-detail-lock"));
@@ -212,15 +211,16 @@ describe("Folio's own rules on the Self-improvement page", () => {
   });
 
   it("lists the values the newest first, a locked one with its mark, and says a locked trial is not moved by measurement", async () => {
-    const older = learned({ id: "f0", target: "choice.order", state: "live", before: ["fewest", "uncertain"], after: ["uncertain", "fewest"], default: ["fewest", "uncertain"], since_ms: NOW - 5 * DAY, locked: true });
+    const swapped = ["new", "losing", "learning", "due", "mastered", "flat"];
+    const older = learned({ id: "f0", target: "choice.standings", state: "live", before: STANDINGS, after: swapped, default: STANDINGS, since_ms: NOW - 5 * DAY, locked: true });
     const newer = learned({ locked: true });
     installFetch(
       overview(
         [older, newer],
         rules({
           changes: [
-            { id: "f0", target: "choice.order", state: "live", before: ["fewest", "uncertain"], after: ["uncertain", "fewest"], default: ["fewest", "uncertain"], since_ms: NOW - 5 * DAY, locked: true },
-            { id: "f1", target: "cell.mastered_span", state: "trial", before: 5, after: 6, default: 5, since_ms: NOW - 2 * DAY, locked: true },
+            { id: "f0", target: "choice.standings", state: "live", before: STANDINGS, after: swapped, default: STANDINGS, since_ms: NOW - 5 * DAY, locked: true },
+            { id: "f1", target: "cell.mastered_span", state: "trial", before: 5, after: 4, default: 5, since_ms: NOW - 2 * DAY, locked: true },
           ],
         }),
       ),
@@ -229,7 +229,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     const rows = await screen.findAllByTestId("si-folio-change");
     expect(rows.map((r) => r.dataset.changeId)).toEqual(["f1", "f0"]);
     expect(within(rows[1]).getByTestId("si-folio-change-meta").textContent).toBe(
-      "least certain, then fewest settled runs · Kept · 5 days ago",
+      "new work, then losing ground, then still being learned, then due again, then mastered, then flat · Kept · 5 days ago",
     );
     expect(rows.every((r) => r.dataset.locked === "true")).toBe(true);
 
@@ -247,11 +247,11 @@ describe("Folio's own rules on the Self-improvement page", () => {
         rules(
           {
             settings: rules().settings.map((s) => ({ ...s, learned: false, value: s.default })),
-            changes: [{ id: "f2", target: "cell.mastered_span", state: "proposed", before: null, after: 6, default: 5, since_ms: NOW - DAY, locked: false }],
-            calibration: { close: 0.5, before: { hit: 0, of: 0 }, after: null },
+            changes: [{ id: "f2", target: "cell.mastered_span", state: "proposed", before: null, after: 4, default: 5, since_ms: NOW - DAY, locked: false }],
+            learned_differs: false,
+            measure: null,
             last_round_ms: 0,
           },
-          { learned_differs: false },
         ),
         [waiting],
       ),
@@ -266,7 +266,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
     const [row] = screen.getAllByTestId("si-folio-change");
     expect(row.dataset.state).toBe("proposed");
-    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("6 · Waiting · yesterday");
+    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("4 · Waiting · yesterday");
 
     fireEvent.click(row);
     const detail = await screen.findByTestId("si-change-detail");
@@ -277,7 +277,6 @@ describe("Folio's own rules on the Self-improvement page", () => {
     fireEvent.click(screen.getByTestId("si-folio-measure"));
     const rulesDetail = await screen.findByTestId("si-folio-detail");
     expect(within(rulesDetail).getByTestId("si-folio-fixed").textContent).toBe("Folio runs on the fixed rule: no learned value is in effect.");
-    expect(within(rulesDetail).getByTestId("si-folio-calibration-counts").textContent).toBe("No goal has a result yet");
     expect(within(rulesDetail).getByTestId("si-folio-log").textContent).toContain("the learner has not looked yet");
   });
 
@@ -332,8 +331,8 @@ describe("Folio's own rules on the Self-improvement page", () => {
       overview(
         [learned({ state: "live", after: 11 })],
         rules({
-          changes: [{ id: "f1", target: "cell.mastered_span", state: "live", before: 5, after: 11, default: 5, since_ms: NOW - 2 * DAY, locked: false, rests: "cell.mastered_span must be 3 to 10, not 11" }],
-          resting: [{ name: "cell.mastered_span", value: 11, base: 5, status: "dormant", why: "cell.mastered_span must be 3 to 10, not 11" }],
+          changes: [{ id: "f1", target: "cell.mastered_span", state: "live", before: 5, after: 11, default: 5, since_ms: NOW - 2 * DAY, locked: false, rests: "cell.mastered_span must be 3 to 5, not 11" }],
+          resting: [{ name: "cell.mastered_span", value: 11, status: "dormant", why: "cell.mastered_span must be 3 to 5, not 11" }],
         }),
       ),
     );
@@ -343,15 +342,15 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("11 · no effect in this version · 2 days ago");
     fireEvent.click(row);
     const rests = await screen.findByTestId("si-detail-folio-rests");
-    expect(rests.textContent).toContain("It has no effect in this version");
-    expect(rests.textContent).toContain("must be 3 to 10, not 11");
+    expect(rests.textContent).toBe("cell.mastered_span must be 3 to 5, not 11");
+    expect(screen.getByTestId("si-change-detail").textContent).toContain("No effect in this version");
   });
 
   it("leaves the section out while there is nothing to tell, and without Folio", async () => {
     installFetch(
       overview(
         [],
-        rules({ changes: [], resting: [], log: { decisions: 12, lot: 0 } }, { learned_differs: false }),
+        rules({ changes: [], resting: [], learned_differs: false, log: { decisions: 120, lot: 24 } }, { learned_differs: false }),
       ),
     );
     renderView();
@@ -368,14 +367,48 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(screen.queryByTestId("shelf-si-folio")).toBeNull();
   });
 
+  it("says when the rules in effect were not measured since a value was taken back", async () => {
+    installFetch(overview([learned()], rules({ measure: null })));
+    renderView();
+    const measure = await screen.findByTestId("si-folio-measure");
+    expect(measure.dataset.state).toBe("unmeasured");
+    expect(within(measure).getByTestId("si-folio-measure-meta").textContent).toBe(
+      "measured again at the next learning round · 3 hours ago",
+    );
+    fireEvent.click(measure);
+    expect((await screen.findByTestId("si-folio-unmeasured")).textContent).toBe("measured again at the next learning round");
+  });
+
+  it("shows six rows and the rest behind View all", async () => {
+    const many = Array.from({ length: 7 }, (_, n) => ({
+      id: `v${n}`,
+      target: "cell.mastered_span",
+      state: "proposed",
+      before: null,
+      after: 4,
+      default: 5,
+      since_ms: NOW - (n + 1) * DAY,
+      locked: false,
+    }));
+    installFetch(overview([], rules({ changes: many })));
+    renderView();
+    await screen.findByTestId("si-folio-measure");
+    expect(screen.getAllByTestId("si-folio-change").map((r) => r.dataset.changeId)).toEqual(["v0", "v1", "v2", "v3", "v4"]);
+    const all = screen.getByTestId("si-folio-view-all");
+    expect(all.textContent).toBe("View all");
+    fireEvent.click(all);
+    expect(screen.getAllByTestId("si-folio-change")).toHaveLength(7);
+    expect(screen.getByTestId("si-folio-view-all").textContent).toBe("View fewer");
+  });
+
   it("words an order by its names, first one first", () => {
     const t = (key: string) =>
       ({
         "self_improvement.folio.then": ", then ",
-        "self_improvement.folio.item.uncertain": "least certain",
-        "self_improvement.folio.item.fewest": "fewest settled runs",
+        "self_improvement.folio.item.learning": "still being learned",
+        "self_improvement.folio.item.due": "due again",
       })[key] ?? key;
-    expect(folioValue(t, ["uncertain", "fewest"], "en")).toBe("least certain, then fewest settled runs");
+    expect(folioValue(t, ["learning", "due"], "en")).toBe("still being learned, then due again");
     expect(folioValue(t, ["unknown"], "en")).toBe("unknown");
     expect(folioValue(t, 4, "en")).toBe("4");
   });

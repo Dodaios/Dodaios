@@ -215,10 +215,9 @@ export function ChangeDetail({
                   </Field>
                   {rests && (
                     <Field label={t("self_improvement.folio.field_resting")}>
-                      <div className="space-y-1" data-testid="si-detail-folio-rests">
-                        <Quiet>{t("self_improvement.folio.rests")}</Quiet>
-                        <p className="font-mono text-xs leading-relaxed text-muted-foreground">{rests}</p>
-                      </div>
+                      <p className="font-mono text-xs leading-relaxed text-muted-foreground" data-testid="si-detail-folio-rests">
+                        {rests}
+                      </p>
                     </Field>
                   )}
                 </>
