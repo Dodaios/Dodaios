@@ -28,7 +28,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from dodaios import agent_accounts, agent_login_flow
+from dodaios import agent_accounts, agent_login_flow, single_logins
 from dodaios.agent_accounts import MAX_LABEL_CHARS, AccountError, platforms
 from dodaios.agent_login_flow import GuidedLoginUnavailable
 from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
@@ -159,14 +159,28 @@ def _collect(*, bypass_cache: bool = False) -> dict[str, Any]:
     return result
 
 
+def _list() -> dict[str, Any]:
+    return {
+        **_collect(),
+        "single_logins": [login.to_dict() for login in single_logins.SINGLE_LOGINS],
+    }
+
+
+def _resolve(account_id: str) -> agent_accounts.AgentAccount | None:
+    return agent_accounts.resolve(account_id) or single_logins.resolve(account_id)
+
+
 @router.get("", summary="Stored subscriptions per coding CLI")
 async def list_accounts() -> dict[str, Any]:
     """Every registered subscription and which one new terminals will use.
 
+    ``single_logins`` lists the CLIs that hold one login, signed in or not, and
+    how each is signed in to.
+
     Reading a handful of small files per account, off the event loop so a slow
     or spun-down drive cannot stall the rest of the server.
     """
-    return await asyncio.to_thread(_collect)
+    return await asyncio.to_thread(_list)
 
 
 def _usage(refresh: bool) -> dict[str, Any]:
@@ -221,11 +235,8 @@ class ResetConsumeRequest(BaseModel):
 
 
 async def _reset_account(account_id: str) -> agent_accounts.AgentAccount:
-    account = await asyncio.to_thread(agent_accounts.resolve, account_id)
-    if account is None and account_id == google_usage.ACCOUNT_ID:
-        # It has no earned resets; ``read_resets`` says so instead of a 404.
-        seat = await asyncio.to_thread(google_usage.seat)
-        account = seat.account if seat is not None else None
+    # A single login has no earned resets; ``read_resets`` says so instead of a 404.
+    account = await asyncio.to_thread(_resolve, account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")
     return account
@@ -351,7 +362,7 @@ async def login(account_id: str) -> dict[str, Any]:
     409 when the CLI is missing or the host has no terminal to show — both are
     capability answers the user can act on, not failures to hide.
     """
-    account = await asyncio.to_thread(agent_accounts.resolve, account_id)
+    account = await asyncio.to_thread(_resolve, account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")
     try:
@@ -408,7 +419,7 @@ async def start_login_flow(account_id: str) -> dict[str, Any]:
     when the CLI is missing or the host has no PTY capability; the external
     terminal-window sign-in remains the stated fallback.
     """
-    account = await asyncio.to_thread(agent_accounts.resolve, account_id)
+    account = await asyncio.to_thread(_resolve, account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")
     try:
