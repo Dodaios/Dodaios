@@ -138,8 +138,9 @@ and the lessons it gives the next coding agent. A lesson goes first to work of t
 same kind. If the work it was given to is merged as built less often than the same
 kind of work without it, by more than chance, your assistant stops giving it and
 it leaves this list. It is archived, not deleted. Your assistant checks this after
-8, 16, 32 and more runs with the lesson, so over its whole life a lesson that
-makes no difference is dropped less than once in 20.
+8, 16, 32 and more runs with the lesson. Over its whole life, a lesson that makes
+no difference is dropped less than once in 10 whatever happens, and in simulated
+runs less than once in 20.
 
 ## Write a Charter
 

@@ -608,11 +608,15 @@ rule.
 
 **Judged at fixed looks.** A lesson is judged only when its settled runs with
 it first reach 8, 16, 32, 64, ... (`MIN_RUNS`, then doubling; `look_at`): a
-count the outcomes cannot move. Look *k* holds the split to 1 in 20 halved *k*
-times (`bar`): 1 in 40 at 8 runs with it, 1 in 80 at 16, 1 in 160 at 32. Added
-up over every look of a life, however long, that is 1 in 20 (`CHANCE`), so a
-lesson that makes no difference is archived less than once in 20 over its
-whole life, not once per look. A look whose *without* side has fewer than 8
+count the outcomes cannot move. Each look holds the split to a bar of its own
+(`bar`): 1 in 40 at 8 runs with it, 1 in 20 at 16 (`CHANCE`), then half the one
+before, 1 in 80 at 32, 1 in 160 at 64, and so on. The first look, 8 runs a side,
+is the noisiest; by the second the runs with it have doubled, so the second
+gets the largest share. Added up over every look of a life, however long, the
+bars are 1 in 10: whatever the runs, a lesson that makes no difference is
+archived less than once in 10 over its whole life, not once per look. In the
+simulated lives below it was archived less than once in 20 (at most 43 in
+1000). A look whose *without* side has fewer than 8
 runs is spent: it reads "too few runs to say", and the next look waits for
 twice the runs. Between looks a lesson keeps the verdict of its last look and
 the counts it was taken on; more runs move its counts, not its verdict. Folio's
@@ -629,7 +633,9 @@ the Mantel-Haenszel test). A chance this close to a bar (within a billionth of
 it) is worked out again in whole numbers, so a chance of exactly the bar is not
 rarer than it. At the first look, "1 of 8 against 7 of 8" archives a lesson
 (about 1 in 200), and so does "1 of 8 against 6 of 8" (about 1 in 49); "1 of 8
-against 5 of 8" (about 1 in 17) and "3 of 8 against 5 of 8" do not. A lesson
+against 5 of 8" (about 1 in 17) and "3 of 8 against 5 of 8" do not. At the
+second, "1 of 16 against 5 of 12" (about 1 in 28) archives it; the same split
+at the first look or the third would not. A lesson
 shown mostly where runs seldom merge, and absent mostly where they usually do,
 is not blamed for that: "6 of 8 against 16 of 20" in one cell and "3 of 30
 against 0 of 2" in another add up to "9 of 38 against 16 of 22", but in
@@ -639,19 +645,21 @@ offered again, to a coding agent or to the idea step.
 Measured with the real verdict over lives of one lesson (1000 lives per
 setting; 10 runs of its cell before it, then *L* runs, each holding it with
 chance *q* and merging as built with chance *p*): a lesson that makes no
-difference was archived in at most 23 of 1000 lives, for *L* = 60, 150, 400 and
-1000, *q* = 0.3, 0.6 and 0.9 and *p* = 0.2, 0.5 and 0.8. Judged after every
-run against 1 in 20, as before, it was archived in 43 to 282. Through the store
-and the review after every run (*q* = 0.6, *p* = 0.5, 150 runs) it was archived
-in 4 of 300 lives, against 53 before. A note that drops its cell from 1 in 2 to
-1 in 5 (*q* = 0.6) is archived in 425 of 1000 lives within 60 runs, 763 within
-150, 959 within 400 and all 1000 within 1000, after a median of 27 to 98 runs;
-a lesson that lifts its cell from 1 in 2 to 11 in 20 is archived in at most 9 of
-1000. #2350 asks for a lesson with a worse record "at the stated count" to be
-archived. Read against the counts after every run, that archived a lesson that
-makes no difference 3 to 6 times as often as the 1 in 20 promised for it. So
-the stated count stays 8 runs on each side, the first look, and the later looks
-share the bar: the promise holds for a lesson's whole life.
+difference was archived in at most 43 of 1000 lives, for *L* = 60, 150, 400 and
+1000, *q* = 0.3, 0.6 and 0.9 and *p* = 0.2, 0.5 and 0.8, and at most 40 with
+8, 12 or 30 runs before it, *q* = 0.5 and 0.75 and *p* = 0.35 and 0.65. Judged
+after every run against 1 in 20 it was archived in 43 to 282; with 1 in 20 at
+every look, in up to 147. Through the store and the review after every run
+(*q* = 0.6, *p* = 0.5, 150 runs) it was archived in 11 of 300 lives. A note
+that drops its cell from 1 in 2 to 1 in 5 (*q* = 0.6) is archived in 595 of
+1000 lives within 60 runs, 846 within 150, 981 within 400 and all 1000 within
+1000, after a median of 26 to 51 runs (through the store, 81 of 100 within
+150 runs); a lesson that lifts its cell from 1 in 2 to 11 in 20 is archived in
+at most 17 of 1000. #2350 asks for a lesson with a worse record "at the stated
+count" to be archived. Read against the counts after every run, that archived
+a lesson that makes no difference 3 to 6 times as often as 1 in 20. So the
+stated count stays 8 runs on each side, the first look, the later looks share
+the bar, and a lesson's whole life is held to 1 in 10, measured under 1 in 20.
 
 What a lesson is measured with is kernel (`EVIDENCE_PATHS` in
 `dodaios/self_change/surfaces.py`: all of `dodaios/folio/`, which records and
@@ -972,19 +980,16 @@ force for nothing.
   are shown only in `GET /api/folio`, for the 20 lessons archived last: the
   page leaves them out, and the learning book marks them archived without the
   counts (it reads the 50 archived last next to its newest 200).
-- A lesson whose runs are few is slow to judge: the bar halves at each look,
-  and a short world or a short history gives few runs to pass it. In the
-  world `planted_lessons` (seeds 1 to 20, with the choice of #2346) the
-  misleading note is archived in 6 of the 20, at its first or second look,
-  and the good note in none. In the other 14 the note has 22 to 61 runs with
-  it by the end, so it reaches its second or third look and no further, and
-  its runs without it are few (seed 1: 1 of 16 against 5 of 12 at the second
-  look, about 1 in 28 against a bar of 1 in 80). Judged after every run
-  against 1 in 20, as before, it was archived in 13; that rule also archived
-  a lesson that makes no difference 3 to 6 times as often as promised. When
-  every later run of a lesson's cell holds it, its *without* side stays the
-  runs from before it. Nothing yet holds a lesson back from some runs of its
-  cell to give it runs to be compared with.
+- A lesson whose runs are few is slow to judge: after the second look each
+  bar is half the one before, and a short world or a short history gives few
+  runs to pass it. In the world `planted_lessons` (seeds 1 to 20, with the
+  choice of #2346) the misleading note is archived in 9 of the 20, at its
+  first or second look, and the good note in none. In the other 11 the note
+  has 24 to 61 runs with it by the end and its runs without it are few, or
+  even after 16 runs with it the split is not rarer than the bar. When every
+  later run of a lesson's cell holds it, its *without* side stays the runs
+  from before it. Nothing yet holds a lesson back from some runs of its cell
+  to give it runs to be compared with.
 
 ## Tests
 

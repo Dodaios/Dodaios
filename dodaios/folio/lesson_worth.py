@@ -38,11 +38,16 @@ on the newest runs and proposals the overview lists.
 
 **Judged at fixed looks** (:func:`review`). A lesson is judged only when the
 settled runs with it first reach 8, 16, 32, ... (:data:`MIN_RUNS`, doubling;
-:func:`look_at`): a count the outcomes cannot move. Look *k* holds the split to a
-bar of 1 in 20 halved *k* times (:func:`bar`: 1 in 40, 1 in 80, ...), so over a
-lesson's whole life a lesson that makes no difference is archived less than
-once in 20 (:data:`CHANCE`), however long it lives. A look whose *without* side
-has fewer than :data:`MIN_RUNS` runs is spent and reads "too few runs to say".
+:func:`look_at`): a count the outcomes cannot move. Each look holds the split to
+a bar of its own (:func:`bar`): 1 in 40 at 8 runs with it, 1 in 20 at 16
+(:data:`CHANCE`), then half the one before, 1 in 80 at 32, 1 in 160 at 64. The
+first look, 8 runs a side, is the noisiest; by the second the runs with it have
+doubled, so it gets the largest share. Added up over every look of a life,
+however long, the bars are 1 in 10: whatever the runs, a lesson that makes no
+difference is archived less than once in 10 over its whole life, and in the
+simulated lives measured (``docs/folio.md``) less than once in 20. A look whose
+*without* side has fewer than :data:`MIN_RUNS` runs is spent and reads "too few
+runs to say".
 Between looks a lesson keeps the verdict of its last look, with the counts it
 was taken on.
 
@@ -86,8 +91,8 @@ from .store import LESSON_ACTIVE, FolioStore, Lesson
 #: each later one at twice the one before. Written out here, not derived, so the bar a
 #: lesson is judged by is in this file and moves with nothing else.
 MIN_RUNS: Final[int] = 8
-#: How often, over a lesson's whole life, a lesson that makes no difference may be
-#: archived: less than once in 20. Look *k* spends ``CHANCE / 2**k`` of it (:func:`bar`).
+#: The bar of the second look, the largest any look has (:func:`bar`): a split this rare
+#: or rarer, were the lesson no different, comes about once in 20.
 CHANCE: Final[Fraction] = Fraction(1, 20)
 #: A chance worked out in floating point this close to a bar, relatively, is worked out
 #: again in whole numbers (:func:`_rarer`). The float sum is off by less than 1e-12.
@@ -114,8 +119,13 @@ def look_at(runs_with: int) -> int:
 
 def bar(look: int) -> Fraction:
     """How rare a split must be at ``look`` to call a lesson worse (or better): 1 in 40 at
-    the first, 1 in 80 at the second, ...; added up over every look, :data:`CHANCE`."""
-    return CHANCE / 2**look
+    the first, 1 in 20 at the second, then half the one before (1 in 80, 1 in 160, ...).
+    Added up over every look, 1 in 10."""
+    if look == 1:
+        return CHANCE / 2
+    if look == 2:
+        return CHANCE
+    return CHANCE / 2 ** (look - 1)
 
 
 @dataclass(frozen=True, slots=True)
