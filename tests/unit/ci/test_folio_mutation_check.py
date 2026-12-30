@@ -37,6 +37,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "policy",
         "charter",
         "worth",
+        "opportunities",
     }
     assert all(count >= 2 for count in areas.values())
     assert len({mutant.name for mutant in check.MUTANTS}) == len(check.MUTANTS)
@@ -185,7 +186,7 @@ def test_only_changes_to_folio_or_its_harness_run_the_check() -> None:
     assert check.watched(["tests/folio_world/driver.py"]) == ["tests/folio_world/driver.py"]
     assert check.watched(["tests/unit/folio/test_folio_world_scenarios.py"])
     assert check.watched(["tests\\folio_world\\truth.py"])
-    assert check.watched(["tests/unit/folio/test_research.py", "docs/folio.md"]) == []
+    assert check.watched(["tests/unit/folio/test_folio_runs.py", "docs/folio.md"]) == []
 
 
 @pytest.mark.parametrize(

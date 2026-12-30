@@ -163,6 +163,14 @@ class BrainRequest:
     # person picks the level by hand; a provider that does not know a level
     # treats it like the nearest one it does (see dodaios.agent_chat.effort).
     reasoning_effort: ReasoningEffort | None = None
+    # How long THIS call may wait on its provider, in seconds, in place of the
+    # provider's own limit: how long a server may stay silent (a local model on
+    # a CPU alone sends nothing while it reads a long prompt) and how long a
+    # subscription CLI's turn may run. Connecting keeps the provider's own short
+    # limit, so a dead server still fails fast. ``None`` keeps the provider's
+    # limits; a caller that waits longer itself sets it (Folio research through
+    # ``dodaios.self_build.brain.ask_seat``).
+    timeout_s: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

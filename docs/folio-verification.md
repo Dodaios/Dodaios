@@ -32,6 +32,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
 | `tests/unit/folio/test_folio_policy_rules.py` | Each rule of Folio's own rules (#2355) on a decision log written by hand (`policy_log.py`), with the stand-in `tests/fakes/fake_range.py` for the kernel's sequential test, which needs numpy: what the `policy` mutants are judged by. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
+| `docs/folio-rules/<area>.md` | The rule map: each marked rule of `folio.md`, its test and its mutant (below). |
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
@@ -43,13 +44,14 @@ python scripts/ci/folio_mutation_check.py --always --shard 2/8   # one of CI's e
 
 The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
-`tests/folio_world/`, the harness tests, the capability map's tests,
-`tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries), `tests/unit/folio/test_folio_autopsy.py` (it judges the mutants
-of why a goal was missed), `tests/unit/folio/test_folio_decisions.py` (it
-judges the mutants of the decision log that no world reaches),
-`tests/unit/folio/test_charter.py` or the check itself changed since the merge
-base (`origin/main` without `--base`), and skips otherwise.
+`tests/folio_world/`, the harness tests, the capability map's tests, the
+opportunity round's tests, research's tests (`test_research.py` judges the
+seat rule the round shares with research), `tests/unit/folio/test_folio_learning.py`
+(it judges the mutants of what the page carries), `tests/unit/folio/test_folio_autopsy.py`
+(it judges the mutants of why a goal was missed), `tests/unit/folio/test_folio_decisions.py`
+(it judges the mutants of the decision log that no world reaches),
+`tests/unit/folio/test_charter.py` or the check itself changed
+since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
 `detect` turns its lane on from the same `WATCHED` list (and for the nightly
@@ -327,7 +329,7 @@ beside `chance-before-surroundings`.
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
 - `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `autopsy`,
-  `policy`, `map`, `charter` or `worth`), and
+  `policy`, `map`, `charter`, `worth` or `opportunities`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
@@ -335,9 +337,11 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the charter, area
-  `charter`: `test_charter.py`; for the reviewer of a missed goal, area
-  `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or seats the test
-  lists, and records past any page of them; for the rules of the page
+  `charter`: `test_charter.py`; for the opportunity round, area
+  `opportunities`: `test_opportunities.py`, and `test_research.py` for the
+  seat rule of `capacity.py` it shares with research; for the reviewer of a
+  missed goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer
+  or seats the test lists, and records past any page of them; for the rules of the page
   `test_folio_learning.py`; for the question about worth, area `worth`, its
   scenarios and `test_folio_worth.py`, whose fake clock pins what a world of
   8-hour steps cannot: the review hold, the switch and the moment a question
@@ -353,9 +357,10 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   and the app's wiring `test_folio_policy_wiring.py`).
   The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
-  `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
-  threads, and no numpy, so no kernel sequential test: the policy's rule tests
-  put `tests/fakes/fake_range.py` in its place and run the self-change
+  `folio-mutants` job of `ci.yml` installs: no database driver, no task store, no
+  coding run that reaches the coding threads, and no numpy, so no kernel
+  sequential test: the policy's rule tests put `tests/fakes/fake_range.py` in
+  its place and run the self-change
   registry with the policy's own check, without the text guard that loads the
   memory package (`tests/unit/ci/test_folio_mutation_check.py` runs the unit
   tests among them that way). The check runs them, with
@@ -392,12 +397,29 @@ the test that shows it and the mutants it kills. `test_folio_rule_map.py`
 fails on a marker without a row or a row without a marker, a test or case that
 is not there, a mutant the check does not have, and a mutant that test does
 not judge; a rule no behaviour can show is allowed only as `none (why)`. A
-change to a rule adds its marker and its row.
+change to a rule adds its marker and its row (below, "The rule map").
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a
 property test) or the rule does not matter (then the mutant goes, with the
 reason in the pull request).
+
+## The rule map
+
+A rule of `folio.md` carries a marker right after the sentence that states it,
+`<!-- rule: <area>.<name> -->` (the area is the mutant's; one marker per rule).
+Its rows are in a table of `folio.md` ("Rules and their guards") or, for the
+opportunity round and what it added to the capability map, in
+`docs/folio-rules/<area>.md`, which holds rules of that area only. Every table
+has the one form `| Rule | Test | Mutant |`: a test that guards the rule
+(`<path>::<function>`; a rule with several tests has a row for each) and the
+registered mutants that test kills, joined by commas. A test of code that lives
+where the check cannot plant (outside `dodaios/folio/`) names `none (why)` for
+its mutants. `tests/unit/folio/test_folio_rule_map.py` reads every such table and
+fails as above, and on a row of `docs/folio-rules/<area>.md` whose rule is of
+another area. It reads files and imports the check only, so it runs with the
+light tools of the check's own CI job. A new rule gets its marker, its row, its
+test and its mutant in the same pull request.
 
 ## What the harness does not cover
 
@@ -409,20 +431,23 @@ reason in the pull request).
   its diff, `checks.run_command`. A command's output, a timeout and the
   slow-suite rule, the guard on protected files (no world change touches one)
   and a pull request the agent opened itself are not exercised.
-- GitHub, the scouts, research, the capability map and the charter are not
-  part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories, and so do
-  the charter's rules (area `charter`, judged by `test_charter.py`): its
-  times and stamps (a dropped version's too, and a table an earlier version
-  wrote), its limits by the numbers `folio.md` gives, the files a draft reads,
-  which lines a later draft brings back, what makes a change wait, and that a
-  change tells the window. The charter page's own test (`Charter.test.tsx`)
-  renders answers `test_charter.py` records from the real backend into
-  `tests/unit/folio/charter_pages.json`, so what the page reads from
-  `drafted_ms` and `changed_ms`, and the length at which its fields stop, are
-  checked against what the backend returns; after changing an answer on
+- GitHub, the scouts, research, the capability map, the charter and the
+  opportunity round are not part of a world. The capability map's rules have
+  mutants all the same (area `map`), judged by its own tests on real git
+  repositories, and so do the charter's rules (area `charter`, judged by
+  `test_charter.py`): its times and stamps (a dropped version's too, and a
+  table an earlier version wrote), its limits by the numbers `folio.md` gives,
+  the files a draft reads, which lines a later draft brings back, what makes a
+  change wait, and that a change tells the window. The charter page's own test
+  (`Charter.test.tsx`) renders answers `test_charter.py` records from the real
+  backend into `tests/unit/folio/charter_pages.json`, so what the page reads
+  from `drafted_ms` and `changed_ms`, and the length at which its fields stop,
+  are checked against what the backend returns; after changing an answer on
   purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
-  page's test.
+  page's test. The opportunity round's rules have mutants too (area
+  `opportunities`, judged by `test_opportunities.py`, and the seat rule of
+  `capacity.py` it shares with research by `test_research.py`): they are about
+  one round's candidates, the charter and the map, none of which a world plays.
 - The reviewer of a missed goal asks a model, and a world has no free seat for
   one. Nearly every miss in a world is put down to chance or the surroundings
   by its counts (`folio.md`, "Why a goal was missed"): in `outage` 19 of 22

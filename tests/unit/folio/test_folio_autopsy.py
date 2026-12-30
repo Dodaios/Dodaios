@@ -23,7 +23,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.folio import autopsy, capability, choice, goals, record
+from dodaios.folio import autopsy, capability, capacity, choice, goals, record
 from dodaios.folio import store as store_mod
 from dodaios.folio.autopsy import Case
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
@@ -1246,7 +1246,8 @@ def test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language(
 ) -> None:
     """One question: the rules, the language to write ``why`` in, and the case as JSON, its
     goal and every run shown, with an answer of at most 600 tokens. Five runs of plain text
-    come to under 26,000 characters."""
+    come to under 26,000 characters. The call may take the time the slowest seat needs for
+    that prompt and answer (``capacity.seconds_for``), as research's calls may."""
     run = {
         "run": "r" * 12,
         "title": "t" * 120,
@@ -1259,10 +1260,12 @@ def test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language(
     about = {"kind": "level", "subject": "1", "metric": "clean_runs", "target": 3, "span": 5}
     shown = tuple({**run, "run": f"run{n:09}"} for n in range(5))
     found = Case(about, shown, {"run000000000": FAILED[2]}, frozenset({BUILDER, BUILT_ON}))
-    asked: list[tuple[str, str, str, int]] = []
+    asked: list[tuple[str, str, str, int, float]] = []
 
-    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
-        asked.append((seat.provider, system, text, max_tokens))
+    async def answer(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
+        asked.append((seat.provider, system, text, max_tokens, timeout_s))
         return '{"cause": ""}'
 
     monkeypatch.setattr(brain, "seats", lambda config: [_seat(REVIEWER)])
@@ -1270,8 +1273,9 @@ def test_the_reviewer_is_asked_with_the_whole_case_in_the_persons_language(
     config = SimpleNamespace(ui=SimpleNamespace(language="de"))
     said = asyncio.run(autopsy.ask(config, found, occupied_seats=set))
     assert said == ({"cause": ""}, REVIEWER)
-    ((seat, system, text, max_tokens),) = asked
+    ((seat, system, text, max_tokens, timeout_s),) = asked
     assert (seat, max_tokens) == (REVIEWER, 600)
+    assert timeout_s == capacity.seconds_for(system, text, 600) > brain.TIMEOUT_S
     assert system == f"{autopsy.REVIEWER}\nWrite why in de."
     for cause in ("wrong_goal", "wrong_plan", "execution", "surroundings"):
         assert f"\n- {cause}: " in system, cause
@@ -1315,7 +1319,9 @@ async def test_a_free_seat_that_fails_is_no_answer_and_no_free_seat_is_no_seat(
     found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, builders=frozenset({BUILT_ON}))
     asked: list[str] = []
 
-    async def failing(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+    async def failing(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
         asked.append(seat.provider)
         return None
 
@@ -1380,7 +1386,9 @@ async def test_a_reply_that_holds_no_json_object_is_not_answered(
     and named none of the causes it may name."""
     found = Case(goal={}, runs=(), stored={"w2": FAILED[2]}, builders=frozenset({BUILT_ON}))
 
-    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+    async def answer(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
         return reply
 
     _listed(monkeypatch, [_seat(REVIEWER)], answer)
@@ -1413,7 +1421,9 @@ async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs(
     found = Case({"kind": "level"}, (), {"w2": FAILED[2]}, frozenset({BUILDER, BUILT_ON}))
     asked: list[str] = []
 
-    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+    async def answer(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
         asked.append(seat.provider)
         return None if seat.provider == "silent-seat" else '{"cause": "execution"}'
 
@@ -1458,7 +1468,9 @@ async def test_the_reviewer_leaves_a_seat_the_person_takes_while_it_answers(
     taken: set[str] = set()
     left = asyncio.Event()
 
-    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+    async def answer(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
         if seat.provider == REVIEWER:
             return '{"cause": ""}'
         taken.add(seat.provider)  # the person starts a turn on this seat
@@ -1493,7 +1505,9 @@ async def test_whatever_seats_are_listed_or_busy_the_builder_never_reviews(
     found = autopsy.case(store, goal, result, window)
     asked: list[str] = []
 
-    async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
+    async def answer(
+        seat: Seat, system: str, text: str, *, max_tokens: int, timeout_s: float
+    ) -> str | None:
         asked.append(seat.provider)
         return json.dumps(_answer("wrong_plan"))
 

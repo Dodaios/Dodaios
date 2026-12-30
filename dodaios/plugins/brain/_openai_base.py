@@ -637,6 +637,13 @@ async def stream_complete(
     effort = getattr(req, "reasoning_effort", None)
     if effort is not None and not (extra_body and "reasoning" in extra_body):
         kwargs["reasoning_effort"] = effort
+    limit = getattr(req, "timeout_s", None)
+    if limit:
+        # This call may stay silent that long; connecting keeps the client's limit.
+        own = httpx.Timeout(getattr(client, "timeout", None))
+        kwargs["timeout"] = httpx.Timeout(
+            connect=own.connect, read=limit, write=own.write, pool=own.pool
+        )
     if extra_body:
         # As ``extra_body`` — merged into the request JSON by the SDK. A
         # top-level ``kwargs.update(extra_body)`` raises TypeError on every

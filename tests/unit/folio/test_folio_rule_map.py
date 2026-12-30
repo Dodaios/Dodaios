@@ -1,9 +1,13 @@
 """The rule map of Folio's docs: each rule ends with a marker (``<!-- rule: <id> -->``),
 and a table headed ``| Rule | Test | Mutant |`` names for each the test that shows it and
-the mutants of the mutation check that break it. Every marker has a row, every row a
-marker; each test exists, a case it names included; each mutant is one of the check's,
-and it is judged by that test. A rule no behaviour can show says so in the form
-``none (why)``, with ``none`` for its mutants, and in no other form."""
+the mutants of the mutation check that break it. The tables are in ``docs/folio.md``,
+``docs/folio-verification.md`` and ``docs/folio-rules/<area>.md``, which holds rules of
+that area only. Every marker has a row, every row a marker; each test exists, a case it
+names included; each mutant is one of the check's, and it is judged by that test. A rule
+no behaviour can show says so in the form ``none (why)``, with ``none`` for its mutants,
+and in no other form; a test of code outside ``dodaios/folio/``, where the check cannot
+plant, names ``none (why)`` for its mutants. This reads files and imports the check only,
+so it runs with the light tools of the check's own CI job."""
 
 from __future__ import annotations
 
@@ -19,8 +23,10 @@ import pytest
 from scripts.ci import folio_mutation_check as check
 
 ROOT = Path(__file__).resolve().parents[3]
-#: The docs whose markers and tables make the map; a marker's row may be in either.
+#: The docs whose markers and tables make the map; a marker's row may be in any of them.
 DOCS = ("docs/folio.md", "docs/folio-verification.md")
+#: Tables of one area each: ``docs/folio-rules/<area>.md``, read with :data:`DOCS`.
+TABLES = "docs/folio-rules"
 HEADER = "| Rule | Test | Mutant |"
 MARKER = re.compile(r"<!-- rule: ([a-z]+\.[a-z0-9-]+) -->")
 RULE = re.compile(r"[a-z]+\.[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -154,10 +160,13 @@ def problems(docs: dict[str, str], mutants: Sequence[check.Mutant], root: Path) 
     ]
     for row in table:
         where = f"{row.where} ({row.rule})"
+        doc = row.where.rpartition(":")[0]
         if not RULE.fullmatch(row.rule):
             found.append(f"{where}: not a rule id")
         elif row.rule not in marked:
             found.append(f"{where}: has a row but no marker")
+        elif doc.startswith(f"{TABLES}/") and Path(doc).stem != row.rule.partition(".")[0]:
+            found.append(f"{where}: belongs in {TABLES}/{row.rule.partition('.')[0]}.md")
         if NONE.fullmatch(row.test):
             if row.mutants != "none":
                 found.append(f"{where}: a rule no test shows has no mutant either: `none`")
@@ -178,6 +187,8 @@ def problems(docs: dict[str, str], mutants: Sequence[check.Mutant], root: Path) 
             found.append(f"{where}: no test {path}::{name}")
         elif case is not None and case not in cases:
             found.append(f"{where}: {path}::{name} has no case [{case}] (cases: {cases})")
+        if NONE.fullmatch(row.mutants):
+            continue  # the test shows it; its code is where the check cannot plant
         names = [_cell(one) for one in row.mutants.split(",") if _cell(one)]
         if not names:
             found.append(f"{where}: names no mutant")
@@ -190,7 +201,8 @@ def problems(docs: dict[str, str], mutants: Sequence[check.Mutant], root: Path) 
 
 
 def _docs() -> dict[str, str]:
-    return {doc: (ROOT / doc).read_text(encoding="utf-8") for doc in DOCS}
+    tables = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / TABLES).glob("*.md"))
+    return {doc: (ROOT / doc).read_text(encoding="utf-8") for doc in (*DOCS, *tables)}
 
 
 MUTANTS = (*check.MUTANTS, *check.CHECK_MUTANTS)
@@ -199,6 +211,8 @@ MUTANTS = (*check.MUTANTS, *check.CHECK_MUTANTS)
 def test_every_rule_of_the_docs_has_a_test_and_the_mutants_it_kills() -> None:
     docs = _docs()
     assert any(rows(text, doc) for doc, text in docs.items()), "the docs hold a rule map"
+    tables = [doc for doc in docs if doc.startswith(f"{TABLES}/")]
+    assert tables and all(rows(docs[doc], doc) for doc in tables), f"each of {TABLES} maps"
     assert problems(docs, MUTANTS, ROOT) == []
 
 
@@ -261,6 +275,25 @@ def test_a_rule_no_behaviour_shows_is_allowed_only_as_none_with_its_reason() -> 
     with_mutant = {"d.md": marked + "| `map.example` | none (why) | `stretch-read-to-the-end` |\n"}
     assert problems(with_mutant, MUTANTS, ROOT) == [
         "d.md:5 (map.example): a rule no test shows has no mutant either: `none`"
+    ]
+
+
+def test_a_test_of_code_the_check_cannot_plant_names_none_with_its_reason() -> None:
+    marked = "A rule. <!-- rule: map.example -->\n\n" + HEADER + "\n| --- | --- | --- |\n"
+    here = "tests/unit/folio/test_folio_rule_map.py"
+    test = f"`{here}::test_the_cases_of_a_test_are_told_as_pytest_names_them`"
+    allowed = {"d.md": marked + f"| `map.example` | {test} | none (outside dodaios/folio/) |\n"}
+    assert problems(allowed, MUTANTS, ROOT) == []
+    bare = {"d.md": marked + f"| `map.example` | {test} | none |\n"}
+    assert problems(bare, MUTANTS, ROOT) == ["d.md:5 (map.example): no mutant 'none' in the check"]
+
+
+def test_a_table_of_one_area_holds_that_areas_rules_only() -> None:
+    marked = "A rule. <!-- rule: map.example -->\n\n" + HEADER + "\n| --- | --- | --- |\n"
+    row = "| `map.example` | none (only the person can see it) | none |\n"
+    assert problems({f"{TABLES}/map.md": marked + row}, MUTANTS, ROOT) == []
+    assert problems({f"{TABLES}/charter.md": marked + row}, MUTANTS, ROOT) == [
+        f"{TABLES}/charter.md:5 (map.example): belongs in {TABLES}/map.md"
     ]
 
 

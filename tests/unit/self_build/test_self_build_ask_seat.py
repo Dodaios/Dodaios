@@ -89,6 +89,29 @@ async def test_ask_seat_is_none_when_the_seat_times_out(monkeypatch) -> None:
     assert await brain.ask_seat(SEAT, "s", "p") is None
 
 
+async def test_ask_and_ask_seat_give_a_seat_the_loops_two_minutes_unless_told_otherwise(
+    monkeypatch,
+) -> None:
+    """The self-build loop's own calls keep :data:`brain.TIMEOUT_S`, 120 s; only a caller
+    that names its own time (research's ``capacity.seconds_for``) gives a seat longer."""
+    assert brain.TIMEOUT_S == 120.0
+    waited: list[float | None] = []
+    wait_for = asyncio.wait_for
+
+    async def timed(awaitable: Any, **given: Any) -> Any:
+        if getattr(getattr(awaitable, "cr_code", None), "co_name", "") == "aggregate":
+            waited.append(given["timeout"])  # the wait for a seat's answer
+        return await wait_for(awaitable, **given)
+
+    monkeypatch.setattr(brain.asyncio, "wait_for", timed)
+    monkeypatch.setattr(brain, "_instantiate", lambda _seat: _Brain("ok"))
+    monkeypatch.setattr(brain, "seats", lambda _c: [SEAT])
+    assert await brain.ask(None, "s", "p") == "ok"
+    assert await brain.ask_seat(SEAT, "s", "p") == "ok"
+    assert await brain.ask_seat(SEAT, "s", "p", timeout_s=2_400.0) == "ok"
+    assert waited == [120.0, 120.0, 2_400.0]
+
+
 async def test_ask_seat_lets_a_cancel_through(monkeypatch) -> None:
     monkeypatch.setattr(brain, "_instantiate", lambda _s: _Brain(error=asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):

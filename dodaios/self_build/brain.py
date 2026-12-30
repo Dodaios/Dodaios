@@ -133,12 +133,16 @@ async def ask_seat(
     *,
     max_tokens: int = 1_500,
     temperature: float = 0.1,
+    timeout_s: float | None = None,
 ) -> str | None:
     """One completion on exactly this seat.
 
-    ``None`` when the seat cannot be built, fails, runs past :data:`TIMEOUT_S`,
-    or answers with nothing. Nothing derived from the call is logged, only the
-    exception type (AP-34). Blocking parts run in a worker thread.
+    ``None`` when the seat cannot be built, fails, runs past ``timeout_s`` (``None``:
+    :data:`TIMEOUT_S`), or answers with nothing. A ``timeout_s`` given also travels
+    with the request (``BrainRequest.timeout_s``), so the seat's own connection or
+    CLI waits as long instead of giving up at its default. Nothing derived from the
+    call is logged, only the exception type (AP-34). Blocking parts run in a worker
+    thread.
     """
     from dodaios.brain.streaming import aggregate
     from dodaios.core.protocols import BrainMessage, BrainRequest
@@ -158,9 +162,13 @@ async def ask_seat(
         temperature=temperature,
         max_tokens=max_tokens,
         stream=True,
+        timeout_s=timeout_s,
     )
     try:
-        agg = await asyncio.wait_for(aggregate(brain.complete(request)), timeout=TIMEOUT_S)
+        agg = await asyncio.wait_for(
+            aggregate(brain.complete(request)),
+            timeout=TIMEOUT_S if timeout_s is None else timeout_s,
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - the caller sees None; the type only (AP-34)

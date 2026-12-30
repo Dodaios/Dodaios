@@ -334,6 +334,16 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def weight(held: int, total: int) -> float:
+    """How much a word tells jobs apart when ``held`` of ``total`` jobs hold it:
+    ``log(1 + (N - n + 0.5) / (n + 0.5))``, with ``N`` counted as at least 2. One job
+    alone holds every word it has, so it cannot tell a word that names its job from
+    one every job would have; weighed as one job of two, its words still say what it
+    is, and a word it lacks does not outweigh them all."""
+    total = max(total, 2)
+    return math.log(1 + (total - held + 0.5) / (held + 0.5))
+
+
 #: Where a sentence or a line may end: a full stop, question or exclamation mark before
 #: a space, with the quotes and brackets it closes between them ('"Archive." Then'):
 #: :func:`_ends` tells whether it does; the same marks as Chinese and Japanese write them,
@@ -657,11 +667,11 @@ class CapabilityMap:
         title, or a candidate's job sentence, first. The score is the Dice measure of
         that sentence and the entry (its job and its area, :func:`_words`): twice the
         weight of the words both hold over the weight of the words of each, a word
-        weighing ``log(1 + (N - n + 0.5) / (n + 0.5))`` when ``n`` of the project's
-        ``N`` entries hold it. A word every entry holds says little, one only this
-        entry holds a lot, and one no entry holds (what a new job brings) the most: so
-        a sentence about a new job that mentions an existing one in passing is far from
-        it, and a short entry the sentence holds in full is not a match for that alone.
+        weighing :func:`weight` when ``n`` of the project's ``N`` entries hold it. A
+        word every entry holds says little, one only this entry holds a lot, and one
+        no entry holds (what a new job brings) the most: so a sentence about a new job
+        that mentions an existing one in passing is far from it, and a short entry the
+        sentence holds in full is not a match for that alone.
         Equal scores keep the entry added first in front, whatever its area or its time
         says (two added in one millisecond have equal times, and a clock can step back),
         so a check of a later revision never reorders them. Scored in Python, so
@@ -679,17 +689,16 @@ class CapabilityMap:
                 held[word] = held.get(word, 0) + 1
         total = len(bags)
 
-        def weight(word: str) -> float:
-            n = held.get(word, 0)
-            return math.log(1 + (total - n + 0.5) / (n + 0.5))
+        def weighs(word: str) -> float:
+            return weight(held.get(word, 0), total)
 
-        asked = sum(weight(w) for w in query)
+        asked = sum(weighs(word) for word in query)
         found: list[Near] = []
         for entry, bag in bags:
             shared = query & bag
             if not shared:
                 continue
-            score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+            score = 2 * sum(weighs(w) for w in shared) / (asked + sum(weighs(w) for w in bag))
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
         found.sort(key=lambda near: -near.score)  # stable: equal scores as they were added
@@ -993,8 +1002,11 @@ class CapabilityMap:
 
         Every other pass is left to research, so a map that is still being built
         never keeps a project's investigations waiting. A step that fails for any
-        reason but the person's need of the seat is logged, and the map of the
-        project rests for :data:`FAILED_WAIT_MS`: it never takes research's pass."""
+        reason but the seat is logged, and the map of the project rests for
+        :data:`FAILED_WAIT_MS`: it never takes research's pass. When no seat answers
+        (:class:`CapacityDeferred`), the whole pass waits, as for research: for the
+        person when only their own sessions kept every seat from answering, else the
+        loop backs off."""
         turn = f"capabilities.turn.{project.key}"
         if self.store.meta(turn) == "1":
             self.store.set_meta(turn, "")
@@ -1004,7 +1016,7 @@ class CapabilityMap:
             return False
         try:
             made = await self._step(project, ask)
-        except CapacityDeferred:  # the seat is the person's: the loop waits, as for research
+        except CapacityDeferred:  # no seat answered: the loop waits or backs off, as for research
             raise
         except Exception as exc:  # noqa: BLE001  # broad-except: one map must never hold up research
             self.store.set_meta(resting, str(now_ms() + FAILED_WAIT_MS))

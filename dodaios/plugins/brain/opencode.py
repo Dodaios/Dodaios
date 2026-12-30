@@ -374,10 +374,13 @@ class OpenCodeBrain:
             raise RuntimeError("The model set for OpenCode is not a model id.")
         argv = _build_argv(prefix, model, supported)
         prompt = self._render_prompt(req)
-        async for delta in self._run(argv, prompt):
+        limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
+        async for delta in self._run(argv, prompt, limit):
             yield delta
 
-    async def _run(self, argv: list[str], prompt: str) -> AsyncIterator[BrainDelta]:
+    async def _run(
+        self, argv: list[str], prompt: str, limit: float
+    ) -> AsyncIterator[BrainDelta]:
         workdir = tempfile.mkdtemp(prefix="dodaios-opencode-brain-")
         creationflags = NO_WINDOW_CREATIONFLAGS if sys.platform == "win32" else 0
         log.info("OpenCodeBrain: spawning (prompt=%d chars)", len(prompt))
@@ -403,7 +406,7 @@ class OpenCodeBrain:
             raise RuntimeError(f"OpenCode could not be launched: {exc}") from exc
 
         comm_task = asyncio.create_task(proc.communicate(input=prompt.encode("utf-8")))
-        deadline = t0 + self._cli_timeout_s
+        deadline = t0 + limit
         stdout_bytes = b""
         stderr_bytes = b""
 
@@ -448,9 +451,9 @@ class OpenCodeBrain:
             raise
         except TimeoutError as exc:
             await _kill()
-            log.warning("OpenCodeBrain: no answer within %.0fs (killed)", self._cli_timeout_s)
+            log.warning("OpenCodeBrain: no answer within %.0fs (killed)", limit)
             raise RuntimeError(
-                f"OpenCode did not answer within {self._cli_timeout_s:.0f}s."
+                f"OpenCode did not answer within {limit:.0f}s."
             ) from exc
         finally:
             if login:

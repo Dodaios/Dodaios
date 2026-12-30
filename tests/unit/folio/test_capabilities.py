@@ -7,6 +7,7 @@ A scripted answer stands in for the model; no model is asked.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -18,6 +19,7 @@ import pytest
 from dodaios.core.trigger_context import CapacityDeferred
 from dodaios.folio import capabilities, loop, reachable
 from dodaios.folio.capabilities import CapabilityMap, Refused
+from dodaios.folio.capacity import ForegroundActive
 from dodaios.folio.reachable import Tree
 from dodaios.folio.store import FolioStore, Project
 from dodaios.self_build.code import gitcmd
@@ -474,6 +476,29 @@ async def test_nearest_tells_no_match_from_a_match(store: FolioStore, tmp_path: 
     assert cmap.nearest("many", "run a scheduled task each morning")[0].entry.area == "schedule"
     assert cmap.nearest("many", "Sign-in with passwords")[0].entry.area == "account"
     assert cmap.nearest("many", "a backup copy")[0].entry.area == "backup"
+
+
+def test_one_entry_alone_is_weighed_as_one_of_two(store: FolioStore, project: Project) -> None:
+    """`N` counts as at least 2: one entry alone holds every word it has, so it cannot
+    tell a word that names its job from one every job would have. A restatement of it
+    scores as it does beside a second entry that shares none of its words; from two
+    entries on, a word weighs by how many of the `N` hold it."""
+    cmap, tree = CapabilityMap(store), head(project)
+    restated = "export a board as a PDF file"  # export, board and file held; pdf not
+
+    def weighs(held: int, total: int) -> float:
+        return math.log(1 + (total - held + 0.5) / (held + 0.5))
+
+    def score(total: int) -> float:
+        held, lacking = weighs(1, total), weighs(0, total)
+        return round(2 * 3 * held / (3 * held + lacking + 3 * held), 3)
+
+    cmap.add("boards", "export a board to a file", "export", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(2)] == [0.699]
+    cmap.add("boards", "schedule a reminder for a card", "reminders", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(2)]
+    cmap.add("boards", "share a column with someone", "sharing", ["README.md"], tree)
+    assert [near.score for near in cmap.nearest("boards", restated)] == [score(3)] == [0.739]
 
 
 async def test_nearest_reads_scripts_without_spaces(store: FolioStore, project: Project) -> None:
@@ -934,6 +959,50 @@ async def test_a_git_failure_changes_nothing_and_is_tried_again(
     again = CapabilityMap(store)  # a restart reads the same
     assert {e.job: e.state for e in again.entries("boards")} == jobs(cmap)
     true_to_the_tree(cmap, project)
+
+
+async def test_a_map_step_no_seat_answers_makes_the_whole_pass_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    folder = tmp_path / "work" / "boards"
+    commit(folder, GO_SERVICE)
+    key = world.add(folder, threads=4)
+    await world.folio.sync()
+    await world.folio.confirm()
+    project = world.store.project(key)
+    assert project
+    done: list[str] = []
+    seat: dict[str, Exception] = {
+        "gone": CapacityDeferred("no subscription or local seat answered")
+    }
+
+    async def no_seat(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise seat["gone"]
+
+    async def research_step(*args: Any, **kwargs: Any) -> None:
+        done.append("research")
+
+    async def charter_step(*args: Any, **kwargs: Any) -> bool:
+        done.append("charter")
+        return False
+
+    monkeypatch.setattr(world.folio._research, "ask", no_seat)
+    monkeypatch.setattr(world.folio._research, "step", research_step)
+    monkeypatch.setattr(loop.charter, "step", charter_step)
+    await world.folio._research_step(project)
+    # No seat answered: not the map's failure, so it does not rest, and the loop backs
+    # off as it does for research; research and the charter wait with it.
+    assert done == []
+    assert world.store.meta(f"capabilities.rest.{key}") == ""
+    assert world.store.meta(f"research.failures.{key}") == "1"
+    assert world.folio._research_wait == "retry"
+    # The person's own sessions took every seat: the pass waits for them instead.
+    seat["gone"] = ForegroundActive("foreground work occupies research capacity")
+    await world.folio._research_step(project)
+    assert done == [] and world.folio._research_wait == "capacity"
+    assert world.store.meta(f"research.failures.{key}") == "1"
+    await world.folio.close()
 
 
 async def test_a_failing_map_never_holds_up_research_or_the_charter(
