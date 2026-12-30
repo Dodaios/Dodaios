@@ -45,9 +45,9 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
 page carries), `tests/unit/folio/test_folio_autopsy.py` (it judges the mutants
 of why a goal was missed), `tests/unit/folio/test_folio_decisions.py` (it
-judges the mutants of the decision log that no world reaches) or the check
-itself changed since the merge base (`origin/main` without `--base`), and
-skips otherwise.
+judges the mutants of the decision log that no world reaches),
+`tests/unit/folio/test_charter.py` or the check itself changed since the merge
+base (`origin/main` without `--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
 `detect` turns its lane on from the same `WATCHED` list (and for the nightly
@@ -306,21 +306,22 @@ beside `chance-before-surroundings`.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `autopsy` or
-  `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `autopsy`,
+  `map` or `charter`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories; for the reviewer of a missed
-  goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or
-  seats the test lists, and records past any page of them; for the rules of
-  the page `test_folio_learning.py`; for the parts of the decision log no world
-  reaches, such as the lot's weight in a replay, the seed a replay withholds,
-  the cap per project, a proposal's size, a damaged row, a project switched off
-  while its run was under way and the record call in `Folio._tick`, which the
+  `test_reachable.py`, on real git repositories; for the charter, area
+  `charter`: `test_charter.py`; for the reviewer of a missed goal, area
+  `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or seats the test
+  lists, and records past any page of them; for the rules of the page
+  `test_folio_learning.py`; for the parts of the decision log no world reaches,
+  such as the lot's weight in a replay, the seed a replay withholds, the cap
+  per project, a proposal's size, a damaged row, a project switched off while
+  its run was under way and the record call in `Folio._tick`, which the
   world's driver mirrors, and for the record a decision keeps, over generated
   choices of any record, goals, moment and seed: `test_folio_decisions.py`).
   The gate runs in its CI job's light
@@ -380,7 +381,18 @@ reason in the pull request).
   and a pull request the agent opened itself are not exercised.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+  (area `map`), judged by its own tests on real git repositories, and so do
+  the charter's rules (area `charter`, judged by `test_charter.py`): its
+  times and stamps (a dropped version's too, and a table an earlier version
+  wrote), its limits by the numbers `folio.md` gives, the files a draft reads,
+  which lines a later draft brings back, what makes a change wait, and that a
+  change tells the window. The charter page's own test (`Charter.test.tsx`)
+  renders answers `test_charter.py` records from the real backend into
+  `tests/unit/folio/charter_pages.json`, so what the page reads from
+  `drafted_ms` and `changed_ms`, and the length at which its fields stop, are
+  checked against what the backend returns; after changing an answer on
+  purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
+  page's test.
 - The reviewer of a missed goal asks a model, and a world has no free seat for
   one. Nearly every miss in a world is put down to chance or the surroundings
   by its counts (`folio.md`, "Why a goal was missed"): in `outage` 19 of 22

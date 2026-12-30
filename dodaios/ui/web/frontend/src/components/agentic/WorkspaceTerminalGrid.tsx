@@ -8,6 +8,7 @@ import { MovePaneDialog, type MovePaneRequest } from "./MovePaneDialog";
 import type { PaneSplitDirection } from "./WorkspaceTerminalHeader";
 import type { SessionState, TerminalState } from "@/lib/agenticIdeApi";
 import { forkTerminal, moveTerminal, placeTerminal, renameTerminal, transferTerminal, type PaneMovePosition, type TransferPlacement } from "@/lib/agenticIdeApi";
+import { togglePaneVoice } from "@/lib/cliVoiceApi";
 import { useComputerChoices } from "@/hooks/useComputers";
 import { useThemeValue } from "@/hooks/useTheme";
 import { useEventStore } from "@/store/events";
@@ -78,6 +79,7 @@ interface PaneActions {
   restart: () => void;
   split: (direction: PaneSplitDirection) => void;
   fork: () => void;
+  voice: () => void;
 }
 interface DropTarget { id: string; position: PaneMovePosition }
 interface DragFeedback { id: string; target: DropTarget | null; x: number; y: number; workspace?: WorkspaceChoice | null; blocked?: string | null }
@@ -570,6 +572,13 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
         const terminal = terminalOf();
         if (terminal) setForking({ name: terminal.name, agent: terminal.agent, displayName: terminal.display_name, workspaceId: latest.current.session.id });
       },
+      voice: () => {
+        const terminal = terminalOf();
+        if (!terminal) return;
+        latest.current.onSelect(terminal.name);
+        togglePaneVoice(terminal.name, latest.current.session.id)
+          .catch((error: unknown) => pushToast("error", error instanceof Error ? error.message : String(error)));
+      },
     };
     paneActions.current.set(id, actions);
     return actions;
@@ -625,7 +634,8 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
             onSplit={actions.split}
             branch={terminal.branch || undefined} folder={terminal.folder || undefined}
             computerName={computerName(terminal)} placementItems={menus?.placement} workspaceItems={menus?.workspace}
-            onFork={terminal.accepts_prompts === false ? undefined : actions.fork} />
+            onFork={terminal.accepts_prompts === false ? undefined : actions.fork}
+            onVoice={terminal.cli_voice ? actions.voice : undefined} />
           {drag?.target?.id === id && <div aria-hidden="true" data-testid="dock-preview" data-position={drag.target.position}
             className={cn("pointer-events-none absolute z-20 flex items-center justify-center border-2 p-2", minimal ? "rounded-none" : "rounded-xl", "border-ring/70 bg-accent/[0.15]",
               drag.target.position === "left" ? "inset-y-1 left-1 w-1/2" : drag.target.position === "right" ? "inset-y-1 right-1 w-1/2" : drag.target.position === "above" ? "inset-x-1 top-1 h-1/2" : drag.target.position === "below" ? "inset-x-1 bottom-1 h-1/2" : "inset-1")}>

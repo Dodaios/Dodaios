@@ -100,7 +100,8 @@ The model picker in the message box shows which model answers. If it fails,
 another compatible configured provider may be tried. If none answers, the
 conversation shows why below your message. **Retry** sends the message again, and
 **Open API Keys** appears when a key or a sign-in is missing. The notice
-disappears with your next message.
+disappears with your next message. Without an internet connection a coding agent's answer
+waits, says so in the conversation, and goes on once the connection is back.
 
 A short answer stays in the conversation. Pages and files the assistant makes for
 you are under **Nodes**.

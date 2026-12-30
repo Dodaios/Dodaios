@@ -68,6 +68,17 @@ by what is already ready on your machine:
    copy button and **Check again**, so you never have to trigger a failed click
    just to find the install command.
 
+Each installed CLI also shows its version. Where its login file names them, the
+row shows the account and the plan, for example *Claude Max* or *ChatGPT Plus*.
+
+If you already use a second subscription, its login sits in a folder beside the
+CLI's own, such as `~/.claude-work` or `~/.codex-work`. Setup lists it as
+**Already signed in on this computer**. Select **Add** to use it without signing
+in again. Dodaios never adds one by itself, because running work can move on to
+another added subscription when one is used up. It uses the folder as it is and
+never changes or deletes it. Logins in other places are not found; add those
+under **Settings > API Keys**.
+
 Use the language pills in the top-right corner (**EN**, **DE**, **ES**, **中文**,
 **PT**) if you prefer another interface language. Select **Skip for now** if you
 want to explore the app first and connect a provider later on the **API Keys**
@@ -118,6 +129,13 @@ only failed so far, it moves to what you connect next, and **Retry** works.
 
 If you skip setup, the empty chat says **Connect an AI to start chatting** and
 its button opens the **API Keys** page.
+
+## Your First Coding Task
+
+After setup, the empty start page offers **Try your first coding task** until
+you have a project. Select **Open the sample**: a small sample project opens
+with one failing test, your coding agent and a task that is already written.
+Select **Send** to start it. Nothing is sent before that.
 
 ## Optional First Conversation on Chats
 
