@@ -121,6 +121,23 @@ cannot fall through to a retained API-key provider when its account is absent
 or unavailable. They make no paid inference calls. Real-account voice tests
 remain separate acceptance evidence.
 
+### Real Git tests on Windows
+
+The runner schedules files. A new file has four seconds of estimated work
+until main records a duration. A large file can therefore exhaust a batch
+and then its own five-minute budget before passing on retry. In queue run
+[52741046072](https://github.com/Dodaios/Dodaios/actions/runs/52741046072)
+the final attempt of `test_git_safe.py` alone took 381 seconds.
+
+The command matrix, partial-clone callers and mission worktree tests now
+have separate files so the six Windows shards can run them independently.
+`tests/fakes/canary_repository.py` builds the unarmed Git histories once per
+pytest process under its temporary root. Each case gets a full copy with
+private objects, index, config and marks. Submodule paths are relative and
+Git creates the linked worktree in the copy because its pointers are absolute.
+Only the installed Git version is memoized. Every command, filter, hook and
+positive control still runs against real Git.
+
 ### macOS after the merge: `.github/workflows/macos-main-sweep.yml`
 
 The whole Python suite on macOS is 24 minutes on one runner, too long for
