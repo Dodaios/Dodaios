@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.folio import capability, choice, goals, loop, record, scouts
+from dodaios.folio import capability, choice, goals, loop, policy, record, scouts
 from dodaios.folio import store as store_mod
 from dodaios.folio.github import Pull
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
@@ -195,6 +195,52 @@ def reviewed(
     """``goals.review`` once ``folio.db`` holds ``runs`` and ``proposals`` (:func:`keep`)."""
     keep(store, runs, proposals)
     return goals.review(store, "k", now, **kwargs)
+
+
+#: Goal values a learned policy might hold: a source goal asking for none of 6 next
+#: proposals, from 6 before it, and a follow-up goal over 7 runs from 7.
+_GOAL_VALUES: dict[str, int] = {
+    "goal.source_target": 0,
+    "goal.source_span": 6,
+    "goal.source_look": 6,
+    "goal.nudges_span": 7,
+    "goal.nudges_look": 7,
+}
+
+
+def _source_goal_record() -> list[Proposal]:
+    """Six decided proposals of the issues, the newest 2 declined: the shipped rule asks for
+    a source goal on the last 4."""
+    older = [proposal(f"m{n}", source="issue", state="merged", at=10 + n) for n in range(4)]
+    newer = [proposal(f"d{n}", source="issue", state="declined", at=20 + n) for n in range(2)]
+    for one in [*older, *newer]:
+        one.updated_ms = one.created_ms
+    return [*older, *newer]
+
+
+@pytest.mark.parametrize("held", ["in-the-store", "in-effect"])
+def test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """A goal's target, window and baseline are its yardstick: never the policy's, whatever
+    its store holds. Goal values written into the learned values' file have no effect, and
+    neither do they when a policy in effect holds them: the source goal opens with the
+    shipped target, span and look (docs/folio.md, "Goals Folio sets itself")."""
+    if held == "in-the-store":
+        path = tmp_path / policy.FILE_NAME
+        path.write_text(
+            json.dumps({name: policy.text_for(name, v) for name, v in _GOAL_VALUES.items()}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(policy, "current", policy.PolicyStore(path).policy)
+    else:
+        learned = policy.Policy.of(_GOAL_VALUES)
+        monkeypatch.setattr(policy, "current", lambda: learned)
+    store = FolioStore(tmp_path / "f.db")
+    reviewed(store, [], _source_goal_record(), 100)
+    (goal,) = [g for g in store.goals("k", states=("open",)) if g.kind == "source"]
+    assert (goal.target, goal.span) == (goals.SOURCE_TARGET, goals.SOURCE_SPAN) == (1, 4)
+    assert goal.baseline["counted"] == goals.SOURCE_LOOK == 4
 
 
 # ------------------------------------------------------------------ open notes are comments

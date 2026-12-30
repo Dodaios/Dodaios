@@ -378,6 +378,26 @@ def test_the_store_rests_what_does_not_fit_and_survives_a_damaged_file(tmp_path:
     assert policy.PolicyStore(path).policy() == policy.FIXED
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("rest.after", 4), ("rest.days", 20), ("cell.rest_after", 8), ("goal.source_span", 6)],
+)
+def test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one(
+    tmp_path: Path, name: str, value: int
+) -> None:
+    """The rests and the goals' numbers keep the values they ship with until a measurement
+    for them exists: written into the learned values' file anyway, within its limits, such a
+    value rests and says why, and the policy in effect is the fixed one."""
+    assert not policy.INDEX[name].replayed
+    path = tmp_path / policy.FILE_NAME
+    path.write_text(json.dumps({name: text(name, value)}), encoding="utf-8")
+    store = policy.PolicyStore(path)
+    (entry,) = store.entries()
+    assert (entry.name, entry.status, entry.code) == (name, "dormant", "unmeasured")
+    assert store.policy() == policy.FIXED
+    assert store.policy()[name] == policy.default(name) != value
+
+
 def test_a_set_that_breaks_a_limit_keeps_the_most_that_fit(tmp_path: Path) -> None:
     """A span of 3 cannot stand beside the shipped clean count of 4; the order of the
     sources still can: it stays in effect, and the span rests with its reason."""

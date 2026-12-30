@@ -84,8 +84,9 @@ from .store import FolioStore, Goal, Run
 
 MAX_OPEN: Final[int] = 2
 #: When a source goal and a follow-up goal open, and the band they ask for, as shipped.
-#: Each is a value of Folio's policy, declared once with its limits in :mod:`.policy`;
-#: what is in effect is read from :func:`.policy.current`.
+#: Each is declared once, with its limits, in :mod:`.policy`, which no learner can move
+#: (``replayed=False``); a goal is opened and measured with these, never with the policy
+#: in effect, so the yardstick stays what Folio ships with whatever the policy's store holds.
 SOURCE_LOOK: Final[int] = int(policy.default("goal.source_look"))
 SOURCE_OPEN_AT: Final[int] = int(policy.default("goal.source_open_at"))
 SOURCE_TARGET: Final[int] = int(policy.default("goal.source_target"))
@@ -328,41 +329,36 @@ def _wanted(store: FolioStore, project: str, levels: list[Run], until_ms: int) -
             unit="runs",
         )
         wanted.append(_looked(goal, [run for run in levels if run.level == level_now]))
-    rules = policy.current()
-
-    def value(name: str) -> int:
-        return int(rules.get(name))
-
-    source_look, nudges_look = value("goal.source_look"), value("goal.nudges_look")
-    nudges_open_above = value("goal.nudges_open_above")
+    # A goal's target, window and baseline are what it is measured by: the values Folio
+    # ships with, never the policy in effect, whatever its store holds (docs/folio.md).
     for source in record.OWN_SOURCES:
         goal = _bet(
             project,
             "source",
             source,
             metric="bad_proposals",
-            target=value("goal.source_target"),
-            span=value("goal.source_span"),
+            target=SOURCE_TARGET,
+            span=SOURCE_SPAN,
             unit="proposals",
         )
-        last = _last(store, goal, until_ms, source_look)
-        unwanted = [p for p in last[:source_look] if p.state in record.UNWANTED]
-        if len(unwanted) >= value("goal.source_open_at"):
-            wanted.append(_looked(goal, last, source_look))
+        last = _last(store, goal, until_ms, SOURCE_LOOK)
+        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]
+        if len(unwanted) >= SOURCE_OPEN_AT:
+            wanted.append(_looked(goal, last, SOURCE_LOOK))
     goal = _bet(
         project,
         "nudges",
         "",
         metric="median_nudges",
-        target=value("goal.nudges_target"),
-        span=value("goal.nudges_span"),
+        target=NUDGES_TARGET,
+        span=NUDGES_SPAN,
         unit="runs",
     )
-    last = _last(store, goal, until_ms, nudges_look)
-    ended = last[:nudges_look]
+    last = _last(store, goal, until_ms, NUDGES_LOOK)
+    ended = last[:NUDGES_LOOK]
     middle = record.median([record.nudges_of(r) for r in ended])
-    if len(ended) >= nudges_look and middle > nudges_open_above:
-        wanted.append(_looked(goal, last, nudges_look))
+    if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:
+        wanted.append(_looked(goal, last, NUDGES_LOOK))
     return wanted
 
 

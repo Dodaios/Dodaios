@@ -2067,13 +2067,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "source-rule-from-the-page",
         "autopsy",
         "goals.py",
-        "        last = _last(store, goal, until_ms, source_look)\n"
-        "        unwanted = [p for p in last[:source_look] if p.state in record.UNWANTED]\n",
+        "        last = _last(store, goal, until_ms, SOURCE_LOOK)\n"
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
         "        page = {\n"
         "            p.id for p in store.proposals(project=project, limit=record.PROPOSALS_READ)\n"
         "        }\n"
         "        last = [p for p in _rows(store, goal, until_ms=until_ms) if p.id in page][:4]\n"
-        "        unwanted = [p for p in last[:source_look] if p.state in record.UNWANTED]\n",
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
         (f"{_AUTOPSY}::test_a_source_goal_is_asked_for_and_opens_from_folio_db",),
         "which source goal the record asks for, and what it holds, are read from folio.db",
     ),
@@ -2081,10 +2081,10 @@ MUTANTS: tuple[Mutant, ...] = (
         "source-rule-reads-the-page-its-goal-the-table",
         "autopsy",
         "goals.py",
-        "        unwanted = [p for p in last[:source_look] if p.state in record.UNWANTED]\n",
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n",
         "        page = store.proposals(project=project, limit=record.PROPOSALS_READ)\n"
         "        looked = [p for p in page if p.source == source and p.state in record.DECIDED][\n"
-        "            :source_look\n"
+        "            :SOURCE_LOOK\n"
         "        ]\n"
         "        unwanted = [p for p in looked if p.state in record.UNWANTED]\n",
         (f"{_AUTOPSY}::test_a_source_goal_is_asked_for_and_opens_from_folio_db",),
@@ -2095,7 +2095,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "nudges-rule-from-the-page",
         "autopsy",
         "goals.py",
-        "    ended = last[:nudges_look]\n",
+        "    ended = last[:NUDGES_LOOK]\n",
         "    ended = [r for r in store.runs(project=project, limit=400) if r.state in "
         "record.SETTLED][\n"
         "        :5\n"
@@ -2553,6 +2553,42 @@ MUTANTS: tuple[Mutant, ...] = (
         "a usage limit is not a broken stretch",
     ),
     Mutant(
+        "goal-target-from-the-policy",
+        "goals",
+        "goals.py",
+        "            target=SOURCE_TARGET,\n            span=SOURCE_SPAN,\n",
+        '            target=int(policy.current().get("goal.source_target")),\n'
+        '            span=int(policy.current().get("goal.source_span")),\n',
+        (f"{_LEARNING}::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with",),
+        "a goal's target and window are the values Folio ships with, never the policy's",
+    ),
+    Mutant(
+        "goal-look-from-the-policy",
+        "goals",
+        "goals.py",
+        "        last = _last(store, goal, until_ms, SOURCE_LOOK)\n"
+        "        unwanted = [p for p in last[:SOURCE_LOOK] if p.state in record.UNWANTED]\n"
+        "        if len(unwanted) >= SOURCE_OPEN_AT:\n"
+        "            wanted.append(_looked(goal, last, SOURCE_LOOK))\n",
+        '        look = int(policy.current().get("goal.source_look"))\n'
+        "        last = _last(store, goal, until_ms, look)\n"
+        "        unwanted = [p for p in last[:look] if p.state in record.UNWANTED]\n"
+        "        if len(unwanted) >= SOURCE_OPEN_AT:\n"
+        "            wanted.append(_looked(goal, last, look))\n",
+        (f"{_LEARNING}::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with",),
+        "a goal's baseline counts the look Folio ships with, never the policy's",
+    ),
+    Mutant(
+        "unmeasured-value-in-effect",
+        "policy",
+        "policy.py",
+        "        if not setting.replayed:  # what nothing measures keeps the value it ships with\n",
+        "        if False:  # what nothing measures keeps the value it ships with\n",
+        (f"{_RULES}::test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one",),
+        "the rests and the goals' numbers keep the values they ship with until a measurement"
+        " for them exists",
+    ),
+    Mutant(
         "research-seats-not-told",
         "autopsy",
         "loop.py",
@@ -2610,8 +2646,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "nudges-asked-for-on-fewer",
         "goals",
         "goals.py",
-        "    if len(ended) >= nudges_look and middle > nudges_open_above:\n",
-        "    if middle > nudges_open_above:\n",
+        "    if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:\n",
+        "    if middle > NUDGES_OPEN_ABOVE:\n",
         (f"{_AUTOPSY}::test_a_nudges_goal_needs_five_settled_runs_to_be_asked_for",),
         "a nudges goal is asked for on the last 5 settled runs, never fewer",
     ),

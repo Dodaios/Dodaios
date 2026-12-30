@@ -787,6 +787,27 @@ What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 `guard`). A goal names a metric and nothing more; no field of a goal changes
 how the metric is counted.
 
+Nor can Folio's learned rules (`policy.py`, #2355) move what a goal is
+measured with. `goals.py` opens a source or a follow-up goal with the values
+it ships with (`SOURCE_LOOK`, `SOURCE_OPEN_AT`, `SOURCE_TARGET`,
+`SOURCE_SPAN`, `NUDGES_LOOK`, `NUDGES_OPEN_ABOVE`, `NUDGES_TARGET` and
+`NUDGES_SPAN`, the defaults of the policy's `goal.*` settings), never with the
+policy in effect: a goal's target, its window, its baseline and its
+guardrail's, and the rows the chance test reads before it, stay what Folio
+ships with whatever the policy's store holds. A level goal's come from
+`capability.py` (`WINDOW`, `NEED_CLEAN`), which reads no policy value. <!-- rule: goals.yardstick-as-shipped -->
+
+Nothing else on the way from a goal to its cause reads one that could:
+`autopsy.py`, `capability.py` and `store.py` read none; `record.py` reads
+`cell.*` only for how a kind of work stands for the choice and the page,
+`rest.after` and `rest.days` only to rest a source (what Folio starts, never
+how anything is counted), and `record.NEWEST` is the policy's upper limits, a
+constant. And a value of a setting the decision log cannot measure
+(`replayed=False`: `rest.after`, `rest.days`, `cell.rest_after` and every
+`goal.*`) is never in effect: the learner never proposes one, the registry's
+gate refuses one, and one written into the policy's store anyway rests
+(`unmeasured`). <!-- rule: goals.unmeasured-values-rest -->
+
 Every decision about Folio's own work is read from `folio.db` itself, never
 from a page of it. A page is read only for what the overview shows: its
 *History* (the newest 120 runs and 300 proposals), the counts of each source
@@ -997,6 +1018,8 @@ rendered page). Here each names the test that shows it and the mutants of
 | `autopsy.read-over-an-index` | `tests/unit/folio/test_folio_autopsy.py::test_what_ended_is_read_over_its_index` | `no-index-runs-ended`, `no-index-runs-level`, `no-index-proposals-ended`, `no-index-proposals-source` |
 | `autopsy.one-order-everywhere` | `tests/unit/folio/test_folio_autopsy.py::test_runs_that_end_in_the_same_millisecond_follow_their_ids` | `ties-by-insertion`, `ties-against-python` |
 | `autopsy.page-keeps-the-order` | `tests/unit/folio/test_folio_autopsy.py::test_what_ended_is_read_by_level_or_source_and_end_time` | `page-ties-unordered`, `page-proposal-ties-unordered` |
+| `goals.yardstick-as-shipped` | `tests/unit/folio/test_folio_learning.py::test_a_goal_is_opened_and_measured_with_the_values_folio_ships_with[in-effect]` | `goal-target-from-the-policy`, `goal-look-from-the-policy` |
+| `goals.unmeasured-values-rest` | `tests/unit/folio/test_folio_policy_rules.py::test_a_stored_value_nothing_can_measure_rests_and_keeps_the_shipped_one[rest.after-4]` | `unmeasured-value-in-effect` |
 | `check.ruff-runs-or-the-check-stops` | `tests/unit/ci/test_folio_mutation_check.py::test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names[ruff-not-installed]` | `ruff-failure-reads-as-no-names` |
 
 ### Was it worth it? (`worth.py`)
