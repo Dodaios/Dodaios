@@ -235,7 +235,8 @@ of invented text.
    as missing, and the recording is kept so you can transcribe it again.
 4. Fixed rules remove pause marks and hesitation sounds, apply spoken
    paragraph and line commands, and repair punctuation. The Speech Dictionary
-   corrects known terms.
+   corrects known terms, including names split across speech segments
+   when the recognizer discards silence.
 5. Optional wording or translation produces the delivered version.
 6. Dodaios inserts that version or preserves it on the clipboard.
 7. Local history records both versions, the outcome, and recovery audio only
