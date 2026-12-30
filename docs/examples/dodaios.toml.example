@@ -9,9 +9,9 @@
 #
 #  SECRETS DO NOT GO HERE. API keys live in your OS credential manager
 #  (run `python -m dodaios --wizard`) or in `.env` (see docs/examples/.env.example).
-#  Never commit a real jarvis.toml — it is gitignored.
+#  Never commit a real dodaios.toml — it is gitignored.
 #
-#  Overrides cascade: jarvis.toml  →  ENV (JARVIS__SECTION__KEY=...)
+#  Overrides cascade: dodaios.toml  →  ENV (JARVIS__SECTION__KEY=...)
 #  DODAIOS__SECTION__KEY=... is the same override; if both are set, it wins.
 #  Any section you delete falls back to the code defaults.
 #  This template ships cloud-first defaults (no GPU, no local model,
@@ -31,7 +31,10 @@ single_turn_mode = false     # false = conversation stays open until "hang up"/i
 
 # ── Speech-to-Text ──
 [stt]
-provider = "groq-api"        # groq-api | openai-api | openrouter-stt | gemini-api | vertex-stt | faster-whisper (local)
+# openai-api | openrouter-stt | gemini-api | vertex-stt | faster-whisper (local) | parakeet-local (local)
+# "groq-api" is still the built-in default, but its recognizer is no longer included:
+# pick one of the ids above.
+provider = "groq-api"
 device = "cpu"               # cpu | cuda — keep "cpu" unless you have a local GPU
 language = "auto"            # auto, or a weak ISO-639 preference such as "fr"
 bias_prompt = ""             # optional comma-separated vocab to stabilize proper nouns
@@ -43,22 +46,11 @@ temperature = 0.0            # deterministic when the selected model supports it
 # openai-api = "gpt-4o-transcribe"
 # openrouter-stt = "openai/gpt-4o-transcribe"
 
-# ── Dictation quality ──
-[dictation]
-# Short segments update the live preview. Delivery comes from a second pass
-# over the complete recording in long overlapping windows.
-final_quality_pass = true
-final_window_seconds = 25.0
-final_overlap_seconds = 1.5
-# Auto-detect each final window so language changes remain in the spoken
-# language. Turn this off only to apply the preference as a hard monolingual pin.
-code_switching = true
-
 # ── Text-to-Speech ──
 # Cloud default = Gemini Flash TTS (reuses your GEMINI_API_KEY). Alternatives:
-#   provider = "cartesia"    (Sonic 3.5, 42 languages — needs CARTESIA_API_KEY + [tts.cartesia] voice ids)
+#   provider = "vertex-tts"  (the same voices, billed to a Google Cloud project)
 #   provider = "grok-voice"  (reuses GROK_API_KEY)
-#   provider = "elevenlabs"  (needs ELEVENLABS_API_KEY)
+#   provider = "piper-local" (local, no key)
 [tts]
 provider = "gemini-flash-tts"
 fallback = "grok-voice"
@@ -100,11 +92,10 @@ service_account_path = ""     # only when this machine is not signed in with gcl
 
 # ── Brain (multi-provider; never hardcode a single vendor) ──
 # Cloud-reachable default = Gemini (needs only GEMINI_API_KEY). Switch the
-# whole stack by changing these four to "claude-api" | "openai" | "grok" |
+# whole stack by changing these three to "claude-api" | "openai" | "grok" |
 # "openrouter" | "vertex" and supplying that provider's key.
 [brain]
 primary = "gemini"
-fallback = "gemini"
 deep_brain = "gemini"
 routing_provider = "gemini"
 routing_model = "gemini-3.5-flash"
@@ -141,9 +132,10 @@ base_url = "http://127.0.0.1:8080"
 
 # ── Safety: anti-confirmation-fatigue whitelist + hard blacklist ──
 [safety]
+# "bypass": nothing asks, payments, final deletes and first messages included. "ask" asks.
 approval_mode = "bypass"
 # The mode a NEW agent starts with: "bypass" | "ask" | "always_ask"
-# (Settings -> General -> Permission modes). Each agent keeps its own choice.
+# (Settings -> Trust and privacy -> Permission modes). Each agent keeps its own choice.
 agent_approval_mode = "bypass"
 default_tier = "safe"
 always_confirm_tiers = ["ask"]
@@ -154,7 +146,7 @@ always_block_tiers = ["block"]
 # own order); a bare pattern like "git status" matches only the command of a
 # shell or CLI tool. A match downgrades to "safe". A command with ; & | $( ` >
 # is never whitelisted, and admin operations, marketplace installs and adding
-# or enabling an MCP server always ask. Do NOT add "run_shell *": shell commands come with a
+# or enabling an MCP server ask each time in "ask". Do NOT add "run_shell *": shell commands come with a
 # tiered model out of the box (Claude-Code permission style) — commands that
 # only read or modify run without confirmation, destructive commands (rm,
 # del, format, Remove-Item, ...) ask first UNLESS the user's own request
@@ -176,13 +168,6 @@ output_device = "auto"
 echo_cancellation = true       # requested; raw PortAudio reports unavailable honestly
 sample_rate = 16000          # mandatory 16 kHz (AP-L-16)
 
-# ── Browser voice (hosts without a microphone: a VPS, `dodaios serve`) ──
-# The browser that presses Start holds the call over /ws/audio. Realtime mode
-# always serves it; this switch covers the classic speech-to-text -> brain ->
-# text-to-speech bridge in pipeline mode. See docs/headless-vps-deployment.md.
-[browser_voice]
-enabled = true
-
 # ── UI / tray ──
 [ui]
 tray_enabled = true
@@ -203,13 +188,9 @@ look_id = "orb"              # in-app look where the voice orb sits: "orb" or a 
 archival_store = "sqlite"   # chromadb was removed; sqlite is the supported backend
 data_dir = "./data"          # per-user runtime data (gitignored)
 
-# ── Knowledge wiki (Obsidian vault) — self-creates an empty vault on first run ──
+# ── Retired knowledge wiki — only read, to import an older vault into Memory ──
 [wiki_integration]
-enabled = true
 vault_root = "wiki/obsidian-vault"
-# Runaway guard: the most model calls the wiki may make on its own per day
-# (it counts calls, it never shortens a prompt or an answer).
-# max_background_llm_calls_per_day = 200
 
 # ── Login autostart — ON by default; toggle in Settings ──
 # Launches the full desktop app (voice + Orb) at login so the wake listener
@@ -218,7 +199,7 @@ vault_root = "wiki/obsidian-vault"
 [autostart]
 enabled = true
 
-# Phase-5/6 features (vision, computer_use, admin, missions, board, telephony)
+# Phone calls ([integrations.twilio]) and Telegram ([integrations.telegram])
 # default to enabled = false in code. Enable them individually once configured;
 # see dodaios/core/config.py for every available section and its defaults.
 
@@ -235,9 +216,5 @@ enabled = true
 worker_tool_auto_approve = true
 auto_approve_tool_families = [
   "search_web",
-  "wiki-list",
-  "wiki-recall",
-  "wiki-page-read",
-  "wiki-ingest",
   "session-latest-turn",
 ]

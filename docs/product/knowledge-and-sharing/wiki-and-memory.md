@@ -8,7 +8,7 @@ order: 1
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-09
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [memory, context, profile, privacy, export]
@@ -41,12 +41,20 @@ is always in mind.
 - **It is learned.** After a conversation, one background pass compares what
   you said with what is stored. It can add a memory, replace one that changed
   ("I live in Berlin now"), or mark one as no longer true. Each change must be
-  grounded in something you actually said.
+  grounded in something you actually said. Moments are the exception: when an
+  older part of the conversation is summed up, they are noted from that summary,
+  and what is judged private in it is left out.
 - **You add it.** Use **New** in the Memory section.
 
 Secrets such as API keys or passwords are never stored. Health, religion,
-politics and similar topics are only kept when you ask, and then as private
-entries that never sit in the always-on layer.
+politics and similar topics are only kept when you ask or correct what is stored
+already, and then as private entries that never sit in the always-on layer. The
+assistant's model judges what is private, and a word list catches the plain cases
+it misses; if either gets one wrong, **Mark as private** and **Not private** on
+the memory settle it, also for its later versions. The word list can also keep an
+ordinary fact from being learned, for example one about work in health care; ask
+Dodaios to remember it. What you ask for in the typed chat is saved first and
+judged a moment later. What it corrects is then ended and stays in its timeline.
 
 ## History instead of overwriting
 
@@ -57,8 +65,10 @@ without a replacement.
 
 ## Forget
 
-**Forget** erases a memory and every earlier version of it. Dodaios will not
-learn it again on its own; only you can save it again.
+**Forget** erases a memory, every earlier version of it and every other entry
+that says the same. Reminders and tasks that are still open stay. You can undo it
+for one minute. Dodaios will not learn it again on its own; only you can save it
+again.
 
 ## Export and import
 
@@ -82,11 +92,19 @@ the old folder is left on disk untouched and is no longer read or written.
 - **Chat and voice** read the same memory, so something said on a call is
   known in the next typed message.
 - **Agents** see only your preferences and standing instructions, never your
-  profile, people or private entries, and they cannot change your memory.
+  profile, people or private entries, and no tool of theirs changes your
+  memory. Dodaios itself can: ask it to pause learning, pin or correct an entry
+  or list what it knows. An agent that works on this computer has a shell here,
+  though, and a shell can reach the memory file and the app's own address on
+  this computer; an agent in the code sandbox cannot.
+- **Coding threads** you open in the app can read the same memory, private
+  entries included, without asking you. What they read goes to that coding agent's
+  provider. A thread that a team agent opened cannot.
 - **Profile and Contacts** stay separate: the Profile keeps settings about
   you, Contacts keep phone numbers and addresses. Memory keeps sentences.
-- **Calendar**, when connected, adds the next two weeks of appointments as
-  short-lived memories that disappear after the event.
+- **Calendar**, when a Google Calendar connection exists, adds the next two
+  weeks of appointments as short-lived memories that disappear after the event.
+  The built-in plugin catalog has not offered that connection since version 7.0.
 
 ## Check That It Works
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 from typing import Any, Final
 
 from dodaios.core.protocols import ToolResult
@@ -47,26 +48,40 @@ class VaultShellTool:
         return getattr(self._inner, item)
 
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
-        reason = refusal(str(args.get("command") or ""))
+        # Without a folder of its own the command runs in the app's, which holds the store.
+        folder = os.path.join(os.getcwd(), str(args.get("cwd") or ""))
+        reason = await asyncio.to_thread(refusal, str(args.get("command") or ""), folder)
         if reason:
             return ToolResult(success=False, output=None, error=reason)
-        from .credentials import current_vault
+        from .credentials import CredentialError, current_vault
 
         vault = current_vault()
-        secrets: dict[str, str] = {}
-        if vault is not None:
-            try:
-                secrets = await asyncio.to_thread(vault.shell_env, self._agent_id)
-            except Exception:  # noqa: BLE001 - an unreadable store runs the command without it
-                log.warning("lead shell: the vault could not be read", exc_info=True)
-        if vault is None or not secrets or not self._takes_env:
+        if vault is None or not self._takes_env:
             return await self._inner.execute(args, ctx)
+        secrets: dict[str, str] = {}
+        try:
+            secrets = await asyncio.to_thread(vault.shell_env, self._agent_id)
+        except Exception:  # noqa: BLE001 - an unreadable store runs the command without it
+            log.warning("lead shell: the vault could not be read", exc_info=True)
         result = await self._inner.execute(args, ctx, extra_env=secrets)
+
+        def masked(value: Any) -> Any:
+            if isinstance(value, str):  # ``run_shell`` shortens what a command prints
+                return vault.redact(self._agent_id, value, cut=True)
+            return vault.redact_payload(self._agent_id, value)
+
+        output = result.output
+        try:
+            if isinstance(output, dict):
+                output = {key: masked(value) for key, value in output.items()}
+            else:
+                output = masked(output)
+            error = masked(result.error)
+        except CredentialError as exc:  # what to mask is not known: nothing is shown
+            log.warning("lead shell: the output of a command is withheld (%s)", exc)
+            return ToolResult(False, None, f"The command ran, but its output is hidden: {exc}.")
         return ToolResult(
-            success=result.success,
-            output=vault.redact_payload(self._agent_id, result.output),
-            error=vault.redact(self._agent_id, result.error) if result.error else result.error,
-            artifacts=result.artifacts,
+            success=result.success, output=output, error=error, artifacts=result.artifacts
         )
 
 

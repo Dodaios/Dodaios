@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type NoticeItem, type TimelineItem } from "@/components/agentchat/reduce";
-import { conversationHistory } from "./conversationHistory";
+import { conversationHistory, failedAnswer } from "./conversationHistory";
 
 const notice = (kind: string, text = "log"): NoticeItem => ({
   type: "notice", id: kind, kind, text, agentName: "", agentId: "", status: "done",
@@ -46,4 +46,51 @@ it("keeps a mid-turn question and reply, and only pending requests for input", (
   const side = { ...notice("side_thread_started", "One more question"), resolved: "done", data: { messages: ["Answer"] } };
   const ask = notice("approval_request");
   expect(conversationHistory([side, ask, { ...ask, resolved: "declined" }])).toEqual([side, ask]);
+});
+
+describe("a message that got no answer", () => {
+  const turn = (id: string, status: string, error: string | null, text = "") => [
+    { kind: "turn_started", payload: { turn_id: id } },
+    ...(text ? [{ kind: "assistant_text", payload: { turn_id: id, text, message_id: id } }] : []),
+    { kind: "turn_finished", payload: { turn_id: id, status, error } },
+  ];
+  const ask = (text: string, origin?: string) => ({ kind: "user_message", payload: { text, ...(origin ? { origin } : {}) } });
+  const timeline = (...events: { kind: string; payload: object }[]) =>
+    reduceEvents(EMPTY_TIMELINE, events.map((event, i) => ({ seq: i + 1, ts_ms: i + 1, ...event })) as never).items;
+  const shownErrors = (items: TimelineItem[]) =>
+    conversationHistory(items).flatMap((item) => (item.type === "turn" && item.error !== null ? [[item.id, item.error]] : []));
+
+  it("shows why the last answer failed", () => {
+    expect(shownErrors(timeline(ask("Say hi"), ...turn("a", "error", "No API key is set for this model.")))).toEqual([
+      ["a", "No API key is set for this model."],
+    ]);
+    // A runtime that gave no reason still leaves a mark.
+    expect(shownErrors(timeline(ask("Say hi"), ...turn("a", "error", null)))).toEqual([["a", ""]]);
+  });
+
+  it("shows it below a partial answer too", () => {
+    const items = timeline(ask("Say hi"), ...turn("a", "error", "offline", "Partial"));
+    expect(shownErrors(items)).toEqual([["a", "offline"]]);
+    expect(conversationHistory(items).at(-1)).toMatchObject({ blocks: [{ text: "Partial" }] });
+  });
+
+  it("drops the failure once the person writes again", () => {
+    const failed = [ask("Say hi"), ...turn("a", "error", "offline")];
+    expect(shownErrors(timeline(...failed, ask("And now?")))).toEqual([]);
+    expect(shownErrors(timeline(...failed, ask("And now?"), ...turn("b", "done", null, "Hello")))).toEqual([]);
+  });
+
+  it("keeps it beside background work, whose own failures stay out", () => {
+    const failed = [ask("Say hi"), ...turn("a", "error", "offline")];
+    const later = [ask("A report", "background"), ...turn("b", "done", null, "Report")];
+    expect(shownErrors(timeline(...failed, ...later))).toEqual([["a", "offline"]]);
+    expect(shownErrors(timeline(ask("A report", "background"), ...turn("b", "error", "offline")))).toEqual([]);
+  });
+
+  it("names the message to send again", () => {
+    expect(failedAnswer(timeline(ask("Say hi"), ...turn("a", "error", "offline")))).toMatchObject({
+      turn: { id: "a" }, message: { text: "Say hi" },
+    });
+    expect(failedAnswer(timeline(ask("Say hi"), ...turn("a", "cancelled", null)))).toBeNull();
+  });
 });

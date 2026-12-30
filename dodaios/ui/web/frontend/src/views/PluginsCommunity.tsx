@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { InstallTerminal } from "@/components/InstallTerminal";
 import { cn } from "@/lib/utils";
+import { removeAddedPlugin } from "@/lib/customConnector";
 import { installBlock } from "@/lib/installStandard";
 import { openExternalUrl } from "@/lib/openExternal";
 import { MARKETPLACE_REPO_URL, PRODUCT_NAME } from "@/lib/branding";
@@ -269,14 +270,7 @@ export function CommunityTab({ onInstalled }: { onInstalled?: (pluginName: strin
   });
 
   const uninstallMutation = useMutation({
-    mutationFn: async (name: string) => {
-      const res = await fetch(
-        `/api/marketplace/community/plugins/${encodeURIComponent(name)}`,
-        { method: "DELETE" },
-      );
-      if (!res.ok) throw new Error(`Remove failed (${res.status})`);
-      return res.json();
-    },
+    mutationFn: removeAddedPlugin,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["marketplace-community"] });
       queryClient.invalidateQueries({ queryKey: ["marketplace-plugins"] });

@@ -1,4 +1,6 @@
 import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
+import type { AgentChatProvider } from "@/lib/agentChatCatalogTypes";
+import { onLadder } from "@/lib/effortLadder";
 
 export interface ComposerDraft {
   provider: string;
@@ -60,6 +62,11 @@ export function writeDraft(key: string, draft: ComposerDraft): void {
   }
 }
 
+/** The mode for a new thread: a thread open before it can have left one that nobody picks. */
+export function offeredMode(mode: string, provider: AgentChatProvider | null): string {
+  return onLadder(mode, (provider?.permission_modes ?? []).map((row) => row.id), provider?.default_permission_mode ?? "");
+}
+
 /** A session patch the composer's draft must mirror. */
 export function draftFromSession(session: AgentChatSession): ComposerDraft {
   const plan = session.permission_mode === "plan";
@@ -92,6 +99,24 @@ export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; 
 export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
   const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
   return wasCloud && !hasCloud ? { computerId: "" } : {};
+}
+
+/**
+ * The access mode after a change of provider. A chat keeps the one it has when the
+ * new provider knows it: the default is the top rung, and nobody asked for more access.
+ */
+export function accessAfterSwitch(
+  draft: ComposerDraft,
+  patch: Partial<ComposerDraft>,
+  next: AgentChatProvider,
+  isChat: boolean,
+): Pick<ComposerDraft, "permissionMode" | "buildMode"> {
+  const asked = patch.permissionMode;
+  if (asked !== undefined) return { permissionMode: asked, buildMode: asked };
+  if (isChat && next.permission_modes.some((mode) => mode.id === draft.permissionMode)) {
+    return { permissionMode: draft.permissionMode, buildMode: draft.buildMode };
+  }
+  return { permissionMode: next.default_permission_mode, buildMode: next.default_permission_mode };
 }
 
 export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {

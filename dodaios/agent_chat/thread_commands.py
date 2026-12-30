@@ -30,7 +30,8 @@ from typing import Any, Final
 
 from dodaios.agent_chat import thread_clear
 from dodaios.agent_chat.effort import ORDER as EFFORT_ORDER
-from dodaios.agent_chat.permissions import normalize_permission, permission_ids
+from dodaios.agent_chat.permissions import allows_more, normalize_permission, permission_ids
+from dodaios.core.git_safe import all_but_args, not_checked, passive_git, unchecked_files
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,7 @@ def handover_suggestion() -> Any:
         hint="Hand over this thread's context to another agent/model or a fresh session",
         kind="command",
         group=GROUP_CLI,
+        localize_hint=True,
         argument_hint="[agent or model]",
         aliases=("handoff",),
     )
@@ -242,6 +244,7 @@ def suggestions_for(runner: str) -> list[Any]:
             hint=clear_row.hint,
             kind=clear_row.kind,
             group=clear_row.group,
+            localize_hint=clear_row.localize_hint,
             argument_hint=clear_row.argument_hint,
             aliases=(*clear_row.aliases, "new-chat", "newchat"),
         )
@@ -256,6 +259,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or switch the active model for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[model]",
                 aliases=("models",),
             )
@@ -268,6 +272,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or set reasoning effort for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[low|medium|high|max]",
             )
         )
@@ -279,6 +284,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Switch to plan mode, or run a task in plan mode",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[task]",
             )
         )
@@ -290,6 +296,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show or change the permission mode for this thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[mode]",
             )
         )
@@ -301,6 +308,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Switch to read-only Ask mode, or run a question in Ask mode",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="[prompt]",
             )
         )
@@ -312,6 +320,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show Grok Build plan and token usage",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             )
         )
     rows.extend(
@@ -322,6 +331,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Rename this coding thread",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
                 argument_hint="<name>",
                 aliases=("title",),
             ),
@@ -331,6 +341,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show active provider, model, effort, permissions and folder",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
             Suggestion(
                 value="diff",
@@ -338,6 +349,7 @@ def suggestions_for(runner: str) -> list[Any]:
                 hint="Show git status and diff summary for the working folder",
                 kind="command",
                 group=GROUP_CLI,
+                localize_hint=True,
             ),
         ]
     )
@@ -387,16 +399,21 @@ def _git_diff_summary(cwd: str) -> str:
     if folder is None or not folder.is_dir():
         return "No working folder is set for this thread."
     try:
+        hidden = unchecked_files(folder)
+        argv, env = passive_git(folder, ["status", "--short"])
         status_proc = subprocess.run(
-            ["git", "status", "--short"],
+            argv,
             cwd=str(folder),
+            env=env,
             capture_output=True,
             timeout=5.0,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
+        argv, env = passive_git(folder, ["diff", "--stat", *all_but_args(hidden)])
         diff_proc = subprocess.run(
-            ["git", "diff", "--stat"],
+            argv,
             cwd=str(folder),
+            env=env,
             capture_output=True,
             timeout=5.0,
             creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -412,10 +429,11 @@ def _git_diff_summary(cwd: str) -> str:
     if not status_out and not diff_out:
         return "Working tree is clean."
     sections = [s for s in (status_out, diff_out) if s]
+    note = f"\n\n{not_checked(hidden)}. Git may list them as modified." if hidden else ""
     combined = "\n\n".join(sections)
     if len(combined) > _DIFF_MAX_CHARS:
         combined = combined[: _DIFF_MAX_CHARS - 1].rstrip() + "…"
-    return combined
+    return combined + note
 
 
 def _session_folder(cwd: str | None) -> Path | None:
@@ -483,7 +501,16 @@ async def _exec_permissions(service: Any, session: Any, runner: str, args: str) 
         await _emit_notice(service, sid, f"Active permissions: {current} (choices: {choices})")
         return CommandOutcome(handled=True)
     picked = normalize_permission(runner, args.split()[0])
-    service.store.update_session(sid, permission_mode=picked)
+    from dodaios.agent_chat.service import by_the_person, mode_ladder
+
+    before = session.build_mode or session.permission_mode
+    if allows_more(runner, picked, mode_ladder(session), before) and not by_the_person():
+        # Not typed by the person: an agent sent it through the app.
+        await _emit_notice(service, sid, f"Only you can set the permissions to {picked}.")
+        return CommandOutcome(handled=True)
+    service.store.update_session(
+        sid, permission_mode=picked, permission_ladder=runner, permission_picked=""
+    )
     await _emit_session_patch(service, sid, {"permission_mode": picked})
     await _emit_notice(service, sid, f"Permissions set to {picked}.")
     return CommandOutcome(handled=True)
@@ -637,8 +664,8 @@ def _resolve_handover_target(raw: str) -> tuple[str, str] | None:
 async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> CommandOutcome:
     from dodaios.agent_chat import context_handover
     from dodaios.agent_chat.effort import normalize_effort
-    from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key
-    from dodaios.agent_chat.service import resolve_runner
+    from dodaios.agent_chat.permissions import ladder_key
+    from dodaios.agent_chat.service import access_raised, picked_access, resolve_runner
 
     sid = session.session_id
     if service.is_running(sid):
@@ -671,16 +698,13 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
 
     target_provider, target_model = resolved
     target_runner = resolve_runner(target_provider, surface="agent")
-    before_ladder = ladder_key("agent", runner)
-    after_ladder = ladder_key("agent", target_runner)
-    permission = normalize_permission(after_ladder, session.permission_mode, source=before_ladder)
-    build = (
-        normalize_permission(after_ladder, session.build_mode, source=before_ladder)
-        if getattr(session, "build_mode", "")
-        else ""
-    )
-    if permission not in PLAN_MODES or build in PLAN_MODES:
-        build = ""
+    try:
+        access = await asyncio.to_thread(
+            picked_access, session, ladder_key("agent", target_runner)
+        )
+    except ValueError as exc:  # an agent sent the command: the thread shows why it stays
+        await _emit_notice(service, sid, str(exc))
+        return CommandOutcome(handled=True)
     effort = (
         normalize_effort(target_provider, session.effort)
         if target_provider == session.provider
@@ -690,8 +714,8 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
         "provider": target_provider,
         "model": target_model,
         "effort": effort,
-        "permission_mode": permission,
-        "build_mode": build,
+        "permission_mode": access["permission_mode"],
+        "build_mode": access["build_mode"],
         "vendor_session": "",
     }
     if target_provider != session.provider:
@@ -703,7 +727,7 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
         fields["computer_id"] = computer_id
     if cwd != session.cwd:
         fields["cwd"] = cwd
-    service.store.update_session(sid, **fields)
+    updated = service.store.update_session(sid, **{**access, **fields})
     await _emit_session_patch(service, sid, {**fields, "vendor_session": ""})
     label = context_handover.seat_label(target_provider, target_model)
     await _emit_notice(
@@ -711,6 +735,8 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
         sid,
         f"Switched to {label} — context handover armed for your next message.",
     )
+    if raised := access_raised(session, updated):
+        await service._emit(sid, raised)
     return CommandOutcome(handled=True)
 
 

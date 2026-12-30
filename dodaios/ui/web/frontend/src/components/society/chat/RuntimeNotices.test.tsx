@@ -29,16 +29,6 @@ it("falls back to the runtime's sentence for a stop reason it does not know", ()
   expect(screen.getByTestId("stop-reason-notice").textContent).toBe("English from the runtime");
 });
 
-it("names the runtime a routine run did not use", () => {
-  render(<NoticeLine item={notice("routine_runtime_fallback", { runtime: "hermes" })} />);
-  expect(screen.getByTestId("routine-runtime-fallback").textContent).toBe("society.runtime.routine_fallback");
-});
-
-it("announces a runtime setup, the one-time Hermes prepare included", () => {
-  render(<NoticeLine item={notice("runtime_setup", { runtime: "hermes", turn_id: "t1" })} />);
-  expect(screen.getByTestId("runtime-setup-notice").textContent).toBe("society.runtime.setting_up_chat");
-});
-
 it("labels a routine run with the routine's name, not the first line of its prompt", () => {
   render(<NoticeLine item={notice("routine_run", { session_id: "s1", agent_id: "mail", title: "Morning inbox" }, "Read every new mail and sort it.")} />);
   const card = screen.getByRole("button");
@@ -57,4 +47,9 @@ it("draws a delegated agent's unanswered result as one line, never its report", 
   const line = screen.getByTestId("agent-result-line");
   expect(line.textContent).toBe("society.chat.agent_result_completed");
   expect(document.body.textContent).not.toContain("has finished");
+});
+
+it("still reads a notice an earlier version stored about a removed runtime", () => {
+  render(<NoticeLine item={notice("runtime_setup", { runtime: "hermes" }, "Setting up Hermes for this agent.")} />);
+  expect(screen.getByText("Setting up Hermes for this agent.")).toBeTruthy();
 });

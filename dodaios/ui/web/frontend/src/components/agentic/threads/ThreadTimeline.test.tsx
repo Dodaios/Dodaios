@@ -60,6 +60,25 @@ describe("thread work log", () => {
     expect(screen.getByTestId("thread-working").textContent).toMatch(/^Working for /);
   });
 
+  it.each(["running", "done"] as const)("shows no bar that counts commands, only the work line (%s)", (status) => {
+    show(turn([
+      tool("c1", "npm run build"),
+      tool("c2", "npm test", { output: "1 failed", isError: true }),
+      tool("c3", "npm run lint", status === "running" ? { output: null, durationMs: null } : {}),
+      ...(status === "done" ? [{ kind: "text", id: "n1", text: "All green." } as TurnBlock] : []),
+    ], status));
+    expect(document.body.textContent).not.toMatch(/\d+ (shells?|Failed|Finished)/);
+    if (status === "done") {
+      expect(screen.getByText("All green.")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("thread-worked-for"));
+    } else {
+      expect(screen.getByTestId("thread-working")).toBeTruthy();
+    }
+    // Every command stays in the work log.
+    fireEvent.click(screen.getByRole("button", { name: /Ran 3 commands/ }));
+    for (const command of ["npm run build", "npm test", "npm run lint"]) expect(screen.getByText(command)).toBeTruthy();
+  });
+
   it("reads every thought as one short sentence between the lines, a repeat once", () => {
     show(turn([
       thought("r1", "Checking the workflow."),
@@ -864,6 +883,27 @@ describe("runner switched divider", () => {
     const pill = screen.getByTestId("thread-runner-switched");
     expect(pill.getAttribute("role")).toBe("note");
     expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
+  });
+
+  it("says that the new agent gives more access than was picked", () => {
+    const raised: NoticeItem = {
+      type: "notice", id: "n-raised", kind: "access_raised", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "", data: {},
+    };
+    render(<ThreadTimeline items={[raised]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByRole("alert").textContent).toContain("no access mode like the one you picked");
+  });
+
+  it("names the mode a thread runs in when its agent does not start in its default one", () => {
+    const lowered: NoticeItem = {
+      type: "notice", id: "n-lowered", kind: "access_lowered", text: "backend sentence",
+      agentName: "", agentId: "", status: "", tsMs: 11, resolved: "",
+      data: { refused: "Auto", mode: "Ask before edits" },
+    };
+    render(<ThreadTimeline items={[lowered]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("thread-access-lowered").textContent).toBe(
+      "This agent's default mode is Auto, but it does not start in it here. The thread runs in Ask before edits.",
+    );
   });
 });
 

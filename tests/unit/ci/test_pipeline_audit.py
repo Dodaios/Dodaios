@@ -426,9 +426,6 @@ def test_a_pull_request_never_takes_a_macos_runner():
     assert sized["desktop_legs"] == "none"
     matrices = [v for k, v in sized.items() if k not in ("macos", "mac_lanes")]
     assert "macos" not in json.dumps(matrices)
-    # The slowest real-runtime leg never runs per change.
-    assert {"os": "windows-latest", "runtime": "hermes"} not in sized["e2e_matrix"]
-    assert {"os": "windows-latest", "runtime": "openclaw"} in sized["e2e_matrix"]
     # The real Inno upgrade of a running install stays on the pull request.
     assert {"os": "windows-latest", "python": "3.12"} in sized["updater_matrix"]
 
@@ -464,12 +461,6 @@ def test_a_merge_group_takes_at_most_two_macos_runners():
     assert {"os": "macos-latest", "python": "3.12"} in wide["updater_matrix"]
     # The second Windows interpreter of the updater is the queue's one extra.
     assert {"os": "windows-latest", "python": "3.11"} in sized["updater_matrix"]
-    wide = plan_run.plan("schedule")
-    assert {(leg["os"], leg["runtime"]) for leg in wide["e2e_matrix"]} == {
-        (os, runtime)
-        for os in ("ubuntu-latest", "windows-latest", "macos-latest")
-        for runtime in ("hermes", "openclaw")
-    }
     # jarvisctl, dragdrop and the installer smoke have no macOS-specific code.
     assert sized["os_matrix"] == ["ubuntu-latest", "windows-latest"]
     # A push that reached main without the queue gets the same proof.
@@ -512,16 +503,14 @@ def test_ci_reads_every_matrix_from_the_plan():
     ci = workflows()["ci.yml"]["jobs"]
     outputs = ci["detect"]["outputs"]
     planned = plan_run.plan("pull_request")
-    for key in ("lane_os", "updater_matrix", "crypto_matrix", "e2e_matrix", "browser_os"):
+    for key in ("lane_os", "updater_matrix", "crypto_matrix", "browser_os"):
         assert key in planned and outputs[key] == f"${{{{ steps.mode.outputs.{key} }}}}"
     uses = {
         "realtime-contract": ("os", "lane_os"),
-        "agent-runtimes-unit": ("os", "lane_os"),
         "jarvisctl": ("os", "os_matrix"),
         "dragdrop": ("os", "os_matrix"),
         "updater": ("include", "updater_matrix"),
         "native-crypto-runtime": ("include", "crypto_matrix"),
-        "agent-runtimes-e2e": ("include", "e2e_matrix"),
     }
     for job, (axis, key) in uses.items():
         assert ci[job]["strategy"]["matrix"][axis] == (
@@ -649,10 +638,6 @@ def test_a_red_nightly_reaches_someone_and_only_a_nightly_on_main_can_write_issu
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     for direct in ("gh issue close", "gh issue edit", "gh issue create", "gh label create"):
         assert direct not in script, direct
-    # The legs that left the per-change tiers are exactly what the nightly keeps.
-    nightly, queue = plan_run.plan("schedule"), plan_run.plan("merge_group")
-    only_nightly = [leg for leg in nightly["e2e_matrix"] if leg not in queue["e2e_matrix"]]
-    assert {"os": "windows-latest", "runtime": "hermes"} in only_nightly and len(only_nightly) == 3
 
 
 def test_the_nightly_run_never_queues_its_macos_legs_ahead_of_a_merge_group():
@@ -673,8 +658,6 @@ def test_the_nightly_run_never_queues_its_macos_legs_ahead_of_a_merge_group():
         "realtime-contract",
         "updater",
         "dragdrop",
-        "agent-runtimes-unit",
-        "agent-runtimes-e2e",
     ):
         assert ci["jobs"][job]["strategy"]["max-parallel"] == throttle, job
     assert ci["jobs"]["detect"]["outputs"]["matrix_parallel"] == (
@@ -893,8 +876,18 @@ def test_release_cut_proves_the_bot_can_write_before_it_cuts():
     runs = "\n".join(step.get("run", "") for step in preflight["steps"])
     assert "git push --dry-run" in runs and "git push origin" not in runs
     assert "gh pr" not in runs and "gh workflow run" not in runs
-    assert jobs["cut"]["needs"] == "preflight"
+    assert jobs["cut"]["needs"] == ["preflight", "audit"]
     assert "!inputs.dry_run" in jobs["cut"]["if"]
+
+
+def test_release_cut_runs_the_signing_audit_before_it_tags():
+    command = "python scripts/ci/audit_requirements.py"
+    audit = workflows()["release-cut.yml"]["jobs"]["audit"]
+    signing = workflows()["sign-installer.yml"]["jobs"]["pip-audit"]
+    for job in (audit, signing):
+        assert command in "\n".join(step.get("run", "") for step in job["steps"])
+    # pip-audit comes from PyPI: it never runs next to the release bot key.
+    assert "environment" not in audit and audit["permissions"] == {"contents": "read"}
 
 
 def test_only_a_complete_green_run_on_main_writes_the_duration_caches():
@@ -1560,6 +1553,44 @@ def test_native_signing_keys_are_imported_only_on_admitted_tags_and_always_remov
         and "pq-mldsa65.key" in s["run"]
         for s in signing["steps"]
     )
+
+
+def test_signpath_action_is_pinned_to_v3_3_commit_sha():
+    windows = workflows()["desktop-installers.yml"]["jobs"]["windows"]
+    sign = next(
+        s for s in windows["steps"] if s.get("name") == "Sign the installer (SignPath Foundation)"
+    )
+    assert sign["uses"] == (
+        "signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb"
+    )
+
+
+def test_macos_signing_activates_from_certificate_secret_without_explicit_identity():
+    mac = workflows()["desktop-installers.yml"]["jobs"]["macos"]
+    gate = " ".join(mac["env"]["HAS_APPLE_SIGNING"].split())
+    assert gate == (
+        "${{ github.ref_type == 'tag' && "
+        "(secrets.APPLE_CERTIFICATE_P12_BASE64 != '' || secrets.APPLE_SIGNING_IDENTITY != '') }}"
+    )
+    steps = {step.get("name"): step for step in mac["steps"]}
+    import_step = steps["Import the Developer ID certificate into a temporary keychain"]
+    build_step = steps["Build the DMG"]
+    require_step = steps["Require a notarized DMG when the repository asks for one"]
+
+    assert import_step["if"] == "env.HAS_APPLE_SIGNING == 'true'"
+    assert "APPLE_CERTIFICATE_P12_BASE64" in import_step["env"]
+    assert "APPLE_CERTIFICATE_PASSWORD" in import_step["env"]
+    assert "security find-identity -v -p codesigning" in import_step["run"]
+
+    assert "APPLE_CERTIFICATE_P12_BASE64" not in build_step["env"]
+    assert "APPLE_CERTIFICATE_PASSWORD" not in build_step["env"]
+    assert "security find-identity -v -p codesigning" in build_step["run"]
+    assert "export APPLE_SIGNING_IDENTITY" in build_step["run"]
+    assert "GITHUB_OUTPUT" not in import_step["run"]
+    assert "APPLE_CERTIFICATE_P12_BASE64" in require_step["run"]
+
+    for step in (import_step, build_step, require_step):
+        assert "${{" not in step["run"]
 
 
 class FakeAssetServer:

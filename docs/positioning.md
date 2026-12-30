@@ -1,6 +1,6 @@
 # What Dodaios stands for
 
-README direction, December 23, 2026. The [earlier positioning notes](https://github.com/Dodaios/Dodaios/blob/731e3b85885c5cf8fa464262efe813b7882494a9/docs/positioning.md) preserve previous decisions and the history of the technical illustrations. Use the [claims guide](positioning-claims.md) when checking a public statement.
+README direction, December 29, 2026. The [earlier positioning notes](https://github.com/Dodaios/Dodaios/blob/731e3b85885c5cf8fa464262efe813b7882494a9/docs/positioning.md) preserve previous decisions and the history of the technical illustrations. Use the [claims guide](positioning-claims.md) when checking a public statement.
 
 ## Who it is for
 
@@ -10,21 +10,21 @@ Developers who already use one or more coding CLIs (Claude Code, Codex, Cursor C
 
 > **Stop managing your coding agents by hand.**
 >
-> Dodaios is your open-source personal AI agent for software development. Describe what you need by text or voice. It pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
+> Dodaios is an open-source desktop app (Windows, macOS, Linux) with one personal assistant above your coding agents. Describe what you need by text or voice. The assistant pulls earlier project decisions, writes repo-grounded briefs for Claude Code, Codex, Cursor CLI, and OpenCode on your own plans, keys, or local models, runs them in parallel, and brings the results back to one chat.
 
 The personal assistant can look up earlier decisions and pass them to coding tools. Long histories are summarized and can miss older wording. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope.
 
 ## How the README is built
 
-Lead with the core pain point and a two-sentence definition of what Dodaios is. Place the silent desktop walkthrough immediately below the opening, followed directly by copyable macOS/Linux and Windows install commands, direct desktop installers, and the standalone `dodaios` launch command.
+Lead with the core pain point and a concise definition of what Dodaios is, followed by four neutral trust badges, quick navigation links, and the top language bar linking all ten translations above the silent desktop walkthrough. Immediately below the walkthrough, place the official-sources notice, copyable macOS/Linux and Windows install commands, direct desktop installers (with download-verification links), and the standalone `dodaios` launch command.
 
-Follow with concrete mechanisms ("Why Dodaios"), supported coding CLIs and model providers, a three-step quick start, and one candid "Good to know" section that answers subscription usage, local vs. cloud data flow, default permission modes, and current beta limits without hedging the opening. Preserve the language menu and contributor markers.
+Follow with concrete mechanisms ("Why Dodaios"), supported coding CLIs and model providers, a three-step quick start (including the one-click Dodaios Playground), and one candid "Good to know" section that answers subscription usage, local vs. cloud data flow, default permission modes, and current beta limits without hedging the opening. Preserve the top language bar and contributor markers.
 
 ## Updating the README
 
-Update the README when the maintainer requests it. A feature pull request leaves it alone. The contributors workflow updates its own block. Keep those markers intact. Use absolute links in the root document because it also appears on the package page. Run `python scripts/ci/check_readme_absolute_urls.py` and check both mobile and desktop layouts.
+Update the README when the maintainer requests it. A feature pull request leaves it alone. The contributors workflow updates its own block across `README.md` and every `docs/i18n/README.*.md`. Keep those markers intact. Use absolute links in the root document and every translation because the root README also appears on the package page.
 
-The translations in `docs/i18n/` follow only when the maintainer asks for them.
+Whenever `README.md` changes, update all translations in `docs/i18n/` in the same pull request. Run `python scripts/ci/check_readme_i18n_sync.py --base origin/main` (also enforced by `scripts/ci/run_gates.py`) and check both mobile and desktop layouts.
 
 Check claims against the stable build a visitor can install. Read the relevant technical sources and changes since the previous update. Before reusing a benchmark, repeat its commands in [README figures](readme-figures.md), update `assets/readme/results.json` and regenerate plots with `python scripts/readme_figures.py`. Keep the method, task count, uncertainty and date with each result. If a component changed, remake its illustration from the source prompt and verify its labels.
 

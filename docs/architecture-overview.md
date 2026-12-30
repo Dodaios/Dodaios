@@ -37,27 +37,27 @@ Architecture decisions are recorded in [the ADRs](adr/).
 |---|---|---|
 | **0–4 — Foundations** | ✅ | Plugin system + protocols, FastAPI/React desktop app, speech pipeline, skill system, tool-use loop, risk-tier executor, core memory, harness dispatch. See [the plugin SDK](../sdk/README.md) and the layer map below. |
 | **5 — Vision/Action/Admin/Async/Control + Tiered Routing** | ✅ | `dodaios/{vision,admin,tasks,control,telemetry}/`. Computer-Use enabled. Tiered routing via `ROUTER_TOOLS` frozenset. ADR-0001..0011. |
-| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, controller, safety, voice, isolation). [ADR-0009](adr/0009-self-healing-worker-critic.md). Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS → `ReasoningPanel`. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
+| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, controller, safety, voice, isolation). [ADR-0009](adr/0009-self-healing-worker-critic.md). Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
 | **7 — Self-Mod (foundation + writer + tools)** | ✅ | `dodaios/core/self_mod/` (audit, errors, pending, registry, schema, writer). Three router-tier tools: `list_mutable_settings`, `get_config_value`, `set_config_value`. ADR + writeup in `docs/self_mod.md`. **7.5 skill authoring by voice/chat is the `create-skill` router tool** (2026-08-18; `pyproject.toml` → `dodaios.plugins.tool.create_skill:CreateSkillTool`, router-tier, `monitor`; one bounded brain call through `SkillCreatorService`, the same service behind `POST /api/skills/creator/*` and `dodaios skills create`). The older `spawn-skill-author` class is NOT wired. Generated skills land as `state="draft"` and are never auto-activated (AP-15). |
 | **Awareness A0–A5** | removed 2026-09-30 | The window watcher, episode summaries and the `awareness-snapshot` / `awareness-recall` tools were deleted: they spent tokens every turn for a recall feature the product no longer wants. ADR-0009/0010/0012 are superseded; see the ADR-0011 amendment "Awareness tools retired". |
 | **Wiki B0–B9** | removed 2026-11-09 | Replaced by the personal memory vault (ADR-0044): `dodaios/memory/vault/` (one SQLite file, atomic memories with history, export/import), router tools `memory-search` and `memory-forget`, the Memory section and `/api/memory/vault/*`. ADR-0013/0015 are superseded. |
-| **Realtime → Dodaios-Agents bridge** | ✅ canonical path live | **Hybrid tool mode (ADR-0035, 2026-08-19, default):** the live model calls every router tool itself through `RealtimeToolBridge` (catalog minus the computer-use vehicles, compact declarations under `[voice].realtime_tool_declaration_budget_tokens`) and keeps ONE provider-neutral `jarvis_action` for computer use, screen looks and any capability it has no function for; the Tool Model runs only those delegated turns. `delegate` (one function, every action through the router Brain) and `direct` stay as explicit modes. `BrainManager` delegates heavy work through `spawn-worker`; `dodaios/missions/` owns worker selection, isolation, retries, Critic review, and Controller sign-off. MCP and marketplace tools are granted by capability, not exposed as worker harness names. |
-| **Ack-Brain (pre-thinking)** | ✅ | `dodaios/brain/ack_brain/` — sub-second short acknowledgment before the deep brain replies. Gemini Flash Lite primary. UI preamble bubble. Suppress-if-fast gate at 2000ms (`[ack_brain].suppress_if_brain_faster_than_ms`). ADR-0014 (flash-brain). |
-| **CLI catalog + terminal view** | ✅ | `dodaios/clis/` (catalog, installer, loader, prober, registry, risk_integration, usage_log) + `dodaios/terminal/` (cross-platform PTY via `terminal.backend.make_pty_backend` — ConPTY/`pywinpty` on Windows, `ptyprocess` on POSIX). Router tool `cli-tools` (virtual loader → one `cli_<name>` tool per connected CLI). UI views: `ClisView`, `TerminalView`. **`spawn-cli-worker` was REMOVED 2026-05-24** (dead entry point; heavy multi-step CLI work goes through `spawn-worker`, single-step through the `cli_<name>` tools — never re-add a CLI spawn tool, it is a D9 recursion vector, AP-5/AP-14). |
-| **Board / Profile ("Knows-you" dashboard)** | ✅ | `dodaios/board/` (aggregator, store, achievements, evaluator, bio prompts, scheduler, `schema.sql`) → `data/board/personal.db`. Parses FlightRecorder JSONL into daily stats / personal records / 10 achievements + an anti-cliché AI-bio. Routes `board_routes.py` (`/api/board/*`) + `profile_routes.py`; views `BoardView.tsx`, `ProfileView.tsx`, `frontend/src/views/profile/`. Deterministic profile writes via the `update-profile` tool. Separate standalone service stub in `board-backend/` (FastAPI + Docker). CHANGELOG `v1.0.0-board`. |
-| **Channels (Web / Telegram / Discord)** | ✅ | `dodaios/channels/` (`base.py` ChannelAdapter, `manager.py`, `bootstrap.py` `bootstrap_channels`, `chat_bridge.py`, `web.py`/`telegram.py`/`discord.py`). Bridges a DM/guild message into the normal Dodaios chat path. Entry points `web` (base), `telegram` (base dep `python-telegram-bot`), `discord` (optional `[channels]` extra, lazy-imported, graceful `ChannelStartError` when absent). Tokens via the OS credential store. |
-| **Friends + Socials** | ✅ | `dodaios/friends/` (`registry.py` `FriendRegistry` on `aiosqlite`, `status_publisher.py`, `status_filter.py`, `messages.py`, `schemas.py`). Routes `friends_routes.py` + `socials_routes.py`; view `frontend/src/views/socials/`. Telegram channel is the live transport (F-FRIENDS F0/F1). |
-| **Contacts + Telephony** | ✅ | `dodaios/contacts/` (`store.py`, `schema.py`, `notify.py`). Tools `contact-lookup` (safe), `contact-upsert` (monitor, write), `call-contact` (ask, echo-confirm). `dodaios/telephony/` (`outbound.py`, `twiml.py`, `provisioning.py`, `security.py`, `call.py`) places real outbound calls via Twilio. **Twilio is the optional `[telephony]` extra** — routes (`telephony_routes.py`) + `TelephonyManager` degrade gracefully when absent (AD-T8). Views `TelephonyView.tsx`, `frontend/src/views/contacts/`. |
-| **Marketplace plugins** | ✅ | `dodaios/marketplace/` (catalog + `auth/` OAuth + `oauth_callback_server.py` + `plugin_loader.py`/`plugin_registry.py`/`plugin_relevance.py` + `mcp_bridge.py`). The `plugin-tools` entry-point loader expands connected marketplace plugins into live brain tools. Native REST tools where a catalog transport was insufficient: `gmail` (`gmail_rest`, ask — send is consequential) + `vercel` (`vercel_rest`, monitor — read-only). Router-tier, never a spawn (AP-5/AP-14). Route `marketplace_routes.py`; views `MarketplaceView.tsx` (the storefront section: the community index for plugins and skills under one search), `PluginsView.tsx`, `PluginsDialog.tsx`. |
-| **Workflows** | ✅ | `dodaios/workflows/` (`runner.py`, `scheduler.py`, `store.py`, `schema.sql`, `seed.py`). Imperative cron/manual-triggered multi-step pipelines (brain-prompt / harness-dispatch / shell / tool-call / speak steps) — distinct from Phase-6 *missions* (single persistent self-healing action). Route `workflows_routes.py` (CRUD); `bootstrap_workflows` on `app.state`. View `WorkflowsView.tsx`. |
-| **Conductor** | ✅ | **Separate root package `conductor/`** (`api/`, `core/`, `jobs/`, `seed/`, `cli.py`) with its own SQLite store — a YAML-first agentic-workflow canvas (shell/http/agent jobs, cron/webhook/manual triggers, timeline view). Dodaios mounts the Conductor router inside its own FastAPI server (no desktop view at present). Do not confuse with **Workflows** (imperative, in-`dodaios/`) — Conductor is YAML-first and standalone-capable. |
-| **Dodaios-Agents / Outputs** | ✅ | `dodaios/agents/registry.py` builds an in-RAM agent event tree from the EventBus (harness/Brain/Tool signals; TTL-cached, no DB) → `sub_agents_routes.py` (`/api/sub-agents/tree`) + `SubAgentsView.tsx`. **Outputs** (`outputs_routes.py` + `OutputsView.tsx`) list a mission's *deliverables* from the filesystem (`<repo_parent>/sub-agents-outputs/<slug>/`, NOT a DB). An "artifact" is a `.md`/PDF/HTML/code file a worker produced. Per-artifact download (`Content-Disposition` attachment) / view (server-rendered markdown→HTML under a strict `default-src 'none'` CSP) / desktop-only reveal+open-with-default-app via `dodaios/platform/open_path.py`; native actions are off on headless/VPS (`native_file_actions` launcher flag). |
-| **Frontier (model auto-switch)** | ✅ | `dodaios/brain/frontier_{resolver,autoswitch}.py` query each provider's `/v1/models` at boot, detect newer models, and propose switching `BrainProviderConfig`; the user acknowledges via a modal → `POST /api/frontier/ack`. Route `frontier_routes.py` (`/api/frontier/{pending,ack}`); cache `data/frontier_cache.json` (24h TTL). Aligns with the "frontier-quality-before-cost" user preference. |
-| **Preview / Pointer / Federation** | ✅ | `dodaios/preview/registry.py` + `preview_routes.py` — registry of dev-server iframes (Vite `:5173`, Storybook) surfaced in the sidebar; paired with the `start-preview-server` / `verify-localhost` self-verification tools. `dodaios/pointer/` (`intent.py`, `context.py`, `turn.py`) — "AI Pointer": resolves the UI element under the mouse cursor via the OS accessibility tree (not a screenshot), attached only on deictic intent ("what's that", "click there"); router tool `inspect-pointer`. `federation_proxy_routes.py` — local signing proxy to the Board-federation backend (frontend has no privkey; signs with the credential-store key; path-whitelist anti-traversal). |
+| **Realtime → Dodaios-Agents bridge** | ✅ canonical path live | Calls run on the continuous sessions in `dodaios/live/` ([ADR-0036](adr/0036-continuous-voice-and-agent-selection.md), which replaced the hybrid tool mode of ADR-0035): the live model calls the router tools itself through the supervisor gateway (`dodaios/live/tools.py`), a size-bounded first set directly and the rest through `discover_tools` / `call_tool`. It operates the screen itself with the `computer` tool ([ADR-0039](adr/0039-live-reasoning-model-owns-computer-control.md)). `BrainManager` delegates heavy work through `spawn-worker`; `dodaios/missions/` owns worker selection, isolation, retries, Critic review, and Controller sign-off. MCP and marketplace tools are granted by capability, not exposed as worker harness names. |
+| **Ack-Brain (pre-thinking)** | ✅ | `dodaios/brain/ack_brain/` — short acknowledgments. The provider follows the main brain (`[ack_brain].provider = "follow_brain"`). The speculative preamble before the deep brain replies is off by default since 2026-06-21 (`preamble_enabled`); the lines tied to a real tool call or worker start stay on. Suppress-if-fast gate at 2000ms (`suppress_if_brain_faster_than_ms`). Settings: `dodaios/core/ack_brain_config.py`. ADR-0014 (flash-brain). |
+| **CLI catalog + terminals** | ✅ | `dodaios/clis/` (catalog, installer, loader, prober, registry, risk_integration, usage_log) + `dodaios/terminal/` (cross-platform PTY via `terminal.backend.make_pty_backend` — ConPTY/`pywinpty` on Windows, `ptyprocess` on POSIX). Router tool `cli-tools` (virtual loader → one `cli_<name>` tool per connected CLI). UI: `ClisView` in the CLIs section; the terminals are the Agentic IDE's panes. **`spawn-cli-worker` was REMOVED 2026-05-24** (dead entry point; heavy multi-step CLI work goes through `spawn-worker`, single-step through the `cli_<name>` tools — never re-add a CLI spawn tool, it is a D9 recursion vector, AP-5/AP-14). |
+| **Board / Profile ("Knows-you" dashboard)** | ✅ | `dodaios/board/` (aggregator, store, achievements, evaluator, bio prompts, scheduler, `schema.sql`) → `data/board/personal.db`. Parses FlightRecorder JSONL into daily stats / personal records / 10 achievements + an anti-cliché AI-bio. Routes `board_routes.py` (`/api/board/*`) + `profile_routes.py`; views `BoardView.tsx`, `ProfileView.tsx`, `frontend/src/views/profile/`. Deterministic profile writes via the `update-profile` tool. The standalone federation server (`board-backend/`) was removed from the repository in December 2026. CHANGELOG `v1.0.0-board`. |
+| **Channels (Telegram / Discord / Slack / WhatsApp)** | ✅ | `dodaios/channels/` (`base.py` ChannelAdapter, `manager.py`, `bootstrap.py` `bootstrap_channels`, `chat_bridge.py`, `telegram.py`/`discord.py`/`slack.py`/`whatsapp.py`). Bridges a DM/guild message into the normal Dodaios chat path. Entry points `web` (base), `telegram` (base dep `python-telegram-bot`), `discord` (optional `[channels]` extra, lazy-imported, graceful `ChannelStartError` when absent), `slack` (the owner's own Slack app over Socket Mode, [slack-channel.md](slack-channel.md)), `whatsapp` (off by default, [mobile-companion.md](mobile-companion.md)). Tokens via the OS credential store. |
+| **Friends + Socials** | ✅ | `dodaios/friends/` (`registry.py` `FriendRegistry` on `aiosqlite`, `messages.py`, `models.py`, `schemas.py`; nothing publishes a status yet), served by `friends_routes.py` with no view of its own; Telegram is the live transport (F-FRIENDS F0/F1). Socials is a read-only list of the project's links: `socials_routes.py`, view `frontend/src/views/socials/`. |
+| **Contacts + Telephony** | ✅ | `dodaios/contacts/` (`store.py`, `schema.py`, `notify.py`). Tools `contact-lookup` (safe), `contact-upsert` (monitor, write), `call-contact` (ask, echo-confirm). `dodaios/telephony/` (`outbound.py`, `twiml.py`, `provisioning.py`, `security.py`, `call.py`) places real outbound calls via Twilio. **Twilio is the optional `[telephony]` extra** — routes (`telephony_routes.py`) + `TelephonyManager` degrade gracefully when absent (AD-T8). View `TelephonyView.tsx`; contacts have routes (`contacts_routes.py`) and tools but no view. |
+| **Marketplace plugins** | ✅ | `dodaios/marketplace/` (catalog + `auth/` OAuth + `oauth_callback_server.py` + `plugin_loader.py`/`plugin_registry.py`/`plugin_relevance.py` + `mcp_bridge.py`). The `plugin-tools` entry-point loader expands connected marketplace plugins into live brain tools. Native REST tools where a catalog transport was insufficient: `gmail`, `vercel`, `google_calendar`, `google_drive`, `home_assistant`, `spotify`, `youtube_music` and `slack` (`dodaios/plugins/tool/*_rest.py`). Router-tier, never a spawn (AP-5/AP-14). Route `marketplace_routes.py`; views `MarketplaceView.tsx` (the storefront section: the community index for plugins and skills under one search), `PluginsView.tsx`, `PluginsDialog.tsx`. |
+| **Workflows** | ✅ | `dodaios/workflows/` (`runner.py`, `scheduler.py`, `store.py`, `schema.sql`, `seed.py`). Imperative cron/manual-triggered multi-step pipelines (brain-prompt / harness-dispatch / shell / tool-call / speak steps) — distinct from Phase-6 *missions* (single persistent self-healing action). Route `workflows_routes.py` (CRUD); `bootstrap_workflows` on `app.state`. No view of its own. |
+| **Conductor** | removed | The root package `conductor/` (YAML-first workflow canvas) is no longer in the repository, and nothing serves `/api/conductor/*`. Scheduled work is **Workflows** above and the assistant's [routines](routines.md). |
+| **Outputs** | ✅ | `outputs_routes.py` (shown in the Nodes section, `VisualizationView.tsx` + `components/visualization/RunPanels.tsx`) lists a mission's *deliverables* from the filesystem (`<repo_parent>/jarvis-agent-outputs/<slug>/`, or the older `sub-agents-outputs/` when only that exists, `resolve_outputs_root` in `dodaios/core/paths.py`; NOT a DB). An "artifact" is a `.md`/PDF/HTML/code file a worker produced. Per-artifact download (`Content-Disposition` attachment) / view (server-rendered markdown→HTML under a strict `default-src 'none'` CSP) / desktop-only reveal+open-with-default-app via `dodaios/platform/open_path.py`; native actions are off on headless/VPS (`native_file_actions` launcher flag). |
+| **Frontier (model auto-switch)** | off by default | `dodaios/brain/frontier_{resolver,autoswitch}.py`. With `[brain] frontier_auto_apply = true` the boot hook queries `/v1/models` of the Claude, Gemini and OpenAI providers and switches `BrainProviderConfig` to a newer model; with the default `false` it does nothing, and a newer model is adopted only by an explicit pick. Route `frontier_routes.py` (`/api/frontier/{pending,ack}`), which no view calls; cache `data/frontier_cache.json` (24h TTL). |
+| **Pointer** | ✅ | `dodaios/pointer/` (`intent.py`, `context.py`, `turn.py`) — "AI Pointer": resolves the UI element under the mouse cursor via the OS accessibility tree (not a screenshot), attached only on deictic intent ("what's that", "click there"); router tool `inspect-pointer`. |
 
-Infra-only (no UI, consumed internally): `dodaios/hardware/detection.py` (CPU/GPU/VRAM/CUDA probe + Whisper-model sizing for the wizard / `--check`); `dodaios/orchestrator/` (currently a thin L6 seam — most supervisor logic lives in `dodaios/missions/`); `dodaios/diagnostics/`.
+Infra-only (no UI, consumed internally): `dodaios/hardware/detection.py` (CPU/GPU/VRAM/CUDA probe + Whisper-model sizing for the wizard / `--check`); `dodaios/orchestrator/` (the jobs ledger, the check of delegated work and the watchdog behind the lead's job tools; mission logic lives in `dodaios/missions/`); `dodaios/diagnostics/`.
 
-Still unrowed (verify with `ls dodaios/ui/web/*routes*.py` + `git log`): `chats`/`sessions`. Treat the absence of a row as "undocumented, not absent".
+Still unrowed (verify with `ls dodaios/ui/web/*routes*.py` + `git log`): `chats`/`sessions`. Treat the absence of a row as "undocumented, not absent". Packages with a page of their own instead of a row: `agentic_ide` ([threads](agentic-ide-threads.md), [workspaces](igentic-workspaces.md)), `appshot` ([appshots](appshots.md)), `briefs` ([agent briefs](agent-briefs.md)), `folio` ([Folio](folio.md)), `lead_triggers` ([event triggers](lead-event-triggers.md)), `learning_book` ([learning book](learning-book.md)), `life_admin` ([life admin](life-admin.md)), `live` ([continuous voice](gpt-live.md)), `looks` ([looks](looks.md)), `mobile` ([phone companion](mobile-companion.md)), `nodes` ([nodes](nodes.md)), `proactive` ([proactive intelligence](proactive-intelligence.md)), `rituals` ([rituals](rituals.md)), `rsi` ([coding run verification](coding-run-verification.md)), `screen_context` ([screen context](screen-context.md)), `self_build` ([self-build](self-build.md)), `self_change` ([self-change](self-change.md)), `standing_tasks` ([standing tasks](standing-tasks.md)) and `tasks` ([routines](routines.md)).
 
 ---
 
@@ -68,10 +68,10 @@ Still unrowed (verify with `ls dodaios/ui/web/*routes*.py` + `git log`): `chats`
 ```
 L7 UI/UX           Tray, Toasts, Admin-API, Desktop-App (FastAPI+React+pywebview), Orb-Overlay (bar / voice orb)
 L6 Orchestrator    State-Machine, Router, BrainManager, Supervisor, Mission-Manager
-L5 Harness-Adapter Capability-gated Computer Use and universal Python Script
-L4 Brain           5 providers (Claude-API, OpenRouter, OpenAI, Gemini, NVIDIA) + Ack-Brain sub-second tier
+L5 Harness-Adapter Capability-gated Computer Use
+L4 Brain           Provider plugins (pyproject.toml, `jarvis.brain`): API keys, subscription CLIs, local servers + Ack-Brain tier
 L3 Intent/Risk     Classifier, Risk-Tier-Policy, Approval, Rate-Limit-Tracker
-L2 Speech          Wake → VAD (Silero) → STT (faster-whisper / Google) → TTS (Gemini Flash / SAPI5)
+L2 Speech          Wake → live speech-to-speech session; VAD (Silero), STT (local / cloud) and TTS (Piper / Gemini Flash) around it
 L1 Audio I/O       WASAPI via sounddevice, Device-Routing, Chime-Feedback
 L0 OS/Hardware     Win32, CUDA, Mic/Speakers, global-hotkeys
 ```
@@ -95,7 +95,7 @@ Every group has two names. `dodaios.<group>` is the one to register a new plugin
 
 **Environment variables, for a plugin and for any program the app starts.** A person may set a variable under either prefix: `DODAIOS_<NAME>` or `JARVIS_<NAME>` (`DODAIOS__<SECTION>__<KEY>` or `JARVIS__<SECTION>__<KEY>` for a config override, `DODAIOSCTL_<NAME>` or `JARVISCTL_<NAME>` for the command-line client). Inside the app and in every child process only the `JARVIS_` spelling is present: on its first import the `jarvis` package moves each `DODAIOS_` variable to its `JARVIS_` name and removes the `DODAIOS_` one (`dodaios/core/env_prefix.py`; when both were set to different values the `DODAIOS_` value is the one kept). So a plugin reads `os.environ["JARVIS_<NAME>"]` and never looks for a `DODAIOS_` variable. One spelling is kept on purpose: code that starts an external tool removes credentials from the child's environment by name, and a second copy under another name would pass it. A program that runs before the package is imported does the same move itself for the names it reads: the frozen runtime hook, `install.sh` / `install.ps1`, the uninstallers and the AppImage's `AppRun`.
 
-Groups (frozen in `PLUGIN_GROUPS`): `jarvis.wakeword`, `jarvis.stt`, `jarvis.tts`, `jarvis.brain`, `jarvis.harness`, `jarvis.tool`, `jarvis.channel`.
+Groups (frozen in `PLUGIN_GROUPS`): `jarvis.wakeword`, `jarvis.stt`, `jarvis.tts`, `jarvis.brain`, `jarvis.harness`, `jarvis.tool`, `jarvis.channel`, `jarvis.realtime`.
 
 ### Streaming first
 
@@ -113,42 +113,43 @@ Access via `dodaios.core.config.get_secret(key, env_fallback)` only. Hierarchy: 
 
 ### Brain providers + ack-brain
 
-Multi-provider is mandatory — **never hardcode** Anthropic/Claude. Config under `[brain.providers.*]` in `jarvis.toml`. Runtime switch via voice ("switch to Gemini") is a plan requirement; `BrainManager` must support it. Smart fallback chain in `dodaios/brain/manager.py`. Workers use a `claude-cli` backend via Claude Max OAuth (user has no Anthropic API account).
+Multi-provider is mandatory — **never hardcode** Anthropic/Claude. Config under `[brain.providers.*]` in `jarvis.toml`. Runtime switch via voice ("switch to Gemini") is a plan requirement; `BrainManager` must support it. Smart fallback chain in `dodaios/brain/manager.py`. Mission workers run on the subscription CLI or API key that is available (`dodaios/missions/workers/`).
 
 #### Provider-agnostic features (no provider/model hardcoding) — BINDING
 
-Every feature must work with **whatever brain provider the user has selected/activated**, and across all configured providers — there are five API providers (`claude-api`, `openrouter`, `openai`, `gemini`, `nvidia`) plus two subscription-CLI brains (`codex` over ChatGPT, `antigravity` over the Google login), and any of them may be the active one. **Never branch on a provider name or a model id to enable or disable behavior** — no `if provider == "grok"`, no hardcoded `grok-4.3`, no provider-specific code path. Gate on a **capability** instead: `supports_vision`, `supports_tools`, the runtime `can_call_tools()` (and codex's runtime `supports_vision`). If the capability you need doesn't exist yet, **add a capability flag — do not name-check the provider**.
+Every feature must work with **whatever brain provider the user has selected/activated**, and across all configured providers — the `jarvis.brain` entry points in `pyproject.toml` hold API providers (`claude-api`, `openrouter`, `litellm`, `nvidia`, `openai`, `gemini`, `vertex`, `grok`, `deepseek`), subscription-CLI brains (`codex`, `antigravity`, `claude-cli`, `opencode`) and keyless local servers (`ollama`, `local-openai`), and any of them may be the active one. **Never branch on a provider name or a model id to enable or disable behavior** — no `if provider == "grok"`, no hardcoded `grok-4.3`, no provider-specific code path. Gate on a **capability** instead: `supports_vision`, `supports_tools`, the runtime `can_call_tools()` (and codex's runtime `supports_vision`). If the capability you need doesn't exist yet, **add a capability flag — do not name-check the provider**.
 
 When the active/selected provider lacks a needed capability — e.g. a text-only CLI brain (`antigravity` / `codex-CLI`) cannot see images for Computer-Use — fall through to the first **available** provider that *has* the capability, provider-agnostically and never pinned to a favorite; if none is available, degrade gracefully with an honest message. A provider or model literal may appear **only** as a documented default/fallback (a plugin's own `DEFAULT_MODEL`) or behind a runtime capability probe — never as the gate that decides whether a feature runs. The Computer-Use "no vision" incident was a *capability-flag* bug (grok's `supports_vision` was wrongly `False`) — the correct fix was to set the flag, **not** to pin Computer-Use to grok. This generalizes AP-6 (don't hardcode Claude) to **don't hardcode *any* provider** (see AP-21).
 
 **Open-source single-provider resilience (BINDING).** This is an open-source project: it must work for **any** downloader with **whatever single provider key** they happen to have. So the same fall-through is mandatory when the active/selected provider *fails at runtime* — its key is missing/empty, it is rate-limited (HTTP 429), out of credit (HTTP 402), or unreachable: the chain MUST advance to the next **available** provider in a **different family**, never retry the same dead one, never give up. **No single provider being absent or depleted may brick a core path** — and "core path" is not only the deep answer: it is the **router**, the **ack/flash** tier, the **STT (voice input)**, the **Dodaios-Agent/mission worker**, and the **mission critic**. A tier whose primary AND its fallback resolve to the same provider family is a single-provider brick (see AP-22). Build every tier's chain from the providers that *actually have a usable key at runtime* (model it on `manager._build_fallback_chain` + the pre-boot key check), never from hardcoded names. Recovery from a dead provider must be reachable **in-app**, never via a hand-edited `jarvis.toml` or a spun-up cloud instance.
 
-Ack-Brain (`dodaios/brain/ack_brain/`) emits a sub-second short acknowledgment before the deep brain replies. Suppress-if-fast gate at 2000ms keeps it out of the way when the deep brain is already fast.
+Ack-Brain (`dodaios/brain/ack_brain/`) emits short acknowledgments; the speculative preamble before the deep brain replies is off by default (`[ack_brain].preamble_enabled`). Suppress-if-fast gate at 2000ms keeps it out of the way when the deep brain is already fast.
 
-**Persona / custom system prompt:** the live persona comes from `dodaios/brain/persona_loader.py`. `base_persona_prompt()` returns an editable override (`data/custom_system_prompt.md`, written atomically via the Settings UI / `settings_routes.py`) when present, else the packaged `DODAIOS_PERSONA.md`. `load_effective_persona_prompt()` is what the brains call: the base **plus the active mode's character block**. Edits apply on the **next turn** (no restart); `invalidate_cache()` clears the in-process cache. Never hardcode the persona string elsewhere.
+**Persona / custom system prompt:** the live persona comes from `dodaios/brain/persona_loader.py`. `load_effective_persona_prompt()` is what the brains call: it returns the editable override (`data/custom_system_prompt.md`, written atomically via the Settings UI / `settings_routes.py`) when present, else the packaged `DODAIOS_PERSONA.md` (or its compact block). Edits apply on the **next turn** (no restart); `invalidate_cache()` clears the in-process cache of the packaged text. Never hardcode the persona string elsewhere.
 
-### The typed chat: two surfaces, three runners (2026-08-26)
+### The typed chat: surfaces and runners
 
-`dodaios/agent_chat/` serves two chats that look the same and mean different
-things — every session carries a `surface` (`store.SURFACES`, mirrored in
-Pydantic and TypeScript, parity-tested):
+`dodaios/agent_chat/` serves chats that look the same and mean different
+things: every session carries a `surface` (`store.SURFACES`, mirrored in
+Pydantic and TypeScript, parity-tested), and each surface is one kit in
+`surface_kits.py`. The two main ones:
 
 | Surface | What a typed turn is | Runner per seat | Permission ladder |
 |---|---|---|---|
-| `"jarvis"` — the front page's Chat section | **Dodaios with a keyboard**: the same assistant the microphone talks to (soul, persona, profile, identity card, memory, wiki, skills, ALL tools through the risk tiers) on the model the composer picked for THIS chat | EVERY seat → `runner_brain` (`BrainManager.generate` + a `TurnOverride`). No CLI seats at all (`SurfaceKit.cli_seats = False`) | ONE ladder in Claude Code's words — `ask` / `accept-edits` / `bypass` + `plan` |
+| `"jarvis"` — the front page's Chat section | **Dodaios with a keyboard**: the same assistant the microphone talks to (soul, persona, profile, identity card, memory, skills, ALL tools through the risk tiers) on the model the composer picked for THIS chat | API and local seats → `runner_brain` (`BrainManager.generate` + a `TurnOverride`); a seat on a subscription CLI → `runner_cli` as Dodaios (below) | ONE ladder in Claude Code's words: `ask` (default) / `accept-edits` / `bypass` + `plan` |
 | `"agent"` — the Agentic IDE's chat mode | a plain coding-agent session in a folder | `runner_api` (tool loop) or a plain `runner_cli` | the vendor's own ladder |
+
+The others are `"local-models"` (the setup assistant of the Local models
+section), `"society"` (one chat per society agent) and `"side"` (the Agentic
+IDE's tool-free side chat).
 
 **Which providers a surface may be seated on** is `catalog.rows_for(surface)`,
 and it gates on the capability, never on a name (AP-21): a surface with CLI
-seats gets every row; one without gets only the rows a brain plugin drives
-(`runner_api.BRAIN_BY_PROVIDER`). The front page is the second case
-(maintainer, 2026-08-26) — one pipeline, one place the model is picked, one
-usage ledger, and a model change is a `TurnOverride` rather than a different
-vendor process. Its `claude-api` row therefore always resolves to the
-Anthropic endpoint, Claude Code installed or not. Chats seated on a CLI
-before the change move to the API row of the same brand once per database
-(`service._retire_cli_seats`, marked by SQLite's `user_version`), keeping
-their transcript and dropping only a model id the endpoint cannot take.
+seats (`SurfaceKit.cli_seats`) gets every row; one without gets only the rows a
+brain plugin drives (`runner_api.BRAIN_BY_PROVIDER`). Only `"local-models"` is
+the second case today. The `claude-api` row is dual: Claude Code when it is
+installed, else the Anthropic endpoint; the API Keys page and an agent's own
+access setting can pin it to the key (`service.resolve_runner`).
 
 **The per-turn override contract (binding).** A chat's pick of provider /
 model / effort NEVER moves the live brain: `BrainManager.generate(turn_override=…)`
@@ -163,8 +164,7 @@ pick runs on its own cached instance (`_get_brain(scope=)`), so its credential
 voice's. `switch(persist=False)` / `apply_provider_model` per chat turn is the
 mistake that got the first version reverted (ce3fb9673).
 
-**Hands and approvals.** The folder chip is Dodaios' working folder for the
-chat: `folder_tools.py` wraps Read/Write/Edit/Ls/Glob/Grep/RunCommand as real
+**Hands and approvals.** The chat's folder is Dodaios' working folder: `folder_tools.py` wraps Read/Write/Edit/Ls/Glob/Grep/RunCommand as real
 `Tool`s (reads `safe`, writes and the shell `ask`) so they run through
 `ToolExecutor` like every other Dodaios tool — one safety path (AP-3), the
 blacklist matching `"RunCommand <cmd>"`. A gate the executor raises is answered
@@ -175,16 +175,13 @@ ref on `ActionApprovalRequired`, and `approval_bridge.ChatApprovalBridge` (one
 persistent subscriber, grants keyed by ref, never awaiting the person inside a
 handler) turns the stance into a decision: `ask` cards everything consequential,
 `accept-edits` waves the folder's Write/Edit through, `bypass` answers every
-gate itself; `plan` offers reading hands only. The blacklist is never reached
+gate, so nothing asks ([risky-actions.md](risky-actions.md)); `plan` offers reading hands only. The blacklist is never reached
 from here in any stance.
 
-**A CLI seat as Dodaios** (built, currently unreachable). No surface seats a
-CLI as Dodaios any more — the front page dropped its CLI seats on 2026-08-26
-and the IDE's chat runs a plain coding agent — so `run_cli_turn(identity=…)`
-is False on every turn today. The machinery stays wired to the kit
-(`kit.brain_runner and kit.cli_seats`) rather than to a surface name, so a
-surface that wants both works without a rebuild. How it works, when reached:
-a subscription CLI keeps its own loop (that is what the subscription pays
+**A CLI seat as Dodaios.** Where a kit has both `brain_runner` and
+`cli_seats` (the front page and the society chats), a CLI turn runs with
+`run_cli_turn(identity=…)`; the IDE's chat stays a plain coding agent. How it
+works: a subscription CLI keeps its own loop (that is what the subscription pays
 for; only the vendor's official binary spends it) but runs with Dodaios' head: `BrainManager.render_surface_prompt` renders the
 voice turn's prompt layers read-only, `dodaios_harness.build_identity` adds the
 chat's transcript on a fresh conversation and the surface addendum, and each
@@ -203,7 +200,7 @@ Four levels: `safe` / `monitor` / `ask` / `block`. Priority is **blacklist > whi
 
 The router-tier brain is a **pure dispatcher**. Tool surface is the `ROUTER_TOOLS` frozenset in `dodaios/brain/factory.py`. Direct actions outside this set are delegated to the agent harness via the harness-spawn tool.
 
-Force-spawn heuristic in `BrainManager._should_force_spawn`:
+Force-spawn heuristic in `BrainManager._should_force_spawn` (`dodaios/brain/manager_parts/spawn.py`). `[brain.routing].force_spawn_mode` is `strict`, `balanced` (default) or `permissive`; an explicit "start an agent" spawns in every mode, `balanced` adds multi-step briefs, and only `permissive` uses the verb and marker rules below:
 - Smalltalk allowlist wins → never spawn.
 - Action verb (`lies/baue/installiere/öffne/mach/zeig` + repair words) → spawn. <!-- i18n-allow -->
 - External-system marker (PR/Repo/GitHub/Issue) → spawn.
@@ -212,11 +209,11 @@ Patterns configurable under `[brain.routing]`. **The sub-tier was deleted in Wel
 
 ### Output filter discipline (voice path)
 
-Brain output → TTS goes through `scrub_for_voice` in `dodaios/brain/output_filter.py` — **regex only, no LLM calls** (latency mandate). Two TTS paths are wired through scrub:
-- `_handle_utterance` → `_speak()` → `tts.synthesize` (`pipeline.py:1330`).
-- `_on_announcement` (skill/agent announcements, harness `summary_de` readback) (`pipeline.py:647`).
+Brain output → TTS goes through `scrub_for_voice` in `dodaios/brain/output_filter.py` — **regex only, no LLM calls** (latency mandate). Wired through scrub:
+- `_on_announcement` (skill/agent announcements, harness `summary_de` readback) (`dodaios/speech/pipeline_parts/announcements.py`) and the instant acknowledgment (`pipeline_parts/instant_ack.py`).
+- What Dodaios hands a running call to say (`dodaios/speech/realtime_session_runner.py`, `dodaios/live/announcements.py`).
 
-Whitelist (sacred, never scrubbed): `Datei, Email, Browser, Terminal, Notiz, Termin, Kalender`. Hyphen-compounds preserved (`Browser-Provider` stays). For the full blacklist see the module docstring and `tests/unit/brain/test_output_filter.py` (40 cases). ADR-0010.
+Whitelist (sacred, never scrubbed): `Datei, Email, Browser, Terminal, Notiz, Termin, Kalender`. Hyphen-compounds preserved (`Browser-Provider` stays). For the full blacklist see the module docstring and `tests/unit/brain/test_output_filter.py`. ADR-0010.
 
 ### Web search (`search_web`, router-tier)
 
@@ -224,7 +221,7 @@ The `search-web` tool (`dodaios/plugins/tool/search_web.py`) runs a **priority b
 
 ### Atomic config writes
 
-Mutations of `jarvis.toml` go via `dodaios/core/config_writer.py` only — `tomlkit`-based (preserves comments), `_WRITE_LOCK` mutex, BOM-aware read/write, tempfile + `os.replace`. For Phase-7 self-mod, the pipeline is **non-negotiable**: Allowlist → Read → Apply → Pre-Validate (`JarvisConfig.model_validate`) → Backup → Tempfile+replace → sync reload-test → Rollback-on-fail → `ConfigReloaded` dispatch → Backup GC → Audit (AD-5; AP-3/4/5/13/14). Backup directory must be **outside** the watchdog scope (AP-13). Reload-test is **synchronous**, not watchdog-driven (AP-14).
+The config file is `dodaios.toml`; an install that already has a `jarvis.toml` keeps using that one (`resolve_config_file` in `dodaios/core/identity_boot.py`). Where this page says `jarvis.toml`, it means that file. Mutations of it go via `dodaios/core/config_writer.py` only — `tomlkit`-based (preserves comments), `_WRITE_LOCK` mutex, BOM-aware read/write, tempfile + `os.replace`. For Phase-7 self-mod, the pipeline is **non-negotiable**: Allowlist → Read → Apply → Pre-Validate (`JarvisConfig.model_validate`) → Backup → Tempfile+replace → sync reload-test → Rollback-on-fail → `ConfigReloaded` dispatch → Backup GC → Audit (AD-5; AP-3/4/5/13/14). Backup directory must be **outside** the watchdog scope (AP-13). Reload-test is **synchronous**, not watchdog-driven (AP-14).
 
 ### Multi-layer enum drift prevention
 
@@ -232,7 +229,7 @@ When a vocabulary spans Python ↔ SQL ↔ Pydantic ↔ TypeScript ↔ UI label 
 
 ### Phase-6 isolation invariants
 
-- Every worker runs in a fresh `git worktree add -b agent/<task-slug>` under `<repo_parent>/sub-agents-outputs/` (≤200-char path cap). No writes to the user's working tree.
+- Every worker runs in a fresh `git worktree add -b agent/<task-slug>` under `<repo_parent>/jarvis-agent-outputs/` (or the older `sub-agents-outputs/`; ≤200-char path cap). No writes to the user's working tree.
 - Every worker subprocess is contained for kill-on-crash: Windows via a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (kernel guarantee — no zombies even on a hard kill); macOS/Linux via a POSIX process-group reaper (`start_new_session` + `os.killpg`-on-close) that reaps the worker tree on a clean shutdown / cancel / timeout / exception but, being userspace, leaks on a hard `kill -9` of the orchestrator itself.
 - `MAX_CRITIC_LOOPS = 3` is hardcoded. Not parameterizable. Changing it requires a new ADR.
 - Action/Observation invariant (ADR-0009): the LLM never authors its own Observation. Voice readback reads only Controller-signed `MissionApproved.summary_de`, never `correction_instruction` from the Critic-LLM.
@@ -241,7 +238,7 @@ When a vocabulary spans Python ↔ SQL ↔ Pydantic ↔ TypeScript ↔ UI label 
 
 ## Optimistic Execution & the "Oops" Protocol (binding)
 
-The core UX contract is **one uninterrupted spoken conversation**. The Talker (router-brain + ack-brain) acknowledges optimistically and never blocks on an MCP round-trip; the Heavy-Duty Worker (Mission-Manager + `claude-cli` Sonnet) executes in the background off the chat transcript.
+The core UX contract is **one uninterrupted spoken conversation**. The Talker (router-brain + ack-brain) acknowledges optimistically and never blocks on an MCP round-trip; the Heavy-Duty Worker (Mission-Manager + a capability-selected worker) executes in the background off the chat transcript.
 
 ### Architecture Decisions
 - **AD-OE1** The optimistic ACK ("Geht klar") is emitted **before** the worker dispatch returns — never after. Audit every `_handle_utterance` return path (BUG-007/BUG-020 territory).
@@ -261,22 +258,22 @@ The core UX contract is **one uninterrupted spoken conversation**. The Talker (r
 
 ## Cross-platform desktop features (the six ports, behind `dodaios/platform/`)
 
-The six desktop power-user features that were historically Windows-only are now **cross-platform behind the shared `dodaios/platform/` capability seam** (`detect_platform()` + a cached frozen `Capabilities` snapshot, AD-5). Each feature is one `Protocol` + one per-OS implementation + a `sys.platform` factory + a graceful logged null-fallback (AD-6); the Windows implementations are **untouched** (AD-7). The migration plan is `docs/plans/cross-platform-mac-linux/`; **ADR-0020 (cross-platform elevation) supersedes ADR-0001** but reuses the HMAC / Pydantic-argv / `shell=False` security core unchanged.
+The six desktop power-user features that were historically Windows-only are now **cross-platform behind the shared `dodaios/platform/` capability seam** (`detect_platform()` + a cached frozen `Capabilities` snapshot, AD-5). Each feature is one `Protocol` + one per-OS implementation + a `sys.platform` factory + a graceful logged null-fallback (AD-6); the Windows implementations are **untouched** (AD-7). **ADR-0020 (cross-platform elevation) supersedes ADR-0001** but reuses the HMAC / Pydantic-argv / `shell=False` security core unchanged.
 
 | Feature | Factory | Windows | macOS | Linux | Verification |
 |---|---|---|---|---|---|
 | Terminal (PTY) | `terminal.backend.make_pty_backend` | ConPTY (`pywinpty`) | `ptyprocess` | `ptyprocess` | CI-provable (real PTY, EK-4) |
 | App-launch | `plugins.tool.app_resolver.resolve_app_launch_target` | App Paths | `open -a` | `xdg-open`/exec | CI-provable (resolution) |
 | UI-element-click | `vision.tree_factory.make_ui_tree_source` | UIA | AX (`pyobjc`) | AT-SPI (`pyatspi`) | live sign-off (AX/AT-SPI tree) |
-| Orb overlay | `overlay.surface.make_overlay_surface` | Tk color-key | Tk `-transparentcolor` | best-effort + tray | live sign-off (transparency) |
-| Hotkey | `trigger.backends.make_hotkey_backend` | `global-hotkeys` | `pynput` | `pynput` (X11); Wayland no-op | live sign-off (capture) |
+| Bar / orb overlay | `DesktopApp._build_overlay_surface` (`dodaios/ui/desktop_app.py`) | Tk color-key | own host process, Tk `-transparent` | best-effort + tray | live sign-off (transparency) |
+| Hotkey | `trigger.backends.make_hotkey_backend` | `global-hotkeys` | listen-only Quartz event tap (BUG-077) | `pynput` (X11); Wayland no-op | live sign-off (capture) |
 | CU screen indicator | `cu.indicator.controller.wire_cu_indicator` | PySide6 sidecar + capture-affinity | PySide6 sidecar + capture guard | PySide6 sidecar (X11); Wayland no-op | live sign-off (glow + Esc) |
 | Admin/elevation | `admin.transport.make_admin_transport` + `admin.elevator.make_elevator` | UAC + SDDL pipe | Authorization Services + unix socket | pkexec/sudo + unix socket | live sign-off (prompt); never CI-E2E |
 
-**Verification is honestly labelled per feature in `docs/plans/cross-platform-mac-linux/SIGNOFF-LOG.md`.** As of this writing the maintainer has Windows only and nothing is pushed, so every macOS/Linux **live** GUI/permission behavior is `unverified-on-real-desktop` and the `ci.yml` matrix is `CI-configured` (first green run pending push) — **never** claim "CI-verified" or "live-verified" until that log says so.
+**Verification is honestly labelled per feature in [os-parity.md](os-parity.md).** The `ci.yml` matrix runs the tests on Linux, Windows and macOS runners; that is not a live check. **Never** claim "live-verified" for macOS/Linux GUI or permission behavior until that register says so.
 
-- **Dependency reality (AD-14 — do not "fix" this):** `pynput` + `ptyprocess` live in the `[desktop]` extra (`ptyprocess` gated `sys_platform != 'win32'`); `pyobjc-framework-{Quartz,ApplicationServices,Accessibility}` in `[desktop-macos]` (`sys_platform == 'darwin'`). **Linux `pyatspi` is NOT on PyPI — never add it as a pip dependency.** It is GObject-Introspection, distro-packaged (`apt install python3-pyatspi gir1.2-atspi-2.0`), surfaced via the `capabilities.has_ax_tree` runtime probe.
-- **Doctrine intact:** the headless €5-VPS base install ships **none** of these desktop extras and still boots on a fresh `python:3.11-slim` Linux container — every port is extras-gated and degrades to a logged no-op (AD-6) when its capability is absent.
+- **Dependency reality (AD-14 — do not "fix" this):** `pynput` (macOS and Windows only; on Linux it is not a dependency) + `ptyprocess` (gated `sys_platform != 'win32'`) live in the `[desktop]` extra; `pyobjc-framework-{Quartz,ApplicationServices,Accessibility,AVFoundation,ScreenCaptureKit}` in `[desktop-macos]` (`sys_platform == 'darwin'`). **Linux `pyatspi` is NOT on PyPI — never add it as a pip dependency.** It is GObject-Introspection, distro-packaged (`apt install python3-pyatspi gir1.2-atspi-2.0`), surfaced via the `capabilities.has_ax_tree` runtime probe.
+- **Doctrine intact:** the headless €5-VPS base install ships **none** of these desktop extras and still boots on a fresh slim Python Linux container — every port is extras-gated and degrades to a logged no-op (AD-6) when its capability is absent.
 - **Overlay display styles:** `[ui] orb_style` picks the on-screen surface — the slim Dodaios bar, the floating voice orb (`voice_orb`), or none. The vocabulary lives in `dodaios/ui/overlay_styles.py`; `ui/orb/bus_bridge.py` drives every surface from bus events. Every switch applies live: a surface the app has not built yet starts in its own host process (`dodaios/ui/dodaiosbar/host.py`), because a second in-process Tk root aborts the app (BUG-031). Pets (animated pixel-art sprites) live in the app only and are specified in [`docs/pets.md`](pets.md); the old `pet` and `mascot` styles load as the bar.
 - **Computer-Use screen indicator (ADR-0028):** while a CU mission drives the
   local mouse/keyboard, a breathing Dodaios-gold border glows on every monitor
@@ -296,7 +293,7 @@ The six desktop power-user features that were historically Windows-only are now 
 - **Subprocess hygiene:** every `subprocess.*` / `asyncio.create_subprocess_exec` call must pass `creationflags=NO_WINDOW_CREATIONFLAGS` from `dodaios/core/process_utils.py`. Missing this triggers the BUG-012 flicker storm under `pythonw.exe`.
 - **Audio:** WASAPI via `sounddevice`. **WDM-KS host-API is forbidden** (`_FORBIDDEN_OUTPUT_HOSTAPIS` in `dodaios/audio/player.py`) — PortAudio's blocking write API crashes there (BUG-014). Pattern-match device names on shortest unique token (`"PRO X"`), not marketing name.
 - **Hotkeys:** `global-hotkeys`. Avoid `Alt+F4`, `Ctrl+C`, `Win+*`. Safe combos: `ctrl+right_alt+<letter>`.
-- **No Windows Service.** SYSTEM user has no headset/mic access. Dodaios is a tray app in the user session under `pythonw.exe`; autostart via shortcut in `shell:startup`.
+- **No Windows Service.** SYSTEM user has no headset/mic access. Dodaios is a tray app in the user session under `pythonw.exe`; autostart via a logon Scheduled Task, with a shortcut in `shell:startup` as the fallback (`dodaios/autostart/windows.py`).
 - **UAC manifest:** `asInvoker`. Elevate per-action, never globally.
 
 ---
@@ -317,7 +314,7 @@ card](local-wakeword/RESEARCH-AND-DESIGN.md).
 
 ## Screenshots & scratch captures
 
-**All development/verification screenshots go in `screenshots/` at the repo root** — never the repo root itself, never a random cwd. `dodaios/core/screenshots.py` defines `screenshots_dir()` plus a boot sweep (`sweep_screenshots`, wired into `SingleInstance._on_primary_claim`) that (a) consolidates any stray root-level image into `screenshots/` and (b) prunes captures older than **10 days** by mtime. App-runtime Vision frames are separate — they live in `data/flight_recorder/blobs/` and are pruned by `dodaios/telemetry/retention.py`. The folder is git-ignored and self-tidying.
+**All development/verification screenshots go in `screenshots/` at the repo root** — never the repo root itself, never a random cwd. The folder is git-ignored; nothing cleans it up, so delete captures you no longer need. App-runtime Vision frames are separate — they live in `data/flight_recorder/blobs/` and are pruned by `dodaios/telemetry/retention.py`.
 
 ---
 
@@ -331,7 +328,7 @@ Voice and chat share one memory path (ADR-0044, `docs/dodaios-learning.md`).
 Both read the same vault: the memories that match the current message are
 added per turn through `turn_block` in `dodaios/memory/vault/runtime.py`, each
 lookup with a 150 ms budget (`brain/manager_parts/prompt.py`,
-`realtime/session.py::_voice_memory_recall`, `live/identity.py::recall_memory`).
+`live/identity.py::recall_memory`).
 A typed chat keeps the lines that block actually put in the prompt
 (`memories_used`, read back out of the sent text in
 `dodaios/memory/vault/attached.py`). The thread shows them under the message —

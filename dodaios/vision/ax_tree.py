@@ -43,10 +43,13 @@ from uuid import uuid4
 from dodaios.core.protocols import CancelToken, Observation, UIANode
 
 from .pruning import (
+    DEEP_WALK_DEPTH,
     DEFAULT_INTERESTING_ROLES,
     DEFAULT_MAX_NODES,
     RawNode,
     prune_tree,
+    tree_observation,
+    walk_was_cut,
 )
 from .role_map import normalize_role
 
@@ -117,6 +120,7 @@ class AXTreeSource:
         *,
         cancel_token: CancelToken | None = None,
         window_title_filter: str | None = None,
+        with_raw: bool = False,
     ) -> Observation:
         if self._closed:
             raise RuntimeError("AXTreeSource is closed")
@@ -154,10 +158,17 @@ class AXTreeSource:
         # shallower re-walk would have found, without paying the AX IPC
         # again.
         traverse_fn = self._traverser or self._traverse_via_pyobjc
+        started = time.monotonic()
         window_title, active_pid, raw_nodes = await asyncio.to_thread(
             traverse_fn,
             _DEPTH_RETRY_LADDER[0],
             window_title_filter,
+        )
+        everything = raw_nodes
+        cut = (
+            walk_was_cut(raw_nodes, max_depth=_DEPTH_RETRY_LADDER[0])
+            or len(raw_nodes) >= _MAX_RAW_NODES
+            or time.monotonic() - started >= _TRAVERSAL_TIME_BUDGET_S
         )
         nodes_before = len(raw_nodes)
         depth_used = _DEPTH_RETRY_LADDER[0]
@@ -191,21 +202,16 @@ class AXTreeSource:
 
         tree_hash = self._hash_tree(window_title, active_pid, nodes)
 
-        return Observation(
-            trace_id=uuid4(),
-            timestamp_ns=time.time_ns(),
-            screenshot_path=None,
-            screenshot_hash=tree_hash,
-            nodes=nodes,
-            window_title=window_title,
-            active_pid=active_pid,
-            source=source,
-            pruning_stats={
-                "nodes_before": nodes_before,
-                "nodes_after": len(nodes),
-                "depth_used": depth_used,
-            },
+        return tree_observation(
+            tree_hash, nodes, window_title, active_pid, source,
+            stats={"nodes_before": nodes_before, "depth_used": depth_used, "cut": int(cut)},
+            raw_nodes=everything if with_raw else (),
         )
+
+    async def deep_nodes(self) -> list[RawNode]:
+        """The unpruned tree, below the depth :meth:`observe` stops at."""
+        traverse_fn = self._traverser or self._traverse_via_pyobjc
+        return (await asyncio.to_thread(traverse_fn, DEEP_WALK_DEPTH, None))[2]
 
     async def close(self) -> None:
         self._closed = True
@@ -409,41 +415,51 @@ _AX_SIZE = "AXSize"
 _AX_ENABLED = "AXEnabled"
 _AX_FOCUSED = "AXFocused"
 _AX_SUBROLE = "AXSubrole"
+_AX_ERROR_FAILURE = -25200
+_AX_ERROR_UNSUPPORTED = -25205
+_AX_ERROR_NO_VALUE = -25212
 _AX_CHILDREN = "AXChildren"
 
 
-def _ax_copy_attr(element: Any, attribute: str) -> Any:
-    """Read one AX attribute, returning ``None`` on any failure.
+def _ax_read(element: Any, attribute: str) -> tuple[int, Any]:
+    """Read one AX attribute as ``(error_code, value)``; 0 means success.
 
     Two shapes are supported so the same flatten works against the real pyobjc
-    API and against the test fake:
-
-    * The real ``HIServices.AXUIElementCopyAttributeValue(element, attr, None)``
-      returns ``(error_code, value)``; ``error_code == 0`` means success.
-    * A fake/wrapper that exposes ``element.copy_attribute_value(attr)`` and
-      returns the value directly.
-
-    The pyobjc import is lazy (HN-7).
+    API (``HIServices.AXUIElementCopyAttributeValue``) and against the test
+    fake, which exposes ``element.copy_attribute_value(attr)`` and returns the
+    value directly. The pyobjc import is lazy (HN-7).
     """
-    getter = getattr(element, "copy_attribute_value", None)
-    if callable(getter):
-        try:
-            return getter(attribute)
-        except Exception:  # noqa: BLE001
-            return None
     try:
-        from HIServices import (  # noqa: PLC0415
-            AXUIElementCopyAttributeValue,
-        )
-    except (ImportError, ModuleNotFoundError):
+        getter = getattr(element, "copy_attribute_value", None)
+        if callable(getter):
+            return 0, getter(attribute)
+        from HIServices import AXUIElementCopyAttributeValue  # noqa: PLC0415
+
+        error, value = AXUIElementCopyAttributeValue(element, attribute, None)
+        return int(error), value
+    except Exception:  # noqa: BLE001 — every failure reads as "could not tell"
+        return _AX_ERROR_FAILURE, None
+
+
+def _ax_copy_attr(element: Any, attribute: str) -> Any:
+    """Read one AX attribute, returning ``None`` on any failure."""
+    error, value = _ax_read(element, attribute)
+    return value if error == 0 else None
+
+
+def ax_is_secure(role: str, subrole: tuple[int, Any]) -> bool | None:
+    """Whether a control hides what is typed; ``None`` when nobody can tell.
+
+    A secure field says so in its subrole, read as ``(error_code, value)``.
+    An absent subrole is an answer. One that could not be read is none, and
+    the caller must then not ask for the control's value.
+    """
+    error, name = subrole
+    if role.strip().casefold() in {"", "axunknown"} or error not in {
+        0, _AX_ERROR_UNSUPPORTED, _AX_ERROR_NO_VALUE
+    }:
         return None
-    try:
-        err, value = AXUIElementCopyAttributeValue(element, attribute, None)
-        if err != 0:
-            return None
-        return value
-    except Exception:  # noqa: BLE001
-        return None
+    return "axsecuretextfield" in {role.strip().casefold(), str(name or "").casefold()}
 
 
 def _ax_point(value: Any) -> tuple[int, int]:
@@ -506,15 +522,11 @@ def _ax_flatten(
             return
         try:
             native_role = str(_ax_copy_attr(current, _AX_ROLE) or "")
-            native_subrole = str(_ax_copy_attr(current, _AX_SUBROLE) or "")
             canonical = normalize_role(native_role, "darwin")
             role = canonical or ""
-            secure_state_known = bool(native_role.strip())
-
-            is_password = (
-                native_role.casefold() == "axsecuretextfield"
-                or native_subrole.casefold() == "axsecuretextfield"
-            )
+            secure = ax_is_secure(native_role, _ax_read(current, _AX_SUBROLE))
+            secure_state_known = secure is not None
+            is_password = bool(secure)
             focused = bool(_ax_copy_attr(current, _AX_FOCUSED) or False)
 
             name = _ax_copy_attr(current, _AX_TITLE)

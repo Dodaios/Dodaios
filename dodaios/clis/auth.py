@@ -19,6 +19,7 @@ from typing import Literal
 from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import CliSpec
 from dodaios.core.config import delete_secret, get_secret, set_secret
+from dodaios.core.credential_file import unreadable_copy, why_not_saved
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -72,22 +73,13 @@ class CliAuthManager:
             return False, f"missing secrets: {', '.join(missing)}"
 
         if validate:
-            import os
-            backup: dict[str, str | None] = {}
-            try:
-                for key, env_var in zip(spec.auth.secret_keys, spec.auth.env_vars, strict=False):
-                    backup[env_var] = os.environ.get(env_var)
-                    if secrets.get(key):
-                        os.environ[env_var] = secrets[key]
-                status = await self._prober.probe(spec)
-                if status.auth_status != "connected":
-                    return False, f"Validation failed (status={status.auth_status})"
-            finally:
-                for env_var, old in backup.items():
-                    if old is None:
-                        os.environ.pop(env_var, None)
-                    else:
-                        os.environ[env_var] = old
+            # The key under test goes to the check command alone: every other
+            # program the app starts meanwhile inherits the app's environment.
+            pairs = zip(spec.auth.secret_keys, spec.auth.env_vars, strict=False)
+            candidate = {env_var: secrets[key] for key, env_var in pairs if secrets.get(key)}
+            status = await self._prober.probe(spec, extra_env=candidate)
+            if status.auth_status != "connected":
+                return False, f"Validation failed (status={status.auth_status})"
 
         for key, value in secrets.items():
             if key not in spec.auth.secret_keys:
@@ -96,7 +88,7 @@ class CliAuthManager:
             if not value:
                 continue
             if not set_secret(key, value):
-                return False, f"Keyring write for '{key}' failed"
+                return False, why_not_saved(f"Keyring write for '{key}' failed")
         return True, None
 
     def disconnect_api_key(self, spec: CliSpec) -> bool:
@@ -104,7 +96,7 @@ class CliAuthManager:
             return False
         ok = True
         for key in spec.auth.secret_keys:
-            if not delete_secret(key):
+            if not delete_secret(key) and unreadable_copy(key) is None:
                 ok = False
         return ok
 

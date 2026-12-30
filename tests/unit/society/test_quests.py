@@ -297,3 +297,19 @@ async def test_status_counts_open_quests(rt: SocietyRuntime):
     assert status["quests_open"] == 1
     listed = await rt.quests.list(state=QuestState.RUNNING)
     assert len(listed) == 1 and listed[0].agent_id == "runner"
+
+
+async def test_a_quest_of_a_run_that_asks_keeps_asking_when_it_is_routed_again(rt) -> None:
+    from dodaios.safety.bypass import ASKS_FIRST_KEY, asks_first
+
+    for asks in (False, True):
+        with asks_first(asks):
+            quest = await rt.quests.create("Sort the inbox in Gmail")
+        await rt.store.update_quest(quest.quest_id, {"state": str(QuestState.FAILED)})
+        await rt.quests.retry(quest.quest_id)  # the person's click, in a context of its own
+        orders = [
+            env.payload for env in await rt.store.events_for_trace(quest.trace_id)
+            if env.msg_type is MsgType.ASSIGN
+        ]
+        assert len(orders) == 2
+        assert [bool(order.get(ASKS_FIRST_KEY)) for order in orders] == [asks, asks]

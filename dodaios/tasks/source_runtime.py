@@ -85,7 +85,7 @@ class SourceSupervisor:
                 )
                 return
             while True:
-                await state.status(task_id, "connecting")
+                await self._status(task_id, "connecting")
                 row = await self.store.get(task_id)
                 if row is None:
                     return
@@ -155,17 +155,30 @@ class SourceSupervisor:
                 except Exception as exc:
                     # Driver exceptions can include passwords and connection URLs.
                     # Keep their type, never their raw text, in logs and UI state.
-                    detail = f"Check connection settings and credentials ({type(exc).__name__})"
-                    log.warning("Routine source %s disconnected (%s)", task_id, type(exc).__name__)
-                    await state.status(task_id, "retrying", detail)
-                    await asyncio.sleep(random.SystemRandom().uniform(backoff, backoff * 1.5))
-                    backoff = min(60, backoff * 2)
+                    failure = type(exc).__name__
+                # Past the except block, so nothing that fails from here on carries the
+                # driver's error along as its context.
+                log.warning("Routine source %s disconnected (%s)", task_id, failure)
+                await self._status(
+                    task_id, "retrying", f"Check connection settings and credentials ({failure})"
+                )
+                await asyncio.sleep(random.SystemRandom().uniform(backoff, backoff * 1.5))
+                backoff = min(60, backoff * 2)
         except asyncio.CancelledError:
-            await state.status(task_id, "stopped")
+            await self._status(task_id, "stopped")
             raise
         except Exception as exc:
             log.warning("Routine source %s unavailable (%s)", task_id, type(exc).__name__)
-            await state.status(task_id, "error", f"Source unavailable ({type(exc).__name__})")
+            await self._status(task_id, "error", f"Source unavailable ({type(exc).__name__})")
+
+    async def _status(self, task_id: str, state: str, detail: str = "") -> None:
+        """Record a listener's state; a failed write is logged and never ends the listener."""
+        try:
+            await self.store.sources.status(task_id, state, detail)
+        except Exception as exc:  # broad-except: a failed status write never ends the listener
+            log.warning(
+                "Routine source %s: status %s not saved (%s)", task_id, state, type(exc).__name__
+            )
 
     async def close(self) -> None:
         tasks = tuple(self._all_tasks)

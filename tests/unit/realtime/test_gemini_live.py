@@ -1767,7 +1767,6 @@ def test_sanitizer_is_idempotent() -> None:
     "module_name, class_name",
     [
         ("dodaios.plugins.tool.describe_app_settings", "DescribeAppSettingsTool"),
-        ("dodaios.plugins.tool.dispatch_with_review", "DispatchWithReviewTool"),
         ("dodaios.plugins.tool.manage_mcp_server", "ManageMcpServerTool"),
         ("dodaios.plugins.tool.reveal_key_preview", "RevealKeyPreviewTool"),
         ("dodaios.plugins.tool.switch_provider", "SwitchProviderTool"),

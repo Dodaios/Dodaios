@@ -428,8 +428,15 @@ class ImageReferences:
         return tuple(_loaded(entry) for entry in images)
 
     def clear_scope(self, scope: str) -> None:
+        self._clear(lambda row: row.scope == scope)
+
+    def clear_screen_pictures(self) -> None:
+        """Forget what was photographed from the screen (the privacy rules changed)."""
+        self._clear(lambda row: row.image.source in {"appshot", "screen"})
+
+    def _clear(self, wanted: Callable[[_Entry], bool]) -> None:
         with self._lock:
-            for key in [k for k, row in self._entries.items() if row.scope == scope]:
+            for key in [k for k, row in self._entries.items() if wanted(row)]:
                 del self._entries[key]
             if not self._entries and self._timer is not None:
                 self._timer.cancel()

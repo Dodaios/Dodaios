@@ -214,13 +214,17 @@ export function wordFromBrokenAddress(url: string): string | null {
   }
 }
 
-/** A local address (a dev server on this machine): no site policy to ask about. */
+/**
+ * A local address (a dev server on this machine): no site policy to ask about. Only
+ * hosts the app's frame policy names (`_APP_PAGE_CSP`, surface_security.py); a page on
+ * another 127.x address would stay blank, so it opens in the live view.
+ */
 export function localPreviewUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     const host = url.hostname;
-    if (!/^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/.test(host)) return null;
+    if (!/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(host)) return null;
     const port = url.port ? ":" + url.port : "";
     const path = host + port + url.pathname + url.search + url.hash;
     return url.protocol === "https:" ? "https://" + path : "http://" + path;

@@ -33,6 +33,7 @@ from typing import Any
 from loguru import logger
 
 from dodaios.core.branding import HTTP_USER_AGENT
+from dodaios.core.git_safe import passive_git
 from dodaios.core.http_pool import SyncHttpClientPool
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -105,7 +106,8 @@ def forget_gh_token() -> None:
 
 
 def _read_gh_token() -> str | None:
-    if shutil.which("gh") is None:
+    # A preview acts in nobody's account, as ``config.get_secret`` answers there.
+    if os.environ.get("JARVIS_PREVIEW_SLOT") is not None or shutil.which("gh") is None:
         return None
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     try:
@@ -440,8 +442,10 @@ def folder_key(folder: str | Path) -> str:
     a git repository (so every worktree shares one answer), else the folder."""
     path = Path(folder).expanduser()
     try:
+        argv, env = passive_git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
         result = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            argv,
+            env=env,
             cwd=str(path),
             capture_output=True,
             text=True,
@@ -513,8 +517,10 @@ def remote_repository(folder: str | Path) -> str:
     """
     path = Path(folder).expanduser()
     try:
+        argv, env = passive_git(path, ["remote", "-v"])
         result = subprocess.run(
-            ["git", "remote", "-v"],
+            argv,
+            env=env,
             cwd=str(path),
             capture_output=True,
             text=True,

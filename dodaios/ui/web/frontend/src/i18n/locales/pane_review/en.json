@@ -36,7 +36,8 @@
       "added": "Added",
       "untracked": "New",
       "deleted": "Deleted",
-      "conflicted": "Conflict"
+      "conflicted": "Conflict",
+      "unchecked": "Not checked"
     },
     "committed": "Committed",
     "pending": "Not committed",

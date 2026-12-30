@@ -244,6 +244,23 @@ def default_creator_factory(cfg_getter: Callable[[], Any]) -> CreatorFactory:
     return _factory
 
 
+def _write_revision(
+    skills: AgentSkills, agent: AgentRecord, slug: str, path: Path, revised: str
+) -> None:
+    """Write a new version of one learned skill through the gate a new skill passes."""
+    from dodaios.skills.authoring.service import SkillAuthoringService, SkillCreateRequest
+
+    from .memory import atomic_write
+
+    gate = SkillAuthoringService(registry=skills.registry, user_skills_root=skills.root)
+    request = SkillCreateRequest(
+        name=slug, description=f"Revises {slug}", author=f"agent:{agent.agent_id}"
+    )
+    # Writes the file when a gate runs, raises when it refuses.
+    if not gate._record_self_change(request, path.parent.name, revised):  # noqa: SLF001
+        atomic_write(path, revised)
+
+
 class LearningPass:
     def __init__(
         self,
@@ -351,7 +368,7 @@ class LearningPass:
                     path.parent / ".history" / (hashlib.sha256(before.encode()).hexdigest() + ".md")
                 )
                 atomic_write(backup, before)
-                atomic_write(path, revised)
+                await to_thread(_write_revision, skills, agent, existing_slug, path, revised)
                 skills.reload()
                 authored = SimpleNamespace(skill=SimpleNamespace(path=path), name=existing_slug)
             else:

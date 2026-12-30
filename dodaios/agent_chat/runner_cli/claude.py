@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_chat.approval_card import exact_command
+from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
+    PLAN_MODES,
+    allows_more,
     ladder_key,
     mode_after_plan,
     normalize_permission,
@@ -28,7 +33,9 @@ from dodaios.agent_chat.runner_cli.base import (
     _resolved_cwd,
     log,
 )
+from dodaios.core.mcp_names import own_cli_tool, split_cli_tool_name
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.safety.risk_tier import POWERSHELL_GROUPS, ZSH_GROUPS, one_plain_command
 
 
 def claude_argv_prefix() -> list[str]:
@@ -55,7 +62,18 @@ def warm_claude_capabilities() -> None:
     claude_cli_supports_allow_bypass(prefix)
 
 
-def claude_control_init(*, prompt_suggestions: bool = False) -> str:
+#: How long Claude Code waits for the look at a call, in seconds. A card that is open
+#: holds the answer up, and a call that got none does not run.
+_LOOK_FIRST_TIMEOUT_S: Final[int] = 7 * 24 * 3600
+#: The tools it asks about: the ones a call of which can need the person each time (an edit
+#: only of the app's own safety records), and the one that enters plan mode. An "accept
+#: edits" that waits for the first question must arrive before it and not end the plan.
+_LOOK_FIRST_TOOLS: Final[str] = (
+    "Bash|PowerShell|Monitor|Read|Grep|Edit|Write|MultiEdit|NotebookEdit|EnterPlanMode|mcp__.*"
+)
+
+
+def claude_control_init(*, prompt_suggestions: bool = False, look_first: bool = False) -> str:
     """The handshake that turns Claude Code's control protocol on.
 
     Without it, ``--permission-prompt-tool stdio`` is a flag the CLI accepts
@@ -67,20 +85,25 @@ def claude_control_init(*, prompt_suggestions: bool = False) -> str:
     and the chat's approval card answers it on stdin.
 
     ``hooks: null`` says this client registers none of its own — the CLI's
-    configured hooks still run.
+    configured hooks still run. Sent once more with ``look_first`` it registers
+    one: the CLI then asks before such a call (:func:`claude_look`). An older CLI
+    refuses the second handshake, or takes it and never asks.
 
     ``promptSuggestions`` asks the CLI for its predicted next message after a
     turn (a ``prompt_suggestion`` line, ``claude_stream.py``). It is a field
     of the handshake, not a flag: a CLI from before the feature ignores it.
     """
     request: dict[str, Any] = {"subtype": "initialize", "hooks": None}
+    if look_first:
+        look = {"matcher": _LOOK_FIRST_TOOLS, "hookCallbackIds": ["look"]}
+        request["hooks"] = {"PreToolUse": [{**look, "timeout": _LOOK_FIRST_TIMEOUT_S}]}
     if prompt_suggestions:
         request["promptSuggestions"] = True
     return (
         json.dumps(
             {
                 "type": "control_request",
-                "request_id": "jarvis-init",
+                "request_id": "jarvis-look-first" if look_first else "jarvis-init",
                 "request": request,
             },
             ensure_ascii=False,
@@ -210,9 +233,11 @@ def read_claude_commands(runner: str, cwd: Path | str | None) -> list[Any] | Non
     command it accepts — its built-ins (``/goal``, ``/compact``, ...), the
     skills and the plugin commands — each with a description and an argument
     hint. Stdin ends right after the handshake: no message is sent, no model is
-    called, and the CLI exits. The probe keeps no session, starts no MCP server
-    and runs no hook, because it stands for a "/" typed in a thread, not for
-    work.
+    called, and the CLI exits. The probe keeps no session, starts no MCP server,
+    runs no hook and does not read the folder's settings, which can name programs
+    to run (a credential helper), because it stands for a "/" typed in a thread,
+    not for work. So the folder's own commands are not in the list either
+    (``typeahead._ask_cli`` adds them).
 
     Blocking (about a second) — call it off the event loop. ``None`` when the
     CLI is missing, the seat is not configured, or no list came back (an older
@@ -237,6 +262,8 @@ def read_claude_commands(runner: str, cwd: Path | str | None) -> list[Any] | Non
             "--strict-mcp-config",
             "--settings",
             json.dumps({"disableAllHooks": True}),
+            "--setting-sources",
+            "user",
         ]
         proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
             argv,
@@ -298,49 +325,206 @@ def claude_session_rules(tool_name: str, suggestions: Any) -> list[dict[str, Any
     ]
 
 
+def claude_always_allow(
+    tool_name: str,
+    suggestions: Any,
+    kept: list[dict[str, Any]],
+    tool_input: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep what "Always allow" covers in ``kept``, for the turns after this one.
+
+    Returns the rules as Claude Code offered them, for the running process. A shell line
+    is kept as it stands too: a rule names less than some lines do.
+    """
+    rules = claude_session_rules(tool_name, suggestions)
+    kept.extend(rules)
+    line = exact_command(tool_input or {}) if tool_name in _CLAUDE_SHELL_TOOLS else ""
+    if line:
+        kept.append({"type": "addRules", "behavior": "allow", "rules": [_exact(tool_name, line)]})
+    return rules
+
+
+def claude_told(rules: list[dict[str, Any]], *, looks_first: bool) -> dict[str, Any]:
+    """The part of these rules Claude Code hears of with the answer to a card.
+
+    All of them once it was seen to ask before a call (:func:`claude_look`): it takes a
+    longer line apart itself and asks for every part no rule covers. Until then it would
+    no longer ask about ``rm -rf`` or a payment either, so it hears of no rule for a shell
+    or a connector and not of "accept edits"; the runner answers the repeats
+    (:func:`claude_rules_cover`).
+    """
+    handed = [
+        rule
+        for rule in rules
+        if looks_first
+        or rule.get("type") != "setMode"
+        and not any(
+            str(entry.get("toolName") or "").startswith("mcp__")
+            or entry.get("toolName") in _CLAUDE_SHELL_TOOLS
+            for entry in rule.get("rules") or ()
+            if isinstance(entry, dict)
+        )
+    ]
+    return {"updatedPermissions": handed} if handed else {}
+
+
+def claude_tell(rules: list[dict[str, Any]]) -> str:
+    """The control lines that give a running Claude Code these rules, for this process only."""
+
+    def text(entry: dict[str, Any]) -> str:
+        content = re.sub(r"([\\()])", r"\\\1", str(entry.get("ruleContent") or ""))
+        return f"{entry.get('toolName')}({content})" if content else str(entry.get("toolName"))
+
+    allowed = [r for r in rules if r.get("behavior") == "allow"]
+    permissions = {
+        "allow": [text(entry) for r in allowed for entry in r.get("rules") or ()],
+        "additionalDirectories": [one for r in rules for one in r.get("directories") or ()],
+    }
+    requests = [{"subtype": "apply_flag_settings", "settings": {"permissions": permissions}}]
+    requests += [
+        {"subtype": "set_permission_mode", "mode": r["mode"]}
+        for r in rules
+        if r.get("type") == "setMode"
+    ]
+    return "".join(
+        json.dumps({"type": "control_request", "request_id": f"jarvis-tell-{n}", "request": one})
+        + "\n"
+        for n, one in enumerate(requests)
+    )
+
+
+def claude_look(call: Any) -> dict[str, Any]:
+    """The answer to Claude Code before one of its calls: a card, or its own rules decide.
+
+    "ask" comes before every rule and mode the CLI was told of. Dodaios' own tools ask
+    at their own gate, whatever the CLI does.
+    """
+    from dodaios.agent_chat.approval_bridge import rules_never_cover
+
+    call = call if isinstance(call, dict) else {}
+    name, args = str(call.get("tool_name") or ""), call.get("tool_input")
+    args = args if isinstance(args, dict) else {}
+    folder = str(call.get("cwd") or "")
+    if own_cli_tool(name) is not None or not rules_never_cover(name, args, folder):
+        return {}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "The person decides this one each time.",
+        }
+    }
+
+
+class ClaudeAlways:
+    """The "Always allow" clicks on the cards of one running Claude Code.
+
+    ``kept`` is what the session remembers across its turns, ``write`` sends a line to
+    the process.
+    """
+
+    def __init__(
+        self, kept: list[dict[str, Any]], write: Callable[[str], Awaitable[Any]]
+    ) -> None:
+        self.kept = kept
+        self._write = write
+        #: The CLI was seen to ask before a call, and what it hears of when it first does.
+        self._looks_first = False
+        self._untold: list[dict[str, Any]] = []
+
+    async def add(
+        self, tool_name: str, suggestions: Any, tool_input: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Keep the rules of this card; the part that goes with its answer."""
+        rules = claude_always_allow(tool_name, suggestions, self.kept, tool_input)
+        if not self._looks_first:
+            if not self._untold:
+                await self._write(claude_control_init(look_first=True))
+            self._untold.extend(rules)
+        return claude_told(rules, looks_first=self._looks_first)
+
+    async def look(self, call: Any) -> dict[str, Any]:
+        """The answer to the CLI's question before a call; the first one brings the rules."""
+        self._looks_first = True
+        if self._untold:
+            await self._write(claude_tell(self._untold))
+            self._untold.clear()
+        from dodaios.agent_chat.approval_bridge import off_the_loop
+
+        asked = call.get("tool_input") if isinstance(call, dict) else None
+        return await off_the_loop(asked, lambda: claude_look(call))
+
+    async def covers(self, tool_name: str, tool_input: dict[str, Any], session: Any) -> bool:
+        """Whether what is kept answers a call of ``session`` (:func:`claude_rules_cover`)."""
+        from dodaios.agent_chat.approval_bridge import off_the_loop
+
+        def covered() -> bool:
+            return claude_rules_cover(
+                self.kept,
+                tool_name,
+                tool_input,
+                permission_mode=getattr(session, "permission_mode", ""),
+                cwd=getattr(session, "cwd", None),
+            )
+
+        return await off_the_loop(tool_input, covered)
+
+
 #: The gated tools that Claude Code's "accept edits" mode lets through.
 _CLAUDE_EDIT_TOOLS: Final[frozenset[str]] = frozenset(
     {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 )
 
-_CLAUDE_SHELL_TOOLS: Final[frozenset[str]] = frozenset({"Bash", "PowerShell"})
+#: ``Monitor`` runs a line in the background and reports what it prints.
+_CLAUDE_SHELL_TOOLS: Final[frozenset[str]] = frozenset({"Bash", "PowerShell", "Monitor"})
+#: Where a program finds what to run, or its orders: "accept edits" does not reach there.
+_GIVES_ORDERS: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:^|[\\/])\.(?:(?:git|claude|vscode|idea|husky)(?:[\\/]|$)"
+    r"|(?:gitconfig|gitmodules|mcp\.json|claude\.json|\w*profile|\w*rc)$)"
+)
 
-#: Characters that chain, redirect or substitute shell commands. A prefix rule
-#: ("git log:*") speaks for ONE command; Claude Code splits a compound line
-#: before matching, this matcher does not, so such a line always asks again.
-_SHELL_CHAINING: Final[tuple[str, ...]] = (";", "&", "|", "<", ">", "`", "$(", "\n", "\r")
+
+def _exact(tool_name: str, line: str) -> dict[str, Any]:
+    return {"toolName": tool_name, "ruleContent": line, "exact": True}
 
 
-def _edit_target_within_cwd(tool_input: Any, cwd: str | Path | None) -> bool:
-    """True when no cwd check applies or an edit tool target resolves inside ``cwd``."""
-    if cwd is None or not isinstance(tool_input, dict):
-        return True
-    raw_target = tool_input.get("file_path") or tool_input.get("path")
-    if not isinstance(raw_target, str) or not raw_target.strip():
-        return False
-    base = Path(cwd).expanduser().resolve()
-    target = Path(raw_target.strip()).expanduser()
-    if not target.is_absolute():
-        target = base / target
-    try:
-        return target.resolve().is_relative_to(base)
-    except (OSError, ValueError) as exc:
-        log.debug("claude_rules_cover: could not resolve edit target %s: %s", raw_target, exc)
-        return False
+def _accepted_edit(tool_input: Any, roots: list[str | Path]) -> bool:
+    """Whether "accept edits" covers this edit: an ordinary file inside one of ``roots``.
+
+    Judged as it is written and where its links lead, both seen from the folder: the
+    project itself may lie below ``.claude``. Without a folder any place will do.
+    """
+    args = tool_input if isinstance(tool_input, dict) else {}
+    named = (args.get(key) for key in ("file_path", "path", "notebook_path"))
+    raw = next(filter(None, named), None)
+    if not isinstance(raw, str) or not raw.strip():
+        return not roots
+    raw = raw.strip()
+    places = [Path(raw)]
+    if roots:
+        try:
+            folders = [Path(root).expanduser().resolve() for root in roots]
+            target = (folders[0] / Path(raw).expanduser()).resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("claude_rules_cover: could not resolve edit target %s: %s", raw, exc)
+            return False
+        places = [target.relative_to(one) for one in folders if target.is_relative_to(one)]
+    written = next((raw.removeprefix(str(one)) for one in roots if raw.startswith(str(one))), raw)
+    return bool(places) and not any(
+        _GIVES_ORDERS.search(str(one)) for one in (written, places[0])
+    )
 
 
 def _rule_entry_matches(entry: Any, tool_name: str, command: str) -> bool:
-    """Return True when one allow-rule entry matches ``tool_name`` / ``command``."""
+    """Return True when one allow-rule entry matches ``tool_name`` / one ``command``."""
     from fnmatch import fnmatchcase
 
-    if not isinstance(entry, dict) or entry.get("toolName") != tool_name:
+    if not isinstance(entry, dict) or entry.get("toolName") != tool_name or entry.get("exact"):
         return False
     content = str(entry.get("ruleContent") or "").strip()
     if not content:
         return True
     if tool_name not in _CLAUDE_SHELL_TOOLS or not command:
-        return False
-    if any(mark in command for mark in _SHELL_CHAINING):
         return False
     pattern = content[:-2] + " *" if content.endswith(":*") else content
     return command == content or command == pattern.removesuffix(" *") or fnmatchcase(
@@ -349,8 +533,58 @@ def _rule_entry_matches(entry: Any, tool_name: str, command: str) -> bool:
 
 
 _CLAUDE_PLAN_READ_TOOLS: Final[frozenset[str]] = frozenset(
-    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebSearch", "ToolSearch"}
+    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebSearch", "WebFetch", "ToolSearch"}
 )
+#: How the name of a connector's reading tool starts, after the name of its service.
+#: "list", "search" and "read" are nouns too ("sort_list"): there it must be a known one.
+_READS: Final[re.Pattern[str]] = re.compile(
+    r"(?:list|search|read)(?:_|$)|\w+_search$|\w+s_list(?:_in_\w+)?$|(?:\w+_)?whoami$"
+    r"|(?:\w+_)?(?:get|fetch|find|describe|retrieve|lookup|geocode|scrape|screenshot)(?:_|$)"
+)
+#: Well-known reading tools of other names.
+_READ_NAMES: Final[frozenset[str]] = frozenset(
+    "git_status git_log git_diff git_diff_staged git_diff_unstaged git_show directory_tree "
+    "open_nodes pull_request_read query_docs resolve_library_id browser_snapshot "
+    "browser_console_messages browser_network_requests kubectl_logs pods_log pods_top nodes_top "
+    "conversations_history conversations_replies api_post_search api_query_data_source "
+    "git_branch query_prometheus query_loki_logs "
+    "maps_directions maps_distance_matrix maps_elevation maps_place_details "
+    "firecrawl_extract firecrawl_map firecrawl_check_crawl_status tavily_extract".split()
+)
+#: Words of other tools: with one of them anywhere the name does more than read.
+_ACTS: Final[frozenset[str]] = frozenset(
+    "and or then plus write rewrite replace delete remove update upsert create add insert append "
+    "set put push send reply forward move rename copy apply merge approve reject accept decline "
+    "edit modify patch execute exec drop truncate purge clear clean destroy erase wipe trash "
+    "reset restore rollback archive unarchive cancel close kill stop submit publish upload import "
+    "save sync mark toggle assign unassign invite share grant revoke rotate subscribe unsubscribe "
+    "enable disable install uninstall pay transfer refund buy".split()
+)
+
+
+def _reads_by_name(tool_name: str) -> bool:
+    """Whether a tool only reads as far as its name says (``mcp__linear__list_issues``).
+
+    A guess that leans to asking: an unknown name is no read. A server can still
+    call a tool ``get_x`` and change something with it.
+    """
+    split = split_cli_tool_name(tool_name)
+    if split is None:
+        return tool_name in _CLAUDE_PLAN_READ_TOOLS
+    server, name = (
+        re.sub(r"(?<=[a-z0-9])(?=[A-Z])|\W", "_", part).lower() for part in split
+    )
+    if name in _READ_NAMES:
+        return True
+    words = name.replace("merge_request", "request").split("_")
+    if _ACTS.intersection(words):
+        return False
+    service = {"api", "web", "issue", "actions", "projects", "conversations"}
+    service |= {"gcal", "gmail", "gdrive", "drive", "calendar", "docs", "sheets", "slack"}
+    service.update(server.split("_"))
+    while len(words) > 1 and words[0] in service:
+        words.pop(0)
+    return _READS.match("_".join(words)) is not None
 
 
 def _mode_blocks_auto_allow(permission_mode: str | None, tool_name: str) -> bool:
@@ -359,7 +593,7 @@ def _mode_blocks_auto_allow(permission_mode: str | None, tool_name: str) -> bool
     if mode_norm in {"always_ask", "always-ask"}:
         return True
     if mode_norm in {"plan", "read-only", "readonly"}:
-        return tool_name not in _CLAUDE_PLAN_READ_TOOLS
+        return not _reads_by_name(tool_name)
     return False
 
 
@@ -378,32 +612,51 @@ def claude_rules_cover(
     itself. Only what the rule clearly covers
     is answered: the whole tool, a shell command prefix, or the edit tools of
     an "accept edits" mode (contained inside ``cwd`` when provided). Anything
-    else asks again (the safe side). Never auto-approves mutating/shell tools
-    in ``plan`` or ``read-only`` modes, and never auto-approves anything in
-    ``always_ask`` mode.
+    else asks again (the safe side). Never auto-approves the CLI's own
+    mutating/shell tools in ``plan`` or ``read-only`` modes, nor a connector tool
+    unless its name says it reads (:func:`_reads_by_name`), nor anything in
+    ``always_ask`` mode, and never answers a call that needs the person
+    whatever was allowed before (:func:`approval_bridge.rules_never_cover`).
     """
-    if _mode_blocks_auto_allow(permission_mode, tool_name):
+    from dodaios.agent_chat.approval_bridge import rules_never_cover
+
+    args = tool_input if isinstance(tool_input, dict) else {}
+    if _mode_blocks_auto_allow(permission_mode, tool_name) or rules_never_cover(
+        tool_name, args, str(cwd or "")
+    ):
         return False
 
-    command = str(tool_input.get("command") or "").strip() if isinstance(tool_input, dict) else ""
-    for rule in rules:
-        if not isinstance(rule, dict):
-            continue
-        kind = rule.get("type")
-        if kind == "setMode":
-            # Only "accept edits" is a mode a card may grant (``_CARD_SESSION_MODES``).
-            if (
-                rule.get("mode") == "acceptEdits"
-                and tool_name in _CLAUDE_EDIT_TOOLS
-                and _edit_target_within_cwd(tool_input, cwd)
-            ):
-                return True
-            continue
-        if kind not in ("addRules", "replaceRules") or rule.get("behavior") != "allow":
-            continue
-        if any(_rule_entry_matches(entry, tool_name, command) for entry in rule.get("rules") or ()):
-            return True
-    return False
+    given = [rule for rule in rules if isinstance(rule, dict)]
+    # Only "accept edits" is a mode a card may grant (``_CARD_SESSION_MODES``).
+    edits = any(r.get("type") == "setMode" and r.get("mode") == "acceptEdits" for r in given)
+    added = [r.get("directories") or () for r in given if r.get("type") == "addDirectories"]
+    roots = [cwd, *(one for some in added for one in some)] if cwd is not None else []
+    if edits and tool_name in _CLAUDE_EDIT_TOOLS and _accepted_edit(tool_input, roots):
+        return True
+    entries = [
+        entry
+        for r in given
+        if r.get("type") in ("addRules", "replaceRules") and r.get("behavior") == "allow"
+        for entry in r.get("rules") or ()
+    ]
+    return _entries_cover(entries, tool_name, args)
+
+
+def _entries_cover(entries: list[Any], tool_name: str, args: dict[str, Any]) -> bool:
+    """Whether the entries of allow rules cover the tool as a whole, or this shell line."""
+
+    def ruled(command: str) -> bool:
+        return any(_rule_entry_matches(entry, tool_name, command) for entry in entries)
+
+    if ruled(""):
+        return True
+    if tool_name not in _CLAUDE_SHELL_TOOLS:
+        return False
+    command = str(args.get("command") or "").strip()
+    groups = POWERSHELL_GROUPS if tool_name == "PowerShell" else ZSH_GROUPS
+    if one_plain_command(command, groups) and ruled(command):
+        return True
+    return _exact(tool_name, exact_command(args)) in entries
 
 
 def bridge_stance(runner: str, session: Any) -> str:
@@ -413,8 +666,11 @@ def bridge_stance(runner: str, session: Any) -> str:
     own ladder), so the gate would ask for every consequential Dodaios tool,
     even when the person picked "Bypass permissions" or "Full access" there.
     The top rung of every ladder is the promise that nothing asks; the gate
-    keeps it. Every lower rung asks as before.
+    keeps it. Every lower rung asks as before, and so does a top rung the person did
+    not pick (``service.in_bypass``).
     """
+    if getattr(session, "permission_picked", ""):
+        return "ask"
     mode = str(getattr(session, "permission_mode", "") or "")
     try:
         from dodaios.agent_chat.permissions import _stance
@@ -432,8 +688,9 @@ def claude_bypass_chosen(runner: str, session: Any) -> bool:
     the process sends a permission prompt for every shell command, and each
     one became an approval card (live 2026-11-11). The session's stored mode
     is still the person's pick, so the runner answers those prompts itself.
-    The plan approval (``ExitPlanMode``) and the model's own questions
-    (``AskUserQuestion``) are not permission prompts and still reach the person.
+    A plan it made on its own is approved the same way, by the chat (``_ask``).
+    The model's own questions (``AskUserQuestion``) are not permission prompts
+    and still reach the person.
     """
     stance = str(getattr(session, "permission_mode", "") or "")
     if not stance:
@@ -442,6 +699,32 @@ def claude_bypass_chosen(runner: str, session: Any) -> bool:
         return normalize_permission(runner, stance) == "bypassPermissions"
     except Exception:  # noqa: BLE001 - an unknown runner or mode asks, as before
         return False
+
+
+async def claude_started_in(
+    handle: Any, runner: str, session: Any, init: Mapping[str, Any]
+) -> Any:
+    """``session``, in the lower mode where Claude Code did not start in the one it was given.
+
+    A policy can switch Bypass off and a login can be without Auto: the CLI starts in a lower
+    mode then, and only its first line says so. A thread in the person's own mode
+    (``own_mode``) keeps the mode it really runs in and shows a line about it.
+    """
+    mode = {"manual": "default"}.get(word := str(init.get("permissionMode") or ""), word)
+    if not mode or mode in PLAN_MODES or not getattr(session, "own_mode", ""):
+        return session
+    asked = session.permission_mode
+    if runner not in _CLAUDE_CODE_RUNNERS or not allows_more(runner, asked, runner, mode):
+        return session
+    from dodaios.agent_chat.service import access_lowered
+
+    fields = {"permission_mode": mode, "permission_ladder": runner}
+    store = getattr(handle.control_service, "store", None)
+    if store is not None:
+        await asyncio.to_thread(store.update_session, session.session_id, **fields)
+    await handle.emit(make_event("session_updated", {"permission_mode": mode}))
+    await handle.emit(access_lowered(runner, asked, mode))
+    return _rc.replace(session, **fields)
 
 
 #: Offers "Bypass permissions" to a Claude Code process without starting in it.
@@ -598,7 +881,8 @@ _VENDOR_WEB_AND_AGENT_TOOLS: Final[tuple[str, ...]] = ("WebSearch", "WebFetch", 
 #: The vendor's file tools stay: they act in the chat's working folder and the
 #: chat's permission mode applies to them. A society seat keeps its vendor shell
 #: because its briefing promises one in its own workspace and it also has
-#: ``society_shell``.
+#: ``society_shell``. In Claude's Auto an agent with an ask-first rule about a command
+#: line has only that one: the CLI decides there itself and does not read the rule.
 _VENDOR_SHELL_TOOLS: Final[tuple[str, ...]] = (
     "Bash",
     "BashOutput",
@@ -622,19 +906,36 @@ def opens_with_command(prompt: str) -> bool:
     return bool(_COMMAND_START.match(prompt or ""))
 
 
-def identity_turn_flags(runner: str, identity: dodaios_harness.Identity) -> list[str]:
+def _keeps_vendor_shell(session_id: str, mode: str) -> bool:
+    if not session_id.startswith("society:"):
+        return False
+    if mode != "auto":  # Bypass asks nothing, and in every other mode the CLI itself asks
+        return True
+    from dodaios.society.surface import shell_only_through_rules
+
+    return not shell_only_through_rules(session_id)
+
+
+def identity_turn_flags(
+    runner: str, identity: dodaios_harness.Identity, *, mode: str = ""
+) -> list[str]:
     """The flags that keep an identity turn (lead or society seat) inside the gateway.
 
     Claude Code (and GLM, which is Claude Code): ``--strict-mcp-config`` loads only
     the Dodaios server, so the person's own MCP servers and the cloud connectors of
     their Claude account (a mail connector, say) are not reachable around the trust
-    layer; the vendor's web, sub-agent and (for the lead) shell tools are removed.
+    layer; the vendor's web, sub-agent and (for the lead, and in the ``mode`` Auto for an
+    agent whose ask-first rules cover shell lines) shell tools are removed.
     Grok Build: its web tools are disabled. Codex does the equivalent in ``plan_codex``.
     The other seats have no flag for it; ``docs/lead-seat-parity.md`` lists the gaps.
     """
-    society = identity.session_id.startswith("society:")
     if runner == "claude-cli":
-        removed = _VENDOR_WEB_AND_AGENT_TOOLS + (() if society else _VENDOR_SHELL_TOOLS)
+        removed = _VENDOR_WEB_AND_AGENT_TOOLS
+        if not _keeps_vendor_shell(identity.session_id, mode):
+            removed += _VENDOR_SHELL_TOOLS
+        if ":routine:" in identity.session_id:
+            # Nobody is there to answer: a question would hold the run without end.
+            removed += ("AskUserQuestion",)
         return ["--strict-mcp-config", "--disallowedTools", ",".join(removed)]
     if runner == "grok-cli":
         return ["--disable-web-search"]
@@ -711,7 +1012,7 @@ TODO_TOOLS_ENV: Final[str] = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
 
 def _claude_settings_and_effort(
-    effort: str, identity: dodaios_harness.Identity | None
+    effort: str, identity: dodaios_harness.Identity | None, mode: str
 ) -> tuple[dict[str, Any], str]:
     """Build session ``--settings`` dict and effective ``--effort`` for a Claude Code turn."""
     settings: dict[str, Any] = {}
@@ -723,6 +1024,11 @@ def _claude_settings_and_effort(
         # or account that cannot run workflows.
         settings["ultracode"] = True
         effort = "xhigh"
+    if identity is not None and mode == "default":
+        # An assistant's Ask is binding: Claude Code reads ask rules before the
+        # allow list of any settings file, which would answer for the person. A
+        # coding thread has none, there the person's own rules apply as in a terminal.
+        settings["permissions"] = {"ask": sorted(_CLAUDE_EDIT_TOOLS | _CLAUDE_SHELL_TOOLS)}
     if identity is not None and not _REMOTE_PLANNING.get():
         # An assistant's own file and shell tools never open the secret store:
         # a hook refuses the call before it runs, in every permission mode
@@ -749,8 +1055,9 @@ def _plan_claude_code(
     prompt_suggestions: bool = False,
     ladder: str = "claude-cli",
 ) -> CliPlan:
-    # GLM runs this binary with its own ladder (acceptEdits, no Auto).
-    mode = normalize_permission(ladder, permission_mode)
+    # GLM runs this binary with its own ladder (acceptEdits, no Auto). A thread's own word goes
+    # to the CLI as it is, also one the menu does not offer.
+    mode = normalize_permission(ladder, permission_mode, source=ladder)
     if tool_summaries:
         # Claude Code then writes a short title after each run of tool calls
         # ("Read a.txt", "Rewrote the parser and ran its tests"), the line a
@@ -789,7 +1096,7 @@ def _plan_claude_code(
         "--permission-mode",
         mode,
     ]
-    settings, effort = _claude_settings_and_effort(effort, identity)
+    settings, effort = _claude_settings_and_effort(effort, identity, mode)
     if settings:
         argv += ["--settings", _json_flag_value(prefix, json.dumps(settings))]
     if model:
@@ -807,18 +1114,22 @@ def _plan_claude_code(
         argv += ["--thinking-display", "summarized"]
     # Mount the assistant's identity file only with its tools. When the server
     # is still starting, the conversation can travel separately over stdin.
-    mcp_config = dodaios_harness.mcp_config_json(identity.session_id if identity else None)
+    # A thread on another computer cannot reach the server, so it is not told about it.
+    unreachable = identity is None and _REMOTE_PLANNING.get()
+    mcp_config = (
+        None if unreachable else dodaios_harness.mcp_config_json(app_tools.session_for(identity))
+    )
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]
         if identity is not None:
-            argv += identity_turn_flags("claude-cli", identity)
+            argv += identity_turn_flags("claude-cli", identity, mode=mode)
         if identity is not None and identity.path is not None:
             argv += ["--append-system-prompt-file", str(identity.path)]
         elif identity is not None:
             argv += ["--append-system-prompt", dodaios_harness.SYSTEM_PREAMBLE]
         else:
             # No assistant identity: a coding thread, which keeps its sub-agents.
-            argv += ["--append-system-prompt", dodaios_harness.CODING_PREAMBLE]
+            argv += ["--append-system-prompt", dodaios_harness.coding_preamble()]
     from dodaios.agent_chat.thread_sessions import split_fork
 
     # The planner and replay use the same choice of transcript transport.

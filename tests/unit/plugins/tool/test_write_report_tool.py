@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -63,6 +64,45 @@ def test_raw_html_in_the_markdown_is_shown_never_run() -> None:
     assert "<script>" not in html
     assert "<img" not in html
     assert "&lt;script&gt;" in html
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "Dear customer.\n{: onmouseover=\"document.title='CANARY'\" }",
+        "![logo](x){: onerror=\"document.title='CANARY'\" }",
+        "## Offer {: onclick=\"document.title='CANARY'\" }",
+        "[Invoice](javascript:alert(1))",
+        "[Invoice][1]\n\n[1]: javascript:alert(1)",
+        "[Invoice](java&#115;cript:alert(1))",
+        "![pixel](https://tracker.example/x.png)",
+        "Hello\n{: style='background:url(https://tracker.example/x)' }",
+        "``` { .py a><script>alert(1)</script><b }\ncode\n```",
+    ],
+)
+def test_quoted_markdown_never_becomes_active_content(markdown: str) -> None:
+    found: list[tuple[str, str, str]] = []
+
+    class Tags(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            found.append((tag, "", ""))
+            found.extend((tag, name, value or "") for name, value in attrs)
+
+    parser = Tags()
+    parser.feed(markdown_to_html(markdown))
+    parser.close()
+
+    assert found, "the page still shows the text"
+    for tag, name, value in found:
+        assert tag != "script"
+        assert not name.startswith("on") and name not in ("src", "style")
+        assert "script:" not in "".join(value.split()).lower()
+
+
+def test_ordinary_links_and_aligned_tables_keep_their_form() -> None:
+    html = markdown_to_html("[Site](https://example.org)\n\n| A | B |\n|:--|--:|\n| 1 | 2 |")
+    assert 'href="https://example.org"' in html
+    assert 'style="text-align: right;"' in html
 
 
 def test_a_title_repeated_as_the_first_heading_is_dropped(tmp_path: Path) -> None:

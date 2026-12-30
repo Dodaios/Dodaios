@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Final
 
+from dodaios.agent_chat.runner_cli import own_modes
 from dodaios.agent_chat.runner_cli.agy import plan_agy
 from dodaios.agent_chat.runner_cli.base import CliPlan
 from dodaios.agent_chat.runner_cli.claude import plan_claude, plan_glm
@@ -15,6 +16,7 @@ from dodaios.agent_chat.runner_cli.devin import plan_devin
 from dodaios.agent_chat.runner_cli.grok import plan_grok
 from dodaios.agent_chat.runner_cli.kimi import plan_kimi
 from dodaios.agent_chat.runner_cli.opencode import plan_opencode
+from dodaios.agent_own_mode import OwnMode
 
 _PLANNERS: Final[dict[str, Any]] = {
     "claude-cli": plan_claude,
@@ -28,6 +30,22 @@ _PLANNERS: Final[dict[str, Any]] = {
     "cursor-cli": plan_cursor,
     "devin-cli": plan_devin,
     "custom-cli": plan_custom_cli,
+}
+
+#: Where each of them keeps the access mode the person starts it in. One that an agent opens runs
+#: in that mode (``dodaios.agent_own_mode``), so every planner has its line here too.
+OWN_MODES: Final[dict[str, OwnMode]] = {
+    "claude-cli": own_modes.CLAUDE,
+    "grok-cli": own_modes.GROK,
+    "agy-cli": own_modes.AGY,
+    "codex-cli": own_modes.CODEX,
+    "opencode-cli": own_modes.OPENCODE,
+    "kimi-cli": own_modes.KIMI,
+    "glm-cli": own_modes.GLM,
+    "dsh-cli": own_modes.DSH,
+    "cursor-cli": own_modes.CURSOR,
+    "devin-cli": own_modes.DEVIN,
+    "custom-cli": own_modes.CUSTOM,
 }
 
 
@@ -57,19 +75,16 @@ _ACP_EXIT_GRACE_S: Final[float] = 10.0
 
 
 #: An ACP runtime gets this long after ``session/cancel`` to end its turn
-#: itself (an OpenClaw run lives in its Gateway, so killing the bridge alone
-#: would leave it working and billing) before the process is killed.
+#: itself before the process is killed.
 _ACP_CANCEL_GRACE_S: Final[float] = 5.0
 
 
 #: Stall watchdog for ACP turns (AP-19), checked every tick:
 #: * the runtime must open its session within the handshake limit — generous,
-#:   since a runtime may finish its own setup first (Hermes after an update);
+#:   since an agent may finish its own setup first;
 #: * afterwards, the model must say something within the idle limit. The
-#:   counter resets on every frame, and pauses while a tool runs, the person
-#:   has an approval card open, or Jarvis' gateway is still serving the
-#:   runtime's model call (a local model reading a long prompt or thinking
-#:   sends nothing for minutes; the gateway's own read timeout bounds it).
+#:   counter resets on every frame, and pauses while a tool runs or the person
+#:   has an approval card open.
 _ACP_HANDSHAKE_TIMEOUT_S: Final[float] = 420.0
 
 _ACP_IDLE_TIMEOUT_S: Final[float] = 300.0
@@ -78,7 +93,7 @@ _ACP_WATCH_TICK_S: Final[float] = 2.0
 
 
 def _release_plan(plan: CliPlan | None) -> None:
-    """Run a plan's ``after_turn`` once (an external runtime's turn slot)."""
+    """Run a plan's ``after_turn`` once."""
     if plan is None or plan.after_turn is None:
         return
     release, plan.after_turn = plan.after_turn, None
@@ -99,6 +114,4 @@ def remote_binary(runner: str, plan: CliPlan) -> str:
 
 
 def supports_cli_runner(runner: str) -> bool:
-    from dodaios.agent_chat.runner_acp import supports_runner
-
-    return runner in _PLANNERS or supports_runner(runner)
+    return runner in _PLANNERS

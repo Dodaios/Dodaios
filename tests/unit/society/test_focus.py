@@ -69,6 +69,11 @@ def test_focus_is_deterministic_and_limited():
 def test_approval_rules_from_the_boundary_phrase():
     rules = derive_approval_rules("External mail only after approval.", ["plugin:gmail"])
     assert rules == {"require_approval": ["plugin:gmail:send"], "always_allow": []}
+    for text in (
+        "Correo externo solo con mi aprobación.", "E-mail externo só após aprovação.",  # i18n-allow
+        "外部邮件须先问我。", "對外郵件經我同意才能發送。",  # i18n-allow
+    ):
+        assert derive_approval_rules(text, ["plugin:gmail"]) == rules, text
     rules_de = derive_approval_rules(
         "Externe Mails nur nach Freigabe.",  # i18n-allow: sample description
         ["plugin:gmail", "cli:gh"],

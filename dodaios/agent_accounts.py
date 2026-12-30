@@ -63,6 +63,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Mapping
@@ -138,6 +139,11 @@ def _native_dir_template(platform: Platform) -> str:
     """Where the CLI looks when its override is unset."""
     spec = _account_spec(platform)
     return spec.native_dir if spec is not None else "~"
+
+
+def usual_dir(platform: Platform) -> str:
+    """The config folder of a login nobody moved, as it is written (``~/.claude``)."""
+    return _native_dir_template(platform)
 
 
 def _display(platform: Platform) -> str:
@@ -224,6 +230,12 @@ def _store_path() -> Path:
     from dodaios.core.paths import user_data_dir
 
     return user_data_dir() / "agent_accounts.json"
+
+
+def store_path() -> Path:
+    """Public name for the list of the logins and which one is active, read at CALL time as
+    :func:`native_dir` is."""
+    return _store_path()
 
 
 def _accounts_root() -> Path:
@@ -800,7 +812,18 @@ _MODE_FILES: dict[Platform, _ModeFile] = {
     "codex": _ModeFile(
         name="config.toml",
         fmt="toml",
-        keys=(("approval_policy",), ("sandbox_mode",)),
+        keys=(
+            ("approval_policy",),
+            ("sandbox_mode",),
+            ("approvals_reviewer",),
+            ("default_permissions",),
+            ("profile",),
+        ),
+    ),
+    "grok-build": _ModeFile(
+        name="config.toml",
+        fmt="toml",
+        keys=(("ui", "permission_mode"), ("ui", "approval_mode"), ("ui", "yolo")),
     ),
 }
 
@@ -809,7 +832,7 @@ _MODE_FILES: dict[Platform, _ModeFile] = {
 #: apart from one we put there, so a later global change follows through while a
 #: deliberate per-account choice is left alone. Losing the file is harmless — the
 #: account's existing values then simply count as the user's own.
-_MIRROR_FILE = "jarvis-inherited-mode.json"
+MIRROR_FILE = "jarvis-inherited-mode.json"
 
 #: Distinguishes "this setting is absent" from "this setting is set to None".
 _MISSING: Any = object()
@@ -897,13 +920,27 @@ def _dump_settings(doc: Any, fmt: str) -> str:
     return tomlkit.dumps(doc)
 
 
-def _write_settings(path: Path, text: str) -> bool:
-    """Atomic replace — a half-written settings file must never be readable."""
+def replace_file(path: Path, text: str, *, newline: str | None = None) -> None:
+    """Replace ``path`` in one step and keep its mode; a new file is its owner's alone.
+
+    A CLI's settings can hold tokens, and a half-written file must never be read.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:  # a new file has no mode to keep: private
+        mode = 0o600
+    tmp = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as handle:
+        handle.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _write_settings(path: Path, text: str) -> bool:
+    try:
+        replace_file(path, text)
     except OSError as exc:
         logger.warning("Agent accounts: {} could not be updated: {}", path, exc)
         return False
@@ -922,7 +959,9 @@ def mode_file_name(platform: Platform) -> str | None:
     return None if spec is None else spec.name
 
 
-def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
+def inherit_default_mode(
+    platform: Platform, account_id: str | None, *, same_is_copied: bool = False
+) -> bool:
     """Carry the user's default operating mode into a redirected config home.
 
     Superseded for the common case by :func:`dodaios.agent_config_parity.
@@ -949,7 +988,8 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
     file records what was last copied across, so a setting that no longer matches
     it is a deliberate per-account choice and is left exactly as it is; one that
     still matches follows a later change of the global default. An account with
-    no such setting at all simply receives the global one.
+    no such setting at all simply receives the global one. ``same_is_copied``: the app has
+    put the whole file into this account, so a value equal to the global one came from there.
 
     Returns True when something was actually written. Never raises: a spawn must
     not fail because a settings file could not be read or updated — the pane then
@@ -971,8 +1011,9 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
         # No global preference recorded — the CLI's own default is the answer.
         return False
 
-    mirror_path = account.config_dir / _MIRROR_FILE
-    mirrored = _read_settings(mirror_path, "json") or {}
+    mirror_path = account.config_dir / MIRROR_FILE
+    recorded = _read_settings(mirror_path, "json")
+    mirrored = recorded or {}
     settings_path = account.config_dir / spec.name
     doc = _open_settings(settings_path, spec.fmt)
     if doc is None:
@@ -987,7 +1028,8 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
         dotted = ".".join(key)
         current = _setting_at(doc, key)
         previous = mirrored[dotted] if dotted in mirrored else _MISSING
-        if current is not _MISSING and current != previous:
+        copied = (_MISSING, previous, wanted) if same_is_copied else (_MISSING, previous)
+        if current not in copied:
             # Set by hand for this account. That outranks the global default.
             continue
         if current != wanted:
@@ -995,7 +1037,7 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
             applied.append(dotted)
         updated[dotted] = wanted
 
-    if not applied and updated == mirrored:
+    if not applied and updated == recorded:
         return False
     if applied and not _write_settings(settings_path, _dump_settings(doc, spec.fmt)):
         return False
@@ -1013,6 +1055,21 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
             ", ".join(applied),
         )
     return bool(applied)
+
+
+def without_inherited(
+    platform: Platform, config_dir: Path, data: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The settings ``data`` of an added login without the mode :func:`inherit_default_mode`
+    put there: what is left is the login's own choice."""
+    spec = _MODE_FILES.get(platform)
+    copied = _read_settings(config_dir / MIRROR_FILE, "json") or {}
+    own = copy.deepcopy(dict(data))
+    for key in spec.keys if spec is not None else ():
+        dotted = ".".join(key)
+        if dotted in copied and _setting_at(own, key) == copied[dotted]:
+            _setting_at(own, key[:-1]).pop(key[-1])
+    return own
 
 
 # ------------------------------------------------------------------ status
@@ -1436,6 +1493,7 @@ __all__ = [
     "MAX_SWITCH_AT_PERCENT",
     "MIN_SWITCH_AT_PERCENT",
     "MAX_LABEL_CHARS",
+    "MIRROR_FILE",
     "SCHEMA_VERSION",
     "AccountError",
     "AccountSnapshot",
@@ -1469,4 +1527,5 @@ __all__ = [
     "spawn_env",
     "stale_login_marker",
     "start_login",
+    "without_inherited",
 ]

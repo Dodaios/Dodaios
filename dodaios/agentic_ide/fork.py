@@ -33,6 +33,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from dodaios.core.git_safe import passive_git, person_git_prefix
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 # The folder under the repository root that holds forked worktrees.
@@ -58,12 +59,21 @@ class Worktree:
     # The pane's working folder: the worktree root, or the same sub-folder of
     # it that the workspace had open in the original checkout.
     folder: Path
+    #: Files whose edits the checkpoint could not hold, so the fork has an older text of them.
+    not_restored: tuple[str, ...] = ()
 
 
-def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+def _git(args: list[str], cwd: Path, *, person: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run git; ``person`` for the steps of the fork they asked for, not for a look."""
+    from dodaios.safety.bypass import callers_env
+
+    argv, env = [*person_git_prefix(hooks=True), *args], callers_env(os.environ)
     try:
+        if not person:
+            argv, env = passive_git(cwd, args)
         return subprocess.run(
-            ["git", *args],
+            argv,
+            env=env,
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -200,20 +210,23 @@ def _resolve_worktree_base(root: Path, start_point: str, checkpoint_ref: str) ->
 
 def _add_and_populate_worktree(
     root: Path, branch: str, target: Path, base: str, cp_ref: str
-) -> None:
-    """Create the git worktree at ``target`` and restore ``cp_ref`` when requested."""
+) -> tuple[str, ...]:
+    """Create the git worktree at ``target`` and restore ``cp_ref`` when requested.
+
+    Returns the files that could not be restored.
+    """
     _exclude_worktree_dir(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     if cp_ref and not base:
         # Unborn repository at checkpoint time: prefer a clean orphan branch +
         # working-tree restore; fall back to checking out the checkpoint commit
         # directly on older Git versions that lack `worktree add --orphan`.
-        result = _git(["worktree", "add", "--orphan", "-b", branch, str(target)], root)
+        result = _git(["worktree", "add", "--orphan", "-b", branch, str(target)], root, person=True)
         restore_from_cp = result.returncode == 0
         if not restore_from_cp:
-            result = _git(["worktree", "add", "-b", branch, str(target), cp_ref], root)
+            result = _git(["worktree", "add", "-b", branch, str(target), cp_ref], root, person=True)
     else:
-        result = _git(["worktree", "add", "-b", branch, str(target), base], root)
+        result = _git(["worktree", "add", "-b", branch, str(target), base], root, person=True)
         restore_from_cp = bool(cp_ref)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
@@ -224,13 +237,15 @@ def _add_and_populate_worktree(
         from dodaios.agentic_ide.turn_checkpoints import restore_checkpoint
 
         try:
-            restore_checkpoint(target, cp_ref, create_safety_ref=False)
+            done = restore_checkpoint(target, cp_ref, create_safety_ref=False)
         except GitError as exc:
-            _git(["worktree", "remove", "--force", str(target)], root)
-            _git(["branch", "-D", branch], root)
+            _git(["worktree", "remove", "--force", str(target)], root, person=True)
+            _git(["branch", "-D", branch], root, person=True)
             raise ForkError(
                 f"Could not restore the turn checkpoint into the worktree: {exc}"
             ) from exc
+        return tuple(done.not_restored)
+    return ()
 
 
 def create_worktree(
@@ -239,6 +254,7 @@ def create_worktree(
     *,
     start_point: str = "",
     checkpoint_ref: str = "",
+    run_setup: bool = True,
 ) -> Worktree:
     """Create ``<repo>/.worktrees/<name>`` on a new branch ``name``.
 
@@ -247,7 +263,8 @@ def create_worktree(
     parent commit, or an orphan branch for an unborn repo) and restores the
     checkpoint's exact tracked + untracked working tree without polluting the
     branch history with an internal checkpoint commit. Raises :class:`ForkError`
-    with a sentence fit for the UI on every failure.
+    with a sentence fit for the UI on every failure. ``run_setup`` runs the scripts the
+    repository names in its ``dodaios.json``, which only the person starts.
     """
     source = Path(folder).expanduser()
     root = repo_root(source)
@@ -256,7 +273,10 @@ def create_worktree(
     branch = normalize_name(name)
     if not branch:
         raise ForkError("The worktree needs a name.")
-    if _git(["check-ref-format", "--branch", branch], root).returncode != 0:
+    if (
+        branch.startswith("-")
+        or _git(["check-ref-format", "--branch", branch], root).returncode != 0
+    ):
         raise ForkError(f"{branch!r} is not a valid git branch name.")
     if _branch_exists(root, branch):
         raise ForkError(f"A branch called {branch!r} already exists — pick another name.")
@@ -270,7 +290,7 @@ def create_worktree(
         raise ForkError(f"The folder {target} already exists — pick another name.")
 
     base, cp_ref = _resolve_worktree_base(root, start_point, checkpoint_ref)
-    _add_and_populate_worktree(root, branch, target, base, cp_ref)
+    not_restored = _add_and_populate_worktree(root, branch, target, base, cp_ref)
 
     # Same place inside the project as the workspace the pane came from.
     try:
@@ -282,14 +302,15 @@ def create_worktree(
     pane_folder = target / relative if inside else target
     if not pane_folder.is_dir():
         pane_folder = target
-    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+    if run_setup:
+        from dodaios.agentic_ide.project_scripts import run_worktree_setup
 
-    setup_res = run_worktree_setup(target, source_root=root)
-    if setup_res.source and setup_res.steps and not setup_res.ok:
-        logger.warning(
-            "Agentic IDE: worktree setup from {} reported an error in {}",
-            setup_res.source,
-            target,
-        )
+        setup_res = run_worktree_setup(target, source_root=root)
+        if setup_res.source and setup_res.steps and not setup_res.ok:
+            logger.warning(
+                "Agentic IDE: worktree setup from {} reported an error in {}",
+                setup_res.source,
+                target,
+            )
     logger.info("Agentic IDE: created worktree {} on branch {}", target, branch)
-    return Worktree(branch=branch, root=target, folder=pane_folder)
+    return Worktree(branch=branch, root=target, folder=pane_folder, not_restored=not_restored)

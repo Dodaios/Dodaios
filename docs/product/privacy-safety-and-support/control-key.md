@@ -8,7 +8,7 @@ order: 6
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [control-key, authentication, unlock, browser, security, api-keys]
@@ -75,14 +75,13 @@ Key exists.
 
 ## Find and Copy the Key
 
-The key has a dedicated tab named after your assistant. For example, a wake
-word named Nova produces the **Nova Key** tab. The neutral first-run label is
-**Assistant Key**.
+The key has its own card on the API Keys page.
 
 1. Open the installed Dodaios app or an authenticated browser.
-2. Open **API Keys & Providers**.
-3. Select the tab named **<assistant name> Key**.
-4. Find the **Control Key** card. The key is masked by default.
+2. Open **Settings > API Keys**. The page is titled **API Keys & Providers**.
+3. Select the **Agents** tab.
+4. Scroll to the **Control Key** card below the providers. The key is masked by
+   default.
 5. Select **Show** to reveal it, **Hide** to mask it again, or **Copy** to put
    it on the clipboard.
 
@@ -114,7 +113,7 @@ session that is already signed in.
 1. In the **Control Key** card, select **Choose my own key**.
 2. Enter the same value in **New Control Key** and **Repeat new Control Key**.
    Use 12 to 128 characters. Only letters, digits, `.`, `_`, `~`, and `-` are
-   accepted; spaces are not accepted.
+   accepted, with at least one letter or digit; spaces are not accepted.
 3. Select **Set this key**.
 
 The new value becomes active immediately. The previous value can no longer
@@ -123,8 +122,12 @@ device, and agent that stored the previous value. Existing browser sessions
 remain signed in.
 
 If neither the operating-system credential store nor the restricted file
-fallback accepts the new value, Dodaios reports an error and keeps the previous
-key active.
+fallback accepts the new value, or a store that is read first keeps the old
+one, Dodaios reports an error and keeps the previous key active.
+
+On a server that was started with the key in `DODAIOS_CONTROL_API_KEY`, a key set
+in the app replaces that value for good, also after a restart. To go back to the
+variable, give it a value it has not had before.
 
 ## Generate a New Random Key
 
@@ -207,8 +210,8 @@ starts use the app's stable identity.
 
 ## Check That It Works
 
-1. Open **API Keys & Providers**, select **<assistant name> Key**, and use
-   **Copy** on the **Control Key** card.
+1. Open **Settings > API Keys**, select **Agents**, and use **Copy** on the
+   **Control Key** card.
 2. Open Dodaios in a private browser window. A remote browser should show the
    lock screen. A direct local browser shows it only when **Ask for the key in
    the browser** is on.
@@ -222,7 +225,7 @@ starts use the app's stable identity.
 | No lock screen appears on the Dodaios computer | The local browser bypass is on by default | Turn on **Ask for the key in the browser** if this is a shared computer |
 | The lock screen rejects the key | The key was replaced, regenerated, or copied incorrectly | Use an existing desktop or browser session to copy the current value, then try again |
 | A CLI or agent starts returning `401` | Its stored key is no longer current, or it did not send one Bearer header | Use the hidden `dodaios auth login` prompt for that target and retry once |
-| **Setting the key failed** appears | Neither available credential store accepted the replacement | Check host storage access and retry; the previous key remains active |
+| **Control key replacement failed** appears | No credential store accepted the replacement, or one kept the old key | Check host storage access and retry; the previous key remains active |
 | `.control_api_key` does not exist on a headless host | The current credential resolver is using the OS store or `credentials.json` instead | Use the same-host CLI or authenticated reveal endpoint; do not assume the compatibility file exists |
 
 ## Next Steps

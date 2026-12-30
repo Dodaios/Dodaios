@@ -153,7 +153,9 @@ export class WSClient {
   private defaultUrl(): string {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     const host = window.location.host;
-    return `${proto}://${host}/ws`;
+    // A detached window says so, or the server takes it for one it can arrange (`uiCommands.ts`).
+    const solo = new URLSearchParams(window.location.search).get("solo") === "1" ? "?solo=1" : "";
+    return `${proto}://${host}/ws${solo}`;
   }
 
   connect(): void {

@@ -4,7 +4,7 @@ An appshot shows the assistant the window you are working in — or exactly
 the part of the screen you select. It captures once — picture and on-screen
 text — and hands it to the conversation as context. Settings live under
 **Settings > Appshots**. Open **Settings > Screen recording** for the video
-shortcut, capture area, quality, system audio and saved recordings. Both
+shortcut, capture area, quality, microphone, system audio and saved recordings. Both
 pages share the Appshots switch. Each loads its gallery once per visit.
 
 ## Ways to take one
@@ -309,7 +309,7 @@ it outside the editor; **not done** = not built, with the reason.
 | Arrow, line, rectangle, filled rectangle, ellipse, pencil, highlighter, text, counter, spotlight, pixelate, blur, crop with aspect ratio | Done |
 | Background tool (presets, padding, aspect/position) | Done: presets, padding, corners, shadow. Custom uploads, saved presets, auto-balance and aspect ratio of the frame are not done. |
 | Colour picker with saved palette | Done: presets + any colour, last one remembered (not a palette of several) |
-| Arrow styles (4 curved) | Not done: one straight arrow |
+| Arrow styles (4 curved) | Partly: 3 styles (tapered, classic, two heads), each straight or bent into a curve |
 | Text styles (7) | Partly: 3 styles |
 | Move/select annotations | Done |
 | Rotate, flip, resize image | Not done |
@@ -319,12 +319,12 @@ it outside the editor; **not done** = not built, with the reason.
 | Corner card (copy / save / annotate / drag after capture) | Elsewhere: the corner card (click = editor, drag = file) |
 | Editor window: drag handle, zoom, Save / Done | Done: "Drag me" (Windows, macOS), zoom Fit/50/100/200 %, Save to Downloads, Done = use in the next message |
 | Scrolling capture, self-timer | Not done (the page's "in 3 s" button is the only timer) |
-| Screen recording and video editor | Local MP4 recordings with quality controls and optional system audio |
+| Screen recording and video editor | Local MP4 recordings with quality controls, your microphone and optional system audio |
 | GIF export | Not done |
 | Cloud upload and sharing | Not done — appshots stay on this machine by design |
 | Text recognition (OCR), QR codes | Not done in the editor; the model reads the picture itself when it gets it |
 | Pin to screen (floating screenshot) | Not done: needs an always-on-top native window per OS |
-| Capture history | Not done: only the last appshot is kept, in memory |
+| Capture history | Done: [the gallery](#the-gallery) keeps the newest 500 appshots on disk and can be switched off |
 
 Every editor feature is web code in the app's own WebView, so it behaves the
 same on Windows, macOS and Linux. The two native paths are the clipboard
@@ -390,12 +390,12 @@ these existing files rather than duplicating them. It loads only small video
 posters for tiles and streams the full file when playback is opened. The image
 editor's Add Picture panel continues to offer images only.
 
-### Recording quality and system audio
+### Recording quality and sound
 
 The recording panel saves preferences for both button and shortcut starts.
-Defaults are **1080p, 60 FPS, 12 Mbps**, with system audio off. Available
-resolutions are 720p, 1080p, 1440p, 2160p and native (including displays above
-4K). Presets are bounding boxes: the source keeps its aspect ratio, portrait
+Defaults are **1080p, 60 FPS, 12 Mbps**, with the microphone on and system
+audio off. Available resolutions are 720p, 1080p, 1440p, 2160p and native
+(including displays above 4K). Presets are bounding boxes: the source keeps its aspect ratio, portrait
 sources use the corresponding portrait bounds, and smaller areas are never
 enlarged. Encoders may add a single padding pixel for even H.264 dimensions.
 
@@ -415,16 +415,31 @@ Streaming Qt Multimedia capture replaces repeated screenshots. High-resolution
 timestamps preserve real frames despite desktop timer jitter. The video editor retains
 the source timing and includes audio when trimming or changing playback speed.
 
+**Include microphone** records your voice, so you can explain what you show. It
+is on by default, and works on Windows, macOS and Linux through the app's own
+microphone capture: the device chosen under **Settings > Voice & wake word**, with
+the same fallbacks when it is unplugged. The selection window says that the
+microphone is on, and the recording bar shows a microphone that fills with your
+voice. Switch the setting off to record without it; the microphone is then never
+opened. On macOS the first recording asks for microphone access.
+
+A missing, refused or unplugged microphone never costs you the video: the
+recording goes on without that sound, the microphone in the bar is struck
+through, and the panel says so. The microphone opens when the recording starts
+and closes when it stops. Microphone and system audio are mixed into one track,
+because most players play only the first one. With both on, use headphones, or
+the microphone also picks up the speakers.
+
 **Include system audio** captures the default playback device using
 [SoundCard output loopback](https://github.com/bastibe/SoundCard), at 48 kHz
 stereo, encoded as AAC. This includes applications on other monitors using that
-output. It never falls back to a microphone. Device selection is fixed for the
-recording; switch outputs before starting a new recording. An audio failure
+output. It never falls back to a microphone, which has its own switch. Device selection is fixed for the
+recording; switch outputs before starting a new recording. A system audio failure
 reports an error instead of silently producing a successful video without sound.
 Windows output loopback was verified locally with an audible test signal.
 Linux uses a PulseAudio/PipeWire monitor source and still requires live device
 verification. macOS system audio is currently unavailable and is disabled in
-the UI; silent screen recording remains available. Optional desktop packages
+the UI; recording with the microphone or silently remains available. Optional desktop packages
 are lazy imports and are not needed for base/headless startup.
 
 ## Where a shortcut appshot goes
@@ -441,17 +456,18 @@ are lazy imports and are not needed for base/headless startup.
 - *Onto your next message*: the next spoken turn uses it, or — while the
   front-page chat is open — it appears in the composer as an attachment you
   can remove. It is single use and expires after `[screen_context].ttl_s`.
-- Scheduled tasks, workflows and background agents never take a parked
-  appshot; it waits for a person.
+- Scheduled tasks, workflows, background agents and messages from other
+  people in a chat channel never take a parked appshot; it waits for the owner.
 
 ## Privacy
 
 Appshots capture through the Screen Context engine
 ([screen-context.md](screen-context.md)), so everything there applies
 unchanged: the app denylist and redaction of password fields and sensitive
-patterns. The capture itself writes nothing to disk; the one deliberate copy
-is the gallery's history (see [The gallery](#the-gallery)), which can be
-switched off and deleted. For an area, a denylisted window
+patterns. The capture itself writes nothing to disk; the deliberate copies
+are the gallery's history (see [The gallery](#the-gallery)), which can be
+switched off and deleted, and the picture in the main chat's folder when you
+ask for an appshot there. For an area, a denylisted window
 that overlaps the rectangle refuses the capture; one elsewhere on the screen
 does not. The one difference: an appshot
 shows no gold border before the shutter — the flash over the captured window
@@ -466,7 +482,7 @@ and served with `Cache-Control: no-store`.
 
 ## Settings
 
-`[appshot]` in `jarvis.toml`, written only through the app or
+`[appshot]` in `dodaios.toml`, written only through the app or
 `dodaios api appshot put-settings`:
 
 | Key | Default | Meaning |
@@ -480,6 +496,12 @@ and served with `Cache-Control: no-store`.
 | `effect` | `true` | Flash and corner thumbnail |
 | `card_seconds` | `6` | How long the corner card rests, 0–600 seconds; `0` = until closed |
 | `library` | `true` | Keep every appshot and saved edit in the gallery (`<data dir>/appshots/`, newest 500) |
+| `keep_newest` | `0` | Keep only the newest N appshots and the newest N recordings, 0–500; `0` = every recording and the usual 500 appshots |
+| `recording_resolution` | `"1080p"` | `720p`, `1080p`, `1440p`, `2160p` or `native` |
+| `recording_fps` | `60` | `30`, `60` or `120` |
+| `recording_bitrate_mbps` | `12` | Whole number from 1 to 100 |
+| `recording_microphone` | `true` | Record the microphone chosen for the whole app (`[audio].input_device`) with the video |
+| `recording_system_audio` | `false` | Record the default playback device with the video |
 | `copy_to_clipboard` | `true` | Put shortcut and button appshots on the clipboard (see [Paste it anywhere](#paste-it-anywhere)) |
 
 To change a shortcut, select its field, hold the new keys and release them.

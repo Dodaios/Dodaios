@@ -8,15 +8,17 @@
       "progress": "Setup progress",
       "language": "Language"
     },
-    "name": {
-      "pill": "Name",
-      "title": "Meet Dodaios",
-      "lede": "Say “Dodaios” to start a conversation. You can turn on local detection in the voice step or use the Call shortcut."
-    },
     "connect": {
       "pill": "Connect",
-      "title": "Connect your AI",
-      "lede": "Connect a subscription or add an API key to use {name} in chat.",
+      "title": "Ready to code with {name}",
+      "lede": "Your assistant defaults to Dodaios (editable anytime in Settings). Use any coding CLI already on this machine, connect a subscription or API key, or run a free local model.",
+      "detected_banner": "Detected on this machine: {items}",
+      "detected_sub": "Ready to start coding right away, or connect more providers below.",
+      "cli_not_installed": "Not installed yet",
+      "install_helper": "Install command",
+      "start_coding": "Start coding",
+      "configure_voice": "Configure voice & wake word",
+      "take_tour": "Take 30s tour",
       "sign_in": "Use subscription",
       "api_key": "Add API key",
       "manage_key": "Manage API key",
@@ -29,6 +31,7 @@
       "plans_or_key": "{plans}, or an API key",
       "key_only": "API key",
       "more": "More providers",
+      "more_with_local": "More providers & local model (Ollama)",
       "finish_in_browser": "Complete sign-in in the window that opened.",
       "install_first": "Install it first: run this in a terminal, then check again.",
       "check_again": "Check again",
@@ -37,10 +40,21 @@
       "key_connected": "Connected: {provider}.",
       "key_partial": "Some parts did not switch ({parts}). You can fix them later on the API Keys page.",
       "live_ready": "Live voice is on: talk, and {name} answers right away.",
-      "live_missing": "Choose a provider for calls in the Voice step.",
+      "live_missing": "Choose a provider for calls in the optional voice settings.",
       "key_security": "Subscriptions are billed at a flat monthly price. Keys go into your system's keychain and only ever to the provider you picked.",
-      "nothing_yet": "Nothing connected yet. Without a subscription or a key, chat and voice stay off. You can connect one later on the API Keys page.",
-      "later": "Skip for now"
+      "nothing_yet": "Nothing connected yet. Connect a coding CLI, API key, or local Ollama model — or skip for now and set one up later on the API Keys page.",
+      "later": "Skip for now",
+      "title_connect": "Connect an AI to get started",
+      "group_installed": "Installed on this computer",
+      "sign_in_installed": "Sign in",
+      "sign_in_browser": "sign-in opens in your browser",
+      "sign_in_terminal": "sign-in opens in a terminal window",
+      "sign_in_first": "Run this in a terminal to sign in.",
+      "not_signed_in": "Not signed in",
+      "cli_unverified": "Installed. Dodaios can't check whether it is signed in.",
+      "cli_needs_key": "Installed. Needs its own API key.",
+      "use_it": "Use it",
+      "selected": "Selected"
     },
     "voice": {
       "pill": "Voice",
@@ -63,8 +77,9 @@
       "login_title": "Start at login",
       "login_detail": "Opens {name} when your computer starts, so it is ready to hear you.",
       "preview_note": "This is a replay, so nothing restarts.",
-      "restart_note": "Next, a short walk shows you around the app. At the end the app restarts once (about ten seconds) to switch everything on.",
-      "start": "Show me around"
+      "no_restart_note": "No restart needed — you'll go straight to your workspace.",
+      "restart_note": "The app will restart once (about ten seconds) to apply your voice or language changes.",
+      "start": "Start coding"
     },
     "tour": {
       "title": "A walk through {name}",
@@ -84,7 +99,7 @@
         "chat": "Hi, I'm {pet}! Let me show you around. This is your chat with {name}. Type anything here: a question, a task, a file to look at. You never pick a tool or a model yourself; {name} decides what's needed.",
         "voice": "Rather talk? This is voice chat. Click the bar, say your wake word or press your Call shortcut, then just speak. The wave shows who is talking.",
         "ide": "The Agentic IDE runs coding agents such as Claude Code and Codex in real terminals, on your own projects. Type to them directly, or let {name} steer them by voice.",
-        "plugins": "Plugins connect {name} to the apps you use: mail, calendar, notes, smart home and more. Each one becomes a new tool, and anything that sends or changes something asks you first.",
+        "plugins": "Plugins connect {name} to the apps you use: mail, calendar, notes, smart home and more. Each one becomes a new tool. In Ask, anything that sends or changes something asks you first; in Bypass, nothing asks.",
         "wake": "Turn on local detection here and say “Dodaios” to start a conversation. You can also check the model and microphone here.",
         "done": "That's the tour! Talk to {name} whenever you like, and if you're ever stuck, just ask. Settings → App runs this guide again."
       }
@@ -114,6 +129,7 @@
     "conversation": {
       "label": "Introduction",
       "skip_all": "Skip introduction",
+      "open_ide": "Open Agentic IDE",
       "hello": "Hi, I'm {name}. Three quick questions so I can help you from day one. You can skip any of them.",
       "assistant_fallback": "your assistant",
       "ask_name": "First: what should I call you?",
@@ -135,7 +151,7 @@
       },
       "other_label": "Something else",
       "other_placeholder": "Something else…",
-      "ask_accounts": "Which accounts should I connect? Anything that sends or changes something asks you first.",
+      "ask_accounts": "Which accounts should I connect? In Ask, anything that sends or changes something asks you first; in Bypass, nothing asks.",
       "accounts_none": "No accounts to offer right now.",
       "accounts_later": "You can connect more anytime in Plugins.",
       "account_connect": "Connect",
@@ -151,7 +167,7 @@
   },
   "app_tour": {
     "replay_title": "Do the onboarding again",
-    "replay_body": "Opens the setup window again (name, AI connections, voice), then the walk through the app. Nothing restarts.",
+    "replay_body": "Opens the setup window again (AI connections, optional voice, optional tour). Nothing restarts.",
     "replay": "Replay"
   }
 }

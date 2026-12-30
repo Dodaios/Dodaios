@@ -310,6 +310,16 @@ _REALTIME_SURFACE_TTS_FAMILY: dict[str, str] = {
 }
 
 
+def _gemini_session_voice(family: str, session_voice: str) -> str:
+    """The Gemini speech voice for a call's own: the same one, else one of its profile."""
+    if session_voice in _GEMINI_VOICES:
+        return session_voice
+    from dodaios.plugins.tts.curated_catalog import continuity_voice, voice_gender
+
+    gender = voice_gender(session_voice)
+    return (continuity_voice(family, gender) if gender else None) or "Charon"
+
+
 def build_realtime_surface_tts(
     cfg: Any,
     realtime_provider: str,
@@ -381,20 +391,7 @@ def build_realtime_surface_tts(
             # hard-flipping to the plugin default: a feminine live voice
             # re-rendered as masculine "Charon" reads as a second assistant
             # joining the call (BUG-089, Mac live test 2026-07-18).
-            if session_voice in _GEMINI_VOICES:
-                voice = session_voice
-            else:
-                from dodaios.plugins.tts.curated_catalog import (
-                    continuity_voice,
-                    voice_gender,
-                )
-
-                profile_gender = voice_gender(session_voice)
-                voice = (
-                    continuity_voice(family, profile_gender)
-                    if profile_gender
-                    else None
-                ) or "Charon"
+            voice = _gemini_session_voice(family, session_voice)
             # Same voice catalogue, same emergency-render knobs; only the
             # credential path differs (AI-Studio key vs. Vertex key/ADC).
             surface_cls: Any = (
@@ -432,6 +429,12 @@ def build_realtime_surface_tts(
                 temperature=getattr(tts_cfg, "temperature", None),
                 api_key=api_key or None,
             )
+        elif family == "grok-voice":
+            from dodaios.plugins.tts.grok_voice_tts import GrokVoiceTTS
+
+            # "eve" is what Grok Live speaks with when no voice was picked.
+            voice = session_voice if session_voice in _GROK_VOICES else "eve"
+            surface = GrokVoiceTTS(default_voice=voice, api_key=api_key)
         else:  # pragma: no cover — map entries always name a buildable family
             return None
 

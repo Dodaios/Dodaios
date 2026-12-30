@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bump packages in ``uv.lock`` and ``requirements.txt`` the way CI checks them.
+"""Bump packages in ``uv.lock`` and both requirements lockfiles the way CI checks them.
 
 Dependabot's uv security updates rewrite ``requirements.txt`` from
 ``requirements.in`` without ``--emit-find-links`` and the pyproject header, so
@@ -43,7 +43,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     commands = (
         ["uv", "lock", *upgrade_flags(packages), *matrix._public_uv_flags()],
-        matrix.requirements_compile_command(*upgrade_flags(packages)),
+        *(
+            matrix.requirements_compile_command(*upgrade_flags(packages), output=name)
+            for name in matrix.LOCKFILES
+        ),
     )
     for command in commands:
         print("+", " ".join(command), flush=True)
@@ -54,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         if error:
             print(f"FAIL: {error}")
             return 1
-    print("OK: uv.lock and requirements.txt match what the deps-sync gate expects.")
+    print("OK: uv.lock and the requirements lockfiles match what the deps-sync gate expects.")
     return 0
 
 

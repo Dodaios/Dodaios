@@ -22,9 +22,10 @@ if another provider has a key (`realtime_phone_ready` in
 the caller so and hangs up; a call never falls back to another voice engine.
 
 > **Cloud-first.** The telephony feature is an **optional extra**
-> (`pip install -e .[telephony]`). The base install boots without it, and the
-> Telephony section in the app degrades gracefully (a clear "feature disabled"
-> message, never a crash) when the `twilio` package is absent.
+> (`pip install -e .[telephony]`). The base install boots without it, and
+> `dodaios telephony status` says that the feature is disabled when the `twilio`
+> package is absent. The app has no page for the telephony settings any more;
+> they are set in the config file or through the API.
 
 ---
 
@@ -69,19 +70,19 @@ variable.
 ## 3. Configure the number (VPS path — recommended)
 
 Deploy Dodaios on a VPS and put a reverse proxy in front of the FastAPI port
-(default `8765`). A minimal **Caddyfile** that terminates TLS and proxies both
+(default `47821`). A minimal **Caddyfile** that terminates TLS and proxies both
 the HTTP webhook and the WebSocket:
 
 ```
 dodaios.example.com {
-    reverse_proxy localhost:8765
+    reverse_proxy localhost:47821
 }
 ```
 
 Caddy handles the WebSocket upgrade for `/api/telephony/media` automatically and
 gets a Let's Encrypt certificate for `dodaios.example.com` on first start.
 
-Then in the app's **Telephony** section (or in `dodaios.toml`) set:
+Then set in `dodaios.toml` (or with `POST /api/telephony/config`):
 
 ```toml
 [integrations.twilio]
@@ -97,8 +98,7 @@ max_call_seconds = 600
 
 **Who may call.** A call to the number is a conversation with the assistant
 and its tools, and anyone can dial a number. Only the numbers in
-`allowed_callers` (**Numbers that may call** in the Telephony section) get
-through; every other caller is hung up on. An empty list takes no inbound
+`allowed_callers` get through; every other caller is hung up on. An empty list takes no inbound
 call. Calls the app places itself are not affected. A caller's number is
 reported by the phone network and can be forged by a determined caller, so
 treat the list as a filter against strangers, not as proof of who is calling.
@@ -119,25 +119,25 @@ Twilio console.)
 Start a tunnel to the local port and copy the public URL it prints:
 
 ```powershell
-pwsh scripts/telephony-tunnel.ps1 -Port 8765
-# or:  pwsh scripts/telephony-tunnel.ps1 -Port 8765 -Provider ngrok
+pwsh scripts/telephony-tunnel.ps1 -Port 47821
+# or:  pwsh scripts/telephony-tunnel.ps1 -Port 47821 -Provider ngrok
 ```
 
-Paste the `https://…` URL into **Public base URL**, then run the
+Put the `https://…` URL into `public_base_url`, then run the
 `set-webhook` command above with that URL. Note: a free-tunnel URL changes every
 restart, so re-run `set-webhook` each time. The VPS path avoids this.
 
 ## 4. Verify and call
 
-- In the Telephony section, click **Test connection** (calls the Twilio REST API
-  to confirm the Auth Token), then **Self-test voice** (checks, without a call,
+- Call `POST /api/telephony/test` (calls the Twilio REST API
+  to confirm the Auth Token), then `POST /api/telephony/selftest` (checks, without a call,
   that a realtime connection that can serve a phone line is ready).
 - Call your Twilio number. Dodaios greets you, you talk, it answers in its
   realtime voice. Ask it to hang up, or just hang up yourself, to end the call;
   barge-in is supported (start talking while Dodaios is speaking and it stops to
   listen).
 
-Recent calls appear in the **Recent calls** table.
+Recent calls are listed by `GET /api/telephony/calls`.
 
 ---
 
@@ -182,11 +182,40 @@ barge-in:  the session cancels its answer -> Twilio "clear" drops the rest
   over the desktop's voice call, never follows the desk microphone's mute and
   never starts from the desk conversation. The session's instructions carry a
   brief of the call: who is on the line and, for a call Dodaios placed, its
-  purpose. A call to someone else is told not to share the owner's private
-  information or act on that person's requests.
-- A call placed for one decision (`dodaios/telephony/decision_calls.py`) reads
-  the owner's spoken yes / no / later from the session's transcript, settles the
-  card, has the voice say the outcome, and hangs up.
+  purpose.
+- **Only an inbound call is treated as the owner** (`allowed_callers`). Whoever
+  picks up a call Dodaios placed is not: that session has no tool but hanging
+  up, no notes, plans or standing instructions in its prompt, cannot give an
+  approval, and what was asked for on it is not carried on with afterwards
+  (`owner_on_line` in `dodaios/live/session.py`).
+- A call placed for one decision (`dodaios/telephony/decision_calls.py`) asks it
+  without the model: the app speaks the question and the choices word for word in
+  the call's own voice (`app_speech` in `dodaios/live/native.py`: the matching
+  speech model of Gemini, Vertex and Grok with the call's key, or the on-device
+  engine), nothing of the model is heard on such a call, and talking over the
+  question does not stop it. Yes, no or later settles the card, the app says the
+  outcome and hangs up.
+- **A yes counts** only when the question was played to its end before the
+  person began to speak, when the yes is all they said since (courtesies and the
+  assistant's name aside), and when they then stay silent for a second. Gemini
+  and Vertex do not report when someone starts to speak: there the silence is
+  two and a half seconds without a further word, and a yes begun into the very
+  last words of the question counts too. Whoever hangs up after such a yes has
+  answered. A bare no or later counts the same way, also into the question.
+  After anything else the app asks once more (the whole question when the person
+  asked something back) and then leaves the card open in the app. A yes that
+  came too soon, or half a minute without a word, gets a short reminder; after
+  another half minute the app says that the card stays open and hangs up.
+- When a tool needs approval on an inbound call (in Bypass none does), the app
+  asks for it the same way at the next pause and runs the action itself; the
+  model only learns the outcome.
+  When the caller hangs up meanwhile the action still finishes, and its outcome
+  is handed to the chat.
+- Without such a voice, or when it breaks off, a yes cannot be taken: on a
+  decision call the model says what it is about and asks to open the app, and an
+  approval of an inbound call stays open.
+- A phone call runs beside the desk's voice call: it has its own record, and the
+  call window, the desk's status lights and the muting of other apps ignore it.
 - The path never imports `sounddevice` or `SpeechPipeline` — it runs headless on
   a VPS with no audio hardware.
 - Modules: `dodaios/telephony/` (audio, call, twiml, security, provisioning,
@@ -207,4 +236,4 @@ in-repo proof of the transcode and the call lifecycle.
 
 Base path `/api/telephony`. UI-facing: `GET /status`, `GET/POST /config`,
 `POST /credentials`, `POST /test`, `POST /selftest`, `GET /calls`,
-`GET /scripts`. Twilio-facing: `POST /voice`, `WS /media`.
+`GET /scripts`, `POST /outbound`. Twilio-facing: `POST /voice`, `WS /media`.

@@ -1,91 +1,96 @@
 ---
 title: "Tasks and Reminders"
 slug: tasks-and-reminders
-summary: "Schedule recurring and one-off work as routines on your agents, then review, pause or stop each run."
+summary: "Set reminders and schedule recurring or one-off work as routines, then review, pause or delete them."
 section: "Everyday use"
 section_order: 2
 order: 3
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-10-01
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [tasks, reminders, scheduling, recurring, routines, agents]
 related: [jarvis-agents, workflows-and-commands, safety-and-approvals]
 ---
 
-Scheduled work lives on your **Agents**. Each agent can carry **routines**: a
-saved job that runs on a schedule or when something happens, in that agent's
-own chat, with its instructions and permissions. There is no separate
-schedules page any more; the old Automations section and its catalogue of
-ready-made schedules were retired in favour of agent routines.
+Scheduled work lives with your assistant. A **reminder** tells you something at a
+time you choose. A **routine** is a saved job that runs on a schedule or when
+something happens. There is no separate schedules page: you set both up in the
+conversation.
 
 ## Before You Start
 
-- Create an agent for the job first, or pick an existing one under **Agents**.
-  The routine runs with that agent's model seat and permissions.
-- Connect the services the job needs. A routine never grants an agent extra
-  plugin permissions.
-- Keep the app running when work is due. A slot missed while the app was
-  closed is skipped, not caught up hours later.
+- Connect the services the job needs. A routine never grants extra plugin
+  permissions.
+- Keep the app running when work is due. A routine more than half an hour late,
+  because the app was closed, is skipped, not caught up hours later.
 
 > [!warning] Never put credentials, recovery codes, or private keys in a
-> routine's title or prompt.
+> routine's title or instruction.
+
+## Set a Reminder
+
+Say or type it, for example "remind me Friday at 9 about the taxes". At that time
+the reminder appears in the conversation and as a desktop notification. You can
+also list, snooze, or finish reminders by asking.
 
 ## Add a Routine
 
-1. Open **Agents** and open the agent that should do the work.
-2. In its card, open **Routines**, then **Add a routine**.
-3. Enter a short **Title** and, under **What to do**, a self-contained
-   instruction. The routine does not see your earlier chat.
-4. Under **When**, choose **Every few hours**, **Every day at a time**, or
-   **When something happens**, and fill in the time or event.
-5. Select **Add**. The routine appears in the list with its **Next run**.
+1. Ask your assistant, for example "every weekday at 8, check my inbox and
+   summarize what needs an answer".
+2. If a service is not connected, use the connection card it shows.
+3. Your assistant saves the routine and tells you when it runs next.
 
-You can also ask the agent in its chat, for example "every weekday at 8, check
-my inbox and summarize what needs an answer". The agent saves the routine and
-reads back when it runs next.
+Give a complete instruction: what to look at, what to do, and what the result
+should be. Say so if you only want to hear about real changes.
 
-## Review, Pause, and Stop
+## Review, Pause, and Delete
 
-Open a routine in the agent's **Routines** list to see its schedule, its runs
-and their results. From there you can run it now, pause and resume it, stop
-it, or delete it. Chat and voice can list routines ("show me my tasks") and
-cancel one after a confirmation.
+1. In the assistant's panel beside the conversation, choose **Activity**. The
+   button at the right end of the top bar shows or hides the panel.
+2. Under **Routines**, use the switch to pause or resume a routine.
+3. Select a routine to see its schedule and **Execution history**, change its
+   instruction or model, start a **Test run**, or **Delete** it.
+
+Chat and voice can list routines ("show me my tasks") and cancel one after a
+confirmation, which Bypass skips.
 
 ## How It Fits Together
 
-1. A routine is saved with its agent, its instruction, and its trigger.
+1. A routine is saved with its instruction and its trigger.
 2. The local scheduler watches the time or event. At the trigger it starts one
-   run in the agent's own chat, on the agent's model seat.
-3. The agent's permissions decide which tools the run may use; safety checks
-   classify every tool call as usual.
-4. The result lands in the routine's run history on the agent card.
+   run.
+3. Permissions decide which tools the run may use, and safety checks classify
+   every tool call. Nobody watches a run, so a send, a delete, or a change to an
+   existing entry waits for your yes in the conversation, unless a rule you saved
+   covers it.
+4. The result arrives in the conversation. A run that failed or was skipped is in
+   the routine's execution history.
 
-Routine records stay on this device. The agent's model provider and any
-connected service receive the prompt and the data the run needs.
+Routine records stay on this device. The model provider and any connected
+service receive the prompt and the data the run needs.
 
 ## Check That It Works
 
-1. Add a routine that runs soon with a harmless instruction, such as "reply
+1. Ask for a routine with a harmless instruction, such as "every day at 9, reply
    with the words Routine check complete".
-2. Wait for its next run, then open the routine.
-3. Confirm the run shows the requested text.
+2. Open it in the assistant's panel and choose **Test run**.
+3. Confirm the run shows the requested text, then delete the routine.
 
 ## Troubleshooting
 
 | What you see | Likely cause | What to do |
 |---|---|---|
 | A routine did not run at its time | The app was closed at that moment | Keep the app open; the next slot runs normally |
-| A run failed | The agent's model or a needed service was unavailable | Open the run, read the error, then fix the connection or the agent's seat |
-| An old schedule is listed as cancelled | It came from the retired Automations catalogue | Give the job to an agent as a routine |
+| A run failed | The model or a needed service was unavailable | Open the run, read the error, then fix the connection or the routine's model |
+| A routine is paused although you did not pause it | Nobody opened its results for a while | Resume it with its switch |
 
 ## Next Steps
 
-- Read [Agents and Background Work](jarvis-agents) to set up the agents that
-  own your routines.
+- Read [Agents and Background Work](jarvis-agents) for longer delegated work.
 - Use [Workflows and App Commands](workflows-and-commands) for reusable
   multi-step automation.
-- Review [Safety and Approvals](safety-and-approvals) before letting an agent
+- Review [Safety and Approvals](safety-and-approvals) before letting a routine
   make external changes unattended.

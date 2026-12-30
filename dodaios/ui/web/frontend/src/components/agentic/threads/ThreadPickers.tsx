@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Pause, Plus, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
+import { useModeText } from "@/components/agentchat/useModeText";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
@@ -13,6 +14,7 @@ import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChat
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
+import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 
@@ -133,6 +135,7 @@ export function AgentModelPicker({
       if (!response.ok) throw new Error("inventory unavailable");
       const rows = await response.json();
       if (!Array.isArray(rows)) throw new Error("invalid inventory");
+      noteOfferedModels("ollama", "coding", (rows as CuratedModel[]).filter((model) => model.tools));
       if (token === request.current) setInventory(rows);
     }).catch(() => { if (token === request.current) setInventory(null); });
   };
@@ -374,6 +377,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
   onPlan?: (on: boolean) => void;
 }) {
   const t = useT();
+  const modeText = useModeText();
   const all = provider?.permission_modes ?? [];
   const modes = all.filter((mode) => mode.id !== "plan");
   const cloudModeUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_permission_mode === false;
@@ -390,8 +394,8 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
     options: modes.map((mode) => ({
       value: mode.id,
       label: mode.label,
-      searchText: mode.description,
-      description: mode.description,
+      searchText: modeText(mode),
+      description: modeText(mode),
     })),
   }];
   if (hasPlan) {
@@ -413,7 +417,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
         if (!option.startsWith(PLAN)) onPick(option);
         else if ((option === PLAN + "on") !== planOn) onPlan?.(!planOn);
       }}
-      fallbackLabel={value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
+      fallbackLabel={provider?.other_modes?.find((mode) => mode.id === value)?.label || value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
       triggerPrefix={hasPlan && planOn ? <PlanMark testId="thread-plan-mark" /> : undefined}
       className={TRIGGER} />
   </>;

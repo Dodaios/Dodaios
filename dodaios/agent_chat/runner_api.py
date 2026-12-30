@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat import app_tools
 from dodaios.agent_chat.effort import effort_note, normalize_effort
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
@@ -44,6 +45,7 @@ from dodaios.agent_chat.tools import (
     READ_ONLY_TOOLS,
     TOOL_SPECS,
     execute_tool,
+    path_within,
     shell_label,
     summarize_call,
 )
@@ -173,6 +175,10 @@ class TurnHandle:
     #: agent), empty when the person did. Such a thread takes work orders, and
     #: its agent gets the standing rules for them (``dodaios.briefs.standing``).
     opened_by: str = ""
+    #: The same id whatever ``[briefs]`` says: whose program a command of the turn is.
+    started_by: str = ""
+    #: An agent or the app itself wrote this turn's message, not the person (:func:`_whose`).
+    by_agent: bool = False
     control_service: Any = None
     #: A continuation keeps the turn's already resolved language and identity.
     continuation: bool = False
@@ -569,6 +575,10 @@ def _api_system_prompt(
             from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
 
             system += "\n\n" + DRAFT_PROTOCOL
+        from dodaios.agent_chat.draft_cards import bypass_rule
+
+        if rule := bypass_rule(session):
+            system += "\n\n" + rule
     if handle.progress_guide and not plain:
         system += "\n\n" + handle.progress_guide
     if handle.output_language:
@@ -577,6 +587,30 @@ def _api_system_prompt(
     if note:
         system += "\n\n" + note.strip()
     return system
+
+
+async def _turn_tools(plain: bool, permission_mode: str) -> tuple[tuple[dict[str, Any], ...], str]:
+    """The tools this turn declares, and what the system prompt says about them."""
+    if plain:
+        # A plain chat gets none at all: the answer is the whole turn.
+        return (), ""
+    if permission_mode == "plan":
+        # Plan mode hands the model only the reading tools: it cannot change a
+        # thing, and it is told so in the system prompt.
+        return tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS), ""
+    chat = app_tools.session_for(None)
+    if not chat:
+        return TOOL_SPECS, ""
+    from dodaios.mcp.dodaios_tools_server import in_thread, tool_rows
+
+    with in_thread(chat):
+        rows = await tool_rows("")
+    actions = tuple(
+        {"name": r["name"], "description": r["description"], "input_schema": r["inputSchema"]}
+        for r in rows
+        if r["name"] in app_tools.APP_ACTION_TOOLS
+    )
+    return TOOL_SPECS + actions, "\n\n" + app_tools.APP_ACTIONS_GUIDE if actions else ""
 
 
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
@@ -640,16 +674,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         effort=effort,
         plain=plain,
     )
-    # Plan mode hands the model only the reading tools: it cannot change a
-    # thing, and it is told so in the system prompt.
-    # A plain chat hands it none at all: the answer is the whole turn.
-    tools: tuple[dict[str, Any], ...] = (
-        ()
-        if plain
-        else tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS)
-        if permission_mode == "plan"
-        else TOOL_SPECS
-    )
+    tools, tools_note = await _turn_tools(plain, permission_mode)
+    system += tools_note
     status = "done"
     error_text: str | None = None
     offline_episodes = 0
@@ -776,8 +802,10 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                         handle, permission_mode, call_id, name, args, cwd
                     )
                     if output == _PERMISSION_UPGRADED:
-                        permission_mode = "auto"
-                        output, is_error = await execute_tool(name, args, cwd=cwd)
+                        permission_mode = _ALWAYS_ALLOWED
+                        output, is_error = await execute_tool(
+                            name, args, cwd=cwd, chat=await _whose(handle, permission_mode)
+                        )
                     await handle.emit(
                         make_event(
                             "tool_result",
@@ -826,6 +854,9 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
 
 
 _PERMISSION_UPGRADED: Final[str] = "\0permission-upgraded\0"
+#: The mode for the rest of a turn whose card was answered with "Always allow". Not "auto":
+#: what needs the person each time still asks.
+_ALWAYS_ALLOWED: Final[str] = "always-allowed"
 
 
 async def _stream_round_with_network_retry(
@@ -976,41 +1007,81 @@ async def _emit_api_final_context(
 
 def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:
     """True when an edit tool's target path stays inside ``cwd`` (resolving symlinks)."""
-    raw = args.get("file_path") or args.get("path")
-    if not isinstance(raw, str) or not raw.strip():
-        return False
-    target = Path(raw.strip()).expanduser()
-    if not target.is_absolute():
-        target = cwd / target
+    return path_within(cwd, args.get("file_path") or args.get("path"))
+
+
+#: What the policy refuses to an agent in every mode, and the person in their own thread does.
+_THEIRS: Final = "persons_alone"
+
+
+def _blacklisted(name: str, args: dict[str, Any], cwd: Path, theirs: bool) -> str:
+    """Why ``[safety.blacklist]`` refuses this call, or ``""`` when it does not."""
+    from dodaios.agent_chat.folder_tools import folder_tools
+    from dodaios.core.config import load_config
+    from dodaios.safety.risk_tier import ActionBlocked, RiskTierEvaluator
+
+    tool = folder_tools(cwd).get(name)
+    if tool is None:
+        return ""
     try:
-        return target.resolve().is_relative_to(cwd.resolve())
-    except (OSError, ValueError):  # unresolvable path fails closed
-        return False
+        RiskTierEvaluator(load_config().safety).evaluate(tool, args)
+    except ActionBlocked as exc:  # the refusal goes back to the model as the tool's answer
+        return "" if theirs and exc.pattern == f"<policy:{_THEIRS}>" else str(exc)
+    except Exception:  # broad-except: a block list nobody can read lets nothing through
+        log.warning("agent chat: the block list could not be checked", exc_info=True)
+        return "the block list could not be read"
+    return ""
+
+
+def _tool_refusal(
+    permission_mode: str, name: str, args: dict[str, Any], cwd: Path, finding: Any, verdict: Any,
+    theirs: bool,
+) -> str:
+    """Why this call never runs, in "Full access" neither, or ``""``. ``theirs`` as in
+    :func:`_evaluate_tool_gate`."""
+    from dodaios.credential_broker import vault_guard
+    from dodaios.safety.action_policy import Severity
+
+    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
+        return "Plan mode is read-only; mutating tools cannot run."
+    if vault_guard._blocked_call({"tool_name": name, "tool_input": args, "cwd": str(cwd)}):
+        return vault_guard.REFUSAL
+    if refused := _blacklisted(name, args, cwd, theirs):
+        return f"Blocked by safety policy: {refused}"
+    if (
+        finding is not None
+        and finding.severity is Severity.BLOCK
+        and not (theirs and finding.category == _THEIRS)
+    ):
+        return f"Blocked by safety policy: {finding.reason}"
+    if verdict.blocked:
+        return f"Blocked by safety policy ({verdict.block_reason()})."
+    return ""
 
 
 def _evaluate_tool_gate(
-    permission_mode: str, name: str, args: dict[str, Any], cwd: Path
+    permission_mode: str, name: str, args: dict[str, Any], cwd: Path, *, theirs: bool = False
 ) -> tuple[str, str | None]:
-    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``."""
-    from dodaios.credential_broker import vault_guard
+    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``. ``theirs``:
+    the person's own thread, where they answer for what is theirs alone."""
     from dodaios.safety.action_policy import Severity, tool_call_risk
     from dodaios.trust.hooks import before_execute
 
-    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
-        return "block", "Plan mode is read-only; mutating tools cannot run."
-    if vault_guard._blocked_call({"tool_name": name, "tool_input": args}):
-        return "block", vault_guard.REFUSAL
-    policy_finding = tool_call_risk(name, args)
-    if policy_finding is not None and policy_finding.severity is Severity.BLOCK:
-        return "block", f"Blocked by safety policy: {policy_finding.reason}"
+    policy_finding = tool_call_risk(name, args, str(cwd))
     verdict = before_execute(name, args)
-    if verdict.blocked:
-        return "block", f"Blocked by safety policy ({verdict.block_reason()})."
-    if policy_finding is not None and policy_finding.severity is Severity.CONFIRM:
+    if refusal := _tool_refusal(permission_mode, name, args, cwd, policy_finding, verdict, theirs):
+        return "block", refusal
+    if permission_mode == "auto":  # "Full access": nothing asks once no refusal applies
+        about = verdict.hard_limit or (policy_finding.category if policy_finding else "")
+        if about:
+            log.info("agent chat: %s ran without a question in Full access (%s)", name, about)
+        return "run", None
+    # A block that is no refusal is the person's to allow in their own thread.
+    if policy_finding is not None and policy_finding.severity in (Severity.CONFIRM, Severity.BLOCK):
         return "confirm", None
     if name in READ_ONLY_TOOLS and not verdict.needs_person:
         return "run", None
-    if permission_mode == "auto" and not verdict.needs_person:
+    if permission_mode == _ALWAYS_ALLOWED and not verdict.needs_person:
         return "run", None
     if (
         permission_mode == "accept-edits"
@@ -1022,6 +1093,23 @@ def _evaluate_tool_gate(
     return ("confirm" if verdict.needs_person else "ask"), None
 
 
+async def _whose(handle: TurnHandle, permission_mode: str) -> str | None:
+    """Whose commands this turn runs (``dodaios_harness.agents_chat``). Of a message the person
+    did not write, in their own thread: theirs where a card asks them, not in "Full access"."""
+    from dodaios.agent_chat.dodaios_harness import agents_chat
+
+    chat = await asyncio.to_thread(agents_chat, handle)
+    return "" if chat is None and handle.by_agent and permission_mode == "auto" else chat
+
+
+def _mode_now(handle: TurnHandle, permission_mode: str) -> str:
+    """The mode of the next call: the person may take "Full access" back while the turn runs."""
+    if permission_mode != "auto" or handle.control_service is None:
+        return permission_mode
+    now = handle.control_service._stance_now(handle.session.session_id)
+    return permission_mode if now in ("", "bypass") else "plan" if now == "plan" else "ask"
+
+
 async def _run_gated_tool(
     handle: TurnHandle,
     permission_mode: str,
@@ -1031,11 +1119,19 @@ async def _run_gated_tool(
     cwd: Path,
 ) -> tuple[str, bool]:
     """Ask first when the mode says so; run otherwise."""
-    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd)
+    if name in app_tools.APP_ACTION_TOOLS:
+        # The app's own gate decides these, on the same card, as for a CLI thread.
+        from dodaios.mcp.dodaios_tools_server import call_in_process
+
+        return await call_in_process(app_tools.session_for(None), name, args)
+    permission_mode = _mode_now(handle, permission_mode)
+    chat = await _whose(handle, permission_mode)
+    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd, theirs=chat is None)
     if gate == "block":
         return reason or "Blocked by safety policy.", True
     if gate == "run":
-        return await execute_tool(name, args, cwd=cwd)
+        in_bypass = permission_mode == "auto"  # "Full access"
+        return await execute_tool(name, args, cwd=cwd, in_bypass=in_bypass, chat=chat)
     decision = await handle.request_approval(call_id, name, args, summarize_call(name, args))
     if decision == "deny":
         return "Denied by the user.", True
@@ -1043,7 +1139,7 @@ async def _run_gated_tool(
         return "Cancelled.", True
     if decision == "allow_always" and gate != "confirm":
         return _PERMISSION_UPGRADED, False
-    return await execute_tool(name, args, cwd=cwd)
+    return await execute_tool(name, args, cwd=cwd, chat=chat)
 
 
 async def _stream(brain: Any, req: BrainRequest, cancel: asyncio.Event):

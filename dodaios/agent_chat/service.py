@@ -28,7 +28,8 @@ import sqlite3
 import time
 import traceback
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
@@ -48,7 +49,13 @@ from dodaios.agent_chat import (
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge
 from dodaios.agent_chat.approval_defer import DEFER_NOTICE, Deferred, DeferredApprovals
 from dodaios.agent_chat.approval_memory import PersistedBags
-from dodaios.agent_chat.catalog import PROVIDER_ROWS, api_seat, offers, provider_row
+from dodaios.agent_chat.catalog import (
+    API_KEY_ACCOUNT,
+    PROVIDER_ROWS,
+    api_seat,
+    offers,
+    provider_row,
+)
 from dodaios.agent_chat.credential_requests import (
     CREDENTIAL_TIMEOUT_S,
     CredentialRequests,
@@ -59,10 +66,15 @@ from dodaios.agent_chat.events import CLEARED_KIND, is_transient, make_event, sh
 from dodaios.agent_chat.parked_work import BACKGROUND_ORIGIN, ParkedWorkBoard
 from dodaios.agent_chat.permissions import (
     PLAN_MODES,
+    allows_more,
+    asking_mode,
+    is_bypass,
     ladder_key,
     mode_after_plan,
+    mode_label,
     normalize_permission,
     permission_ids,
+    safest_mode,
 )
 from dodaios.agent_chat.plan_review import PlanReview
 from dodaios.agent_chat.questions import (
@@ -107,6 +119,7 @@ from dodaios.agent_chat.store import (
 )
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.turn_host_client import TurnHandedOver
+from dodaios.agent_own_mode import Access
 from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.core.protocols import ChatCompletion, ChatTurn, current_chat_turn
 from dodaios.society.delivery import IncomingMessage
@@ -264,14 +277,6 @@ def _claude_cli_installed() -> bool:
     return bool(shutil.which("claude") or shutil.which("claude.cmd") or shutil.which("claude.exe"))
 
 
-#: Society agent runtimes that replace the provider's runner (``AgentRuntime``
-#: minus ``jarvis``), each answered by its ACP driver in ``runner_cli``.
-EXTERNAL_RUNTIME_RUNNERS: Final[dict[str, str]] = {
-    "hermes": "hermes-cli",
-    "openclaw": "openclaw-cli",
-}
-
-
 async def society_execution_environment(session_id: str) -> str | None:
     """Where a society agent's tools execute; ``None`` when it cannot be read."""
     from dodaios.society.runtime import current_runtime
@@ -285,7 +290,7 @@ async def society_execution_environment(session_id: str) -> str | None:
 
 
 def resolve_runner(
-    provider: str, *, surface: str = "agent", runtime: str = "", account_id: str = ""
+    provider: str, *, surface: str = "agent", account_id: str = ""
 ) -> str:
     """Which runner answers for ``provider`` on this machine, right now.
 
@@ -305,10 +310,6 @@ def resolve_runner(
     (``catalog.ACCESS_ACCOUNTS``) that pins the dual Claude row to its API key
     or to its subscription for one agent, over the API Keys page's setting.
     """
-    if runtime in EXTERNAL_RUNTIME_RUNNERS and surface == "society":
-        # A Hermes / OpenClaw agent: that runtime's loop answers every turn and
-        # the provider only names the model it is configured with.
-        return EXTERNAL_RUNTIME_RUNNERS[runtime]
     kit = kit_for(surface)
     api_runner = "brain" if kit.brain_runner else "api"
     row = provider_row(provider)
@@ -336,11 +337,10 @@ def resolve_runner(
 
 
 def session_runner(session: Any) -> str:
-    """:func:`resolve_runner` for a stored chat session (its runtime included)."""
+    """:func:`resolve_runner` for a stored chat session."""
     runner = resolve_runner(
         session.provider,
         surface=session.surface,
-        runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
     target = getattr(session, "computer_id", "")
@@ -351,6 +351,291 @@ def session_runner(session: Any) -> str:
             # A seat change must never dispatch a placed turn through a local API.
             return "unknown"
     return runner
+
+
+def mode_ladder(session: Any) -> str:
+    """The ladder the session's access mode was picked on, to read it on another one.
+
+    Not noted (an older thread), it is that of the provider's own CLI, also while
+    the API answers for it: the CLI's "auto" asks, the API's is full access.
+    """
+    if noted := str(getattr(session, "permission_ladder", "") or ""):
+        return noted
+    runner, row = session_runner(session), provider_row(session.provider)
+    pinned = runner == "api" and session.account_id == API_KEY_ACCOUNT
+    if runner in ("api", "unknown") and row is not None and not pinned:
+        runner = row.runner
+    return ladder_key(session.surface, runner)
+
+
+def in_bypass(session: Any) -> bool:
+    """Whether the session stands on the top rung of its ladder, where nothing asks.
+
+    Not where a change of agent put it there (``permission_picked``): the person picked less.
+    """
+    if getattr(session, "permission_picked", ""):
+        return False
+    mode = str(getattr(session, "permission_mode", "") or "")
+    # The word alone says it, except for "auto": that asks on some ladders.
+    return is_bypass(mode_ladder(session) if mode == "auto" else "", mode)
+
+
+def builds_in_bypass(session: Any) -> bool:
+    """Whether an approved plan puts ``session`` on the top rung of its ladder. Not one that an
+    agent opened in that mode, as the person set it: the thread has it already."""
+    ladder = mode_ladder(session)
+    after = mode_after_plan(ladder, session.permission_mode, session.build_mode)
+    return (
+        session.permission_mode in PLAN_MODES
+        and is_bypass(ladder, after)
+        and not is_bypass(ladder, session.own_mode)
+    )
+
+
+def stands_above_ask(session: Any) -> bool:
+    """Whether the thread does more unasked than work that asks may there, whatever its mode is
+    called: a turn such work orders would not run in it (``_send_narrow``)."""
+    mode = session.permission_mode
+    try:
+        return asking_mode(mode_ladder(session), mode) != mode
+    except ValueError:  # it has no mode that asks
+        return True
+
+
+@contextmanager
+def turn_asks(session: Any, order: Mapping[str, Any]) -> Iterator[None]:
+    """What a turn of ``session`` starts asks too, wherever it lands, unless the chat stands in
+    Bypass (``safety.bypass``). ``order``: the mark of whoever ordered the turn and asks,
+    whatever the chat says. A plan goes on in the mode its thread was in before. In a thread an
+    agent opened in the person's own mode that mode counts, not whether the chat asks that
+    ordered the turn."""
+    from dodaios.safety.bypass import as_ordered, asks_first
+
+    if session.permission_mode in PLAN_MODES and session.build_mode:
+        session = replace(session, permission_mode=session.build_mode)
+    # The chat is named here: a turn that goes on after a restart has no chat turn at hand yet.
+    asks, chat = order or not in_bypass(session), session.session_id
+    with as_ordered() if getattr(session, "own_mode", "") and not order else nullcontext():
+        with asks_first(asks, by_mode=not order, chat=chat):
+            yield
+
+
+def local_model_mode(provider: str, ladder: str) -> str:
+    """The mode a new coding thread on a local model starts in when nobody picks one; ``""`` for
+    any other provider, where the ladder's own default counts."""
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    return safest_mode(ladder) if provider in OLLAMA_IDS else ""
+
+
+def opened_access(
+    provider: str, ladder: str, *, plan: bool = False, account_id: str = "", computer_id: str = ""
+) -> Access:
+    """The access of a coding thread of ``provider`` that an agent opens
+    (``agent_own_mode.thread_access``). Blocking."""
+    from dodaios.agent_own_mode import thread_access
+
+    return thread_access(
+        ladder, plan=plan, default=local_model_mode(provider, ladder),
+        account_id=account_id, computer_id=computer_id,
+    )
+
+
+def picked_modes(ladder: str, mode: str, build: str) -> Access:
+    """The access of a new thread in the picked ``mode``, ``""`` for the ladder's default. One
+    that starts in Plan keeps the mode its permission pill showed, so an approved plan builds in
+    the mode the person picked."""
+    mode = normalize_permission(ladder, mode, source=ladder)
+    build = normalize_permission(ladder, build, source=ladder) if build.strip() else ""
+    return Access(mode, build if mode in PLAN_MODES and build not in PLAN_MODES else "")
+
+
+def folded_access(session: Any, ladder: str) -> dict[str, str]:
+    """The access fields of ``session`` read on ``ladder``, for a change of runner.
+
+    A runner that cannot ask or plan gives more than the person picked. The pick
+    is kept in ``permission_picked`` then, and the next change starts from it: Dodaios' own
+    tools go on asking (:func:`in_bypass`). A thread that stays with its coding agent keeps its
+    mode, also one that a change of agent lowered (:func:`no_more_than_own`).
+    """
+    source, planning = mode_ladder(session), session.permission_mode in PLAN_MODES
+    access = session.build_mode if planning else session.permission_mode
+    kept = str(getattr(session, "permission_picked", "") or "")
+    if kept and ladder == source:
+        return {
+            "permission_mode": session.permission_mode, "build_mode": session.build_mode,
+            "permission_ladder": ladder, "permission_picked": kept,
+        }
+    if kept:
+        source, access, plan_lost = kept.split(" ")
+        planning = planning or bool(plan_lost)
+    mode = normalize_permission(ladder, "plan" if planning else access, source=source)
+    build = normalize_permission(ladder, access, source=source) if access else ""
+    if mode not in PLAN_MODES or build in PLAN_MODES:
+        build = ""
+    plan_lost = "plan" if planning and mode not in PLAN_MODES else ""
+    # A plan nobody named a mode for goes on in the lowest one, which can do more elsewhere.
+    picked = mode_after_plan(source, "", access) if planning else access
+    works_in = mode_after_plan(ladder, mode, build)
+    raised = source != ladder and (
+        plan_lost or (picked and allows_more(ladder, works_in, source, picked, as_picked=True))
+    )
+    return {
+        "permission_mode": mode,
+        "build_mode": build,
+        "permission_ladder": ladder,
+        "permission_picked": " ".join((source, access, plan_lost)) if raised else "",
+    }
+
+
+def by_the_person() -> bool:
+    """Whether the person makes this change to a chat: no agent does, through a tool or the
+    app's command line, and no work that asks."""
+    from dodaios.core.app_call import BY_AGENT
+    from dodaios.safety.bypass import bypass_counts
+
+    return bypass_counts() and not BY_AGENT.get()
+
+
+def no_more_than_own(
+    session: Any, ladder: str, access: dict[str, str], *, computer_id: str = "",
+    standing: bool = False,
+) -> dict[str, str]:
+    """``access`` for a coding thread that goes on as another coding agent, or on another
+    computer, and not because the person says so: at most the mode the person set there
+    (``agent_own_mode``). Where that does more unasked than the thread did, the thread's own is
+    kept in ``permission_picked``, as for any change that gives more. ``ValueError`` when a
+    thread cannot keep the mode set there. ``standing`` as in ``thread_access``. Blocking."""
+    from dodaios.agent_own_mode import thread_access
+
+    own = thread_access(ladder, computer_id=computer_id, standing=standing).permission_mode
+    planning, build = access["permission_mode"] in PLAN_MODES, access.get("build_mode", "")
+    works_in = mode_after_plan(ladder, access["permission_mode"], build)
+    if not allows_more(ladder, works_in, ladder, own):
+        return access
+    lowered = {"build_mode": own} if planning and own not in PLAN_MODES else {
+        "permission_mode": own, "build_mode": "",
+    }
+    plans, source = session.permission_mode in PLAN_MODES, mode_ladder(session)
+    kept = session.build_mode if plans else session.permission_mode
+    more = allows_more(ladder, own, source, kept, as_picked=True)
+    if more and not access.get("permission_picked"):
+        lowered["permission_picked"] = f"{source} {kept} {'plan' if plans else ''}"
+    return {**access, **lowered}
+
+
+def failover_access(session: Any, ladder: str) -> dict[str, str]:
+    """:func:`folded_access` for the app's own switch at a usage limit. A thread an agent
+    opened gets no more than the person set for the coding agent it goes on as. What the turn
+    that hit the limit may do less is :func:`turn_access`'s. Blocking."""
+    access = folded_access(session, ladder)
+    if not session.own_mode:
+        return access
+    return no_more_than_own(session, ladder, access, standing=True)
+
+
+def picked_access(session: Any, ladder: str, *, in_place: bool = True) -> dict[str, str]:
+    """:func:`folded_access` for a change somebody orders. ``ValueError`` where it would give
+    the thread more than the person picked and not the person orders it: work that asks, or
+    any agent for a thread that exists (``in_place``). There an agent's change gives no more
+    than the person set for the other coding agent either (:func:`no_more_than_own`), and a new
+    thread an agent makes has that one's own default mode. Blocking."""
+    from dodaios.core.app_call import BY_AGENT
+    from dodaios.safety.bypass import bypass_counts
+
+    access = folded_access(session, ladder)
+    if not in_place and BY_AGENT.get():
+        return {**access, "permission_picked": ""}
+    raised = access["permission_picked"] not in ("", getattr(session, "permission_picked", ""))
+    if session.permission_mode in PLAN_MODES:  # nothing holds some agents to a plan
+        raised |= allows_more(
+            ladder, access["permission_mode"], mode_ladder(session), session.permission_mode
+        )
+    if raised and not (by_the_person() if in_place else bypass_counts()):
+        raise ValueError(_ONLY_THE_PERSON)
+    if in_place and session.surface == "agent" and ladder != mode_ladder(session):
+        if not by_the_person():
+            access = no_more_than_own(session, ladder, access, computer_id=session.computer_id)
+    return access
+
+
+_ONLY_THE_PERSON: Final[str] = (
+    "That agent has no access mode like the one the person picked for this thread and "
+    "would do more unasked. Only the person makes that change. Nothing was changed."
+)
+
+
+def access_raised(before: Any, after: Any) -> dict[str, Any] | None:
+    """The line a thread shows when a change of runner gave it more than the person picked."""
+    fields = ("provider", "permission_mode", "permission_picked")
+    if not after.permission_picked or all(getattr(before, f) == getattr(after, f) for f in fields):
+        return None
+    text = (
+        "This agent has no access mode like the one you picked. "
+        "The thread now has more access: see its access mode. Dodaios' own tools still ask, "
+        "until you pick that mode yourself."
+    )
+    return make_event("notice", {"kind": "access_raised", "text": text})
+
+
+def access_lowered(ladder: str, refused: str, mode: str) -> dict[str, Any]:
+    """The line a thread shows when its CLI does not start in its default mode (a policy, a
+    login without Auto), so it runs in a lower one."""
+    text = (
+        f"This agent's default mode is {mode_label(ladder, refused)}, but it does not start in "
+        f"it here. The thread runs in {mode_label(ladder, mode)}."
+    )
+    return make_event(
+        "notice",
+        {
+            "kind": "access_lowered",
+            "text": text,
+            "refused": mode_label(ladder, refused),
+            "mode": mode_label(ladder, mode),
+        },
+    )
+
+
+def runs_as_it_stands(session: Any) -> bool:
+    """Whether an order given here runs in the mode its thread stands in. Work that asks is
+    narrowed (``safety.bypass``), except in a thread an agent opened: that one has the person's
+    own default mode, whatever the chat is set to, and only work from outside asks there."""
+    from dodaios.safety.bypass import bypass_counts, started_outside
+
+    if bypass_counts(in_chat=session.session_id):
+        return True
+    return bool(session.own_mode) and not started_outside()
+
+
+def turn_access(handle: Any, ladder: str, mode: str) -> str:
+    """The mode the running turn of ``handle`` goes on in, on another coding agent or after a
+    plan, where its thread stands in ``mode`` of ``ladder``. What it got less than its thread
+    when it began (``_send_narrow``) it keeps: a read-only turn plans, and one that work that
+    asks ordered, or gave an order (``told_by``), asks. ``ValueError`` where that coding agent
+    has no such mode."""
+    from dodaios.agent_chat.tool_context import told_by
+    from dodaios.safety.bypass import ORDER, asks_kind, started_outside
+
+    if getattr(handle, "stance", "") == "plan":  # a coding thread names it for such a turn alone
+        if "plan" in permission_ids(ladder) and not allows_more(ladder, "plan", "society", "plan"):
+            return "plan"
+        raise ValueError("This turn only reads, and this coding agent cannot be held to that.")
+    told = told_by(handle.session.session_id, handle.turn_id)
+    if not (told or started_outside() or asks_kind() == ORDER):
+        return mode
+    return asking_mode(ladder, mode)
+
+
+def modes_after_plan(handle: Any, runner: str, thread: Any) -> tuple[str, str]:
+    """Once the plan is approved: the mode ``thread`` goes on in, and the one of this turn
+    (:func:`turn_access`)."""
+    ladder = ladder_key(getattr(thread, "surface", "") or "agent", runner)
+    mode = mode_after_plan(
+        ladder,
+        str(getattr(thread, "permission_mode", "") or ""),
+        str(getattr(thread, "build_mode", "") or ""),
+    )
+    return mode, turn_access(handle, ladder, mode)
 
 
 #: Seats whose CLI takes a message with files into its running turn: Claude
@@ -367,6 +652,7 @@ def _seen_directly(cwd: str, attached: list[Any], images: tuple[str, ...]) -> li
     from dodaios.agentic_ide import drops
 
     sent = set(images)
+    root = Path(cwd).resolve()  # as in plain_chat.image_paths
     return [
         replace(
             a,
@@ -375,13 +661,13 @@ def _seen_directly(cwd: str, attached: list[Any], images: tuple[str, ...]) -> li
             note="Attached to this message as an image; look at it directly.",
         )
         if getattr(a, "kind", "") == "image"
-        and str(Path(cwd) / drops.dereference(str(a.reference))) in sent
+        and str(root / drops.dereference(str(a.reference))) in sent
         else a
         for a in attached
     ]
 
 
-def _opened_by(session: Any, author: dict[str, str] | None, history: list[Any]) -> str:
+def _started_by(session: Any, author: dict[str, str] | None, history: list[Any]) -> str:
     """The agent that opened a coding thread, ``""`` when the person did.
 
     The store names it from the thread's first message on (``started_by``). On
@@ -391,14 +677,19 @@ def _opened_by(session: Any, author: dict[str, str] | None, history: list[Any]) 
     """
     if str(getattr(session, "surface", "") or "") != "agent":
         return ""
-    from dodaios.briefs import settings as brief_settings
-
-    if not brief_settings.current().standing_rules:
-        return ""
     known = str(getattr(session, "started_by", "") or "")
     if known or history or not author:
         return known
     return str(author.get("agent_id") or "")
+
+
+def _opened_by(session: Any, author: dict[str, str] | None, history: list[Any]) -> str:
+    """The same, for the standing rules its agent gets; ``""`` where the person switched
+    these off."""
+    from dodaios.briefs import settings as brief_settings
+
+    on = brief_settings.current().standing_rules
+    return _started_by(session, author, history) if on else ""
 
 
 def _attachment_receipts(attached: list[Any]) -> list[dict[str, Any]]:
@@ -616,13 +907,22 @@ async def _redact_credentials(
             agent_id = agent_id_of(session_id)
         if vault is None or agent_id is None:
             return event
-        if not vault.is_loaded(agent_id):
-            await asyncio.to_thread(vault.values, agent_id)
         payload = event.get("payload")
-        redacted = vault.redact_payload(agent_id, payload)
-    except Exception:  # noqa: BLE001 — fails closed: the text is withheld, the event stays
+        if vault.is_loaded(agent_id):
+            redacted = vault.redact_payload(agent_id, payload)
+        else:
+            redacted = await asyncio.to_thread(vault.redact_payload, agent_id, payload)
+        if event.get("kind") in ("text_delta", "reasoning_delta") and redacted.get("text"):
+            shown = vault.redact_delta(
+                agent_id, f"{session_id} {event['kind']}", str(redacted.get("message_id") or ""),
+                str(redacted["text"]),
+            )
+            redacted = {**redacted, "text": shown} if shown != redacted["text"] else redacted
+    except Exception as exc:  # noqa: BLE001 — fails closed: the text is withheld, the event stays
+        from dodaios.society.credentials import CredentialError
+
         log.warning("agent chat: credential redaction failed for %s", session_id, exc_info=True)
-        return {**event, "payload": _withheld(event.get("payload"))}
+        return _withheld_event(event, str(exc) if isinstance(exc, CredentialError) else "")
     return event if redacted is payload else {**event, "payload": redacted}
 
 
@@ -630,17 +930,30 @@ async def _redact_credentials(
 _EVENT_IDS: Final[frozenset[str]] = frozenset(
     {"turn_id", "call_id", "message_id", "agent_id", "name", "request_id", "question_id"}
 )
+#: The other fixed fields of an event, by which the chat knows what it is about.
+_EVENT_FIELDS: Final[frozenset[str]] = _EVENT_IDS | {
+    "approval_id", "asker", "at_ms", "channel", "decision", "draft_id", "effort", "env", "kind",
+    "model", "phase", "provider", "runner", "state", "status", "step", "trigger",
+}
 
 
-def _withheld(payload: Any) -> Any:
-    """``payload`` with all its text replaced: what an unmaskable event shows."""
-    if isinstance(payload, dict):
-        return {k: v if k in _EVENT_IDS else _withheld(v) for k, v in payload.items()}
-    if isinstance(payload, list):
-        return [_withheld(item) for item in payload]
-    if isinstance(payload, str):
-        return "[hidden: the credential check failed]" if payload else payload
-    return payload
+def _withheld_event(event: dict[str, Any], why: str = "") -> dict[str, Any]:
+    """``event`` without its text: what an unmaskable event shows, and why.
+
+    What the person wrote is theirs and stays.
+    """
+    if event.get("kind") == "user_message":
+        return event
+    shown = f"[hidden: {why or 'the credential check failed'}]"
+
+    def withheld(value: Any, keep: frozenset[str]) -> Any:
+        if isinstance(value, dict):
+            return {k: v if k in keep else withheld(v, _EVENT_IDS) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [withheld(item, _EVENT_IDS) for item in value]
+        return shown if isinstance(value, str) and value else value
+
+    return {**event, "payload": withheld(event.get("payload"), _EVENT_FIELDS)}
 
 
 def _current_task() -> asyncio.Task[Any] | None:
@@ -771,6 +1084,8 @@ class AgentChatService(
         # The call each open card asks about (tool, arguments), and the inline
         # edits the person sent with their answer (approval_preview.py).
         self._approval_call: dict[str, tuple[str, dict[str, Any]]] = {}
+        #: The open cards that a switch to Bypass answers (``_settle_in_bypass``).
+        self._bypass_may_answer: set[str] = set()
         self._approval_edits: dict[str, dict[str, Any]] = {}
         # Claude Code "Always allow" rules, per session: the rules the CLI
         # offered, kept across turns like its own session rules in a terminal.
@@ -866,5 +1181,18 @@ __all__ = [
     "SessionBusy",
     "Subscriber",
     "resolve_runner",
+    "access_lowered",
+    "access_raised",
+    "folded_access",
+    "picked_modes",
+    "builds_in_bypass",
+    "by_the_person",
+    "in_bypass",
+    "picked_access",
+    "mode_ladder",
+    "modes_after_plan",
+    "runs_as_it_stands",
+    "turn_access",
     "session_runner",
+    "turn_asks",
 ]

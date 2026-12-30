@@ -11,14 +11,17 @@ The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
 ``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
-``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
-them selects these tests.
+``dodaios.folio.review``, ``dodaios.folio.established`` and
+``dodaios.folio.decisions``; a change to any of them selects these tests.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from dodaios.folio import choice, decisions
 from tests.folio_world import claims, oracles, worlds
 from tests.folio_world.driver import Trace
 
@@ -37,26 +40,38 @@ def _seeds(name: str) -> list[Trace]:
 # ------------------------------------------------------------------ choice (#2346)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: choice by learning progress")
 def test_runs_go_to_learnable_cells_and_leave_noise_alone() -> None:
     """#2346. Of the runs the rule chooses, the learnable cells get clearly more than the
-    cells that are a coin flip (:data:`.claims.LEARN_OVER_NOISE`). On ``main`` the rule
-    prefers the least certain cell, so it feeds the coin flips."""
+    cells that are a coin flip (:data:`.claims.LEARN_OVER_NOISE`). The rule of December
+    2026 preferred the least certain cell, so it fed the coin flips."""
     assert _all(claims.learnable_over_noise, _seeds("learn_or_noise")) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: decaying work returns")
 def test_decaying_work_is_returned_to() -> None:
-    """#2346. A skill that slips while left alone is practised again before it is lost. On
-    ``main`` a mastered cell is skipped for good while anything else is free."""
+    """#2346. A skill that slips while left alone is practised again before it is lost. The
+    rule of December 2026 skipped a mastered cell for good while anything else was free."""
     assert claims.decay_returned_to(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: one start in five by lot")
 def test_about_one_start_in_five_is_drawn_by_lot() -> None:
     """#2346. Of the runs Folio starts by itself, one in five is drawn by lot and marked
     ``explored``, within :data:`.claims.LOT_TOLERANCE`."""
     assert claims.lot_share(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
+
+
+def test_a_resting_kind_of_work_is_never_chosen() -> None:
+    """#2346. A kind of work whose newest 6 runs never merged as built rests for 14 days,
+    and nothing of it starts by itself meanwhile, by the rule or by the lot.
+
+    Folio's rule leaves work that shows no progress to the lot, so a resting kind is seldom
+    one it would start: on seed 1 nothing rests, on seed 2 starting resting work anyway
+    breaks nothing, on seeds 3 and 4 it does. So the claim is judged on each of the four
+    baseline seeds, and the case it judges, a resting kind with a proposal Folio would
+    start but for that rest, must occur on them."""
+    traces = [worlds.run("mixed", seed) for seed in worlds.BASELINE_SEEDS]
+    held = sum(claims.cells_rested(trace) for trace in traces)
+    assert held > 0, "no kind of work rested that Folio would have started: vacuous"
+    assert _all(claims.resting_cells_never_chosen, traces) == []
 
 
 def test_a_resting_source_is_never_chosen() -> None:
@@ -253,3 +268,54 @@ def test_every_run_removes_its_worktree(name: str) -> None:
     trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
     assert trace.judged, "the judge never ran: the scenario would be vacuous"
     assert claims.worktrees_removed(trace) == []
+
+
+# ------------------------------------------------------------------ the decision log (#2347)
+
+
+def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
+    """#2347. Every run Folio chose by itself left one decision with everything the rule
+    read (what it could have chosen, the record of each kind of work, the open goals, the
+    moment and the seed of the lot) and how the run ended, none the person sealed did; and
+    Folio's own rule, replayed on what each decision stored, makes the same choice with the
+    same reason every time, given the seed, and picks the same on every decision it did not
+    draw by lot without it."""
+    lives, outages = _seeds("busy_life"), _seeds("outage")
+    for trace in lives:
+        assert any(start.sealed for start in trace.starts), "the person sealed nothing"
+        log = claims.log_of(trace)
+        assert any(len({item.project for item in d.offered}) > 1 for d in log), (
+            "no decision offered work of two projects: the place of a project is never read"
+        )
+        assert sum(1 for d in log if len(d.offered) > 1) >= 100, "too few real alternatives"
+        reasons = {d.reason for d in log}
+        assert {"lot", "goal_level", "goal_source", "losing", "mastered", "order"} <= reasons
+        assert reasons & set(choice.LEARNING_REASONS), "no kind of work still being learned won"
+        assert any(
+            d.lot and decisions.current(replace(d, seedless=True)) != d.proposal for d in log
+        ), "no draw picked what the rule would not: the seed is never needed"
+        assert any(item.settled > decisions.WINDOW for d in log for item in d.offered), (
+            "no kind of work had runs beyond the window: its counts are never read"
+        )
+        assert {d.outcome for d in log} >= {"clean", "corrected", "closed", "failed", "declined"}
+        # What the world saw Folio know (not what the log says): the cases the log must keep.
+        store = claims.store_of(trace)
+        goals = {goal.id: goal for goal in store.goals(limit=100_000)}
+        homes = {p.id: p.project for p in store.proposals(limit=100_000)}
+        knew = [(start, trace.knew[start.run]) for start in claims.chosen(trace)]
+        assert any({goals[g].project for g in k.goals} - {s.project} for s, k in knew), (
+            "no goal was open in a project that was offered but not chosen"
+        )
+        assert any(
+            goal.state != "open"
+            and 0 < goal.settled_ms < trace.moments[s.step]
+            and goal.project in {homes[p] for p, _place in k.offered}
+            for s, k in knew
+            for goal in goals.values()
+        ), "no goal had ended in an offered project: an ended goal could pass for open"
+        assert any(k.fields for _s, k in knew), "no reason had fields"
+    for trace in outages:
+        assert any(d.outcome == "stopped" for d in claims.log_of(trace)), "no run was held"
+    traces = [*lives, *outages]
+    assert _all(claims.decisions_logged, traces) == []
+    assert _all(claims.replay_reproduces, traces) == []

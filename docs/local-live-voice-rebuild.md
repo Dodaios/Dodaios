@@ -2,7 +2,10 @@
 
 - **Status:** Accepted 2026-10-01. P0 (measurement) done on Windows/NVIDIA
   and Linux CPU, Mac pending hardware; P1 (engine core) built and measured,
-  see section 12. P2 (Dodaios integration) is next.
+  see section 12. P2 (Dodaios integration) is built, with open gate items
+  (section 6). Of P5, the `local-realtime` id already runs the new provider and
+  the old provider class (`openai_realtime.py`, section 9) is gone; the old engine
+  (`dodaios/realtime/local_server/`) and its routes are still in the tree.
 - **Date:** 2026-10-01
 - **Decision record:** [ADR-0037](adr/0037-dodaios-owned-local-voice-engine.md)
 - **Supersedes:** the recovery plan in
@@ -312,6 +315,7 @@ Adapter to worker: `hello{protocol, app_version}`,
 `session.open{id, instructions, language, tools, history, turn_pause_ms}`,
 audio frames, `response.request{language}`, `tool.result{call_id, result}`,
 `text{content, kind}`, `interrupt`, `truncate{audio_end_ms}`,
+`say{line, content, language}` (a fixed line, without the model),
 `session.update{instructions?, tools?, language?}`, `session.close`,
 `selftest{suite}`, `shutdown`.
 
@@ -319,7 +323,8 @@ Worker to adapter: `hello{protocol, capabilities, engines}`,
 `state{phase, stage, progress, eta_s, reason}`, `speech_started`,
 `transcript.input{partial|final, text, language, voiced_ms}`,
 `transcript.output{delta}`, audio frames, `tool.call{call_id, name, args}`,
-`response.done{status}`, `interrupted{self_initiated}`,
+`response.done{status}`, `say.started{line}`, `say.done{line, ok}`,
+`interrupted{self_initiated}`,
 `usage{input_text, output_text}`, `metrics{turn_id, stage timings}`,
 `error{code, message, recoverable}`.
 

@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_own_mode import OWN_SETTINGS
+
 _log = logging.getLogger(__name__)
 
 #: The placeholder an argument template carries where the pick belongs.
@@ -52,6 +54,11 @@ _CHAT_PLACE: Final[tuple[tuple[str, str], ...]] = (
     (
         "in the chat the CLI cannot ask back, so they are declined and reported",
         "in a pane the CLI asks in its own terminal",
+    ),
+    ("Runs without asking", "Ask before acting"),
+    (
+        "Grok cannot ask back in a chat, so tools run.",
+        "Grok asks in its own terminal before a tool runs.",
     ),
 )
 
@@ -109,6 +116,8 @@ class LaunchPicks:
 
     def permission_argv(self, mode: str) -> tuple[str, ...] | None:
         """The flags for ``mode``, or None when this CLI does not know it."""
+        if mode == OWN_SETTINGS:
+            return ()
         for name, argv in self.permission_args:
             if name == mode:
                 return argv
@@ -174,7 +183,7 @@ def default_effort(agent: str) -> str:
 
 
 def default_permission(agent: str) -> str:
-    """Use the shared autonomous default when the CLI can express it."""
+    """Use the shared safe default when the CLI can express it."""
     picks = picks_for(agent)
     if picks is not None and (key := _ladder_key(picks)):
         from dodaios.agent_chat.permissions import default_permission as chat_default
@@ -183,6 +192,36 @@ def default_permission(agent: str) -> str:
         if picks.permission_argv(mode) is not None:
             return mode
     return ""
+
+
+def asking_permission(agent: str, mode: str = "") -> str:
+    """The mode of a pane that work from outside opens: ``mode``, unless that does more unasked
+    than the CLI's own that asks, which also counts for none.
+
+    Raises ``ValueError`` when the CLI offers none at launch.
+    """
+    from dodaios.agent_chat.permissions import PLAN_MODES, allows_more, is_bypass
+
+    picks = picks_for(agent)
+    if picks is None:
+        return ""
+    ladder = _ladder_key(picks)
+    for asks, _ in picks.permission_args:
+        if asks not in PLAN_MODES and not is_bypass(ladder, asks):
+            more = not mode or allows_more(ladder, mode, ladder, asks, as_picked=True)
+            return asks if more else mode
+    raise ValueError(
+        f"This work came from outside, so it asks before it acts, and {agent} has no such mode. "
+        "Nothing was started. Pick a coding agent that asks."
+    )
+
+
+def in_bypass(agent: str, mode: str) -> bool:
+    """Whether a pane of ``agent`` in ``mode`` stands on the top rung, where nothing asks."""
+    from dodaios.agent_chat.permissions import is_bypass
+
+    picks = picks_for(agent)
+    return picks is not None and is_bypass(_ladder_key(picks), mode)
 
 
 def normalize_effort(agent: str, level: str | None) -> str:
@@ -199,17 +238,23 @@ def normalize_effort(agent: str, level: str | None) -> str:
 
 
 def normalize_permission(agent: str, mode: str | None) -> str:
-    """Use the autonomous default for an omitted mode; validate explicit picks.
+    """Use the shared safe default for an omitted mode; validate explicit picks.
+
+    A pane an agent opens has that CLI's own default instead
+    (``agent_own_mode.pane_start``). One that work from outside starts asks.
 
     Reject unknown explicit choices so a later normalization cannot mistake
-    a discarded choice for an omitted one and widen it to Bypass.
+    a discarded choice for an omitted one and silently alter its permissions.
     """
     picks = picks_for(agent)
     wanted = (mode or "").strip()
     if picks is None:
         return ""
     if not wanted:
-        return default_permission(agent)
+        from dodaios.safety.bypass import started_outside
+
+        default = default_permission(agent)
+        return asking_permission(agent, default) if started_outside() else default
     if picks.permission_argv(wanted) is None:
         raise ValueError(f"Unsupported permission mode {wanted!r} for {agent}")
     return wanted
@@ -570,11 +615,13 @@ def permission_modes(agent: str) -> list[dict[str, str]]:
 
 
 def _in_a_pane(mode: dict[str, str]) -> dict[str, str]:
-    """The ladder's sentence, retold for a pane (see :data:`_CHAT_PLACE`)."""
-    text = mode.get("description", "")
+    """The ladder's words, retold for a pane (see :data:`_CHAT_PLACE`)."""
+    told = dict(mode)
     for chat, pane in _CHAT_PLACE:
-        text = text.replace(chat, pane)
-    return {**mode, "description": text}
+        told = {key: text.replace(chat, pane) for key, text in told.items()}
+    if told != mode:  # its translation still says it for a chat
+        told.pop("text_key", None)
+    return told
 
 
 #: The levels any model takes on a CLI that checks them per model.

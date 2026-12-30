@@ -131,14 +131,38 @@ describe("Memory trust", () => {
     expect(JSON.parse(String(put?.init?.body))).toEqual({ scope: "work" });
   });
 
+  it("marks a memory as private and takes the mark back", async () => {
+    stubFetch();
+    renderView();
+    fireEvent.click(await screen.findByText("I live in Berlin."));
+    const [inspector] = await screen.findAllByTestId("vault-inspector");
+    fireEvent.click(within(inspector).getByText("Mark as private"));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/items/m1/sensitive") && c.init?.method === "PUT")).toBe(true));
+    const put = calls.find((c) => c.url.endsWith("/items/m1/sensitive"));
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ sensitive: true });
+    cleanup();
+    ITEMS[1].sensitivity = "sensitive";
+    renderView();
+    fireEvent.click(await screen.findByText("I lead the design team."));
+    const [marked] = await screen.findAllByTestId("vault-inspector");
+    expect(within(marked).getByText("Not private")).toBeTruthy();
+    ITEMS[1].sensitivity = "normal";
+  });
+
   it("links a learned memory to its message and an imported one to nothing", async () => {
     stubFetch();
     useEventStore.setState({ activeSection: "memory" });
     renderView();
     fireEvent.click(await screen.findByText("I live in Berlin."));
     const [inspector] = await screen.findAllByTestId("vault-inspector");
+    // The message is on screen, so nothing keeps looking for it after the test.
+    const message = document.body.appendChild(document.createElement("p"));
+    message.dataset.messageId = "u-41";
+    message.scrollIntoView = vi.fn();
     fireEvent.click(within(inspector).getByTestId("vault-source-link"));
     expect(useEventStore.getState().activeSection).toBe("chats");
+    expect(message.getAttribute("data-memory-source")).toBe("true");
+    message.remove();
 
     cleanup();
     renderView();

@@ -50,8 +50,9 @@ After the tier is known:
   shipped default is `bypass`: an `ask` call arms an approval ticket and the
   executor approves it at once, unless a scoped authorizer answered first. A
   chat with its own approval stance (`approval_ref`) is exempt from that.
-- Society agents keep their own `require_approval` rules effective in bypass
-  (`society/surface.py`, `requires_explicit_approval`).
+- Society agents keep their own `require_approval` rules (`society/surface.py`,
+  `requires_explicit_approval`), in every mode but bypass (see the
+  amendment "Bypass asks nothing" below).
 
 ### What it sees
 
@@ -159,9 +160,10 @@ question and the timeline can then say why this one call is different.
 ### Bypass stays the default
 
 Bypass is the product default and this proposal does not change what bypass
-approves today. Origin escalation is a separate, narrow class, in the same
-family as the two confirmations that already survive bypass (society
-`require_approval` rules and plausibility-forced confirmations). One setting
+approves today. Origin escalation is a separate, narrow class. When this was
+written, two confirmations still survived bypass (society `require_approval`
+rules and plausibility-forced confirmations); since the amendment "Bypass asks
+nothing" none does, so in bypass `ask` below would only record. One setting
 decides what it does:
 
 - `audit` — the call runs; the origin is recorded on the event and shown in
@@ -269,12 +271,36 @@ A calling layer declares that its calls run without the owner with
 `config_snapshot["autonomy_origin"]` (`routine`, `trigger`, `watchdog`, `agent`)
 or the `autonomy_origin(...)` block. For those calls only, a `recoverable` or
 `irreversible` action needs an approval unless the owner's whitelist or a
-standing rule covers it. Bypass never answers it, and with nobody to ask the
-call ends as `approval_unavailable`. A call the owner started directly has no
-origin and keeps today's behaviour. The routine runner and the scheduled tool
-step declare `routine`. A layer that runs calls on its own (an event-trigger
-input, the watchdog) sets its origin and calls `blocking_for_job` before it
-repairs or re-queues work.
+standing rule covers it, or it runs in Bypass (next paragraph). With nobody to
+ask the call ends as `approval_unavailable`; an agent's chat turn and a workflow
+step also park the exact call in the approval queue, and a yes runs that call
+once (`society/parked_calls.py`). The marker crosses the MCP boundary of a CLI seat
+with the turn (`agent_chat/tool_context.py`) and travels with a message or an
+assignment to another agent. A run declared `LOOK_ONLY` asks for
+anything that is not a look, and neither the whitelist nor a rule covers that. A
+call the owner started directly has no origin and keeps today's behaviour. The
+routine runner, the repeating prompt of a thread and the scheduled tool step
+declare `routine`. A layer that runs calls on its own (an event-trigger
+input, the watchdog, a workflow no person started) sets its origin and calls
+`blocking_for_job` before it repairs or re-queues work.
+
+**Bypass asks nothing** (owner, 2026-12-27). Bypass, of a chat or of the app, is
+the owner's word for every question: this rule, a hard limit, a doubtful
+transcript, a fixed-human tool, an agent's own ask-first rule. A routine, a
+scheduled task, a workflow, a repair or a teammate's work that the owner set up
+or started and that runs in Bypass therefore runs without a question, and the
+audit log keeps what the question would have been about. The exception is work
+that is not the owner's (`dodaios/safety/bypass.py`): the origin `trigger`, the
+words of somebody else in a channel, and work ordered by a chat that asks. That
+mark (`asks_first`) travels like the origin: across the MCP boundary, with a
+message, a mission, a coding thread, a scheduled task and a saved
+workflow, and through a queue, a usage limit, an answer or a restart. A run that
+an event starts has the origin `trigger` only when the event came from outside
+(`core/trigger_context.py`, `current_from_outside`), a call the app placed included.
+Behind work that asks it carries the mark instead; any other event of the app itself
+starts the owner's own work. The mark says whether the work came from outside or from a
+chat of the owner's. A chat's mode is read live, for each call and for what the call
+hands on. A `LOOK_ONLY` run is a limit, not a question, and holds in Bypass.
 
 **Stop holds.** `dodaios/safety/stop_hold.py` persists an owner stop or pause
 with its scope (`everything`, `job`, `routine`, `trigger`, `agent`, `session`),
@@ -284,4 +310,6 @@ scheduler before it runs or resumes a routine, and by repair paths through
 restarts, and only the owner lifts it. `stop_everything` (desk button, or the
 owner's "stop" on Telegram, Discord or WhatsApp) writes the hold first, then
 cancels turns, pauses routines, closes open jobs and fires the emergency stop,
-all under one deadline, and returns one written confirmation.
+which also ends running missions, workflows and live computer control, all under
+one deadline, and returns one written confirmation. Cron and event workflows and
+missions parked on a usage limit read the hold themselves before they go on.

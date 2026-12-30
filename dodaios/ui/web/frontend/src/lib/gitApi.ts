@@ -18,7 +18,7 @@ export type GitPrepareMode =
 
 export interface GitChange {
   path: string;
-  /** Git's own letters: M modified, A added, D deleted, R renamed, ? untracked, U conflicted, . unchanged. */
+  /** Git's own letters: M modified, A added, D deleted, R renamed, ? untracked, U conflicted, . unchanged; ! is one Git cannot check. */
   index: string;
   worktree: string;
 }
@@ -280,6 +280,17 @@ export function cloneGitHubRepo(repo: string): Promise<GitHubClone> {
 
 export function startProject(source: "new" | "url", value: string): Promise<{ folder: string }> {
   return post("/projects", { source, value });
+}
+
+export interface PlaygroundProject {
+  folder: string;
+  name: string;
+  starter_prompt: string;
+}
+
+/** Create or open the offline Dodaios Playground repository. */
+export function openPlayground(reset = false): Promise<PlaygroundProject> {
+  return post<PlaygroundProject>("/playground", { reset });
 }
 
 export interface GitHubBranches {

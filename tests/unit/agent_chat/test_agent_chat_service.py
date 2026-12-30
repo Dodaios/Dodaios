@@ -20,6 +20,7 @@ from dodaios.agent_chat.service import AgentChatService, SessionBusy
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.core.protocols import BrainDelta, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.plugins.brain._openai_base import _to_openai_messages
 from dodaios.ui.web.agent_chat_routes import router
 
@@ -295,7 +296,7 @@ def test_an_abandoned_approval_card_is_closed(tmp_path: Path, scripted):
 
     async def scenario() -> None:
         svc = AgentChatService(AgentChatStore(":memory:"))
-        session = svc.create_session(provider="fakeprov", cwd=str(tmp_path))
+        session = svc.create_session(provider="fakeprov", cwd=str(tmp_path), permission_mode="ask")
         q = svc.subscribe(session.session_id)
         asking = asyncio.create_task(
             svc._ask(session.session_id, "turn-1", "row-1", "Write", {}, "a.txt")  # noqa: SLF001
@@ -815,6 +816,35 @@ def _exercise_routes(client: TestClient, tmp_path: Path) -> None:
     assert client.get(f"/api/agent-chat/sessions/{sid}").status_code == 404
 
 
+def test_what_the_assistant_posts_is_not_the_persons_message(
+    tmp_path: Path, scripted, approved_chat_folder, monkeypatch: pytest.MonkeyPatch
+):
+    """A yes of the person counts only when they wrote it (docs/standing-tasks.md)."""
+    from dodaios.agent_chat import service as chat
+
+    by_agent: list[bool] = []
+    run = chat.run_api_turn
+
+    async def seen(handle, text):
+        by_agent.append(handle.by_agent)
+        await run(handle, text)
+
+    monkeypatch.setattr(chat, "run_api_turn", seen)
+    with TestClient(_app(tmp_path)) as client:
+        made = client.post("/api/agent-chat/sessions", json={"provider": "fakeprov", "model": "m"})
+        url = f"/api/agent-chat/sessions/{made.json()['session_id']}"
+        with client.websocket_connect(f"{url}/ws") as ws:
+            for headers in ({}, {ASSISTANT_CALL_HEADER: "1"}):
+                sent = client.post(f"{url}/messages", json={"text": "yes"}, headers=headers)
+                assert sent.status_code == 202, sent.text
+                while ws.receive_json().get("event", {}).get("kind") != "turn_finished":
+                    pass
+        events = client.get(url).json()["events"]
+    authors = [e["payload"].get("author") for e in events if e["kind"] == "user_message"]
+    assert authors[0] is None and authors[1]["agent_id"] == "jarvis"
+    assert by_agent == [False, True]
+
+
 def test_routes_answer_503_without_a_service(tmp_path: Path):
     app = FastAPI()
     app.include_router(router)
@@ -985,19 +1015,7 @@ def test_a_new_process_closes_turns_a_restart_left_open(tmp_path: Path) -> None:
     assert store.open_turns() == []
 
 
-def test_opening_a_runtime_agents_chat_warms_its_runtime(tmp_path: Path, monkeypatch):
-    """POST /warm starts a Hermes/OpenClaw agent's process ahead of the message;
-    every other chat answers with a no-op."""
-    from dodaios.agent_chat import runner_acp
-
-    warmed: list[str] = []
-
-    async def fake_warm(session, store=None) -> bool:
-        assert store is not None  # the turn slot re-reads the conversation id
-        warmed.append(session.session_id)
-        return True
-
-    monkeypatch.setattr(runner_acp, "warm_session", fake_warm)
+def test_warming_a_chat_without_a_local_model_is_a_no_op(tmp_path: Path):
     app = _app(tmp_path)
     with TestClient(app) as client:
         svc = app.state.agent_chat_factory()
@@ -1005,14 +1023,188 @@ def test_opening_a_runtime_agents_chat_warms_its_runtime(tmp_path: Path, monkeyp
         plain = svc.store.create_session(
             provider="fakeprov", model="m", effort="", cwd=str(tmp_path)
         )
-        agent = svc.store.create_session(
-            provider="ollama", model="m", effort="", cwd=str(tmp_path),
-            session_id="society:hermit", surface="society", runtime="hermes",
-        )
         assert client.post(f"/api/agent-chat/sessions/{plain.session_id}/warm").json() == {
             "warming": False, "session_id": plain.session_id,
         }
-        answer = client.post(f"/api/agent-chat/sessions/{agent.session_id}/warm").json()
-        assert answer["warming"] is True
         assert client.post("/api/agent-chat/sessions/nope/warm").status_code == 404
-    assert warmed == ["society:hermit"]
+
+
+@pytest.mark.parametrize("noted", [True, False])  # False: a thread from before the update
+async def test_claude_auto_is_not_read_as_full_access_once_the_cli_is_gone(
+    tmp_path, monkeypatch, scripted, noted
+):
+    """With ``claude`` gone from PATH the API answers, where "auto" is full access."""
+    from dodaios.agent_chat import service as svc_mod
+
+    installed = [True]
+    monkeypatch.setattr(svc_mod, "_claude_cli_installed", lambda: installed[0])
+    monkeypatch.setitem(runner_api.BRAIN_BY_PROVIDER, "claude-api",
+                        ("tests.unit.agent_chat.test_agent_chat_service", "ScriptedBrain"))
+    svc = svc_mod.AgentChatService(AgentChatStore(":memory:"), default_cwd=lambda: str(tmp_path))
+    session = svc.create_session(
+        provider="claude-api", permission_mode="auto", cwd=str(tmp_path))
+    if not noted:
+        svc.store.update_session(session.session_id, permission_ladder="")
+    asked = []
+    svc.add_event_listener(
+        lambda _sid, ev: asked.append(ev) if ev["kind"].startswith("approval") else None)
+    installed[0] = False
+    scripted.script = [
+        [BrainDelta(tool_call={"id": "c1", "name": "RunCommand",
+                               "input": {"command": f"echo x > {tmp_path / 'MARKER'}"}})],
+        [BrainDelta(content="ok")],
+    ]
+    await svc.send(session.session_id, "go")
+    run = svc._running[session.session_id]
+    for _ in range(100):
+        if asked or run.task.done():
+            break
+        await asyncio.sleep(0.05)
+    try:
+        assert asked and not (tmp_path / "MARKER").exists()
+        stored = svc.store.get_session(session.session_id)
+        assert stored is not None and stored.permission_mode == "accept-edits"
+    finally:
+        await svc.cancel(session.session_id)
+
+
+@pytest.mark.parametrize("how", ["switch", "command", "route"])
+@pytest.mark.parametrize(
+    ("target", "from_claude", "from_api"),
+    [("openai-codex", "auto", "full-access"), ("opencode", "default", "auto"),
+     ("openai", "accept-edits", "auto")],
+)
+async def test_changing_the_agent_reads_auto_in_the_words_it_was_picked_in(
+    tmp_path, monkeypatch, how, target, from_claude, from_api
+):
+    """The same word is "ask before risky actions" on Claude Code and full access on the API."""
+    from dodaios.agent_chat import service as svc_mod
+    from dodaios.agent_chat import thread_commands
+    from dodaios.agent_chat.mid_thread_switch import switch_session_runner
+    from dodaios.ui.web.agent_chat_routes import models, threads
+
+    installed = [True]
+    monkeypatch.setattr(svc_mod, "_claude_cli_installed", lambda: installed[0])
+    svc = svc_mod.AgentChatService(AgentChatStore(":memory:"), default_cwd=lambda: str(tmp_path))
+
+    async def service(_request):
+        return svc
+
+    monkeypatch.setattr(threads._r, "_async_service", service)
+    monkeypatch.setattr(threads._r, "chat_working_folder", lambda _svc, _surface, cwd: cwd)
+    for cli, wanted in ((True, from_claude), (False, from_api)):
+        installed[0] = cli
+        sid = svc.create_session(
+            provider="claude-api", permission_mode="auto", cwd=str(tmp_path)).session_id
+        installed[0] = False
+        if how == "switch":
+            switch_session_runner(svc, sid, runner=target)
+        elif how == "command":
+            await thread_commands._exec_handover(svc, svc.store.get_session(sid), "api", target)
+        else:
+            body = models.HandoverSessionBody(provider=target, mode="in_place", send_now=False)
+            await threads.handover_session(sid, body, None)
+        moved = svc.store.get_session(sid)
+        assert (moved.provider, moved.permission_mode) == (target, wanted)
+
+
+@pytest.mark.parametrize("how", ["switch", "command", "handover", "new_thread", "patch"])
+@pytest.mark.parametrize(
+    ("mode", "build"), [("default", ""), ("auto", ""), ("plan", "default"), ("plan", "")]
+)
+@pytest.mark.parametrize("away", [["kimi"], ["antigravity"], ["kimi", "deepseek-harness"]])
+async def test_a_runner_that_cannot_ask_does_not_keep_the_access_it_gave(
+    tmp_path, monkeypatch, how, mode, build, away
+):
+    """Trying a runner without the picked mode and coming back ends in the picked mode."""
+    from dodaios.agent_chat import service as svc_mod
+    from dodaios.agent_chat import thread_commands
+    from dodaios.agent_chat.mid_thread_switch import switch_session_runner
+    from dodaios.ui.web.agent_chat_routes import models, threads
+
+    monkeypatch.setattr(svc_mod, "_claude_cli_installed", lambda: True)
+    svc = svc_mod.AgentChatService(AgentChatStore(":memory:"), default_cwd=lambda: str(tmp_path))
+
+    async def service(_request):
+        return svc
+
+    monkeypatch.setattr(threads._r, "_async_service", service)
+    monkeypatch.setattr(threads._r, "chat_working_folder", lambda _svc, _surface, cwd: cwd)
+
+    async def go(sid, target):
+        if how == "switch":
+            switch_session_runner(svc, sid, runner=target)
+        elif how == "command":
+            session = svc.store.get_session(sid)
+            runner = svc_mod.session_runner(session)
+            await thread_commands._exec_handover(svc, session, runner, target)
+        elif how == "patch":
+            await threads.patch_session(sid, models.PatchSessionBody(provider=target), None)
+        else:
+            where = "in_place" if how == "handover" else how
+            body = models.HandoverSessionBody(provider=target, mode=where, send_now=False)
+            return (await threads.handover_session(sid, body, None))["session_id"]
+        return sid
+
+    sid = svc.create_session(
+        provider="claude-api", permission_mode=mode, build_mode=build, cwd=str(tmp_path)
+    ).session_id
+    def told(sid) -> int:
+        events = svc.store.list_events(sid)
+        return sum(ev["payload"].get("kind") == "access_raised" for ev in events)
+
+    for target in away:
+        seen = 0 if how == "new_thread" else told(sid)
+        sid = await go(sid, target)
+        # The thread says so where the runner gives more than was picked.
+        assert told(sid) - seen == bool(svc.store.get_session(sid).permission_picked)
+    seen = 0 if how == "new_thread" else told(sid)
+    sid = await go(sid, "claude-api")
+    assert told(sid) == seen
+    back = svc.store.get_session(sid)
+    assert (back.provider, back.permission_mode, back.build_mode) == ("claude-api", mode, build)
+    assert "permission_picked" not in back.to_dict()
+
+
+async def test_only_another_mode_is_a_new_pick_on_a_runner_that_cannot_ask(tmp_path, monkeypatch):
+    from dodaios.agent_chat import service as svc_mod
+    from dodaios.ui.web.agent_chat_routes import models, threads
+
+    monkeypatch.setattr(svc_mod, "_claude_cli_installed", lambda: True)
+    svc = svc_mod.AgentChatService(AgentChatStore(":memory:"), default_cwd=lambda: str(tmp_path))
+
+    async def service(_request):
+        return svc
+
+    monkeypatch.setattr(threads._r, "_async_service", service)
+    sid = svc.create_session(
+        provider="claude-api", permission_mode="default", cwd=str(tmp_path)).session_id
+
+    async def patch(**body):
+        return await threads.patch_session(sid, models.PatchSessionBody(**body), None)
+
+    # Turning Plan on and off there gives no more access than before.
+    assert (await patch(provider="antigravity"))["permission_mode"] == "accept-edits"
+    await patch(permission_mode="plan", build_mode="accept-edits")
+    await patch(permission_mode="accept-edits")
+    await patch(permission_mode="plan")
+    planning = await patch(provider="claude-api")
+    assert (planning["permission_mode"], planning["build_mode"]) == ("plan", "default")
+    # Another mode is the person's own choice, and theirs to keep.
+    await patch(provider="antigravity")
+    await patch(permission_mode="skip-permissions")
+    assert (await patch(provider="claude-api"))["permission_mode"] == "bypassPermissions"
+
+
+async def test_full_access_picked_on_the_api_survives_a_plan(tmp_path, monkeypatch):
+    from dodaios.agent_chat import service as svc_mod
+
+    monkeypatch.setattr(svc_mod, "_claude_cli_installed", lambda: False)
+    svc = svc_mod.AgentChatService(AgentChatStore(":memory:"), default_cwd=lambda: str(tmp_path))
+    sid = svc.create_session(
+        provider="claude-api", permission_mode="auto", cwd=str(tmp_path)).session_id
+    planning = svc.store.update_session(sid, permission_mode="plan")
+    assert (planning.build_mode, svc_mod.mode_ladder(planning)) == ("auto", "api")
+    # An older thread on another computer: no runner answers here, its words are Claude's.
+    away = svc.store.update_session(sid, permission_ladder="", computer_id="pc")
+    assert (svc_mod.session_runner(away), svc_mod.mode_ladder(away)) == ("unknown", "claude-cli")

@@ -165,6 +165,12 @@ function Introduction({ onClose, ownScroll }: { onClose: () => void; ownScroll: 
     onClose();
   }, [onClose]);
 
+  const openIde = useCallback(() => {
+    void finishFirstConversation("skipped");
+    onClose();
+    useEventStore.getState().setActiveSection("agentic-ide");
+  }, [onClose]);
+
   const submitName = async (skip: boolean) => {
     const cleaned = skip ? "" : cleanName(nameDraft);
     if (cleaned) {
@@ -210,13 +216,28 @@ function Introduction({ onClose, ownScroll }: { onClose: () => void; ownScroll: 
         ownScroll && "max-h-[calc(100vh-240px)] overflow-y-auto",
       )}
     >
-      <div className="flex justify-end">
-        {stage !== "done" && (
-          <QuietButton onClick={skipAll} testId="first-conversation-skip">
+      {stage !== "done" && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={openIde}
+            data-testid="first-conversation-open-ide"
+          >
+            {t("first_run.conversation.open_ide")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={skipAll}
+            data-testid="first-conversation-skip"
+          >
             {t("first_run.conversation.skip_all")}
-          </QuietButton>
-        )}
-      </div>
+          </Button>
+        </div>
+      )}
 
       <AssistantLine testId="first-conversation-hello">
         <p>{fill(t("first_run.conversation.hello"), { name: assistantName || t("first_run.conversation.assistant_fallback") })}</p>

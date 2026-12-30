@@ -8,63 +8,74 @@ order: 4
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [settings, appearance, startup, keyboard-shortcuts, jarvis-bar, sound]
 related: [desktop-app-tour, audio-and-wake-word, permissions]
 ---
 
-Use **Settings** to choose how Dodaios starts, sounds, responds to
-keyboard shortcuts, and appears during voice activity. Toggles, sliders, and
-device choices save when you change them. The wake switch does too. System
-Prompt and Voice Keybinds each have their own Save button.
+Use **Settings** to choose how Dodaios starts, sounds, looks, and responds to
+keyboard shortcuts. Switches, sliders, and device choices save when you change
+them, and a new shortcut saves when you let go of its keys.
 
-Most connected controls update a running feature immediately. When live update
-is unavailable, Dodaios saves the choice for the next compatible start. The
-visible **Autopilot Toasts** switch is an exception: it is not currently
-connected to saved behavior.
+Most controls update a running feature immediately. When live update is
+unavailable, Dodaios saves the choice for the next compatible start.
 
 ## Before You Start
 
 - Use the desktop app for login startup, on-screen overlays, and global voice
   shortcuts. A remote browser or headless server cannot control those parts of
   your local desktop.
-- Finish or pause important work before selecting **Restart now**. Dodaios
-  protects running Dodaios-Agent missions from a normal restart. Forcing a
-  restart will stop them.
+- Finish or pause important work before you restart the app. Dodaios protects
+  running Dodaios-Agent missions from a normal restart. Forcing a restart will
+  stop them.
 - Enter provider credentials only under **API Keys**. No setting on this page
   should ask for a credential in chat, voice input, or a keyboard shortcut.
 
 ## Find the Right Setting
 
-Open **Settings** from the app sidebar, then scroll to the labeled group you
-need. This map separates everyday behavior from the voice and language choices
-that have their own guides.
+Select your name at the bottom of the sidebar. **Settings** opens over the app
+with its pages at the left. Type in **Search settings...** to jump to one
+option.
 
-| Group | What you can change | When it applies |
+| Page | What you can change | When it applies |
 |---|---|---|
-| **Languages** | Interface, Voice Recognition Language, and Reply Language | Interface and reply choices apply live. After changing recognition, end any running call; the next call uses the new language |
-| **App settings** | Launch the app when you sign in | The operating-system startup entry is added or removed immediately |
-| **System Prompt** | The assistant's general style and behavior | On the next message; no restart |
-| **Wake Word** | Activation, phrase, spoken language, detection engine, and self-test | Usually live when desktop voice is ready; otherwise on the next voice start |
-| **Thinking pause** | How long you may pause in a call before Dodaios takes your turn. **Automatic** keeps the realtime provider's own turn detection. If you keep talking inside the pause, the words are added to the same request instead of being sent twice | On the next turn (some voice models on the next call) |
-| **Volume** | Local spoken-output volume | Live in running desktop voice; a browser-owned call uses browser or system volume |
-| **Audio devices** | Local microphone and voice output | Live for devices known to the running app; a newly connected device may need the next app start |
-| **Voice Keybinds** | **Call (answer / start talking)** and **Hangup** shortcuts | Live with the desktop voice listener running; otherwise on the next voice start |
-| **Autopilot Toasts** | A visible switch with no connected setting | Not connected to persistence or behavior; do not rely on it |
-| **Bar & Overlay** | Display style, idle visibility, music muting, and short sound effects | A mix of live changes and restart-required display swaps |
+| **Profile** | Facts and preferences about you. See [Profile and Contacts](profile-and-contacts) | On new turns |
+| **Language & app** | **Interface Language**, **Voice Recognition Language**, **Reply Language**, **Appearance**, **Launch app at login**, **Keep computer awake during runs**, **Open links**, and **Remote access** | Interface, reply, and appearance choices apply live. After changing recognition, end any running call; the next call uses the new language |
+| **Notifications** | Desktop notifications, quiet hours, and approvals in Telegram or Slack | Immediately |
+| **Spend** | Reports recorded usage; it configures nothing. See [Spend & Tokens](costs) | Not a setting |
+| **Voice & wake word** | **Volume**, **Audio devices**, and the **Wake Word** switch | Live in running desktop voice; a newly connected device may need the next app start |
+| **Keyboard shortcuts** | Call, hang up, dictation, appshots, the quick switcher, and zoom | Live with the desktop voice listener running; otherwise on the next voice start |
+| **Appshots** and **Screen recording** | Capture shortcuts, sound, and recording quality | On the next capture |
+| **API Keys** | Providers, live calls, and the Control Key. See [Providers and API Keys](providers-and-api-keys) | On the next request or call |
+| **Computers** | Servers and virtual machines the assistant may work on | Immediately |
+| The page with your assistant's name | Its character, your instructions, initiative, and memory files. See [Instructions and Persona](instructions-and-persona) | On the next reply |
+| **Memory** | Opens the Memory page outside Settings | Not a setting |
+| **Trust and privacy** | What runs without asking, stored credentials, and the activity log | Immediately |
+| **Plugins** | Connected services. See [Plugins](plugins) | Immediately |
 
 Read [Languages and Voices](languages-and-voices) before changing several
 language controls at once. Read [Audio Devices and Wake Word](audio-and-wake-word)
 for the complete microphone and wake setup.
 
-The **Which language do you speak?** choice inside Wake Word is the wake
-word's own, independent language setting. It only decides which local acoustic
-model listens for your phrase. It does not change the interface language, the
-**Voice Recognition Language** under Languages, or the reply language — and
-none of those change it back. The app can stay in English while your wake word
-is spoken in German.
+### Settings Without a Page
+
+Some options run on a default and have no control in Settings. Ask your
+assistant to change one, or use `dodaios config set <path> <value> --yes` in a
+terminal. The assistant asks you to confirm the change unless the permission mode
+in use lets it run.
+
+| Option | Path | Default |
+|---|---|---|
+| On-screen display during voice: `jarvis_bar`, `voice_orb`, or `none` | `ui.orb_style` | `jarvis_bar` |
+| Keep the Bar visible while idle | `ui.bar_persistent` | `true` |
+| Short sound effects, such as the ring while a call connects | `ui.sound_effects` | `true` |
+| Turn down other audio during a voice session | `ducking.enabled` | `false` |
+| Pause in a call before your turn is taken, in milliseconds; `0` keeps the provider's own turn detection | `speech.vad_silence_ms` | `0` |
+
+`dodaios config list` shows every path of this kind and whether it needs a
+restart.
 
 ### Realtime Voice and Providers
 
@@ -76,14 +87,14 @@ desktop call reconnects when it changes, otherwise the next call uses it. The
 model and speaking voice are configured on the same tab, see
 [Providers and API Keys](providers-and-api-keys).
 
-Dodaios skips realtime providers that have no usable credential and tries
-another ready provider. If none is ready, a call does not start: it ends and
-says that no realtime voice provider is ready. The status at the top of the
-tab shows whether a call is running and which provider and model it uses.
+Dodaios skips a realtime provider that has no usable credential and opens the
+call on another one that is ready. If none is ready, a call does not start: it
+ends and says that no realtime voice provider is ready. During a call, the
+status at the top of the tab names the provider and model it uses.
 
 ## Start Dodaios When You Sign In
 
-1. Under **App settings**, turn on **Launch app at login**.
+1. Under **Settings > Language & app**, turn on **Launch app at login**.
 2. Wait for the success message. Dodaios creates the appropriate login entry for
    the current operating system without requiring an app restart.
 3. On Windows, accept the one-time permission prompt if it appears. This lets
@@ -100,120 +111,93 @@ work there.
 
 ## Choose the Bar or Overlay
 
-Under **Bar & Overlay > Appearance**, choose one of these display styles:
+`ui.orb_style` has three values:
 
-| Style | What you see | Important limit |
+| Value | What you see | Important limit |
 |---|---|---|
-| **Bar (default)** | A slim status bar for idle, listening, thinking, and speaking states | Available on a supported graphical desktop |
-| **Mascot orb** | The classic on-screen mascot during voice activity | Available on a supported graphical desktop; changing from another visible style normally needs a restart |
-| **None (hidden)** | No on-screen voice surface | Hiding the current surface can usually apply live |
+| `jarvis_bar` (default) | A slim status bar for idle, listening, thinking, and speaking states | Available on a supported graphical desktop |
+| `voice_orb` | An on-screen orb during voice activity | Available on a supported graphical desktop; changing from another visible style normally needs a restart |
+| `none` | No on-screen voice surface | Hiding the current surface can usually apply live |
 
-1. Select the preview card for the style you want.
-2. If the app confirms the switch, the change is already active.
-3. If **Restart now** appears, select it after active work finishes. Creating a
-   different visible surface safely requires a clean app start.
-4. If the restart is refused because missions are running, wait for them to
-   finish. A forced restart will stop those runs.
+On a machine without a graphical display, Dodaios saves the style for a later
+desktop start but cannot show it immediately.
 
-The Bar and Mascot are available on supported Windows, macOS, and Linux
-graphical desktops. On a machine without a graphical display, Dodaios saves the
-style for a later desktop start but cannot show it immediately.
-
-### Adjust Bar and Sound Behavior
-
-- **Show bar at all times** keeps the Bar visible while Dodaios is idle. Turn it
-  off to show the Bar only after voice activation. This applies live when the
-  Bar is running.
-- **Mute music while dictating** turns down or mutes supported media for the
-  full voice session, then restores it when the session ends. Windows handles
-  application audio sessions. macOS currently handles Apple Music and Spotify
-  and may ask for Automation access. Linux and headless hosts save the choice
-  but do not currently mute other applications.
-- **Sound effects** controls short cues such as the wake chime, the ring while
-  a call connects, the hang-up tone, and the ready cue. It does not mute Dodaios's spoken replies.
+Turning down other audio works differently per system. Windows handles
+application audio sessions. macOS currently handles Apple Music and Spotify and
+may ask for Automation access. Linux and headless hosts save the choice but do
+not currently mute other applications. Turning sound effects off does not mute
+Dodaios's spoken replies.
 
 ## Set Voice Keyboard Shortcuts
 
-Voice Keybinds let you start or end a desktop voice call. The Settings view
-currently exposes exactly two actions: **Call (answer / start talking)** and
-**Hangup**. The on-screen keyboard uses PC or Mac modifier labels to match your
-device.
+Open **Settings > Keyboard shortcuts**. The list holds every shortcut of the
+app, including **Start a call with your assistant** (F3+F4 by default) and
+**End the call** (F1+F2 by default). The field at the top shows what any
+combination you press already does.
 
-1. Find **Voice Keybinds**, then choose **Call (answer / start talking)** or
-   **Hangup**.
-2. Select **Record** and hold the complete combination. Release every key to
-   finish, or select keys on the on-screen keyboard and then select **Stop**.
-3. Read the inline validation message. The on-screen keyboard also marks a
-   physically pressed key, a key in the new combination, and a key already used
-   by the other action. These markers are optional visual aids.
-4. Select **Save**. If Dodaios shows a restart message, restart after important
-   work has finished; otherwise the running voice listener is already updated.
+1. Select the pencil beside the shortcut you want to change.
+2. Select **Record**, hold the complete combination, and let go of every key. It
+   saves itself. You can also select the keys on the on-screen keyboard and then
+   **Stop**.
+3. Read the message under the row. A combination another action already uses is
+   refused. Others, such as modifier keys alone or a key you also type with, are
+   accepted with a note about what else will trigger them.
+4. If Dodaios shows a restart message, restart after important work has
+   finished; otherwise the running voice listener is already updated.
    On a Mac, the first save is the moment macOS asks for Input Monitoring, which
    lets a shortcut work while another app is in front; Clear never asks.
 
-Press **Escape** while recording to restore the previously saved combination.
-**Reset to default** places the default in the field; select **Save** to apply
-it. **Clear** saves the removal immediately, without another Save step.
+Press **Escape** while recording to keep the previous combination. **Reset to
+default** restores the shipped keys, and **Clear** removes the shortcut.
 
-You can complete this flow without a mouse. Use Tab to reach **Record**,
-**Save**, or **Clear**, press Enter or Space to activate a button, enter the
-combination, and press Escape to cancel recording.
-
-Dodaios blocks combinations that would be unsafe or ambiguous. A modifier by
-itself is incomplete, ordinary typing keys need a modifier or second key, and
-two actions cannot use overlapping combinations. The system or Command key,
-Alt+F4, and Ctrl+C are reserved. Function keys can be used alone; navigation
-keys are allowed but warn you that they also fire while editing text.
+You can complete this flow without a mouse. Use Tab to reach **Record** or
+**Clear**, press Enter or Space to activate a button, enter the combination, and
+press Escape to cancel recording.
 
 ## How It Fits Together
 
 1. You change a control in **Settings**. The desktop interface sends that
    single choice to this Dodaios installation and shows the result.
 2. For a connected control, Dodaios tries to store the choice for future starts
-   and asks the running feature to adopt it. **Autopilot Toasts** is the visible
-   exception because its switch is not connected yet.
+   and asks the running feature to adopt it.
 3. [Audio Devices and Wake Word](audio-and-wake-word) supplies the local
    microphone, speaker, activation phrase, and spoken-language setting. Voice
    keybinds provide another way to start the desktop voice path.
 4. [Languages and Voices](languages-and-voices) controls recognition and reply
-   language. Thinking pause applies to calls. Local Volume and Audio device
+   language. Local Volume and Audio device
    controls cover desktop voice, while a browser-owned call uses the browser's
    audio devices and volume.
 5. [Permissions](permissions) decides whether macOS allows microphone input,
    global shortcuts, Keychain storage, screen capture, and computer control. A
    saved preference cannot override an operating-system denial.
 6. [Providers and API Keys](providers-and-api-keys) supplies the credential,
-   model, and voice for the realtime provider. Dodaios can try another ready
-   realtime provider before it ends a call that cannot start.
+   model, and voice for the realtime provider.
 7. If a live capability is unavailable, Dodaios keeps a saved preference for the
    next compatible start. Platform-specific features can remain unavailable
    without stopping Chats or other text-based work.
 
 ## Check That It Works
 
-On a graphical desktop with **Bar (default)** selected, wait until Dodaios is
-idle. Turn **Show bar at all times** off and confirm that the idle Bar hides;
-turn it on and confirm that the Bar returns. If the app reports that the change
-needs a restart, restart when no mission is running and repeat the check.
+Under **Settings > Language & app**, switch **Appearance** between **Dark** and
+**Light**. The app changes at once. Reopen it and confirm that the choice is
+still there.
 
-For a shortcut check, save an unused **Call (answer / start talking)**
-combination. Press and release it, then confirm that the Bar changes to a
-listening state. Use the saved **Hangup** shortcut and confirm that Dodaios
-returns to idle.
+For a shortcut check, record an unused combination for **Start a call with your
+assistant**. Press and release it, then confirm that a call starts listening.
+Use the shortcut for **End the call** and confirm that Dodaios returns to idle.
 
 ## Troubleshooting
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| A display choice says a restart is required | The new Bar or Mascot surface cannot be created safely during the current run | Finish active missions, select **Restart now**, and check the chosen style after the app returns |
+| A changed display style does not appear | The new surface cannot be created safely during the current run | Finish active missions, restart the app, and check the chosen style after it returns |
 | Restart is refused | One or more Dodaios-Agent missions are still running | Wait for them to finish; force only if stopping them is acceptable |
 | **Launch app at login** is unavailable | The current host has no supported graphical login session | Use the desktop app on a supported host; a headless system needs its own service setup |
 | A call ends at once and says no realtime voice provider is ready | No realtime provider has a usable credential | Connect a realtime provider, such as GPT-Live, Gemini Live, or xAI Grok Live, under **API Keys & Providers > Live calls** |
 | Music keeps playing after you enable muting | The platform backend is unavailable, macOS Automation access was denied, or the media app is unsupported | Accept the macOS Automation prompt when offered. On Linux or for unsupported players, use the operating system or media app controls |
-| **Save** stays disabled for a shortcut | The combination is incomplete, reserved, or overlaps another action | Follow the inline message and the on-screen keyboard markers, then choose a distinct combination |
+| A recorded shortcut is not saved | Another action already uses exactly this combination, or it holds no usable key | Follow the message under the row, then choose a distinct combination |
 | A macOS feature remains blocked | The operating system has not granted the required access, or the new grant needs an app restart | Use the button on the short message Dodaios shows (**Open System Settings**, **Ask macOS now**, or **Quit and reopen**); [App Permissions](permissions) explains how to start over |
 | A change works now but returns after restart | The live update succeeded, but the saved preference could not be written | Try the control again, then use [Troubleshooting](troubleshooting) if it still does not survive a restart |
-| **Autopilot Toasts** has no effect | The visible switch is not currently connected to a saved preference | Do not rely on this control until a future app update wires it to behavior |
 
 ## Next Steps
 

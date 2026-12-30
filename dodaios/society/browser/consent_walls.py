@@ -63,20 +63,48 @@ WORDS: dict[str, Any] = {
         "reject", "decline", "deny", "refuse", "disagree", "i disagree",
         "rechazar", "rejeitar", "recusar",
     ],
-    # An accepting label never counts, unless it also says "not" or "without".
+    # Beside a refusal, a word that makes it another button: it explains or opens
+    # something ("Learn how to reject cookies"), turns the refusal round ("Do not
+    # reject") or refuses something else. What sells or signs up is in "paywall".
+    "other": (
+        r"\b(how|learn|read|why|manage|settings|preferences|options|customi[sz]e|configure|"
+        r"do not|don t|never|offer|invitation|delivery|order|request|terms|sign|account|"
+        r"leave|exit|delete|if|can|here|wenn|hier|si|aquí|se|aqui|"  # i18n-allow
+        r"wie|mehr|warum|einstellungen|anpassen|verwalten|optionen|"  # i18n-allow
+        r"angebot|einladung|lieferung|bestellung|anfrage|vertrag|konto|"  # i18n-allow
+        r"cómo|como|más|mais|configurar|ajustes|preferencias|preferências|"  # i18n-allow
+        r"opciones|opções|gestionar|gerir|gerenciar|oferta|invitación|convite|"  # i18n-allow
+        r"entrega|pedido|cuenta|conta)\b|\bnicht$"  # i18n-allow: button labels
+    ),
+    # What follows an "and" or a comma beside a refusal is a second deed ("Reject and
+    # donate"), unless it only leaves the banner or names more of the same.
+    "and": r"(?:^|\s)(?:and|with|und|mit|y|e|con|com)(?=\s|$)|[,&+]",  # i18n-allow
+    "same": (
+        r"^\s*(?:$|(?:thanks|danke|gracias|obrigad[oa]|close|continue|proceed|save|move on|"
+        r"weiter|schließen|fortfahren|speichern|"  # i18n-allow: button labels
+        r"cerrar|continuar|guardar|seguir|fechar|salvar|prosseguir)\b)|"
+        r"cookie|track|purpos|vendor|partner|third|marketing|analy|statisti|social|"
+        r"optional|zweck|werbung|dienste|"  # i18n-allow: button labels
+        r"advertis|personali|content|inhalt|contenido|conteúdo"  # i18n-allow: button labels
+    ),
+    # An accepting word left after the refusal was read makes it an acceptance.
     "accept": (
         "akzept|zustimm|accept|agree|allow|erlaub|einverstanden|"  # i18n-allow
         "acept|aceit|permitir"
     ),
-    "negation": (
-        "nicht|not|without|ohne|ablehnen|reject|decline|"  # i18n-allow
-        "sin|sem|rechaz|rejeit|recus|não|nao|\\bno\\b"  # i18n-allow
+    # "Accept all, not only necessary cookies" names the refusal it is not.
+    "everything": (
+        r"(^|\s)(not only|nicht nur|all|alle|alles|todas?|todos?|tudo)(\s|$)"  # i18n-allow
     ),
     # "Refuse and subscribe", "Pur-Abo": a pay-or-consent wall's refusal is a sale.
     "paywall": (
-        r"abonn|\babo\b|\bpur\b|subscri|suscrib|kaufen|\bbuy\b|comprar|"  # i18n-allow
-        r"bezahl|\bpay\b|pagar|anmelden|log ?in|sign ?in|"  # i18n-allow
-        r"registrier|register|iniciar sesi|iniciar sess"  # i18n-allow
+        r"abonn|\babo\b|\bpur\b|subscri|suscrib|kaufen|\bbuy\b|purchase|comprar|"  # i18n-allow
+        r"zahl|\bpay\b|pagar|kostenpflichtig|[€$£]|\b(eur|usd|gbp)\b|"  # i18n-allow
+        r"member|mitglied|premium|trial|probemonat|"  # i18n-allow
+        r"anmelden|einloggen|log[- ]?in|sign[- ]?(in|up)|"  # i18n-allow
+        r"registrier|register|iniciar sesi|iniciar sess|"  # i18n-allow
+        r"assina|donat|\bspende|\bdon?ar\b|contentpass|ad[- ]?free|werbefrei|"  # i18n-allow
+        r"s[ie][nm] (anuncios|anúncios|publicidad)"  # i18n-allow: button labels
     ),
     # Marks of a consent banner container (ids, classes, labels).
     "context": (
@@ -85,10 +113,24 @@ WORDS: dict[str, Any] = {
         "|cmpbox|cmpwrapper|cmp-container|didomi|onetrust|usercentrics|sp_message|truste"
         "|cybot|qc-cmp|borlabs|klaro|cky-|cmplz|iubenda|osano|tcf"
     ),
-    # A banner talks about cookies or tracking; a sign-in "consent" screen does not.
+    # A banner talks about cookies or stored data; an invitation from a business
+    # partner or a parcel's tracking number is another question.
     "topic": (
-        "cookie|tracking|werbe|advertis|partner|tcf|personalisiert|"  # i18n-allow
-        "personalized|personalised|publicidad|publicidade|rastre"
+        "cookie|personalisierte (werbung|anzeigen|inhalte)|"  # i18n-allow
+        "personali[sz]ed (ads|advertis|content)|(publicidad|anuncios|publicidade) personali|"
+        r"tracking.{0,30}\b(advertis|werb)|"
+        r"personenbezogene.{0,200}\bwerb|"  # i18n-allow: banner text
+        # The banner standard's own sentence; a sign-in speaks of a device too.
+        r"(partner|advertis|werb)[\s\S]{0,400}information(en)? "
+        r"(on|auf) (a|your|einem|ihrem|deinem) \w*(device|gerät)|"  # i18n-allow: banner text
+        r"information(en)? (on|auf) (a|your|einem|ihrem|deinem) \w*(device|gerät)"  # i18n-allow
+        r"[\s\S]{0,400}(partner|advertis|werb)"
+    ),
+    # Enough in a container that a consent tool marked as its own.
+    "marked_topic": (
+        "tracking|werbe|advertis|partner|tcf|personalisiert|"  # i18n-allow
+        "personalized|personalised|publicidad|publicidade|rastre|"
+        "(store|access|informationen).{0,60}(device|gerät)"  # i18n-allow
     ),
     # Whole pages that are a consent wall (Google's redirect target and CMP frames).
     "consent_host": (
@@ -129,11 +171,15 @@ DISMISS_SCRIPT = r"""
   const NECESSARY = words.necessary.map((source) => new RegExp(source));
   const WITHOUT = words.without;
   const PLAIN = words.plain;
+  const OTHER = new RegExp(words.other);
+  const EVERYTHING = new RegExp(words.everything);
   const ACCEPT = new RegExp(words.accept);
-  const NEGATION = new RegExp(words.negation);
+  const AND = new RegExp(words.and);
+  const SAME = new RegExp(words.same);
   const PAYWALL = new RegExp(words.paywall);
   const CONTEXT = new RegExp(words.context, "i");
   const TOPIC = new RegExp(words.topic, "i");
+  const MARKED_TOPIC = new RegExp(words.marked_topic, "i");
   const CONSENT_HOST = new RegExp(words.consent_host, "i");
   const CLICKED = "data-dodaios-consent-clicked";
   const norm = (text) => String(text || "")
@@ -144,16 +190,23 @@ DISMISS_SCRIPT = r"""
   const label = (el) => norm(
     el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || el.title || ""
   );
+  // The label is this refusal; what else it says ("... marketing cookies") leaves it one.
+  const only = (text, phrase) => {
+    const at = (" " + text + " ").indexOf(" " + phrase + " ");
+    const rest = (text.slice(0, at) + " " + text.slice(at + phrase.length)).trim();
+    return at >= 0 && !ACCEPT.test(rest) && !OTHER.test(rest)
+      && rest.split(AND).slice(1).every((more) => SAME.test(more));
+  };
   const rank = (text) => {
     if (!text || text.length > 70 || PAYWALL.test(text)) return null;
-    if (STRONG.some((p) => text === p || text.startsWith(p + " "))) return 0;
-    if (NECESSARY.some((r) => r.test(text))) return 1;
-    if (WITHOUT.some((p) => text.includes(p))) return 2;
-    if (ACCEPT.test(text) && !NEGATION.test(text)) return null;
-    const plain = (p) => text === p || text.startsWith(p + " ") || text.endsWith(" " + p);
-    if (PLAIN.some(plain)) return 3;
+    if (STRONG.some((p) => only(text, p))) return 0;
+    if (NECESSARY.some((r) => r.test(text)) && !EVERYTHING.test(text)) return 1;
+    if (WITHOUT.some((p) => only(text, p))) return 2;
+    if (PLAIN.some((p) => only(text, p))) return 3;
     return null;
   };
+  // A consent tool's own refusal control, in whatever language it is labelled.
+  const refuses = (text) => !PAYWALL.test(text) && (rank(text) !== null || !ACCEPT.test(text));
   const parentOf = (el) => el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
   const visible = (el) => {
     if (!el.isConnected) return false;
@@ -180,10 +233,11 @@ DISMISS_SCRIPT = r"""
       const marks = [node.id, typeof node.className === "string" ? node.className : "",
         node.getAttribute("aria-label"), node.getAttribute("data-testid")].join(" ");
       const role = node.getAttribute("role");
-      const banner = CONTEXT.test(marks) || role === "dialog" || role === "alertdialog"
+      const marked = CONTEXT.test(marks);
+      const banner = marked || role === "dialog" || role === "alertdialog"
         || node.getAttribute("aria-modal") === "true" || node.tagName === "DIALOG";
-      const text = banner ? (node.innerText || node.textContent || "") : "";
-      if (banner && TOPIC.test(text.slice(0, 4000))) return true;
+      const text = banner ? (node.innerText || node.textContent || "").slice(0, 4000) : "";
+      if (banner && (TOPIC.test(text) || (marked && MARKED_TOPIC.test(text)))) return true;
     }
     if (framed) {
       if (framedTopic === null) framedTopic = pageTopic();
@@ -203,7 +257,7 @@ DISMISS_SCRIPT = r"""
   for (const root of roots) {
     for (const selector of KNOWN) {
       for (const el of root.querySelectorAll(selector)) {
-        if (!el.hasAttribute(CLICKED) && !PAYWALL.test(label(el)) && visible(el)) {
+        if (!el.hasAttribute(CLICKED) && refuses(label(el)) && visible(el)) {
           best = { el, rank: -1, how: selector };
           break;
         }

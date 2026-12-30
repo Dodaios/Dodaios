@@ -19,12 +19,13 @@ the key was released, and it cannot be redacted after the fact. So:
   are never uploaded, synced, or referenced by an absolute path in any API
   response.
 * **Capped hard.** ``prune_audio`` keeps at most a handful of recent files and
-  ages the rest out, so "keep failed audio" can never grow into an archive.
+  ages the rest out, so "keep failed audio" can never grow into an archive. It
+  runs after every dictation and once per start, whatever the switch says.
 * **Purgeable in one call.** ``purge_dictation_audio`` is what the "delete my
   dictation history" action calls, so the user's mental model ("I deleted it")
   matches reality.
 * **Opt-out is a real switch.** ``[dictation].keep_failed_audio = false``
-  means nothing here is ever called.
+  means nothing is saved here any more.
 
 Format: plain uncompressed WAV via the stdlib :mod:`wave` module — 16 kHz,
 mono, signed 16-bit, which is exactly the PCM the capture path already holds.
@@ -191,22 +192,26 @@ def delete_dictation_audio(path: Path | str | None) -> bool:
         return False
 
 
+def kept_recordings(*, directory: Path | str | None = None) -> list[Path]:
+    """Every file that holds a recording: the sidecars, and what a crash left
+    half-written (the ``.tmp`` is a whole WAV already). Raises ``OSError`` for a
+    folder that cannot be read."""
+    base = Path(directory) if directory is not None else default_audio_dir()
+    return sorted(
+        path
+        for pattern in ("*.wav", ".dictation_audio_*.tmp")
+        for path in base.glob(pattern)
+        if path.is_file()
+    )
+
+
 def purge_dictation_audio(*, directory: Path | str | None = None) -> int:
     """Delete every sidecar. Returns how many files went away.
 
     This is what "delete my dictation history" calls. It must leave nothing
     behind, so the user's mental model matches the disk.
     """
-    base = Path(directory) if directory is not None else default_audio_dir()
-    removed = 0
-    try:
-        candidates = sorted(base.glob("*.wav"))
-    except OSError:
-        return 0
-    for item in candidates:
-        if delete_dictation_audio(item):
-            removed += 1
-    return removed
+    return sum(delete_dictation_audio(item) for item in kept_recordings(directory=directory))
 
 
 def prune_audio(
@@ -224,10 +229,10 @@ def prune_audio(
     """
     import time
 
-    base = Path(directory) if directory is not None else default_audio_dir()
     try:
-        files = [p for p in base.glob("*.wav") if p.is_file()]
+        files = kept_recordings(directory=directory)
     except OSError:
+        log.warning("could not list the dictation audio sidecars", exc_info=True)
         return 0
     if not files:
         return 0
@@ -265,6 +270,7 @@ __all__ = [
     "audio_path_for",
     "default_audio_dir",
     "delete_dictation_audio",
+    "kept_recordings",
     "load_dictation_audio",
     "prune_audio",
     "purge_dictation_audio",

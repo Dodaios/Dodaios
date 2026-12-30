@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.core import config as cfg_mod
 from dodaios.core import control_key
-from dodaios.core.config import resolve_config_path
+from dodaios.core.credential_file import unreadable_copy, why_not_deleted, why_not_saved
 from dodaios.core.self_mod import (
     AllowlistViolationError,
     AtomicConfigWriter,
@@ -37,9 +37,9 @@ from dodaios.core.self_mod import (
     MutationRequest,
     PreValidateError,
     SecretAccessError,
-    SelfModAudit,
     SelfModRegistry,
 )
+from dodaios.core.self_mod.control import control_writer, pending_store, redact_forbidden
 from dodaios.core.self_mod.errors import (
     ProviderSwitchLockedError,
     SelfModError,
@@ -70,36 +70,11 @@ ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
 
 
 def _control_writer(request: Request) -> AtomicConfigWriter:
-    """Lazily build + cache one AtomicConfigWriter on app.state.
-
-    Wired with the app's EventBus so a SAFE-tier write fires ``ConfigReloaded``
-    and the language hot-reload subscriber picks it up. The audit is shared with
-    the rest of self-mod so voice/UI/REST/CLI mutations land in one log.
-    """
-    writer = getattr(request.app.state, "control_writer", None)
-    if writer is not None:
-        return writer
-    bus = getattr(request.app.state, "bus", None)
-    audit = getattr(request.app.state, "self_mod_audit", None) or SelfModAudit()
-    writer = AtomicConfigWriter(
-        config_path=resolve_config_path(), bus=bus, audit=audit
-    )
-    request.app.state.control_writer = writer
-    return writer
+    return control_writer(request.app.state)
 
 
 def _pending_store(request: Request) -> PendingMutationStore:
-    """Lazily build + cache one PendingMutationStore on app.state.
-
-    Single instance across requests — an ASK-tier confirm arrives in a later
-    request and must find the pending entry created in an earlier one.
-    """
-    store = getattr(request.app.state, "control_pending_store", None)
-    if store is not None:
-        return store
-    store = PendingMutationStore(writer=_control_writer(request), auto_confirm_safe=True)
-    request.app.state.control_pending_store = store
-    return store
+    return pending_store(request.app.state)
 
 
 async def _emit(request: Request, event: Any) -> None:
@@ -199,19 +174,6 @@ def get_allowlist() -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-def _redact_forbidden_value(prefix: str, value: Any) -> Any:
-    """Drop forbidden keys if a config read returns a nested mapping."""
-    if not isinstance(value, dict):
-        return value
-    cleaned: dict[str, Any] = {}
-    for key, item in value.items():
-        child_path = f"{prefix}.{key}" if prefix else str(key)
-        if SelfModRegistry.is_forbidden(child_path):
-            continue
-        cleaned[key] = _redact_forbidden_value(child_path, item)
-    return cleaned
-
-
 @router.get("/config", dependencies=[Depends(require_control_key)])
 def get_config(path: str, request: Request) -> dict[str, Any]:
     if SelfModRegistry.is_forbidden(path):
@@ -225,7 +187,7 @@ def get_config(path: str, request: Request) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 — a read failure must not 500
         log.warning("control: read of %r failed: %s", path, exc)
         value = None
-    value = _redact_forbidden_value(path.strip().strip("."), value)
+    value = redact_forbidden(path.strip().strip("."), value)
     return {
         "path": path,
         "value": value,
@@ -284,7 +246,11 @@ def put_config(body: ConfigWriteBody, request: Request) -> dict[str, Any]:
     return _apply_config_write(store, body.path, body.value, body.reason)
 
 
-@router.post("/config/confirm", dependencies=[Depends(require_control_key)])
+@router.post(
+    "/config/confirm",
+    dependencies=[Depends(require_control_key)],
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def confirm_config(body: PendingIdBody, request: Request) -> dict[str, Any]:
     store = _pending_store(request)
     try:
@@ -440,8 +406,12 @@ def list_secrets() -> dict[str, Any]:
 async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.set_secret(key, body.value):
-        raise HTTPException(status_code=500, detail="Keyring write failed")
+    # A key copied with its line break is sent as a header no HTTP client accepts.
+    value = body.value.strip()
+    if not value:
+        raise HTTPException(status_code=422, detail="Enter the key.")
+    if not cfg_mod.set_secret(key, value):
+        raise HTTPException(status_code=500, detail=why_not_saved("Keyring write failed"))
     from dodaios.core.events import SecretConfigured
 
     await _emit(request, SecretConfigured(key=key, action="set"))
@@ -452,12 +422,19 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key]):
-        raise HTTPException(status_code=500, detail="Credential deletion could not be verified.")
+    verified = cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key])
     from dodaios.core.events import SecretConfigured
 
     await _emit(request, SecretConfigured(key=key, action="delete"))
-    return {"ok": True, "key": key}
+    if verified:
+        return {"ok": True, "key": key}
+    if copy := unreadable_copy(key):  # a script reads the status alone
+        raise HTTPException(
+            500,
+            f"The key is deleted from everything Dodaios reads, but {copy} cannot be read "
+            "or changed and may still hold a copy.",
+        )
+    raise HTTPException(500, why_not_deleted(key, "Credential deletion could not be verified."))
 
 
 # ----------------------------------------------------------------------
@@ -480,7 +457,7 @@ def get_api_key(request: Request, response: Response) -> dict[str, Any]:
     dependencies=[Depends(require_control_key_or_session)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
-def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
+def rotate_api_key(body: RotateBody, request: Request, response: Response) -> dict[str, Any]:
     if not body.confirm:
         raise HTTPException(
             status_code=400,
@@ -491,6 +468,8 @@ def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
     except RuntimeError as exc:
         # Both stores rejected the new key — the old one is still active.
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    client = getattr(request, "client", None)
+    log.info("control: API key regenerated from %s", getattr(client, "host", "unknown"))
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "key": key, "masked": control_key.mask_control_key(key)}
 
@@ -528,47 +507,3 @@ def set_api_key(body: SetKeyBody, request: Request) -> dict[str, Any]:
         getattr(client, "host", "unknown"),
     )
     return {"ok": True, "masked": control_key.mask_control_key(key)}
-
-
-# ----------------------------------------------------------------------
-# Native tool approvals of an agent runtime (OpenClaw's gate plugin)
-# ----------------------------------------------------------------------
-
-
-class _NativeApproval(BaseModel):
-    tool: str = Field(min_length=1, max_length=200)
-    params: dict[str, Any] = Field(default_factory=dict)
-    tool_call_id: str = Field(default="", max_length=200)
-    title: str = Field(default="", max_length=400)
-
-
-@router.post(
-    "/runtime/native-approval",
-    dependencies=[Depends(require_control_key)],
-    include_in_schema=False,
-)
-async def runtime_native_approval(body: _NativeApproval, request: Request) -> dict[str, Any]:
-    """Decide one native tool call an agent runtime cannot ask about itself.
-
-    Dodaios' gate plugin in an agent's OpenClaw Gateway holds each file
-    change here until the chat's running turn decides it (its card, or the
-    stance at once). The chat travels in the same header as on the MCP
-    endpoint; without a running turn of that chat the call is refused.
-    """
-    from dodaios.agent_runtimes import native_gate, openclaw_gate
-
-    session_id = (request.headers.get("x-jarvis-chat-session") or "").strip()
-    if not session_id:
-        return {"decision": "deny", "reason": native_gate.NO_TURN}
-    kind = openclaw_gate.kind(body.tool, body.params)
-    if kind == "free":
-        return {"decision": "allow", "reason": ""}
-    decision, reason = await native_gate.decide(
-        session_id,
-        body.tool,
-        body.params,
-        call_id=body.tool_call_id,
-        title=body.title,
-        read_only=kind == "read",
-    )
-    return {"decision": decision, "reason": reason}

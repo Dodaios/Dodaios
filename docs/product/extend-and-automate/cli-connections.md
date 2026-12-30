@@ -8,7 +8,7 @@ order: 5
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [cli, connections, terminal, tools, automation, safety]
@@ -35,16 +35,15 @@ The packaged catalog currently contains these tools:
 | Source control | GitHub CLI, GitLab CLI |
 | Payments | Stripe CLI, Twilio CLI |
 | Containers | Docker CLI, Kubernetes CLI (`kubectl`) |
-| Workspace | Google Workspace CLI (GAM) |
+| Workspace | Google Workspace CLI |
 | Dodaios | Dodaios Control CLI |
 
 Codex, Claude, Antigravity, and the Gemini CLI are not entries in this
-catalog. Their supported subscription sign-ins power background Dodaios-Agent
-work instead of becoming general command tools. Open **Settings > API Keys**,
-then open the Agents tab named after your wake word to connect or test them.
-Codex uses a ChatGPT sign-in, Claude uses a Claude subscription sign-in, and
-Antigravity can use either the `agy` or Gemini CLI for Google sign-in. These
-subscription paths do not become the main Brain. Read
+catalog. Their supported subscription sign-ins run your assistant and coding
+agents instead of becoming general command tools. Open **Settings > API Keys**,
+then the **Agents** tab, to connect or test them. Codex uses a ChatGPT sign-in,
+Claude uses a Claude subscription sign-in, and Antigravity can use either the
+`agy` or Gemini CLI for Google sign-in. Read
 [Providers and API Keys](providers-and-api-keys) for the API-key alternatives
 and current billing choices.
 
@@ -65,11 +64,12 @@ and current billing choices.
 > chat, voice input, the CLI Test Hub instruction, a custom command, or a
 > screenshot. Full commands appear in local usage history.
 
-The current **Install in terminal** and **Browser Login** actions open Windows
-Terminal or PowerShell on the computer running Dodaios. On macOS, Linux, or a
-headless server, install and sign in with the program's official terminal
-instructions, then let Dodaios recheck it. Discovery and non-interactive use can
-work on those systems when the executable is on the process path.
+The **Install in terminal** and **Browser login** actions open a terminal on the
+computer running Dodaios: Windows Terminal or PowerShell on Windows, Terminal on
+macOS, and the first installed terminal program on a Linux desktop. On a host
+without a screen, the installation runs inside the app and shows its output
+there; sign in with the program's official terminal instructions, then let
+Dodaios recheck it.
 
 ## Connect a Command-Line Tool
 
@@ -85,12 +85,13 @@ The shortest path is:
 
 ### Find and Inspect a Tool
 
-1. Open **CLIs** from the sidebar, then choose the **CLIs** tab. Dodaios lists
-   the packaged catalog plus any custom entries saved on this computer.
+1. Open **CLIs** with the quick switcher (**Ctrl+Space**, or **Option+Space** on
+   macOS). Dodaios lists the packaged catalog plus any custom entries saved on
+   this computer. **CLI Test Hub** is the second tab.
 2. Use **All**, **Connected**, **Installed**, **Custom**, or a category filter
    to narrow the list. The counts describe the current catalog, not programs
    available on another computer.
-3. Select a row to open its detail panel. Review the executable path, version,
+3. Select a row to open its detail page. Review the executable path, version,
    sign-in method, status check, default safety tier, and official
    documentation link before connecting it.
 
@@ -117,22 +118,22 @@ computer again after an install or sign-in change, select the tool and use
    that better matches your computer.
 3. Choose **Install in terminal**. For a manual method, Dodaios opens the
    publisher's installation page instead.
-4. Finish the installation in the external terminal, then return to **CLIs**
-   and choose **Recheck status**. A successful check shows a version when the
-   program reports one.
+4. Finish the installation in the external terminal. For a program with its own
+   browser login, the sign-in starts right after the installation. Then return
+   to **CLIs** and choose **Recheck status**. A successful check shows a version
+   when the program reports one.
 
-Installing through this screen changes software on the host computer. It does
-not yet authorize an external account, and removing a custom catalog entry
-later does not uninstall the program.
+Installing through this screen changes software on the host computer. Removing
+a custom catalog entry later does not uninstall the program.
 
 ### Complete the Matching Sign-In
 
-The detail panel offers only the sign-in action declared for that program.
+The detail page offers only the sign-in action declared for that program.
 
 | Sign-in type | What happens |
 |---|---|
-| **Browser Login** | Dodaios opens the program's login command in an external Windows terminal. Complete the browser or device flow and leave Dodaios running while it checks in the background for up to about five minutes. |
-| **API key** | **Set API Key** opens password fields. **Save and validate** tests the values, then stores them through Dodaios's protected credential storage when the check succeeds. |
+| **Browser login** | Dodaios opens the program's login command in an external terminal. Complete the browser or device flow and leave Dodaios running while it checks in the background for up to about five minutes. |
+| **API key** | **Set API key** opens password fields. **Save & validate** tests the values, then stores them through Dodaios's protected credential storage when the check succeeds. |
 | **Existing configuration** | The program reads its own configuration file. No Dodaios sign-in button appears, and installation alone may show **Connected**, so verify access with a read-only request. |
 | **No sign-in** | Finding the installed executable is enough for the row to become **Connected**. |
 
@@ -161,8 +162,8 @@ well when you need complete removal.
 An exit code of `0` means the program reported success. Other values mean the
 program rejected or could not complete the command; read its error output
 before retrying. Dodaios does not keep full command output in usage history,
-but it does retain the full command, output lengths, and an error preview with
-recognized secret patterns redacted. Test Hub output is also bounded: normal
+but it does retain the command and an error preview, both with recognized secret
+patterns redacted, and the output lengths. Test Hub output is also bounded: normal
 commands return up to 4,000 characters of standard output, help commands return
 up to 16,000, and error output is limited to 2,000 characters. Do not pass
 credentials as command arguments.
@@ -174,7 +175,7 @@ through Dodaios.
 
 ### Add a Trusted Custom CLI
 
-Use **Add Custom** only when the program is not in the packaged catalog and
+Use **Add custom** only when the program is not in the packaged catalog and
 you understand its commands and authorization model.
 
 1. In step 1, enter a stable lowercase ID, display name, executable name,
@@ -195,7 +196,9 @@ you understand its commands and authorization model.
    tool it already loaded.
 
 A block pattern takes priority over an allow pattern; an allow pattern takes
-priority over the default tier. A custom definition is local metadata, not a
+priority over the default tier. Outside Bypass, a command that pays, shows a
+stored key, or deletes a whole project or database asks even when an allow
+pattern matches. A custom definition is local metadata, not a
 review or endorsement of the program. Removing it hides the catalog definition,
 but does not uninstall the binary, revoke the external account, erase the
 program's own files, or clear its usage history.
@@ -219,7 +222,7 @@ A normal request follows this path:
 | [Workflows and Commands](workflows-and-commands) | A Dodaios command is one stable app operation. A CLI connection exposes an external program whose subcommand is chosen for the request. |
 | [Plugins](plugins) | A plugin is a packaged service connection that may not need a local executable. When both cover the same live-data domain, Dodaios generally prefers the connected local CLI. If that CLI command fails, Dodaios reports the failure instead of silently changing services. |
 | [MCP Connections](mcp-connections) | A Model Context Protocol server advertises a collection of tools over a standard connection. A CLI connection discovers one installed program and runs its commands locally. |
-| [Dodaios-Agents](jarvis-agents) | Connected catalog tools work in the live assistant. Background missions receive a separate, restricted tool grant and do not receive general `cli_*` tools. Codex, Claude, and Google subscription CLIs are supported worker providers only when connected from the Agents tab. |
+| [Dodaios-Agents](jarvis-agents) | Connected catalog tools work in the live assistant. Background missions receive a separate, restricted tool grant and do not receive general `cli_*` tools. Codex, Claude, and Google subscription CLIs are supported worker providers only when connected from the **Agents** tab of the API Keys page. |
 | [Credentials and Secrets](credentials-and-secrets) | Dodaios stores protected API-key values; browser-login and configuration files remain under the external program's own storage rules. |
 | [Safety and Approvals](safety-and-approvals) | Service permissions decide what the account can do. Dodaios separately decides whether a proposed command runs, is logged, asks for approval, or stays blocked. |
 
@@ -243,7 +246,7 @@ external data when every suitable connection is unavailable.
 | What you see | What it usually means | What to do |
 |---|---|---|
 | **Not installed** remains after installation | The cached status was reloaded, or the executable is not on the path visible to Dodaios | Finish the installer, restart Dodaios only if the installer changed the process path, then use **Recheck status** |
-| **Browser Login** does not open a terminal | The host is not Windows, is headless, or has no supported Windows terminal | Use the program's official install and login commands in a terminal on that host, then recheck it in Dodaios |
+| **Browser login** does not open a terminal | The host has no screen or no supported terminal program | Use the program's official install and login commands in a terminal on that host, then recheck it in Dodaios |
 | The browser login finishes but the row stays **Disconnected** | The program's account check did not pass, or its five-minute background wait ended | Confirm the login in the external terminal, keep the intended account active, and choose **Recheck status** |
 | A row says **Connected**, but the command fails | Existing-configuration tools can look ready before real access is proved, the account lacks permission, or the command expects input | Run one official read-only status command in a real terminal, fix the program's own sign-in or permissions, then retry a non-interactive request |
 | Test Hub reports no CLI tool, a Brain error, or a blocked command | No connected tool matched, the active Brain cannot call tools, or safety refused the command | Recheck the CLI, select it as the hint, verify the Brain provider, and review the command's risk rules before changing them |

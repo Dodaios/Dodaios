@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { shortModelLabel } from "@/components/agentchat/brainValue";
+import { useModeText } from "@/components/agentchat/useModeText";
 import { fill, useT } from "@/i18n";
 import type { ChatAttachment } from "@/lib/agentChatApi";
 import { fetchSiblingAccess, startSibling, type SiblingAccess } from "@/lib/threadSiblingsApi";
@@ -63,6 +64,7 @@ export function useAlsoModels({ enabled, project, base }: {
   const choose = (next: readonly Pick[]) => setChosen({ projectId, picks: next });
 
   // What each may do without asking. Not every agent has a mode as strict as the one picked.
+  const modeText = useModeText();
   const [access, setAccess] = useState<Record<string, SiblingAccess> | null>({});
   const asked = picks.map((pick) => pick.provider).sort().join("\n");
   useEffect(() => {
@@ -130,12 +132,12 @@ export function useAlsoModels({ enabled, project, base }: {
     {picks.map((pick, index) => {
       const agent = agents.find((row) => row.id === pick.provider);
       // An access that could not be read is said, never left out.
-      const may = access ? access[pick.provider] : { label: t("ide_threads.also.access_unknown"), description: "", more: true };
+      const may: SiblingAccess | undefined = access ? access[pick.provider] : { label: t("ide_threads.also.access_unknown"), description: "", more: true };
       const name = nameOf(pick);
       return <span key={index} data-testid="thread-also-model" className="flex h-6 min-w-0 items-center gap-1.5 rounded-md bg-secondary pl-1.5 text-foreground">
         {agent && <ProviderMark provider={agent} />}
         <span className="truncate" title={agent ? `${agentName(agent)} · ${name}` : name}>{name}</span>
-        {may && <span title={[may.more && access && t("ide_threads.also.more_access"), may.description].filter(Boolean).join("\n")}
+        {may && <span title={[may.more && access && t("ide_threads.also.more_access"), may.modes?.map(modeText).join("\n") ?? may.description].filter(Boolean).join("\n")}
           className={cn("shrink-0", may.more ? "text-warning" : "text-muted-foreground")}>{may.label}</span>}
         <button type="button" aria-label={fill(t("ide_threads.also.remove"), { model: name })} title={fill(t("ide_threads.also.remove"), { model: name })}
           onClick={() => choose(picks.filter((_, at) => at !== index))}

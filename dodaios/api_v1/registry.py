@@ -15,18 +15,40 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from starlette.requests import Request
 from starlette.routing import Mount, Route
 
 log = logging.getLogger(__name__)
 
 _PATH_PARAM_RE = re.compile(r"\{([^{}:]+)(?::[^{}]+)?\}")
 _VALID_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+
+
+#: Who stands behind a dispatched request: peer address and base URL. A route that
+#: only serves this computer judges the caller, not the dispatcher in between.
+_CALLER: ContextVar[tuple[tuple[str, int], str]] = ContextVar(
+    "api_v1_caller", default=(("127.0.0.1", 0), "http://127.0.0.1")
+)
+
+
+@contextmanager
+def dispatched_for(request: Request) -> Iterator[None]:
+    """Dispatch as the caller of the outer ``request``: a remote one stays remote."""
+    peer = (request.client.host, request.client.port) if request.client else ("", 0)
+    url = request.url
+    token = _CALLER.set((peer, f"{url.scheme}://{url.netloc}"))
+    try:
+        yield
+    finally:
+        _CALLER.reset(token)
 
 
 class ActionError(Exception):
@@ -181,11 +203,15 @@ def _normalize_internal_path(path: str) -> str:
     import posixpath
     from urllib.parse import unquote
 
+    from dodaios.core.route_safety import route_path
+
     stripped = path.strip()
     if (
         not stripped
         or "://" in stripped
         or "\\" in stripped
+        # httpx would read "//x/api/..." as a host and send the rest.
+        or stripped.startswith("//")
         or any(c in stripped for c in ("\r", "\n", "\x00", "#"))
     ):
         raise ActionError("invalid_path", "Invalid request path.", status_code=400)
@@ -203,7 +229,8 @@ def _normalize_internal_path(path: str) -> str:
     normalized = posixpath.normpath(raw_path)
     if raw_path.endswith("/") and not normalized.endswith("/"):
         normalized += "/"
-    low = normalized.lower()
+    # In the form the router resolves, not in the caller's spelling of it.
+    low = route_path(normalized).lower()
     if low in ("/api/v1/invoke", "/api/v1/batch") or low.startswith(
         ("/api/v1/invoke/", "/api/v1/batch/")
     ):
@@ -250,7 +277,7 @@ async def dispatch_asgi_request(
 
     import httpx
 
-    req_headers: dict[str, str] = {"host": "127.0.0.1", "via": "1.1 dodaios-api-v1"}
+    req_headers: dict[str, str] = {"via": "1.1 dodaios-api-v1"}
     if headers:
         for raw_k, raw_v in headers.items():
             key_s = str(raw_k).strip()
@@ -262,10 +289,11 @@ async def dispatch_asgi_request(
     # Filter None query parameters so optional fields stay clean.
     clean_query = {k: v for k, v in (query or {}).items() if v is not None}
 
-    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 0))
+    peer, base_url = _CALLER.get()
+    transport = httpx.ASGITransport(app=app, client=peer)
     async with httpx.AsyncClient(
         transport=transport,
-        base_url="http://127.0.0.1",
+        base_url=base_url,
         follow_redirects=False,
     ) as client:
         req_kwargs: dict[str, Any] = {
@@ -871,7 +899,16 @@ class DodaiosActionRegistry:
             return out
 
         async def _system_config_get(params: dict[str, Any], app: FastAPI | None) -> Any:
+            from dodaios.core.self_mod.control import redact_forbidden
+            from dodaios.core.self_mod.forbidden import is_forbidden
+
             section = params.get("section")
+            if isinstance(section, str) and section.strip() and is_forbidden(section):
+                raise ActionError(
+                    "forbidden_config_path",
+                    f"Config section '{section.strip()}' is protected and cannot be read.",
+                    status_code=403,
+                )
             cfg_data: Any = None
             if app is not None:
                 try:
@@ -885,6 +922,7 @@ class DodaiosActionRegistry:
                 from dodaios.core.config import load_config
 
                 cfg_data = load_config().model_dump(mode="json")
+            cfg_data = redact_forbidden("", cfg_data)
             if isinstance(section, str) and section.strip() and isinstance(cfg_data, dict):
                 sec_name = section.strip()
                 if sec_name not in cfg_data:
@@ -913,8 +951,6 @@ class DodaiosActionRegistry:
                     "Parameter 'value' must be a str, bool, int, float, or list[str].",
                 )
             dotted = f"{table}.{key}"
-            from dodaios.core.config import clear_config_cache, resolve_config_path
-            from dodaios.core.config_writer import patch_table
             from dodaios.core.self_mod.forbidden import is_forbidden
             from dodaios.core.self_mod.provider_lock import is_provider_lock_path
 
@@ -924,15 +960,28 @@ class DodaiosActionRegistry:
                     f"Config path '{dotted}' is protected and cannot be modified via API v1.",
                     status_code=403,
                 )
-            config_path = resolve_config_path()
-            await asyncio.to_thread(patch_table, config_path, table, key, value)
-            clear_config_cache()
+            if app is None:
+                raise ActionError("app_not_bound", "No app instance is bound.", status_code=503)
+            # The Control API's own write: allowlist, schema check, backup, audit,
+            # and a confirm step for what is not a safe setting.
+            from dodaios.core.self_mod import AuditActor, AuditSource, MutationRequest, SelfModError
+            from dodaios.core.self_mod.control import pending_store
+
+            who, via = AuditActor.USER, AuditSource.UI
+            change = MutationRequest(
+                path=dotted, new_value=value, actor=who, source=via, reason="api v1"
+            )
+            try:
+                written = await asyncio.to_thread(lambda: pending_store(app.state).create(change))
+            except SelfModError as exc:
+                raise ActionError("config_write_refused", str(exc), status_code=422) from exc
             return {
-                "patched": True,
+                "patched": written.applied,
+                "needs_confirmation": written.needs_confirmation,
+                "pending_id": str(written.id),
                 "table": table,
                 "key": key,
                 "value": value,
-                "path": str(config_path),
             }
 
         self.register(
@@ -1010,8 +1059,10 @@ class DodaiosActionRegistry:
                 domain="system",
                 summary="Atomically patch a jarvis.toml config key",
                 description=(
-                    "Writes [table] key = value through dodaios.core.config_writer "
-                    "(lock + atomic replace + BOM-safe)."
+                    "Writes [table] key = value like PUT /api/control/config: checked "
+                    "against the schema, backed up and audited. A setting that asks first "
+                    "answers needs_confirmation with a pending_id for "
+                    "POST /api/control/config/confirm."
                 ),
                 params_schema=_schema(
                     {
@@ -1021,7 +1072,6 @@ class DodaiosActionRegistry:
                         },
                         "key": {"type": "string", "description": "Key inside the table"},
                         "value": {"description": "New value (str, bool, int, float, or list[str])"},
-                        "path": {"type": "string", "description": "Optional explicit TOML path"},
                     },
                     required=["table", "key", "value"],
                 ),

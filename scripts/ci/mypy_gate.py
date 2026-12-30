@@ -12,7 +12,7 @@ runs once and its errors are grouped by package:
 
 A package is the first folder below ``dodaios/`` (``dodaios.core``); modules that
 sit directly in ``dodaios/`` count as ``dodaios``. Folders next to ``dodaios/``
-that mypy follows into (``ui``, ``conductor``) are keyed by their own name.
+that mypy follows into (``ui``) are keyed by their own name.
 
 Usage::
 
@@ -50,7 +50,6 @@ BASELINE = Path(__file__).resolve().parent / "mypy-baseline.json"
 BLOCKING: tuple[str, ...] = (
     "dodaios",
     "dodaios._legacy_alias",
-    "dodaios.agents",
     "dodaios.app_actions",
     "dodaios.artifacts",
     "dodaios.assets",
@@ -89,11 +88,9 @@ BLOCKING: tuple[str, ...] = (
     "dodaios.overlay",
     "dodaios.platform",
     "dodaios.pointer",
-    "dodaios.preview",
     "dodaios.projects",
     "dodaios.rituals",
     "dodaios.rsi",
-    "dodaios.runs",
     "dodaios.safety",
     "dodaios.screen_context",
     "dodaios.self_build",

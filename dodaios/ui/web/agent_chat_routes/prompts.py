@@ -17,7 +17,10 @@ from dodaios.agent_chat.service import (
     RULE_NARROWS,
     RULE_SCOPES,
     SessionBusy,
+    builds_in_bypass,
+    by_the_person,
 )
+from dodaios.core.app_call import BY_AGENT
 from dodaios.society.credentials import CredentialError
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
@@ -33,6 +36,14 @@ from dodaios.ui.web.agent_chat_routes.models import (
 )
 
 router = APIRouter()
+
+# An answer given here is on record as the person's (docs/agent-briefs.md), so these
+# are not app actions (``app_actions.catalog``); a search names the tool that answers
+# in the assistant's own name.
+_ANSWERED_BY_THE_PERSON = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": "workspace-orchestrate with action respond.",
+}
 
 
 @router.post("/sessions/{session_id}/approvals/{approval_id}")
@@ -110,6 +121,7 @@ async def save_approval_rule(
 @router.post(
     "/sessions/{session_id}/questions/{question_id}",
     summary="Answer an agent's multiple-choice question",
+    openapi_extra=_ANSWERED_BY_THE_PERSON,
 )
 async def answer_question(
     session_id: str, question_id: str, body: QuestionAnswerBody, request: Request
@@ -147,6 +159,7 @@ async def answer_question(
 @router.post(
     "/sessions/{session_id}/questions/{question_id}/skip",
     summary="Close an agent's question card and let its recommendations apply",
+    openapi_extra=_ANSWERED_BY_THE_PERSON,
 )
 async def skip_question(
     session_id: str,
@@ -170,6 +183,7 @@ async def skip_question(
 @router.post(
     "/sessions/{session_id}/questions/{question_id}/submit",
     summary="Send the person's reviewed answers to a whole question card at once",
+    openapi_extra=_ANSWERED_BY_THE_PERSON,
 )
 async def submit_question(
     session_id: str, question_id: str, body: QuestionSubmitBody, request: Request
@@ -201,6 +215,7 @@ async def touch_question(session_id: str, question_id: str, request: Request) ->
 @router.post(
     "/sessions/{session_id}/reply-to-question",
     summary="A chat message answers the open question card",
+    openapi_extra=_ANSWERED_BY_THE_PERSON,
 )
 async def reply_to_question(
     session_id: str, body: QuestionReplyBody, request: Request
@@ -308,12 +323,16 @@ async def decline_credential(session_id: str, request_id: str, request: Request)
 )
 async def resolve_plan(session_id: str, body: PlanBody, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
+    session = svc.store.get_session(session_id)
+    if body.decision == "build" and session and builds_in_bypass(session) and not by_the_person():
+        raise HTTPException(403, "Only the person puts a chat into Bypass. It stays in Plan.")
     try:
         ok = await svc.resolve_turn_plan(
             session_id,
             body.turn_id,
             body.decision,
-            build_mode=body.build_mode,
+            # An agent does not pick a mode: its plan is built in the thread's own.
+            build_mode="" if BY_AGENT.get() else body.build_mode,
             review=body.review.to_review() if body.review else None,
         )
     except ValueError as exc:

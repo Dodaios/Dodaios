@@ -348,6 +348,38 @@ def test_firefox_cookies_convert_without_any_key(tmp_path):
     assert "sameSite" not in by_name["ms"]  # SameSite=None without Secure is left to Chrome
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_a_firefox_profile_in_a_folder_of_its_own_shows_no_path(tmp_path, named):
+    host, root = firefox_home(tmp_path)
+    custom = tmp_path / "private" / "alice-project"
+    custom.parent.mkdir()
+    (root / "Profiles" / "abc.default-release").rename(custom)
+    ini = configparser.ConfigParser()
+    ini["Profile0"] = {"IsRelative": "0", "Path": str(custom)} | (
+        {"Name": "work"} if named else {}
+    )
+    with (root / "profiles.ini").open("w", encoding="utf-8") as handle:
+        ini.write(handle)
+    [public] = [source.public("darwin") for source in detect_sources(host)]
+    assert "private" not in json.dumps(public)
+    assert public["name"] == ("work" if named else "alice-project")
+    # Still importable, also for an import an older version remembered by its folder.
+    for profile in (public["profile"], str(custom)):
+        assert find_source("firefox", profile, host).cookie_db == custom / "cookies.sqlite"
+
+
+def test_an_unreadable_cookie_is_named_without_its_value(tmp_path):
+    """SQLite quotes the text it could not decode in its error."""
+    host, root = firefox_home(tmp_path)
+    database = root / "Profiles" / "abc.default-release" / "cookies.sqlite"
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE moz_cookies SET value = CAST(? AS TEXT)", (b"canary-\xff",))
+    source = find_source("firefox", "Profiles/abc.default-release", host)
+    with pytest.raises(LoginImportError) as failure:
+        read_source_cookies(source, now=NOW)
+    assert failure.value.__cause__ is None and failure.value.__suppress_context__
+
+
 def test_detection_lists_profiles_without_keys_paths_or_values(tmp_path):
     host, chrome = mac_home(tmp_path)
     chromium_db(chrome / "Profile 1" / "Cookies", standard_rows())

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.brief_wishes import wishes_rule
-from dodaios.cu.direct import COMPUTER_CONTROL_RULES
+from dodaios.cu.direct import computer_control_rules
 from dodaios.live.coordination import (
     ON_SCREEN_RULE,
     SPOKEN_RESULT_RULE,
@@ -113,7 +113,7 @@ def build_session_config(
             + wishes_rule()
             + " "
             + (
-                COMPUTER_CONTROL_RULES + " Use computer for operating the desktop. "
+                computer_control_rules() + " Use computer for operating the desktop. "
                 if computer
                 else ""
             )

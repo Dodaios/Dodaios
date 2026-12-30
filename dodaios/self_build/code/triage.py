@@ -3,9 +3,9 @@
 An issue is a candidate only when all of these hold:
 
 * it is open and nobody is assigned;
-* the person stands behind it: they wrote it, or it carries a label that marks
-  it for agents (labels need triage rights in the repository, so only the
-  person or their collaborators set them). A stranger's issue text alone never
+* the person stands behind it: they wrote it, or they or a collaborator set a
+  label that marks it for agents (``Issue.marked``; an issue form and a bot set
+  labels too, and those do not count). A stranger's issue text alone never
   starts a build (docs/self-build.md, rule 2);
 * it is fit for an agent: labelled for agents, or like issues whose loop pull
   requests the person merged before;
@@ -122,6 +122,15 @@ def _similar(issue: Issue, merged: list[dict[str, Any]]) -> str:
     return ""
 
 
+def _backed(issue: Issue, login: str) -> list[str] | None:
+    """The labels that mark the issue for an agent; ``None`` when the person neither wrote
+    it nor is anybody with rights behind such a label."""
+    theirs = bool(issue.author) and issue.author.lower() == login.lower()
+    counted = issue.labels if theirs else issue.marked
+    found = sorted({label.strip().lower() for label in counted} & FIT_LABELS)
+    return found if found or theirs else None
+
+
 def has_open_pull(issue: Issue, pulls: tuple[PullRef, ...] | list[PullRef]) -> bool:
     mention = re.compile(rf"(?<![\w/])#{issue.number}(?!\d)")
     branch = re.compile(rf"(?<!\d){issue.number}(?!\d)")
@@ -149,8 +158,8 @@ def triage(
     blocked = sorted(labels & BLOCK_LABELS)
     if blocked:
         return _no(f"labelled {blocked[0]}")
-    fit_labels = sorted(labels & FIT_LABELS)
-    if not (issue.author and issue.author.lower() == login.lower()) and not fit_labels:
+    fit_labels = _backed(issue, login)
+    if fit_labels is None:
         return _no("neither written nor labelled by the person")
     if not has_tests:
         return _no("no test command in this repository")

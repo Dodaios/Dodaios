@@ -22,6 +22,20 @@ from dodaios.computers import remote_os, remote_terminal
 from tests.fakes.fake_pty_manager import FakePtyManager
 
 
+class LocalPool(FakePtyManager):
+    """This machine's pool: a closed terminal reports its exit, as the real one does.
+
+    A move waits for that report, up to five seconds.
+    """
+
+    def close(self, terminal_id: str) -> bool:
+        callbacks = self._callbacks.get(terminal_id)
+        closed = super().close(terminal_id)
+        if callbacks is not None:
+            asyncio.get_running_loop().create_task(callbacks[1](terminal_id, 0))
+        return closed
+
+
 class RemotePool(FakePtyManager):
     """A computer's pool: a FakePtyManager that also answers ``run``."""
 
@@ -51,7 +65,7 @@ class RemotePool(FakePtyManager):
 def pools(monkeypatch: pytest.MonkeyPatch) -> tuple[FakePtyManager, RemotePool, list[Any]]:
     monkeypatch.setattr(ide, "agent_argv", lambda name: (f"C:/tools/{name}.exe",))
     monkeypatch.setattr(ide, "COLD_START_SETTLE_S", 0.0)
-    local = FakePtyManager()
+    local = LocalPool()
     far = RemotePool()
     moves: list[Any] = []
     monkeypatch.setattr(remote_terminal, "pool_for", lambda computer_id: far)
@@ -635,6 +649,40 @@ async def test_a_new_pane_never_joins_a_copy_older_than_the_folder(
     with pytest.raises(ide.PlacementError, match="changed since the copy"):
         await registry.add_terminal(workspace_id=session.id, computer_id="c_1")
     assert len(session.terminals) == 2 and len(_pushes(moves)) == 1
+
+
+@pytest.mark.parametrize("name", [".envrc", ".env", "docker/app.env"])
+async def test_a_new_pane_joins_a_copy_whose_agent_made_a_secret_file(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """What stays here is no change of the folder: the copy keeps what it holds of it."""
+    local, _far, moves = pools
+    remote._git(tmp_path, "init", "-q", person=True)
+    (tmp_path / "app.py").write_text("print('v1')\n", encoding="utf-8")
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text("A=1\n", encoding="utf-8")
+    remote._git(tmp_path, "add", "-A", person=True)
+    brought_back = remote._git(
+        tmp_path, "commit-tree", remote._git(tmp_path, "write-tree"), "-m", "x",
+        env=remote._IDENTITY_ENV,
+    )
+
+    async def push_code(_pool: object, folder: Path) -> remote.Placement:
+        moves.append(("push", folder))
+        return remote.Placement(
+            "/home/u/jarvis-workspaces/app-abc123", remote._snapshot(folder, brought_back).commit
+        )
+
+    monkeypatch.setattr(remote, "push_code", push_code)
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(str(tmp_path), [{"agent": "claude"}], computer_id="c_1")
+
+    joined = await registry.add_terminal(workspace_id=session.id, computer_id="c_1")
+
+    assert joined.remote_folder and len(_pushes(moves)) == 1
 
 
 async def test_a_fork_on_a_computer_is_a_fork_before_its_gate_opens(

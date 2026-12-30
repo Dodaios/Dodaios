@@ -27,10 +27,12 @@ from typing import Any, Final
 from loguru import logger
 
 from ..ledger import now_ms
+from ..policy import paused
 from ..records import BuildRecord, Outcome, State
 from . import brief as brief_mod
 from .context import BRANCH_PREFIX, Context, has_pull, land_repos, parse_signature
-from .github import PullState
+from .github import HELD_BACK, PullState
+from .judge import guard
 
 #: A pull request with no check at all after this long is judged by local tests.
 NO_CI_GRACE_MS: Final[int] = 15 * 60_000
@@ -72,7 +74,7 @@ async def cleanup(
             await asyncio.to_thread(api.close_pull, str(undo["pr_id"]))
     head = str(undo.get("head") or "")
     if undo.get("pushed"):
-        await asyncio.to_thread(remove_remote, folder, branch, head)
+        await asyncio.to_thread(remove_remote, folder, branch, head, str(undo.get("repo") or ""))
     await asyncio.to_thread(
         remove_local, folder, str(undo.get("worktree") or ""), branch, head=head, force=force
     )
@@ -152,13 +154,27 @@ async def _prove(ctx: Context, record: BuildRecord, pull: PullState) -> None:
 
 async def _land(ctx: Context, record: BuildRecord, pull: PullState) -> None:
     """Merge a green pull request, only in a repository the person opted in."""
+    from .builder import pull_files
+
     repo = str(record.artefact.get("repo") or "")
     if repo.lower() not in land_repos(ctx.config()) or pull.draft:
         return
-    if pull.checks not in ("SUCCESS", "") or not record.proof.get("passed"):
+    if not record.proof.get("passed") or pull.merge_state in HELD_BACK:
         return
+    # Green CI on this very head. A repository without CI has the local tests for a proof,
+    # and they ran on the commit the loop pushed.
+    tested = record.proof.get("judge") == "tests" and pull.head_oid == record.undo.get("head")
+    if pull.checks != "SUCCESS" and not (pull.checks == "" and tested):
+        return
+    if pull.head_oid != record.undo.get("head"):  # nobody judged what came after
+        files = await asyncio.to_thread(
+            pull_files, str(record.undo["folder"]), str(record.undo["base"]), pull.head_oid
+        )
+        if files is None or guard(files):
+            logger.info("self-build code: {} holds files the loop never ships", record.signature)
+            return
     api = ctx.github()
-    if api is None:
+    if api is None or paused(ctx.ledger):  # pressed while GitHub was being asked
         return
     try:
         await asyncio.to_thread(api.merge_pull, pull.id, head_oid=pull.head_oid)

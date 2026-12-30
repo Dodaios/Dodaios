@@ -5,6 +5,12 @@
 `validate_agent`, `scripts/intake.py`, workflow `intake.yml`) ·
 **App side:** `dodaios/society/agent_template.py`
 
+> **Since 2026-11-11** named agents are no longer part of the product. The Agents
+> page with the agent card and its Share button cannot be opened, and the app
+> archives every agent except the lead at its next start
+> (`dodaios/society/retirement.py`), an installed template included. The
+> marketplace still lists agents and the routes below still answer.
+
 A person who built a good agent can hand it to everybody else: its job line,
 its standing instructions, its look and the tools it reaches for first. What
 travels is the agent's **design**, never its operation — no account, no
@@ -64,7 +70,7 @@ same list as `AGENT_KEYS` in the registry validator — change both):
 | `tier` | `specialist` or `orchestrator` — never `lead` |
 | `effort` | a short word or empty |
 | `focus`, `grant_mode`, `grants`, `denies`, `skills` | which tools it reaches for first / may use |
-| `require_approval` | capability ids that always ask — can only ADD confirmations |
+| `require_approval` | capability ids that ask each time outside Bypass — can only ADD confirmations |
 | `knowledge_scope` | `shared` or `own` |
 | `avatar` | the figure recipe: catalog ids and `#rrggbb` colours only |
 
@@ -82,11 +88,13 @@ own other computer and therefore keeps model choices and budgets.
 
 ## Scrubbing
 
-`scrub_text` replaces, in the instructions, the job line and the summary:
+`scrub_text` replaces, in the instructions, the job line, the summary, the name and
+the marketplace name (a tag with something private in it is left out):
 
 - credentials — the registry's secret patterns plus generic
-  `password: …` / `api_key = …` shapes and secret URL parameters
-  (`?token=…`, `&key=…`);
+  `password: …` / `api_key = …` shapes, also quoted, bold or with a prefix
+  (`DB_PASSWORD=…`), `Bearer …`, a login inside an address and secret URL
+  parameters (`?token=…`, `&key=…`);
 - e-mail addresses (except `example.com/.org/.net`);
 - international phone numbers (a leading `+`; bare digit runs are dates and
   ids far more often);
@@ -94,7 +102,8 @@ own other computer and therefore keeps model choices and budgets.
 - private network addresses (10/8, 172.16/12, 192.168/16).
 
 Each replacement is listed on the sheet with a hint that names it to its
-author without repeating it (`ma…om`). The registry independently refuses a
+author without repeating it (`ma…om`). The same check runs once more on the
+finished draft before it is published. The registry independently refuses a
 credential anywhere in the file and a home folder in the instructions.
 
 ## Publishing without a server
@@ -140,14 +149,13 @@ install-by-name) adds:
   as for an agent the person creates by hand; a template never carries a mode
   of its own. If the chosen runner refuses that mode, the install fails with
   the runner's error and is never retried in a different mode;
-- `always_allow` is always empty; `require_approval` only adds prompts, and
-  those prompts bind in Ask and Always ask. A chat the person puts in Bypass
-  asks nothing at all (maintainer decision 2026-11-13), so the card says what
-  the template asks before only for those two modes;
+- `always_allow` is always empty; `require_approval` only adds prompts. They
+  bind in every mode but Bypass, where nothing asks, for the calls of Dodaios'
+  own tools (`society/approvals.py`, `decide`);
 - budget, concurrency, ceiling and browser settings are the app's defaults.
 
 The marketplace card shows, before the Install button: the instructions in
-full, the tools it reaches for first, what it always asks before, and that it
+full, the tools it reaches for first, what it asks before outside Bypass, and that it
 runs on the installer's own model.
 
 ## Pieces
@@ -162,7 +170,7 @@ runs on the installer's own model.
 | Browse payload `agents`, install by name | `dodaios/ui/web/marketplace_routes.py` |
 | CLI `dodaios marketplace install/browse` | `dodaios/cli_ctl/commands/marketplace.py` |
 | Share sheet | `frontend/src/components/society/card/ShareAgentDialog.tsx` |
-| Agents shelf, drawer, import | `frontend/src/views/MarketplaceView.tsx` |
+| Agents shelf, entry page, import | `frontend/src/views/MarketplaceView.tsx`, `frontend/src/views/marketplace/` |
 | Client | `frontend/src/lib/agentShare.ts` |
 
 Share drafts live at `<data>/society/<agent_id>/share-template.json`; they

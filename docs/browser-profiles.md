@@ -1,5 +1,11 @@
 # Browser profiles and shared logins
 
+**Status:** the **Browser profiles** dialog this page describes opens from an
+agent's card on the Agents page. That page was retired with the named agents
+(2026-11-11), so the app has no way to open the dialog at present. The profiles,
+the shared default and the routes under `/api/society/browser/` still work, and
+the Agentic IDE's Browser tab has a profile picker of its own.
+
 Sign in once in an agent's browser. New installations use one persistent shared
 browser profile by default, including for agents created later. It is initialized
 when the first browser opens; viewing the profile list does not launch a browser
@@ -19,9 +25,9 @@ directory, so it cannot accidentally reuse the shared account.
 
 ## Choose a browser
 
-- **Separate agent profile** creates a durable managed browser identity. Sign
+- **Extra Dodaios browser** creates a durable managed browser identity. Sign
   in through manual control in the visible browser. Assigned agents reuse it.
-- **Connect Chrome profile** connects the real Chrome profile in which the
+- **Your regular Chrome** connects the real Chrome profile in which the
   extension is installed. Website sessions stay in Chrome. Enter permitted
   website domains explicitly, for example `x.com`.
 
@@ -82,12 +88,13 @@ conversion), `LiveSessions.import_logins` in `society/browser/live.py`, and the
 
 ## Sharing and account changes
 
-**All agents** updates current assignments and sets the default for future
-agents. An individual **Own profile** override can subsequently opt out.
-**Selected agents** grants exactly the selected existing agents access to that
-profile. Existing agents losing an assignment wait for an explicit new choice;
+**Use for all agents** updates current assignments and sets the default for
+future agents. An individual **Own private profile** override can subsequently
+opt out. **Or choose individual agents** grants exactly the selected existing
+agents access to that profile. Existing agents losing an assignment wait for an explicit new choice;
 they do not silently resume an old account. Changing an assignment stops the
-affected browser turn and disconnects its old viewer.
+affected browser turn and disconnects its old viewer. A profile's websites and
+who uses it are set in this dialog, not by the assistant's app actions or CLI.
 
 A profile has one active owner. Another agent must wait until the current
 task, manual control and open viewer have released it. A profile lock also
@@ -164,6 +171,11 @@ the debugger is detached, captured previews are cleared, and model observations
 stop. Losing the Dodaios viewer does not return control to the agent. Reclaim
 control in the viewer and explicitly return it when finished.
 
+Without manual control, a page the extension takes for a sign-in page (by its
+address, or by a visible password or one-time-code field) returns no text and
+no picture either. That is best effort: a sign-in page can look like any other
+page, and only manual control guarantees that nothing of it is read.
+
 ## Connector boundaries
 
 The extension creates a visible owned tab. It never adopts arbitrary user tabs,
@@ -179,7 +191,14 @@ with single-use pairing and installation-bound credentials. The general Dodaios
 control key is never supplied to the extension. Website grants, owned-tab and
 foreground checks, locked-desktop checks and single-use observations constrain
 actions. On X, a visible account identity is required for clicks and input and
-is rechecked before dispatch. A disconnected operation is never replayed.
+is rechecked before dispatch. A disconnected operation is never replayed. When a
+control says or leads to something else than what was observed, nothing is sent
+to the page: the agent looks again and decides anew. A counter that ran on
+("346 likes") and the hint inside a field are not compared. A clock in the text
+("14:59", "133 s left") costs one more look, for another time can be another
+slot; after that it may tick on. So may a progress in brackets ("(43%)") and an
+audience ("12,301 viewers"). Any other number that changes, such as a price, is
+another thing: after three refusals in a row the task ends and says why.
 
 ## Verification scope
 

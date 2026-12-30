@@ -162,6 +162,22 @@ async def test_dcr_discovery_cache_avoids_repeat_lookups() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_strangers_state_is_refused_in_any_alphabet_and_at_any_time() -> None:
+    srv = OAuthCallbackServer(expected_state="expected-state")
+    await srv.start()
+    try:
+        async with httpx.AsyncClient() as client:
+            stranger = {"code": "c1", "state": "\u00e4"}
+            assert (await client.get(srv.redirect_uri, params=stranger)).status_code == 400
+            own = {"code": "auth-code-123", "state": "expected-state"}
+            assert (await client.get(srv.redirect_uri, params=own)).status_code == 200
+            late = await client.get(srv.redirect_uri, params={**own, "state": "wrong"})
+            assert late.status_code == 400 and "Connected." not in late.text
+    finally:
+        await srv.stop()
+
+
+@pytest.mark.asyncio
 async def test_connect_prepare_reuses_prepared_device_flow_on_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

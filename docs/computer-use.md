@@ -24,7 +24,7 @@ frame or a changed front window presses nothing. Before any capture or input
 
 | OS | Checked before acting | Answer |
 | --- | --- | --- |
-| macOS | Screen Recording (looking); Accessibility + Input Control (input); Secure Input (typing) | `permission_required` / `secure_input` with the missing grant |
+| macOS | Screen Recording (looking); Accessibility + Input Control (input); Secure Input (typing); a system permission or password dialog in front (before every input step) | `permission_required` / `secure_input` with the missing grant; `system_dialog` |
 | Windows | Secure desktop (UAC, lock screen); elevated front window vs. non-elevated Dodaios (UIPI) | `secure_desktop` / `elevated_window` |
 | Linux | Wayland session; no display | `wayland` / `headless` |
 | All | `[computer_use].enabled`; a running mission holds the desktop | `disabled` / `busy` |
@@ -63,7 +63,7 @@ the actuation — but the structural defects of the legacy monolith are fixed:
 | `dodaios/cu/capture.py` | UI-idle stable-frame capture (bounded re-grab until two area-filtered thumbnails match), one call-scoped capture session per frame, deferred BGRX conversion, and reducing-gap downscale to `[computer_use].image_max_dimension` (default 1366). |
 | `dodaios/cu/conventions.py` | Coordinate conventions as a per-provider capability: Gemini family emits a 0-1000 normalized grid, Claude/OpenAI emit pixels on the sent image. Prompt block AND parsing derive from one resolution (`[computer_use].coordinate_space` pins it). |
 | `dodaios/cu/actuate/` | Platform-native input: Windows SendInput with absolute virtual-desktop positioning, macOS/Linux-X11 via pynput (points/pixels, no primary-screen clamping), Wayland/headless refuse honestly. `verified_move` turns silent misses into diagnosable failures; cursor animation remains configurable but adds no delay by default. |
-| `dodaios/cu/verify.py` | Pixel/UI comparison primitives, accessibility read-back after typing, focus confirmation, and human-handoff detection. The engine polls compact local/global probes and requires a persistent second observation before accepting a visual effect. |
+| `dodaios/cu/verify.py` | Pixel/UI comparison primitives, accessibility read-back after typing, focus confirmation, and human-handoff detection. The search for a login, one-time-code or CAPTCHA screen reads the whole window, for up to 1.2 s per step on a large page. It knows such a screen by its words in English, German, Spanish, Portuguese and Chinese; where a page words it another way, only the instruction to the model to hand over is left, and a page that merely talks about a code can still end a mission. The engine polls compact local/global probes and requires a persistent second observation before accepting a visual effect. |
 | `dodaios/cu/ledger.py` | Idempotency ledger: an action that already executed against a visually identical screen is refused deterministically — the double-type/double-click killer. |
 | `dodaios/cu/engine.py` | The entry point `run_cu_loop` and the action dispatch (`_dispatch_tool`) of the perceive->act->verify state machine; one pointer action per frame; a failed effect check truncates the batch and forces re-perception; verified-done judge with the proof spoken in the user's language. Exit codes and readback contract are unchanged from the retired legacy engine. |
 | `dodaios/cu/loop_steps.py` | The phases `run_cu_loop` calls in a fixed order, one mission step at a time: `perceive`, `check_progress`, `decide`, `act_batch`. They share one `Mission` (the counters and history of the run) and one `Perception` per step. A phase reads every name that tests replace on `dodaios.cu.engine` as `eng.<name>` at call time. |
@@ -204,9 +204,8 @@ Fast-path behavior is controlled separately from POAV Computer-Use:
 ```toml
 [local_action]
 enabled = true
-direct_timeout_s = 2.0
-harness_timeout_s = 20.0
-max_scripted_steps = 10
+direct_timeout_s = 3.0
+harness_timeout_s = 30.0
 
 [computer_use]
 enabled = true
@@ -232,31 +231,13 @@ need to decide among OS-control primitives for simple local commands.
 - Direct and scripted fast paths still execute through ToolExecutor and the
   existing tool risk tiers.
 - The fast path must not use `run_shell` for implicit desktop actions.
-- Destructive commands are out of scope for the smoke script and for this
-  routing model.
+- Destructive commands are out of scope for this routing model.
 - PyAutoGUI failsafe still applies where pyautogui is used: move the mouse to
   the upper-left corner to abort a running GUI action.
 
-## Smoke Validation
+## Manual Validation
 
-Dry-run validation:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke_computer_use_fast_path.ps1 -WhatIf
-```
-
-The smoke script:
-
-- Compiles and imports the local-action, app-resolver, and direct tool modules.
-- Parses representative direct, scripted, and POAV-routing examples where the
-  current gate supports them.
-- Reports whether `claude` or `claude.cmd` is on PATH.
-- In `-WhatIf`, describes the Notepad/type/hotkey checks without launching apps
-  or sending input.
-- Without `-WhatIf`, opens Notepad, types `jarvis-smoke`, selects it, deletes
-  it, and exits non-zero only for these core checks.
-
-Manual validation checklist:
+Checklist:
 
 1. `Mach Spotify auf`
    Expected: direct fast path, no provider call, no vision collection.
@@ -278,5 +259,4 @@ Manual validation checklist:
 | Direct command calls a provider | Local-action gate did not match or `[local_action].enabled` is false | Check local-action logs and gate patterns |
 | Direct command collects vision | Command was classified as visual/ambiguous | Confirm the utterance names a direct app or active-window action |
 | `claude` launch fails | Claude CLI is not on PATH | Install Claude CLI or add `claude.cmd` to PATH |
-| Notepad smoke types into the wrong window | Focus changed after launch | Re-run smoke with no manual focus changes |
 | POAV is slow | Expected for observe/plan/verify path | Use direct/scripted phrasing for deterministic local actions |

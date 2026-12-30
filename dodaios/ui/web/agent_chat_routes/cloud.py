@@ -48,7 +48,6 @@ async def _cloud_session(request: Request, session_id: str) -> tuple[Any, str, P
         session.provider,
         surface=session.surface,
         account_id=session.account_id,
-        runtime=session.runtime,
     )
     if cloud_capability(runner) is None:
         raise HTTPException(status_code=400, detail="This coding agent has no cloud mode")

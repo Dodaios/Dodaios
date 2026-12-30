@@ -24,5 +24,6 @@ bills per token is never used: without a subscription or a local model no
 tasks are made, and the nights stay quiet.
 
 Forgetting reaches the tasks. When a memory is forgotten or replaced, every
-task that names it is retired and its text is erased (:mod:`maker`).
+task that names it, or whose text says it, is retired and its text is erased
+(:mod:`maker`).
 """

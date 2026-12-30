@@ -17,7 +17,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import ToolResult
@@ -122,6 +122,42 @@ async def prepare() -> dict[str, Any]:
     return await status()
 
 
+#: The docker CLI copies the proxy settings of the person's client config, often with a
+#: login, into every container that does not set the same names itself.
+_NO_PROXY_ENV: Final[tuple[str, ...]] = tuple(
+    part
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY")
+    for spelling in (name, name.lower())
+    for part in ("--env", f"{spelling}=")
+)
+
+
+#: Stands between the deadline and the command and takes in the background processes the
+#: command leaves behind: ended ones would otherwise fill the process limit.
+_REAPER: Final[str] = """import ctypes, os
+ctypes.CDLL(None).prctl(36, 1)  # PR_SET_CHILD_SUBREAPER
+shell, done = os.posix_spawn('/bin/sh', ['/bin/sh', '-s'], os.environ), 0
+while done != shell:
+    done, status = os.wait()
+code = os.waitstatus_to_exitcode(status)
+os._exit(code if code >= 0 else 128 - code)
+"""
+
+
+async def _reap(name: str) -> None:
+    """Remove a container, once more if the engine refused, and say so if it stays."""
+    out = b""
+    for delay in (0, 1):
+        await asyncio.sleep(delay)
+        rc, out = await _docker("rm", "--force", name, timeout_s=15)
+        # ``--rm`` may have been quicker.
+        if not rc or b"No such container" in out or b"already in progress" in out:
+            return
+    log.warning(
+        "could not reap sandbox container %s: %s", name, out.decode("utf-8", "replace")[-300:]
+    )
+
+
 class Sandbox:
     """One persistent volume per agent workspace, one disposable container per call."""
 
@@ -140,7 +176,6 @@ class Sandbox:
         return [
             "run",
             "--rm",
-            "--init",
             "--pull=never",
             "-i",
             "--name",
@@ -178,14 +213,18 @@ class Sandbox:
             "PYTHONIOENCODING=utf-8",
             "--env",
             "PYTHONDONTWRITEBYTECODE=1",
-            # An in-container deadline also ends work after a host crash.
+            *_NO_PROXY_ENV,
+            # An in-container deadline also ends work after a host crash. It is the
+            # container's first process (no --init), which its own code cannot stop.
             "--entrypoint",
             "/usr/bin/timeout",
             IMAGE,
             "--kill-after=2s",
             f"{math.ceil(timeout_s)}s",
-            "/bin/sh",
-            "-s",
+            "python3",
+            "-I",
+            "-c",
+            _REAPER,
         ]
 
     async def _run(
@@ -205,7 +244,7 @@ class Sandbox:
         finally:
             # Killing the CLI alone leaves its container alive. Remove exactly our
             # own container on success, cancellation, disconnect and timeout.
-            cleanup = asyncio.create_task(_docker("rm", "--force", name, timeout_s=15))
+            cleanup = asyncio.create_task(_reap(name))
             try:
                 await asyncio.shield(cleanup)
             except asyncio.CancelledError:
@@ -237,27 +276,43 @@ class Sandbox:
         )
 
 
-_FILE_PROGRAM = """import base64, json
+_FILE_PROGRAM = """import base64, json, os, stat
 from pathlib import Path
 p = json.loads(PAYLOAD)
 root = Path('/workspace')
 target = (root / p['path']).resolve()
 if not target.is_relative_to(root):
     raise ValueError('Path must stay inside the sandbox workspace')
+*folders, name = target.relative_to(root).parts or ('.',)
+# Another command may swap a folder for a link after the check: no step follows one.
+at = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+for folder in folders:
+    if p['action'] == 'write':
+        try:
+            os.mkdir(folder, dir_fd=at)
+        except FileExistsError:
+            pass
+    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
 if p['action'] == 'write':
     data = p['content'].encode('utf-8')
     if len(data) > 1000000:
         raise ValueError('File exceeds 1 MB')
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    new = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+    with open(os.open(name, new, 0o666, dir_fd=at), 'wb') as f:
+        f.write(data)
     print(json.dumps({'path': str(target.relative_to(root)), 'bytes': len(data)}))
 elif p['action'] == 'list':
+    here = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
     print(json.dumps([{'name': x.name, 'directory': x.is_dir()}
-                      for x in sorted(target.iterdir())[:200]]))
+                      for x in sorted(os.scandir(here), key=lambda x: x.name)[:200]]))
 else:
-    if not target.is_file():
+    try:
+        found = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at)
+    except OSError:
+        found = None
+    if found is None or not stat.S_ISREG(os.fstat(found).st_mode):
         raise ValueError('Choose a regular file')
-    with target.open('rb') as f:
+    with open(found, 'rb') as f:
         data = f.read(1000001)
     if len(data) > 1000000:
         raise ValueError('File exceeds 1 MB')

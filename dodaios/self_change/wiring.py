@@ -125,7 +125,10 @@ def install(
     from dodaios.rsi.policy import store_for
 
     # Coding policies (``[rsi]``): versions, diff and rollback like every self-change.
-    registry.register_handler(Surface.CODING_POLICY, store_for(data_dir))
+    try:
+        registry.register_handler(Surface.CODING_POLICY, store_for(data_dir))
+    except Exception:  # broad-except: one bad file must not switch off the others' gate
+        log.warning("coding policies could not be loaded; none is changed this run", exc_info=True)
     learned = _install_params(data_dir)
     if learned is not None:
         registry.register_handler(Surface.PARAMETER, learned)
@@ -155,7 +158,7 @@ def mirror_build(registry: SelfChangeRegistry, record: Any) -> None:
                 State.LIVE,
             )
         ):
-            registry.store.move(existing.id, State.REVERTED, actor="self-build", note="undone")
+            registry.move_external(existing.id, State.REVERTED, actor="self-build", note="undone")
         return
     surface = _KIND_SURFACE.get(kind)
     if surface is None:

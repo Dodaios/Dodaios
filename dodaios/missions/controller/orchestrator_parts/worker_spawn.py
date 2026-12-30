@@ -121,7 +121,7 @@ class _WorkerSpawnMixin(_HostBase):
                 async for ev in worker.spawn(
                     worker_prompt,
                     worktree=worktree,
-                    env=self._env_builder(mission_dir),
+                    env=await _o.asyncio.to_thread(self._env_builder, mission_dir),
                     job=job,
                     worker_id=worker_id,
                     log_dir=log_dir,

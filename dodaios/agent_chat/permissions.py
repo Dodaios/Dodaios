@@ -14,6 +14,9 @@ shows the ladder of the runner in use in the vendor's own words, and
 :func:`normalize_permission` folds a mode onto the nearest one another runner
 offers when a session moves between providers.
 
+The top rung of every ladder is Bypass, whatever its vendor calls it: nothing
+asks there (``dodaios.safety.bypass``), and its text says what that includes.
+
 A coding agent's menu holds at most three stances: ask, the vendor's own
 middle step, and everything (maintainer, 2026-11-14). For Claude Code that
 is "Ask before edits", "Auto" and "Bypass permissions" (GLM, on the same
@@ -47,7 +50,7 @@ Single source of truth: the frontend receives the ladders through
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,12 +58,21 @@ class PermissionMode:
     id: str
     label: str
     description: str
+    #: The description under this name in the interface's own languages
+    #: (``locales/access_modes``). Set where nothing asks: everybody has to be able to read that.
+    text_key: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        return {"id": self.id, "label": self.label, "description": self.description}
+        mode = {"id": self.id, "label": self.label, "description": self.description}
+        return {**mode, "text_key": self.text_key} if self.text_key else mode
 
 
 # ----------------------------------------------------------------- ladders
+
+#: What the person reads in the menu before they pick a mode where nothing asks.
+_NOTHING_ASKS: Final[str] = (
+    "It also pays, deletes for good and writes to new people without asking."
+)
 
 _CLAUDE: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
@@ -81,7 +93,8 @@ _CLAUDE: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "bypassPermissions",
         "Bypass permissions",
-        "Nothing asks. Use it on a folder you can afford to lose.",
+        f"Nothing asks. {_NOTHING_ASKS} Use it on a folder you can afford to lose.",
+        "claude",
     ),
 )
 
@@ -109,7 +122,7 @@ _CODEX: Final[tuple[PermissionMode, ...]] = (
         "auto",
         "Auto",
         "Edits and commands run inside the working folder. Other folders and the "
-        "network are blocked.",
+        "network are blocked, unless Codex's own reviewer lets a command through.",
     ),
     PermissionMode(
         "plan",
@@ -119,7 +132,9 @@ _CODEX: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "full-access",
         "Full access",
-        "No sandbox and no approvals. The agent may touch anything on this machine.",
+        f"No sandbox and no approvals. {_NOTHING_ASKS} The agent may touch anything on this "
+        "machine.",
+        "codex",
     ),
 )
 
@@ -127,7 +142,8 @@ _AGY: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "accept-edits",
         "Auto-accept edits",
-        "Edits run on their own. Commands run too, because this CLI cannot ask back in a chat.",
+        "Edits in the working folder run. Commands wait for an approval card here in the chat. "
+        "A thread on another computer runs them, because this CLI cannot ask there.",
     ),
     PermissionMode(
         "plan",
@@ -137,14 +153,15 @@ _AGY: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "skip-permissions",
         "Skip permissions",
-        "Everything runs without asking.",
+        f"Everything runs without asking. {_NOTHING_ASKS}",
+        "everything",
     ),
 )
 
 _GROK: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "default",
-        "Ask before acting",
+        "Runs without asking",
         "Grok cannot ask back in a chat, so tools run. Plan is the read-only stance.",
     ),
     PermissionMode(
@@ -155,7 +172,8 @@ _GROK: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "bypassPermissions",
         "Bypass permissions",
-        "Everything runs without asking.",
+        f"Everything runs without asking. {_NOTHING_ASKS}",
+        "everything",
     ),
 )
 
@@ -173,7 +191,8 @@ _OPENCODE: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "Full access",
-        "Grants every permission that OpenCode's rules do not deny outright.",
+        f"Grants every permission that OpenCode's rules do not deny outright. {_NOTHING_ASKS}",
+        "opencode",
     ),
 )
 
@@ -181,7 +200,8 @@ _KIMI: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "Full access",
-        "Kimi runs on its own. Tools run without asking.",
+        f"Kimi runs on its own. Tools run without asking. {_NOTHING_ASKS}",
+        "kimi",
     ),
     PermissionMode(
         "plan",
@@ -194,7 +214,8 @@ _CUSTOM: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "CLI's own policy",
-        "Runs your CLI's command as written. That CLI decides what it may do.",
+        f"Runs your CLI's command as written. That CLI decides what it may do. {_NOTHING_ASKS}",
+        "custom",
     ),
 )
 
@@ -202,7 +223,8 @@ _DSH: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "Harness policy",
-        "Never asks. DeepSeek Harness's own settings decide what runs.",
+        f"DeepSeek Harness's own settings decide what runs. Nothing asks. {_NOTHING_ASKS}",
+        "dsh",
     ),
 )
 
@@ -220,7 +242,8 @@ _CURSOR: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "Agent",
-        "Full tool access. In the chat, edits apply without asking.",
+        f"Full tool access. In the chat, edits apply without asking. {_NOTHING_ASKS}",
+        "cursor",
     ),
 )
 
@@ -240,7 +263,9 @@ _DEVIN: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "bypass",
         "Bypass permissions",
-        "Nothing asks, except what your organization's Devin rules require.",
+        f"Nothing asks. {_NOTHING_ASKS} What your organization's Devin rules would ask about "
+        "is answered with yes.",
+        "devin",
     ),
 )
 
@@ -264,7 +289,8 @@ _API: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "auto",
         "Full access",
-        "Everything runs without asking.",
+        f"Everything runs without asking. {_NOTHING_ASKS}",
+        "everything",
     ),
 )
 
@@ -287,7 +313,8 @@ _JARVIS: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "bypass",
         "Bypass permissions",
-        "Nothing asks. Blacklisted actions stay blocked.",
+        f"Nothing asks. {_NOTHING_ASKS} Blacklisted actions stay blocked.",
+        "assistant",
     ),
 )
 
@@ -295,8 +322,9 @@ _SOCIETY: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "bypass",
         "Bypass permissions",
-        "Run Dodaios tools without prompts. Dodaios blocks, denied capabilities and "
-        "credential boundaries still apply; vendor-native CLI tools use that runner's controls.",
+        f"Nothing asks. {_NOTHING_ASKS} Dodaios blocks, denied capabilities and credential "
+        "boundaries still apply; vendor-native CLI tools use that runner's controls.",
+        "team",
     ),
     PermissionMode(
         "ask",
@@ -316,20 +344,61 @@ JARVIS_LADDER: Final[str] = "jarvis"
 
 # runner (or JARVIS_LADDER) -> (ladder, default)
 _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
-    "claude-cli": (_CLAUDE, "bypassPermissions"),
-    "codex-cli": (_CODEX, "full-access"),
-    "agy-cli": (_AGY, "skip-permissions"),
-    "grok-cli": (_GROK, "bypassPermissions"),
-    "opencode-cli": (_OPENCODE, "auto"),
+    "claude-cli": (_CLAUDE, "default"),
+    "codex-cli": (_CODEX, "auto"),
+    "agy-cli": (_AGY, "accept-edits"),
+    "grok-cli": (_GROK, "default"),
+    "opencode-cli": (_OPENCODE, "default"),
     "kimi-cli": (_KIMI, "auto"),
-    "glm-cli": (_GLM, "bypassPermissions"),
+    "glm-cli": (_GLM, "default"),
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
-    "cursor-cli": (_CURSOR, "auto"),
-    "devin-cli": (_DEVIN, "bypass"),
-    "api": (_API, "auto"),
-    JARVIS_LADDER: (_JARVIS, "bypass"),
+    "cursor-cli": (_CURSOR, "ask"),
+    "devin-cli": (_DEVIN, "accept-edits"),
+    "api": (_API, "ask"),
+    JARVIS_LADDER: (_JARVIS, "ask"),
     "society": (_SOCIETY, "bypass"),
+}
+
+_DONT_ASK: Final[PermissionMode] = PermissionMode(
+    "dontAsk",
+    "Don't ask",
+    "Only what your own rules allow runs. Everything else is declined without a card.",
+)
+
+#: Modes a CLI takes that its menu does not offer. A thread an agent opened stands in one when
+#: the person set it as the default of that CLI (``dodaios.agent_own_mode``): it goes to the CLI
+#: as it is, because the nearest rung of the menu would be another mode.
+_NOT_IN_THE_MENU: Final[dict[str, tuple[PermissionMode, ...]]] = {
+    "claude-cli": (_GLM[1], _DONT_ASK),
+    "glm-cli": (_DONT_ASK,),
+    "grok-cli": (
+        PermissionMode(
+            "auto",
+            "Auto",
+            "Runs what Grok's own safety check allows. The rest is declined.",
+        ),
+        _DONT_ASK,
+    ),
+    "codex-cli": (
+        PermissionMode(
+            "sandbox-only",
+            "Auto, sandbox only",
+            "Edits and commands run inside the working folder. What needs more is declined.",
+        ),
+        PermissionMode(
+            "sandbox-read-only",
+            "Read only",
+            "Reads in a read-only sandbox. Nothing is changed.",
+        ),
+    ),
+    "agy-cli": (
+        PermissionMode(
+            "default",
+            "Request review",
+            "Edits and commands wait for an approval card here in the chat.",
+        ),
+    ),
 }
 
 # The universal stance ordering: every ladder is a sub-sequence of this once
@@ -352,6 +421,8 @@ _STANCE: Final[dict[str, int]] = {
     "skip-permissions": 3,
     "bypass": 3,
     "always_ask": 1,
+    "sandbox-read-only": 0,
+    "sandbox-only": 2,
 }
 
 
@@ -360,7 +431,7 @@ def _stance(runner: str, mode: str) -> int:
     # Claude Code's "auto" is its classifier (routine yes, risky asks).
     if runner == "codex-cli" and mode == "auto":
         return _STANCE["auto_codex"]
-    if runner in ("claude-cli", "glm-cli") and mode == "auto":
+    if runner in ("claude-cli", "glm-cli", "grok-cli") and mode == "auto":
         return _STANCE["auto_claude"]
     return _STANCE.get(mode, 1)
 
@@ -386,22 +457,68 @@ _UNRESTRAINED: Final[frozenset[tuple[str, str]]] = frozenset(
 )
 
 
-def allows_more(runner: str, mode: str, than_runner: str, than_mode: str) -> bool:
+#: Codex's modes that write, by what gets out of its sandbox: nothing, what the settings Codex
+#: finds let out, what its own reviewer lets out.
+_CODEX_SANDBOX: Final[tuple[str, ...]] = ("sandbox-only", "auto", "approve-for-me")
+
+
+def _codex_rank(mode: str) -> float:
+    if mode in _CODEX_SANDBOX:
+        return 1 + _CODEX_SANDBOX.index(mode) / 3
+    return _stance("codex-cli", mode)
+
+
+def allows_more(
+    runner: str, mode: str, than_runner: str, than_mode: str, *, as_picked: bool = False
+) -> bool:
     """Whether ``mode`` lets an agent do more unasked than ``than_mode`` does on its ladder.
 
     :func:`normalize_permission` cannot always avoid that: a CLI that has no
-    way to ask back in a chat has no mode that asks.
+    way to ask back in a chat has no mode that asks. ``as_picked`` measures
+    against what ``than_mode`` says instead: a thread goes back to that.
+    Within Codex the sandbox decides: its "Ask" has a reviewer that can let a command out.
     """
+    if runner == than_runner == "codex-cli":
+        return _codex_rank(mode) > _codex_rank(than_mode)
 
     def unasked(ladder: str, picked: str) -> int:
         return 3 if (ladder, picked) in _UNRESTRAINED else _stance(ladder, picked)
 
-    return unasked(runner, mode) > unasked(than_runner, than_mode)
+    before = _stance if as_picked else unasked
+    return unasked(runner, mode) > before(than_runner, than_mode)
 
 
 def permission_modes(runner: str) -> tuple[PermissionMode, ...]:
     """The ladder the composer offers for ``runner`` (or the Jarvis ladder)."""
     return _LADDERS.get(runner, _LADDERS["api"])[0]
+
+
+def modes_not_in_the_menu(runner: str) -> tuple[PermissionMode, ...]:
+    """What a thread of ``runner`` can stand in without the composer offering it."""
+    return _NOT_IN_THE_MENU.get(runner, ())
+
+
+def catalog_modes(runner: str) -> dict[str, Any]:
+    """The access modes of ``runner`` as its catalog row carries them. ``other_modes``: the names
+    of those a thread can stand in that nobody picks there."""
+    return {
+        "permission_modes": [mode.to_dict() for mode in permission_modes(runner)],
+        "other_modes": [mode.to_dict() for mode in modes_not_in_the_menu(runner)],
+        "default_permission_mode": default_permission(runner),
+    }
+
+
+def mode_label(runner: str, mode: str) -> str:
+    """The name of ``mode`` as the thread's permission pill shows it, or that of Claude Code's
+    word, which GLM's settings can hold too."""
+    rows = (*permission_modes(runner), *modes_not_in_the_menu(runner), *_CLAUDE)
+    return next((row.label for row in rows if row.id == mode), mode)
+
+
+def mode_description(runner: str, mode: str) -> str:
+    """What ``mode`` means in a thread of ``runner``, in one or two sentences."""
+    rows = (*permission_modes(runner), *modes_not_in_the_menu(runner), *_CLAUDE)
+    return next((row.description for row in rows if row.id == mode), "")
 
 
 def default_permission(runner: str) -> str:
@@ -420,13 +537,38 @@ def is_permission_mode(runner: str, mode: str) -> bool:
 PLAN_MODES: Final[frozenset[str]] = frozenset({"plan", "read-only"})
 
 
+def is_bypass(ladder: str, mode: str) -> bool:
+    """Whether ``mode`` is the top rung of ``ladder``: nothing asks there."""
+    return bool(mode) and _stance(ladder, mode) >= 3
+
+
+def asking_mode(ladder: str, mode: str = "bypass") -> str:
+    """The mode a turn gets that asks although its thread stands in ``mode`` (``safety.bypass``):
+    the lower of ``mode`` and the CLI's own that asks. For the work of an event from outside, or
+    an order of a chat that asks to a thread the person opened.
+
+    Raises ``ValueError`` when the CLI has none: it would do unasked what that chat asks about.
+    """
+    if not allows_more(ladder, mode, "society", "ask"):
+        return mode
+    asks = safest_mode(ladder)
+    if allows_more(ladder, asks, "society", "ask"):
+        raise ValueError(
+            "This work asks before it acts, because the chat it comes from does or because it "
+            "came from outside, and this coding agent cannot ask for approvals in a chat. "
+            "Nothing was started. Pick one that can (Claude Code)."
+        )
+    return asks if allows_more(ladder, mode, ladder, asks) else mode
+
+
 def safest_mode(ladder: str) -> str:
     """The lowest-stance mode of ``ladder`` that is not Plan: its "ask" rung.
 
     Where an approved plan goes on when the session recorded no mode to go
-    back to. Never the ladder's default, which is its top rung on most
-    coding ladders: a thread nobody set to "Bypass permissions" must not end
-    up there because a field was empty.
+    back to. Never assumes the ladder's default is its lowest rung (Codex
+    defaults to its ``auto`` workspace-write sandbox and Society defaults to
+    ``bypass``): a thread nobody set to a wider mode must not widen because a
+    field was empty.
     """
     ids = [m for m in permission_ids(ladder) if m not in PLAN_MODES]
     if not ids:
@@ -449,7 +591,7 @@ def mode_after_plan(ladder: str, permission_mode: str, build_mode: str = "") -> 
         return mode
     picked = (build_mode or "").strip()
     if picked:
-        folded = normalize_permission(ladder, picked)
+        folded = normalize_permission(ladder, picked, source=ladder)
         if folded not in PLAN_MODES:
             return folded
     return safest_mode(ladder)
@@ -460,20 +602,9 @@ def society_mode_supported(runner: str, mode: str) -> bool:
     if mode == "bypass":
         return True
     if mode == "ask":
-        # Hermes and OpenClaw ask over ACP (session/request_permission) before
-        # the actions their own approval policy marks as risky.
-        return runner in {
-            "brain",
-            "codex-cli",
-            "claude-cli",
-            "glm-cli",
-            "hermes-cli",
-            "openclaw-cli",
-        }
+        return runner in {"brain", "codex-cli", "claude-cli", "glm-cli"}
     if mode == "always_ask":
-        # OpenClaw: Dodaios' gate plugin asks before every native file call
-        # (reads too), exec asks over ACP, Dodaios' tools ask on their own.
-        return runner in {"brain", "codex-cli", "openclaw-cli"}
+        return runner in {"brain", "codex-cli"}
     return False
 
 
@@ -486,12 +617,16 @@ def normalize_permission(runner: str, mode: str | None, source: str = "") -> str
     the API runner's "auto" is full access. So a mode passes through only
     when ``runner`` offers it with the same stance it had on ``source``.
     Without a ``source`` a mode ``runner`` offers passes through, and a bare
-    "auto" from an unknown ladder counts as the lower of its meanings.
+    "auto" from an unknown ladder counts as the lower of its meanings. A mode
+    the CLI takes beside its menu (:func:`modes_not_in_the_menu`) passes through
+    when ``source`` says that it is this runner's.
     ``plan`` passes through wherever a ladder has it. Anything else (a mode
     from another runner's ladder, or the legacy ``ask``/``auto`` pair) snaps
-    to the mode of the same stance, else the nearest LOWER stance: moving to
-    a runner that cannot express "edits yes, commands ask" must not silently
-    grant everything.
+    to the mode of the same stance, else the nearest one, the lower of two: a
+    runner that can also ask takes "edits yes, commands ask" as asking. One
+    that has nothing lower (Kimi has no mode that asks) gives MORE than was
+    picked. A change of runner then says so in the thread and keeps the pick
+    (``service.folded_access``, ``service.access_raised``).
     """
     picked = (mode or "").strip()
     ids = permission_ids(runner)
@@ -499,6 +634,8 @@ def normalize_permission(runner: str, mode: str | None, source: str = "") -> str
         return default_permission(runner)
     origin = source if source and source != runner else ""
     if picked in ids and (not origin or _stance(origin, picked) == _stance(runner, picked)):
+        return picked
+    if source == runner and any(row.id == picked for row in modes_not_in_the_menu(runner)):
         return picked
     if origin:
         want = _stance(origin, picked)
@@ -522,10 +659,16 @@ __all__ = [
     "PLAN_MODES",
     "PermissionMode",
     "allows_more",
+    "asking_mode",
+    "catalog_modes",
     "default_permission",
+    "is_bypass",
     "is_permission_mode",
     "ladder_key",
     "mode_after_plan",
+    "mode_description",
+    "mode_label",
+    "modes_not_in_the_menu",
     "normalize_permission",
     "permission_ids",
     "permission_modes",

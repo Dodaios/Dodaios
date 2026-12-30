@@ -20,6 +20,7 @@ Endpoints (all under ``/api/agentic-ide/git``)::
     PUT  /github/binding      Remember which GitHub repository a workspace folder is
     GET  /github/linked       Which connected folder is which GitHub repository, and where
     POST /github/clone        Bring a GitHub repository onto this computer
+    POST /playground          Create or open the offline Dodaios Playground repository
     POST /prepare             Git half of opening a workspace or an agent
     POST /commit              Stage everything and commit
     POST /push                Push the current branch (sets upstream once)
@@ -62,7 +63,7 @@ from anyio.lowlevel import RunVar
 from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from dodaios.agentic_ide import (
     branch_contents,
@@ -75,14 +76,19 @@ from dodaios.agentic_ide import (
     github_link,
     github_pulls,
     github_status,
+    library,
     pane_changes,
+    playground,
     scm,
 )
 from dodaios.agentic_ide.git_ops import GitError, PrepareMode
 from dodaios.agentic_ide.session import Session, account_home, get_registry
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.agentic_ide.thread_folders import allowed_thread_folder
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web.surface_security import is_loopback_request
+from dodaios.workspace import agents as workspace_agents
+from dodaios.workspace.trust import ensure_trusted
 
 router = APIRouter(prefix="/api/agentic-ide/git", tags=["agentic-ide-git"])
 
@@ -563,7 +569,6 @@ def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
         runner = resolve_runner(
             session.provider,
             surface=session.surface,
-            runtime=session.runtime,
             account_id=session.account_id or "",
         )
         # Inline agents are already in the store. Separate transcripts have
@@ -1012,6 +1017,38 @@ def start_project(req: ProjectSourceRequest) -> dict:
         raise HTTPException(status_code=422, detail="Could not create project folder.") from exc
 
 
+class PlaygroundRequest(BaseModel):
+    # Strict: the assistant is asked about ``true`` (``route_classes.ASKS_FOR_VALUE``).
+    reset: StrictBool = False
+
+
+@router.post("/playground", summary="Create or open the offline Dodaios Playground repository")
+def open_playground_project(req: PlaygroundRequest | None = None) -> dict[str, Any]:
+    """Create or open the offline sandbox repository, register it as a project,
+    and pre-trust the folder for every coding agent with a trust config."""
+    reset = bool(req.reset) if req is not None else False
+    try:
+        folder = playground.ensure_playground(reset=reset)
+    except GitError as exc:
+        raise _fail(exc) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=422, detail="Could not create playground repository."
+        ) from exc
+    project = library.ensure_project(folder, name=playground.PLAYGROUND_NAME)
+    trustable = [agent.name for agent in workspace_agents.coding_agents() if agent.trust]
+    if trustable:
+        try:
+            ensure_trusted(folder, trustable)
+        except OSError as exc:
+            logger.warning("Playground: could not pre-trust folder {}: {}", folder, exc)
+    return {
+        "folder": str(folder),
+        "name": project.name,
+        "starter_prompt": playground.STARTER_PROMPT,
+    }
+
+
 class CloneRequest(BaseModel):
     repo: str = Field(..., min_length=3, max_length=200, description="owner/name")
 
@@ -1055,8 +1092,14 @@ def prepared_checkout(req: PrepareRequest, *, run_setup: bool = True) -> git_ops
 
 
 @router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
-def prepare_checkout(req: PrepareRequest) -> dict:
-    return prepared_checkout(req).to_dict()
+def prepare_checkout(req: PrepareRequest, request: Request = None) -> dict:  # type: ignore[assignment]
+    """A new worktree runs the setup of the repository's ``dodaios.json``, unless the
+    assistant asked for it: only the person starts a repository's own scripts."""
+    by_assistant = request is not None and ASSISTANT_CALL_HEADER in request.headers
+    made = prepared_checkout(req, run_setup=not by_assistant).to_dict()
+    if by_assistant and made["created"] and not made["message"]:
+        made["message"] = "Created. The repository's own setup scripts, if any, did not run."
+    return made
 
 
 @router.post("/commit", summary="Stage every change and commit it")

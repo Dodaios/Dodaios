@@ -27,6 +27,10 @@ from fnmatch import fnmatch
 # effectively as flipping ``primary``. The per-provider MODEL picker
 # (``brain.providers.<p>.model``) and the TTS/STT provider switches are
 # intentionally NOT here — only the brain provider is locked.
+# ``brain.*.provider`` also covers the Computer-Use planner and the mission worker.
+# Self-mod does not write those either; the assistant switches them when asked, through
+# the commands ``computer-use-switch`` and ``jarvis-agent-switch``
+# (docs/commands-reference.md).
 PROVIDER_LOCK_PATHS: tuple[str, ...] = (
     "brain.primary",
     "brain.fallback",

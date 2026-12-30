@@ -73,6 +73,8 @@ def disable_cli_tools(plan: Any, runner: str, *, keep_session: bool = False) -> 
             if plan.acp.mode != "plan" or not plan.acp.auto_deny:
                 raise ValueError("The verifier requires native read-only mode")
             return
+        from .dodaios_harness import OPENCODE_READ_ONLY_AGENT
+
         # These runners expose native plan mode, but not a tool-free print option.
         flag = {
             "agy-cli": "--mode",
@@ -80,7 +82,8 @@ def disable_cli_tools(plan: Any, runner: str, *, keep_session: bool = False) -> 
             "opencode-cli": "--agent",
             "cursor-cli": "--mode",
         }[runner]
-        if flag not in argv or argv[argv.index(flag) + 1] != "plan":
+        wanted = OPENCODE_READ_ONLY_AGENT if runner == "opencode-cli" else "plan"
+        if flag not in argv or argv[argv.index(flag) + 1] != wanted:
             raise ValueError("The verifier requires native read-only mode")
     else:
         raise ValueError("No tool-free mode for this runner")
@@ -497,7 +500,7 @@ class NativeCodexGoal:
 
     async def _run(self, handle: Any, objective: str) -> str | None:
         started_at = time.monotonic()
-        from .dodaios_harness import apply_env, build_identity, codex_config_args
+        from .dodaios_harness import apply_env, build_identity, codex_config_args, name_chat
         from .events import make_event
         from .runner_cli import (
             ACCOUNT_OVERRIDE,
@@ -514,6 +517,7 @@ class NativeCodexGoal:
             env = apply_env(_account_env("codex"))
         finally:
             ACCOUNT_OVERRIDE.reset(token)
+        await asyncio.to_thread(name_chat, env, handle)
         argv = [*codex_argv_prefix(), "app-server", *codex_config_args(session.session_id)]
         async with GoalRpc(argv, env, session.cwd, handle.request_approval) as rpc:
             await rpc.request(

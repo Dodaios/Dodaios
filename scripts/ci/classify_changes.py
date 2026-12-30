@@ -43,7 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci import _route_sources, _split_origins, agent_runtime_suite  # noqa: E402
+from scripts.ci import _route_sources, _split_origins  # noqa: E402
 
 # Trees the Python suite never reads (verified by grepping tests/ for each).
 # Everything NOT listed keeps the python lane on — unknown means relevant.
@@ -78,7 +78,9 @@ _DEPS_FILES = {
     "pyproject.toml",
     "requirements.in",
     "requirements.txt",
+    "requirements-full.txt",
     "uv.lock",
+    "packaging/full-constraints.txt",
     "packaging/native-crypto.json",
     "packaging/native-crypto-uv.toml",
     "dodaios/assets/browser/pyproject.toml",
@@ -139,12 +141,11 @@ _BROWSER_FILES = {
 # control (dodaios/platform/: permissions.py, permission_service.py,
 # window_state.py). Packaging is covered too: the spec, packaging/macos/ and the
 # single usage-string table both bundles load. The tool plugins that capture or
-# type (screenshot, type_text, verify_localhost), the appshot gesture, the speech
+# type (screenshot, type_text), the appshot gesture, the speech
 # diagnosis, the screen-context routes, the CLI relay and the bundle-id constants
 # are consumers too and are listed by file.
 _MACOS_PREFIXES = (
     "install/",
-    "dodaios/admin/",
     "dodaios/appshot/",
     "dodaios/audio/",
     "dodaios/autostart/",
@@ -183,7 +184,6 @@ _MACOS_FILES = {
     "dodaios/plugins/harness/computer_use.py",
     "dodaios/plugins/tool/screen_snapshot.py",
     "dodaios/plugins/tool/type_text.py",
-    "dodaios/plugins/tool/verify_localhost.py",
     "dodaios/plugins/wake/macos_output.py",
     "dodaios/speech/diagnose.py",
     "dodaios/speech/pipeline.py",
@@ -207,6 +207,7 @@ _INSTALLER_PREFIXES = ("install/",)
 _INSTALLER_FILES = {
     "pyproject.toml",
     "requirements.txt",
+    "requirements-full.txt",
     "dodaios/__main__.py",
     "dodaios/setup/prefetch.py",
     "dodaios/setup/model_report.py",
@@ -256,7 +257,6 @@ LANES = (
     "macos_desktop",
     "installer",
     "updater",
-    "agent_runtimes",
 )
 
 
@@ -309,10 +309,6 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         "macos_desktop": _any(changed, _MACOS_PREFIXES, _MACOS_FILES),
         "installer": _any(changed, _INSTALLER_PREFIXES, _INSTALLER_FILES),
         "updater": _any(changed, _UPDATER_PREFIXES, _UPDATER_FILES),
-        # Hermes / OpenClaw agents, proven on all three OSes and with the
-        # real runtimes (scripts/ci/agent_runtime_suite.py owns the table).
-        "agent_runtimes": any(agent_runtime_suite.touches(p) for p in changed)
-        or _any(changed, (), _DEPS_FILES),
         "full": False,
     }
 

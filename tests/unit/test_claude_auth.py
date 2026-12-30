@@ -7,10 +7,12 @@ depends on a real ``claude`` install or the user's real credentials.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +25,7 @@ from dodaios.claude_auth import (
     _parse_cli_auth_status,
     _subscription_label,
     claude_account_identity,
+    is_subscription_login,
 )
 
 
@@ -157,6 +160,51 @@ def test_status_uses_native_cli_login_when_no_credentials_file(
     assert st.subscription_type == "max"
     assert st.user_email == "keychain-user@example.com"
     assert st.account_label == "Claude Max"
+
+
+_PLAN_TOKEN, _GATEWAY = "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"
+_ADDRESS, _OFFICIAL = "ANTHROPIC_BASE_URL", "https://api.anthropic.com"
+_BEHIND_GW = "https://gw.example/api.anthropic.com"
+
+
+@pytest.mark.parametrize(
+    ("method", "env", "settings", "plan"),
+    [
+        ("claude.ai", {}, {}, True),
+        ("oauth_token", {_PLAN_TOKEN: "made-up"}, {}, True),
+        ("oauth_token", {}, {_PLAN_TOKEN: "made-up"}, True),
+        ("oauth_token", {_GATEWAY: "made-up"}, {}, False),  # a company gateway
+        ("oauth_token", {}, {_GATEWAY: "made-up"}, False),  # its usual place
+        ("oauth_token", {_PLAN_TOKEN: "made-up"}, {_GATEWAY: "made-up"}, False),
+        ("oauth_token", {_PLAN_TOKEN: "x", _GATEWAY: "x", _ADDRESS: "http://gw"}, {}, False),
+        ("oauth_token", {_PLAN_TOKEN: "x", _GATEWAY: "x", _ADDRESS: _OFFICIAL}, {}, True),
+        ("oauth_token", {_PLAN_TOKEN: "x", _GATEWAY: "x", _ADDRESS: _BEHIND_GW}, {}, False),
+        ("third_party", {}, {}, False),  # Bedrock or Vertex
+    ],
+)
+def test_a_login_billed_per_use_serves_the_person_but_no_background_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    env: dict,
+    settings: dict,
+    plan: bool,
+) -> None:
+    from dodaios.plugins.brain.claude_cli import ClaudeCliBrain
+
+    svc = _service(tmp_path, monkeypatch, creds=None, claude_json=None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "settings.json").write_text(json.dumps({"env": settings}), encoding="utf-8")
+    for name in (_PLAN_TOKEN, _GATEWAY, _ADDRESS):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    login = ClaudeCliAuthSnapshot(logged_in=True, auth_method=method)
+    monkeypatch.setattr(svc, "_probe_cli_auth", lambda _b: login)
+    st = svc.status()
+    assert (st.connected, st.mode, is_subscription_login(login)) == (True, "subscription", True)
+    monkeypatch.setattr("dodaios.claude_auth.ClaudeAuthService.status", lambda _self: st)
+    assert ClaudeCliBrain.subscription_connected() is plan
 
 
 def test_cli_logged_out_is_authoritative_over_stale_file(
@@ -750,3 +798,49 @@ def test_the_default_dir_is_recognised_without_a_hardcoded_separator(
 
     assert _is_default_config_dir(home / ".claude") is True
     assert _is_default_config_dir(tmp_path / "elsewhere") is False
+
+
+def test_a_slow_help_page_does_not_switch_safe_mode_off_for_good(monkeypatch) -> None:
+    monkeypatch.setattr(claude_auth, "_SAFE_MODE_CACHE", {})
+    monkeypatch.setattr(claude_auth, "_SAFE_MODE_SLOW", {})
+    answers = [
+        subprocess.TimeoutExpired("claude", 4),
+        subprocess.CompletedProcess([], 0, "  --safe-mode  no customizations", ""),
+    ]
+
+    def run(*_args, **kwargs):
+        assert kwargs["timeout"] >= 15, "a loaded machine needs more than a few seconds"
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(claude_auth.subprocess, "run", run)
+    assert claude_auth.claude_cli_supports_safe_mode(["claude"]) is False
+    assert claude_auth.claude_cli_supports_safe_mode(["claude"]) is True
+
+
+async def test_a_slow_help_page_holds_the_app_up_only_once(monkeypatch) -> None:
+    monkeypatch.setattr(claude_auth, "_SAFE_MODE_CACHE", {})
+    monkeypatch.setattr(claude_auth, "_SAFE_MODE_SLOW", {})
+    status = SimpleNamespace(connected=True, mode="subscription", binary_path="/bin/claude")
+    monkeypatch.setattr(claude_auth.ClaudeAuthService, "status", lambda _self: status)
+    limits: list[float] = []
+
+    def run(*_args, **kwargs):
+        limits.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired("claude", kwargs["timeout"])
+
+    monkeypatch.setattr(claude_auth.subprocess, "run", run)
+    # Called on the event loop, as the choice of a worker can be.
+    assert claude_auth.usable_native_claude_subscription() is None
+    assert claude_auth.usable_native_claude_subscription() is None
+    assert len(limits) == 1 and limits[0] <= 5
+    # Off the loop it gets more time, also once and not on every call.
+    for _ in range(2):
+        assert await asyncio.to_thread(claude_auth.usable_native_claude_subscription) is None
+    assert len(limits) == 2 and limits[1] >= 15
+    # A review runs with the safe mode or without it, so it asks again.
+    prefix = claude_auth.claude_cli_argv_prefix("/bin/claude")
+    assert await asyncio.to_thread(claude_auth.claude_cli_supports_safe_mode, prefix) is False
+    assert len(limits) == 3

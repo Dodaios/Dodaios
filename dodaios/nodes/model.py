@@ -39,6 +39,8 @@ class Node:
     """The renderer revision the page on disk was written with."""
     track: str = ""
     """The standing instruction of a kept-current node: what each refresh reads."""
+    track_origin: tuple[str, ...] = ()
+    """Who wrote ``track``, as the tags its routine has (``autonomous_routines.origin_tags``)."""
     every_minutes: int = 0
     task_id: str = ""
     refreshing: bool = False
@@ -70,6 +72,7 @@ class Node:
             "language": self.language,
             "rendered": self.rendered,
             "track": self.track,
+            "track_origin": list(self.track_origin),
             "every_minutes": self.every_minutes,
             "task_id": self.task_id,
             "refreshing": self.refreshing,
@@ -84,6 +87,7 @@ class Node:
             data.pop("spec")
         data.pop("extra")
         data.pop("rendered")
+        data.pop("track_origin")
         data["visual_id"] = self.visual_id
         data["page_url"] = self.page_url
         return data
@@ -107,6 +111,7 @@ def node_from_state(data: dict[str, Any]) -> Node:
         language=str(data.get("language") or "en"),
         rendered=int(data.get("rendered") or 0),
         track=str(data.get("track") or ""),
+        track_origin=tuple(str(tag) for tag in data.get("track_origin") or ()),
         every_minutes=int(data.get("every_minutes") or 0),
         task_id=str(data.get("task_id") or ""),
         refreshing=bool(data.get("refreshing")),
