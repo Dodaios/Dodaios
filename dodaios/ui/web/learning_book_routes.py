@@ -159,6 +159,24 @@ def _vault_memories(vault: Any) -> list[dict[str, Any]]:
     return _vault_rows(vault, ids, ended_at, limit=_MEMORY_ROWS)
 
 
+def _how_tos(vault: Any, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every how-to the vault holds in effect that ``listed`` does not hold yet.
+
+    A how-to rides in prompts for months, long after newer memories pushed it out
+    of the audit window, so the memory lists all it holds current, read in one
+    query of the current procedural memories.
+    """
+    from dodaios.memory.vault import lessons
+
+    known = {row["id"] for row in listed}
+    now = vault.now()
+    return [
+        _vault_row(memory, now, "")
+        for memory in lessons.current_notes(vault, lessons.HOW_TO)
+        if memory.id not in known and memory.origin != "imported"
+    ]
+
+
 def _memory(request: Request) -> Reader | None:
     from dodaios.memory.learning import notebook as notebook_module
     from dodaios.memory.vault import runtime as vault_runtime
@@ -171,17 +189,18 @@ def _memory(request: Request) -> Reader | None:
         return None  # neither the notebooks nor the vault exist in this session
 
     def by_id(ids: list[str]) -> list[dict[str, Any]]:
-        # A note the registry keeps, older than the audit window. Without its audit
+        # A note the registry took back, older than the audit window. Without its audit
         # row it is dated by the end the vault gave it: when it was taken back or replaced.
         return loops.vault_memories(_vault_rows(vault, ids, {}))
 
     def read() -> LoopRead:
+        memories = [] if vault is None else _vault_memories(vault)
         found = loops.memory(
             {
                 "running": notebook_module.active() is not None,
                 # The Memory page's "Pause learning": a review then writes nothing.
                 "paused": None if vault is None else vault.learning_paused_until() is not None,
-                "memories": [] if vault is None else _vault_memories(vault),
+                "memories": memories + ([] if vault is None else _how_tos(vault, memories)),
                 "ledger": _ledger_changes(folder),
             }
         )

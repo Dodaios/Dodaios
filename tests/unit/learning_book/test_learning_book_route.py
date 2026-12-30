@@ -1043,6 +1043,178 @@ def test_every_how_to_older_than_the_vaults_read_window_is_listed(world) -> None
     assert memory["entries"] == len(notes)
 
 
+def _out_of_the_window(world, words: list[str]) -> list[str]:
+    """How-tos the registry keeps, written before 1,000 newer audit rows: none in the window."""
+    vault = world.vault
+    ids = [_how_to(vault, world.box.registry, said).id for said in words]
+    other = vault.remember("Something else.", "profile", origin="inferred").memory
+    for i in range(learning_book_routes._VAULT_AUDIT_ROWS):
+        vault.pin(other.id, pinned=i % 2 == 0)
+    assert not set(ids) & {r["id"] for r in learning_book_routes._vault_memories(vault)}
+    return ids
+
+
+def _self_improvement(world, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Self-improvement readable, switched off, or failing on every read."""
+    from dodaios.rsi import overview
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("database disk image is malformed")
+
+    if how == "switched_off":
+        world.app.state.self_improvement = None
+    elif how == "unreadable":
+        monkeypatch.setattr(overview, "build", broken)
+    learning_book_routes._BOOK_SWR.invalidate()  # a broken read changes no store
+
+
+def _memory_head(body: dict[str, Any]) -> int:
+    return next(h["entries"] for h in body["loops"] if h["loop"] == "memory")
+
+
+@pytest.mark.parametrize("how", ["switched_off", "unreadable"])
+def test_a_how_to_older_than_the_window_is_listed_whatever_self_improvements_state(
+    world, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The memory lists every how-to it holds in effect from its own read. With
+    Self-improvement switched off or unreadable, one older than the vault's read
+    window is still listed, in effect, without the Take back only Self-improvement
+    offers, and counted with the memory's entries as before."""
+    (note_id,) = _out_of_the_window(world, [HOW_TO])
+    note = world.vault.get(note_id)
+    before = book(world.http, since_ms=0)
+
+    _self_improvement(world, monkeypatch, how)
+    body = book(world.http, since_ms=0)
+    assert body["unreadable"] == ["self_improvement"]
+    (row,) = [r for r in everything(world.http) if r["kind"] == "note"]
+    assert (row["id"], row["what"], row["state"]) == (f"memory:{note_id}", HOW_TO, "in_effect")
+    assert row["actions"]["take_back"] is None and row["ended_ms"] is None
+    assert row["at_ms"] == int(datetime.fromisoformat(note.recorded_at).timestamp() * 1000)
+    # The memory's head, its total and what is new since the last look stay as they were.
+    assert _memory_head(body) == _memory_head(before) == 1
+    assert body["learned"]["total"] == before["learned"]["total"]
+    assert body["since"]["learned"] == before["since"]["learned"]
+    assert book(world.http, loop="memory")["learned"]["total"] == 1
+
+
+@pytest.mark.parametrize("how", ["readable", "switched_off", "unreadable"])
+def test_a_how_to_is_listed_once_and_one_taken_back_is_never_in_effect(
+    world, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Notes outside the window and one inside it are each listed exactly once,
+    whether the memory's window, its list of notes in effect or Self-improvement's
+    record names them. One taken back is never listed as in effect: with
+    Self-improvement readable each reads "Taken back", by the person."""
+    vault, registry = world.vault, world.box.registry
+    words = [HOW_TO, "Pass dates as ISO.", "Quote paths.", "Wait for the sync."]
+    kept, taken, also, taken_too = _out_of_the_window(world, words)
+    for note_id in (taken, taken_too):
+        (row,) = [r for r in everything(world.http) if r["source"]["ref"] == note_id]
+        assert call(world.http, row["actions"]["take_back"]).status_code == 200
+    other = vault.remember("Something else again.", "profile", origin="inferred").memory
+    for i in range(learning_book_routes._VAULT_AUDIT_ROWS):  # its end leaves the window too
+        vault.pin(other.id, pinned=i % 2 == 0)
+    recent = _how_to(vault, registry, "Retry the upload once.").id  # in the window
+
+    _self_improvement(world, monkeypatch, how)
+    listed = [r for r in everything(world.http) if r["loop"] == "memory"]
+    ids = [r["source"]["ref"] for r in listed]
+    assert len(ids) == len(set(ids))
+    found = {r["source"]["ref"]: r for r in listed}
+    for note_id in (kept, also, recent):
+        change = registry.store.by_ref(f"lesson:{note_id}")
+        assert found[note_id]["state"] == "in_effect"
+        undo = found[note_id]["actions"]["take_back"]
+        path = f"/api/self-improvement/changes/{change.id}/undo"
+        assert (undo or {}).get("path") == (path if how == "readable" else None)
+    for note_id in (taken, taken_too):
+        if how == "readable":
+            assert (found[note_id]["state"], found[note_id]["ended_by"]) == ("taken_back", "person")
+        else:
+            assert note_id not in found  # ended before the window, and nobody's record names it
+    body = book(world.http)
+    assert _memory_head(body) == len(listed)
+    assert book(world.http, loop="memory")["learned"]["total"] == len(listed)
+
+
+def test_beyond_the_window_the_memory_reads_its_how_tos_and_nothing_else(world) -> None:
+    """Every how-to in effect the memory learned, whoever asked for it; not a copy the
+    vault imported from another store, and not a lesson, which is past the window
+    like any other memory."""
+    from dodaios.rsi import adopt
+
+    vault = world.vault
+    asked = vault.remember(
+        "Open the share with the VPN on.", "procedural", source={"note": "how_to"}
+    ).memory
+    vault.remember(
+        "A how-to from another store.", "procedural", origin="imported", source={"note": "how_to"}
+    )
+    vault.remember(
+        "Send reports as PDF.", "procedural", origin="inferred", source={"note": "lesson"}
+    )
+    adopt.how_tos(world.box.registry, vault)  # the copy too: the registry keeps all but the asked
+    (note_id,) = _out_of_the_window(world, [HOW_TO])
+
+    listed = {r["source"]["ref"]: r for r in everything(world.http) if r["loop"] == "memory"}
+    assert sorted(listed) == sorted([note_id, asked.id])
+    assert (listed[asked.id]["kind"], listed[asked.id]["state"]) == ("note", "in_effect")
+    assert listed[asked.id]["actions"]["take_back"] is None  # the registry keeps none for it
+
+
+def test_the_memory_says_whether_a_note_is_in_effect_not_the_registry(world) -> None:
+    """A note the registry closed while the memory still holds it current rides in
+    prompts: in effect, with no Take back and nobody named. One the memory ended
+    before the registry's next sync is archived, and its Undo is no longer offered."""
+    from dodaios.self_change.registry import OWNER
+    from dodaios.self_change.surfaces import State as ChangeState
+
+    registry = world.box.registry
+    held, ended = _out_of_the_window(world, [HOW_TO, "Pass dates as ISO."])
+    change = registry.store.by_ref(f"lesson:{held}")
+    registry.store.move(change.id, ChangeState.REVERTED, actor=OWNER, note="undo failed")
+    assert world.vault.invalidate(ended, reason="ended on the Memory page")
+    assert registry.store.by_ref(f"lesson:{ended}").state.value == "live"  # no sync yet
+
+    found = {r["source"]["ref"]: r for r in everything(world.http) if r["kind"] == "note"}
+    assert (found[held]["state"], found[held]["ended_by"]) == ("in_effect", "")
+    assert found[held]["actions"]["take_back"] is None
+    assert (found[ended]["state"], found[ended]["ended_by"]) == ("archived", "")
+    assert found[ended]["actions"]["take_back"] is None
+
+
+def test_while_the_vault_is_not_running_no_how_to_is_listed_whatever_self_improvements_state(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the vault the notebooks are the memory, and no how-to rides in a
+    prompt, though the registry still keeps one: none is listed, and the memory's
+    entries are the same with Self-improvement readable or switched off. Once the
+    vault runs again its note is listed, with Self-improvement still off."""
+    (note_id,) = _out_of_the_window(world, [HOW_TO])
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    _ledger_add(folder, "Works on the Dodaios project.")
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+    monkeypatch.setattr(vault_runtime, "active", lambda: None)
+
+    def memory_rows() -> list[str]:
+        return [r["what"] for r in everything(world.http) if r["loop"] == "memory"]
+
+    assert memory_rows() == ["Works on the Dodaios project."]
+    readable = book(world.http)
+    world.app.state.self_improvement = None
+    assert memory_rows() == ["Works on the Dodaios project."]
+    off = book(world.http)
+    assert (readable["unreadable"], off["unreadable"]) == ([], ["self_improvement"])
+    assert _memory_head(readable) == _memory_head(off) == 1
+
+    monkeypatch.setattr(vault_runtime, "active", lambda: world.vault)
+    (row,) = [r for r in everything(world.http) if r["source"]["ref"] == note_id]
+    assert (row["what"], row["state"], row["actions"]["take_back"]) == (HOW_TO, "in_effect", None)
+    assert _memory_head(book(world.http)) == 2
+
+
 def test_a_build_that_never_went_live_is_not_listed(world) -> None:
     ledger = world.builds.ledger
     old = ledger.open_case(Kind.SKILL, "old", "Old proposal an earlier version left", case="x")

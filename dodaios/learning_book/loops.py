@@ -208,10 +208,10 @@ def memory(found: Mapping[str, Any]) -> LoopRead:
 
     ``found`` holds ``running`` (the learning loop runs), ``paused`` (the vault's
     "Pause learning"; ``None`` without a vault), ``memories`` (one row per version
-    of a vault memory with its state, ``learning_book_routes._vault_memories``)
-    and ``ledger`` (the learning ledger's raw lines, newest first). Each memory
-    or entry is listed once, in effect while it is current, archived from when
-    it was ended or replaced.
+    of a vault memory with its state, ``learning_book_routes._vault_memories``,
+    and every how-to in effect, ``_how_tos``) and ``ledger`` (the learning
+    ledger's raw lines, newest first). Each memory or entry is listed once, in
+    effect while it is current, archived from when it was ended or replaced.
     """
     out = _memory_head(found)
     section = SECTIONS[MEMORY]

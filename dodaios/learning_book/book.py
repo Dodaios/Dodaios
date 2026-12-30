@@ -52,9 +52,11 @@ def _look_up(found: dict[str, LoopRead | None], lent: Mapping[str, dict[str, Any
     """Add the entries another loop lends to that their own loop's read did not reach.
 
     A loop reads only so far back (the memory, the newest rows of the vault's
-    audit log), while a note it holds can stay in effect for months: what the
-    self-change registry keeps about that note must not be dropped with it. The
-    entry's own loop reads it by its id, so it is still listed once, as that
+    audit log). What it holds in effect it lists itself, wherever that lies (the
+    memory, every how-to), so no entry in effect waits for another loop's read.
+    What is left is an entry that ended before the window and that another loop
+    keeps a record of: a note the self-change registry took back, with who did.
+    The entry's own loop reads it by its id, so it is still listed once, as that
     loop's. One the loop no longer holds (forgotten) stays out. A loop whose
     look-up fails could not be read.
     """

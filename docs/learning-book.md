@@ -101,13 +101,19 @@ the note is still listed, without its Undo; with the memory unreadable it is
 missing with the memory's other entries.
 
 A how-to stays in effect for months, long after newer memories have pushed it
-out of the memory's read window (see "Limits"). What the registry keeps about it
-is never dropped with it: the book asks the memory for the note by its id
-(`LoopRead.lookup`, `book._look_up`), and it is listed and counted as if it were
-in the window. So is one the person or the gate took back. A note the registry's
-sync only saw end keeps nothing there and is not looked up. Read this way, a
-note is dated by the end the vault gave it, which taking it back or replacing it
-sets to that moment.
+out of the memory's read window (see "Limits"). The memory lists every how-to it
+holds in effect wherever it lies (`learning_book_routes._how_tos`, one read of
+its current notes), so it is listed and counted as if it were in the window,
+with Self-improvement readable or not. One the person or the gate took back
+before the window is listed through Self-improvement's record of that: the book
+asks the memory for the note by its id (`LoopRead.lookup`, `book._look_up`), so
+while Self-improvement cannot be read it is missing, as is any memory that
+ended before the window. A note the registry's sync only saw end keeps nothing
+there and is not looked up. Read this way, a note is dated by the end the vault
+gave it, which taking it back or replacing it sets to that moment. While the
+vault is not running (switched off, or it could not be opened and the
+notebooks are in charge), no how-to rides in a prompt and the memory's own
+pages show none, so the book lists none either, whatever the registry keeps.
 
 ## The page
 
@@ -208,10 +214,10 @@ case file in "Built for you"; the other entries open their loop's page.
   file and the one it last rotated into; the profile shows 12), the vault's
   memories named by the newest 1,000 rows of its audit log (200 at most; a row
   that writes a memory names it, and so does the row that ends or replaces it,
-  so a memory learned long ago and ended lately is there; a how-to the registry
-  keeps is read by its id wherever it lies), 200 builds, 200 lessons, and the
-  200 changes taken back most recently (by the time they were taken back, not
-  when they were made).
+  so a memory learned long ago and ended lately is there; every how-to in
+  effect is read wherever it lies, and one Self-improvement took back by its
+  id), 200 builds, 200 lessons, and the 200 changes taken back most recently
+  (by the time they were taken back, not when they were made).
 - A notebook entry's state is the one its ledger lines leave it in: an add
   opens it under its notebook and its words' id (`society.notebook.identity`),
   a replace or a remove of that id in that notebook ends it. The id is the same
@@ -244,8 +250,10 @@ or one loop's button alone, seen on the next read; a question that differs in
 any one parameter read anew; a memory whose end date passed read again once the
 answer is 20 seconds old, and first once it is ten minutes old; a how-to taken
 back from the book, ended or forgotten on the Memory page, taken back twice, and
-older than the vault's read window, alone or with others; a fact learned with an end already past; the real
-notebook with the same words in two notebooks, stamped in one second, as two
-ids; changes taken back by the person and by the gate; builds that never went
-live),
+older than the vault's read window, alone or with others, with Self-improvement
+switched off or unreadable, listed once, never in effect once taken back, and
+none while the vault is not running; a fact learned with an end already past;
+the real notebook with the same words in two notebooks, stamped in one second,
+as two ids; changes taken back by the person and by the gate; builds that never
+went live),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.
