@@ -5,7 +5,7 @@ invisible marker ``<!-- rule: <id> -->``. A table whose header is exactly
 ``| Rule | Test | Mutant |`` gives each marker one row: the test that checks the rule
 (``tests/...py::test_name``, with ``[case]`` for one case of a parametrized test) and the
 mutants of ``scripts/ci/folio_mutation_check.py`` that test kills, comma-separated. A rule no
-test can check through behaviour reads ``none: <why>`` as its test and ``none`` as its mutants;
+test can check through behaviour reads ``none (why)`` as its test and ``none`` as its mutants;
 nothing else may be left out. The checker reads every such table in the file.
 """
 
@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[3]
 DOC = ROOT / "docs" / "folio.md"
 MARKER = re.compile(r"<!-- rule: ([a-z0-9.-]+) -->")
 HEADER = "| Rule | Test | Mutant |"
-#: A test cell for a rule no test can check: ``none: `` and why.
-NONE = re.compile(r"none: \S")
+#: A test cell for a rule no test can check: ``none (why)``.
+NONE = re.compile(r"none \(.+\)")
 
 
 @dataclass(frozen=True)
@@ -121,7 +121,7 @@ def problems(text: str) -> list[str]:
     found += [f"{rule}: a row, no marker" for rule in sorted(set(listed) - set(marked))]
     by_name = {mutant.name: mutant for mutant in check.MUTANTS}
     for row in rows(text):
-        if NONE.match(row.test):
+        if NONE.fullmatch(row.test):
             if row.mutants != ("none",):
                 found.append(f"{row.rule}: no test, so no mutant either: {row.mutants}")
             continue
@@ -183,12 +183,12 @@ _FAULTS = {
     ),
     "two rows of one rule": (
         "| lessons.looks |",
-        "| lessons.looks | none: twice | none |\n| lessons.looks |",
+        "| lessons.looks | none (twice) | none |\n| lessons.looks |",
         "lessons.looks: two rows",
     ),
     "a rule left out without a reason": (
-        "| none: the page's filter is TypeScript",
-        "| none | none |\n| lessons.cut | none: the page's filter is TypeScript",
+        "| none (the page's filter is TypeScript",
+        "| none | none |\n| lessons.cut | none (the page's filter is TypeScript",
         "lessons.page-active-only: none: not tests/...py::test_name",
     ),
     "a rule without a mutant": (
@@ -197,8 +197,8 @@ _FAULTS = {
         "lessons.owed-looks: no mutant",
     ),
     "a mutant beside no test": (
-        "Python only | none |",
-        "Python only | archived-still-offered |",
+        "Python only) | none |",
+        "Python only) | archived-still-offered |",
         "lessons.page-active-only: no test, so no mutant either",
     ),
 }

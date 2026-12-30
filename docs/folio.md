@@ -844,7 +844,7 @@ it and the mutants of `scripts/ci/folio_mutation_check.py` that test kills
 | lessons.api-listed | `tests/unit/folio/test_lesson_worth.py::test_get_api_folio_shows_an_archived_lesson_behind_more_newer_lessons_than_it_lists` | archived-lessons-not-listed |
 | lessons.archived-listed-by-age | `tests/unit/folio/test_lesson_worth.py::test_the_lessons_archived_last_are_listed_however_old` | archived-listed-by-age |
 | lessons.api-worth | `tests/unit/folio/test_lesson_worth.py::test_get_api_folio_names_the_last_look_and_keeps_its_verdict_until_the_next` | page-reads-no-cells |
-| lessons.page-active-only | none: the page's filter is TypeScript (`views/folio/words.ts`), checked by `FolioView.test.tsx`; the mutation check mutates Python only | none |
+| lessons.page-active-only | none (the page's filter is TypeScript, `views/folio/words.ts`, checked by `FolioView.test.tsx`; the mutation check mutates Python only) | none |
 
 ### Which run starts next (`choice.py`)
 
