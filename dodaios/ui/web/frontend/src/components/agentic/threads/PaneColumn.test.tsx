@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import { useIdeChatStore } from "@/store/ideChat";
@@ -97,5 +97,33 @@ describe("PaneColumn", () => {
     expect(screen.queryByTestId("terminal")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("This terminal agent was closed.");
     expect(screen.getByTestId("thread-pane-close")).toBeTruthy();
+  });
+
+  it("goes back to the thread without ending its call", () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    panes(row({ thread_id: "s1" }));
+    render(<PaneColumn pane={PANE} onScreen />);
+    fireEvent.click(screen.getByTestId("thread-pane-back"));
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    expect(fetched).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("ends a thread's voice terminal when it is closed, so the thread takes messages again", async () => {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ closed: true })));
+    vi.stubGlobal("fetch", fetched);
+    panes(row({ thread_id: "s1", cli_voice: { mode: "conversation", can_stop: true, min_version: "" } }));
+    render(<PaneColumn pane={PANE} onScreen />);
+    fireEvent.click(screen.getByTestId("thread-pane-voice"));
+    const load = vi.fn(async () => {});
+    act(() => useWorkspacePanesStore.setState({ load }));
+    expect(fetched).toHaveBeenLastCalledWith("/api/agentic-ide/terminals/T2/cli-voice?workspace=w1", { method: "POST" });
+    fireEvent.click(screen.getByTestId("thread-pane-close"));
+    expect(fetched).toHaveBeenLastCalledWith("/api/agent-chat/sessions/s1/cli-voice", { method: "DELETE" });
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    // Not up to a poll later: the thread's button says whether voice is on.
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
   });
 });

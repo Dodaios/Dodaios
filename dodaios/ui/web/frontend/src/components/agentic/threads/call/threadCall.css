@@ -1,0 +1,223 @@
+/*
+ * A voice call with the coding agent (ThreadCallBar): the microphone bars,
+ * the caption of what the agent says, and the voice button's own icon. The
+ * glow is a canvas (glow.ts). Widths and heights are pixels because the bars
+ * are drawn from script.
+ */
+
+.call-bars {
+  display: inline-flex;
+  width: 15px;
+  height: 14px;
+  align-items: center;
+  justify-content: space-between;
+  color: hsl(var(--accent));
+}
+
+.call-bars > i {
+  width: 3px;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: call-bar-in 200ms ease-out backwards;
+}
+
+/* The five bars of the voice button draw together into these three. */
+.call-bars > i:nth-child(1) { --from: 8px; }
+.call-bars > i:nth-child(2) { --from: 13px; }
+.call-bars > i:nth-child(3) { --from: 13px; }
+@keyframes call-bar-in { from { height: var(--from); } }
+
+/* Connecting: three dots that fill from the left, then all fade together. */
+.call-bars[data-connecting] > i {
+  height: 3.5px !important;
+  width: 3.5px;
+  animation: call-dot-1 1280ms ease-in-out infinite;
+}
+.call-bars[data-connecting] > i:nth-child(2) { animation-name: call-dot-2; }
+.call-bars[data-connecting] > i:nth-child(3) { animation-name: call-dot-3; }
+@keyframes call-dot-1 { 0%, 100% { opacity: 0.33; } 22%, 76% { opacity: 1; } }
+@keyframes call-dot-2 { 0%, 25%, 100% { opacity: 0.33; } 47%, 76% { opacity: 1; } }
+@keyframes call-dot-3 { 0%, 50%, 100% { opacity: 0.33; } 72%, 76% { opacity: 1; } }
+
+/* The microphone button pops in whenever the row is built anew. */
+.call-pop { animation: call-pop 130ms ease-out backwards; }
+@keyframes call-pop { from { transform: scale(0.36); opacity: 0; } }
+
+.call-status { animation: call-fade 160ms ease-out backwards; }
+@keyframes call-fade { from { opacity: 0; } }
+
+/*
+ * The line above the message box, on a tab that slides out from behind it: the
+ * same shape as the strip below (ThreadBranchBar), upside down.
+ */
+.call-tab {
+  position: relative;
+  display: grid;
+  width: calc(100% - 2.75rem);
+  height: 52px;
+  margin-inline: auto;
+  margin-bottom: -1rem;
+  padding: 6px 12px 0;
+  align-items: start;
+  justify-items: center;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-bottom: 0;
+  border-radius: 1rem 1rem 0 0;
+  background: hsl(var(--sidebar));
+  transform: translateY(38px);
+  transition: transform 260ms cubic-bezier(0.22, 0.61, 0.36, 1) 700ms;
+}
+.call-tab[data-open] {
+  transform: none;
+  transition-delay: 0ms;
+}
+.call-tab > * { grid-area: 1 / 1; }
+
+/*
+ * The caption: one centred line. Every word lives on its own clock, blurring
+ * in and later out, while the line glides so that what is left stays centred.
+ */
+.call-caption {
+  position: relative;
+  overflow: hidden;
+  height: 24px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 48px, black calc(100% - 48px), transparent);
+  mask-image: linear-gradient(90deg, transparent, black 48px, black calc(100% - 48px), transparent);
+}
+.call-caption > div {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transition: transform 500ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.call-caption span {
+  position: absolute;
+  top: 0;
+  white-space: pre;
+  animation: call-word-in 250ms ease-out, call-word-out 700ms ease-in var(--stays) forwards;
+}
+@keyframes call-word-in { from { opacity: 0; filter: blur(5px); } }
+@keyframes call-word-out { to { opacity: 0; filter: blur(4px); } }
+
+/*
+ * A line of work: four dots drawing what kind of work goes on, words that
+ * swap in place, and a shine that creeps in, crosses fast and creeps out.
+ */
+.call-glyph {
+  position: relative;
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: hsl(var(--accent));
+}
+.call-glyph > i {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: currentColor;
+  transform: scale(0.5);
+  transition: transform 260ms ease-out;
+}
+.call-glyph[data-figure="dot"] > i { transform: scale(0.7); }
+.call-glyph:not([data-figure="square"]) > i:nth-child(4) { transform: scale(0); }
+
+.call-glyph[data-figure="orbit"] > i:nth-child(-n + 3) { animation: call-orbit 2.7s ease-in-out infinite; }
+.call-glyph[data-figure="orbit"] > i:nth-child(2) { animation-delay: -0.9s; }
+.call-glyph[data-figure="orbit"] > i:nth-child(3) { animation-delay: -1.8s; }
+@keyframes call-orbit {
+  0%, 100% { transform: translate(0, 3.5px) scale(1); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  33.3% { transform: translate(6.5px, -1.5px) scale(0.75); animation-timing-function: ease-in; }
+  50% { transform: translate(0, -3px) scale(0.5); animation-timing-function: ease-out; }
+  66.6% { transform: translate(-6.5px, -1.5px) scale(0.75); animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+}
+
+.call-glyph[data-figure="square"] > i { --x: 4.5px; --y: 4.5px; animation: call-swap 2.52s ease-in-out infinite; }
+.call-glyph[data-figure="square"] > i:nth-child(1) { --x: -4.5px; --y: -4.5px; }
+.call-glyph[data-figure="square"] > i:nth-child(3) { --x: -4.5px; animation-delay: -0.63s; }
+.call-glyph[data-figure="square"] > i:nth-child(4) { --y: -4.5px; animation-delay: -0.63s; }
+@keyframes call-swap {
+  0%, 100% { transform: translate(var(--x), var(--y)) scale(0.9); }
+  25%, 50% { transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y))) scale(0.9); }
+  75% { transform: translate(var(--x), var(--y)) scale(0.9); }
+}
+
+.call-glyph[data-figure="pulse"] > i:nth-child(1) { --x: -6px; animation: call-pulse-out 1.33s ease-in-out infinite; }
+.call-glyph[data-figure="pulse"] > i:nth-child(3) { --x: 6px; animation: call-pulse-out 1.33s ease-in-out infinite; }
+.call-glyph[data-figure="pulse"] > i:nth-child(2) { animation: call-pulse-in 1.33s ease-in-out infinite; }
+@keyframes call-pulse-out {
+  0%, 100% { transform: translateX(var(--x)) scale(0.85); }
+  50% { transform: translateX(calc(0.72 * var(--x))) scale(0.55); }
+}
+@keyframes call-pulse-in {
+  0%, 100% { transform: scale(0.55); }
+  50% { transform: scale(0.8); }
+}
+
+.call-glyph-slot {
+  display: inline-flex;
+  width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  transform: scale(0);
+  transform-origin: left center;
+  transition: width 230ms ease-out, transform 100ms ease-in;
+}
+.call-glyph-slot[data-live] { width: 26px; transform: none; }
+
+.call-label {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* On the move the words are cut softly, not with dots. */
+.call-label[data-swapping] {
+  -webkit-mask-image: linear-gradient(90deg, black calc(100% - 15px), transparent);
+  mask-image: linear-gradient(90deg, black calc(100% - 15px), transparent);
+}
+.call-label[data-swapping] > :first-child { overflow: visible; }
+.call-label-old {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .call-shine {
+    color: transparent;
+    background: linear-gradient(90deg, hsl(var(--muted-foreground)) 33.3%, hsl(var(--foreground-strong)) 50%, hsl(var(--muted-foreground)) 66.6%) 100% 0 / 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: call-shine 3s cubic-bezier(0.8, 0, 0.2, 1) infinite;
+  }
+}
+@keyframes call-shine { to { background-position: 0 0; } }
+
+/* The voice button's icon: a ripple runs through its five bars once when pointed at. */
+.call-wave rect { transform-box: fill-box; transform-origin: center; }
+:is(button:hover, button:focus-visible) > .call-wave rect { animation: call-ripple 300ms ease-in-out calc(var(--i) * 50ms); }
+@keyframes call-ripple { 50% { transform: scaleY(1.5); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .call-bars > i,
+  .call-bars[data-connecting] > i,
+  .call-pop,
+  .call-status,
+  .call-glyph > i,
+  :is(button:hover, button:focus-visible) > .call-wave rect { animation: none; }
+  .call-glyph[data-figure="orbit"] > i:nth-child(1), .call-glyph[data-figure="pulse"] > i:nth-child(1) { transform: translateX(-6px) scale(0.8); }
+  .call-glyph[data-figure="orbit"] > i:nth-child(3), .call-glyph[data-figure="pulse"] > i:nth-child(3) { transform: translateX(6px) scale(0.8); }
+  .call-glyph[data-figure="square"] > i { transform: translate(var(--x), var(--y)) scale(0.9); }
+  .call-glyph-slot { transition: none; }
+  .call-tab, .call-caption > div { transition: none; }
+  .call-caption span { animation: call-gone 1ms linear var(--stays) forwards; }
+}
+@keyframes call-gone { to { opacity: 0; } }

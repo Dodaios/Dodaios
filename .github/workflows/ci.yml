@@ -132,6 +132,7 @@ jobs:
       macos_desktop: ${{ steps.lanes.outputs.macos_desktop }}
       installer: ${{ steps.lanes.outputs.installer }}
       updater: ${{ steps.lanes.outputs.updater }}
+      folio: ${{ steps.lanes.outputs.folio }}
       macos: ${{ steps.mode.outputs.macos }}
       base: ${{ steps.mode.outputs.base }}
       pr_mode: ${{ steps.mode.outputs.pr_mode }}
@@ -169,6 +170,7 @@ jobs:
           IN_FULL: ${{ inputs.full }}
           IN_MACOS: ${{ inputs.include_macos }}
           PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
           # The tier and every job matrix (scripts/ci/plan_run.py). A
@@ -180,6 +182,13 @@ jobs:
             --full "${IN_FULL:-false}" --include-macos "${IN_MACOS:-false}"
           git fetch --no-tags --quiet origin main:refs/remotes/origin/main || true
           base="$PR_BASE"
+          # The checkout of a pull request is GitHub's merge of its head into the
+          # current base branch, but the event's base SHA can be older. Against
+          # that one, everything merged since counts as this pull request's
+          # change. The merge's first parent is the commit it was built on.
+          if [ -n "$PR_HEAD" ] && [ "$(git rev-parse --verify --quiet 'HEAD^2')" = "$PR_HEAD" ]; then
+            base="$(git rev-parse 'HEAD^1')"
+          fi
           if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base="$(git merge-base HEAD refs/remotes/origin/main 2>/dev/null || true)"
           fi
@@ -331,9 +340,7 @@ jobs:
         uses: ./.github/actions/install-locked
         with:
           tools-only: "true"
-          # pytest, pytest-asyncio, hypothesis, tomlkit and fastapi: the folio-mutants gate
-          # runs the Folio harness (tests/folio_world) against each planted mutant.
-          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema
       - name: Run every static gate
         env:
           PRIVACY_PRIVATE_EMAILS: ${{ vars.PRIVACY_PRIVATE_EMAILS }}
@@ -341,7 +348,8 @@ jobs:
           PR_MODE: ${{ needs.detect.outputs.pr_mode }}
         run: |
           git fetch --no-tags --quiet origin main:refs/remotes/origin/main || true
-          args=()
+          # The Folio mutation check runs in the folio-mutants job below, sharded.
+          args=(--skip folio-mutants)
           [ -n "$BASE" ] && args+=(--base "$BASE")
           [ "$PR_MODE" = "true" ] && args+=(--pr)
           python scripts/ci/run_gates.py "${args[@]}"
@@ -373,6 +381,44 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/actionlint" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$RUNNER_TEMP/actionlint/actionlint" -shellcheck= -pyflakes=
+
+  # The Folio mutation check (scripts/ci/folio_mutation_check.py,
+  # docs/folio-verification.md), out of `static gates`: with about 180
+  # mutants it took 600 to 776 s of that job's 20 minutes, and the Folio
+  # roadmap keeps adding more. It runs when the `folio` lane is on (a
+  # change to a file the check's WATCHED names, or a full run), split by
+  # mutant name over the shards; each shard proves the harness deterministic
+  # and its own baseline green first, and fails on any mutant that is not
+  # killed. The CI gate requires every shard. Locally `run_gates.py` still
+  # runs the check whole.
+  folio-mutants:
+    needs: detect
+    if: needs.detect.outputs.folio == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install the light gate dependencies from uv.lock
+        uses: ./.github/actions/install-locked
+        with:
+          tools-only: "true"
+          # pytest, pytest-asyncio, hypothesis, tomlkit and fastapi: the check runs the
+          # Folio harness (tests/folio_world) against each planted mutant.
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi
+      - name: Plant and judge this shard's mutants
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: python scripts/ci/folio_mutation_check.py --always --shard "$SHARD/$SHARDS" --jobs "$(nproc)"
 
   # Workflow audit. A blocking part of the gate on every event, merge-queue
   # groups included (only a push the queue already proved skips it);
@@ -1229,6 +1275,7 @@ jobs:
     needs:
       - detect
       - gates
+      - folio-mutants
       - zizmor
       - dependency-review
       - live-network

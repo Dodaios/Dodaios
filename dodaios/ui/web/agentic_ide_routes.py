@@ -1469,6 +1469,18 @@ async def get_agents(quick: bool = False) -> AgentsResponse:
     )
 
 
+@router.get("/agents/versions", summary="Installed version of every coding agent")
+async def get_agent_versions() -> dict[str, str]:
+    """``{name: version}`` for the installed coding agents that tell one.
+
+    Apart from the quick list on purpose: it starts every CLI once, so a screen
+    shows its rows first and adds the versions when they are here.
+    """
+    from dodaios.workspace.agents import detect_agents
+
+    return {info.name: info.version for info in await detect_agents() if info.version}
+
+
 def _agent_logins() -> dict[str, dict[str, str]]:
     """Per coding agent: its login state and how the person signs it in."""
     from dodaios.agentic_ide.default_selection import login_state
@@ -4755,6 +4767,28 @@ def terminal_interrupt(name: str, workspace: str | None = None) -> dict:
     if not registry.write(term.name, "\x1b", session.id):
         raise HTTPException(status_code=409, detail=f"{term.name} is not running.")
     return {"terminal": term.name, "sent": "escape"}
+
+
+@router.post(
+    "/terminals/{name}/cli-voice",
+    summary="Start or stop the voice mode of one terminal's own coding CLI",
+)
+async def terminal_cli_voice(name: str, workspace: str | None = None) -> dict:
+    """Press the CLI's own voice key in the pane; the CLI does the rest.
+
+    Ends voice when the pane's screen shows it on. 409 with the reason when the
+    CLI has no voice mode, is busy, or says itself that voice cannot start.
+    """
+    from dodaios.agentic_ide import pane_voice
+
+    registry = get_registry()
+    if registry.find_terminal(name, workspace) is None:
+        raise HTTPException(status_code=404, detail=f"No terminal called {name}")
+    try:
+        on = await pane_voice.toggle(registry, name, workspace_id=workspace)
+    except SessionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"terminal": name, "on": on}
 
 
 @router.post(

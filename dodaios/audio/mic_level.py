@@ -28,6 +28,7 @@ from collections.abc import Callable
 _log = logging.getLogger("dodaios.audio.mic_level")
 _lock = threading.Lock()
 _subscribers: list[Callable[[float], None]] = []
+_watchers: set[str] = set()
 # Four seconds of display heights, never PCM. A busy renderer or socket
 # can recover the intervening syllables on its next successful update.
 _dictation_levels: deque[int] = deque(maxlen=125)
@@ -164,6 +165,24 @@ def subscribe(sink: Callable[[float], None]) -> Callable[[], None]:
                 pass
 
     return _unsub
+
+
+def watch(owner: str) -> None:
+    """Show the level while Dodaios itself only waits for its wake word.
+
+    A voice call with a coding agent runs in the agent's own terminal, which
+    seldom says how loud the person speaks. ``owner`` is the call; end it with
+    :func:`unwatch`. Opens no microphone.
+    """
+    _watchers.add(owner)
+
+
+def unwatch(owner: str) -> None:
+    _watchers.discard(owner)
+
+
+def watched() -> bool:
+    return bool(_watchers)
 
 
 def has_subscribers() -> bool:

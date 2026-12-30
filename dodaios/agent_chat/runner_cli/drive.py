@@ -103,6 +103,7 @@ from dodaios.agent_chat.runner_cli.titles import (
     _finish_cli_title,
     _sync_cli_title,
 )
+from dodaios.agent_chat.runner_cli.vendor_listing import VendorListing
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.trust.hooks import refusal_without_card
 
@@ -411,6 +412,8 @@ async def _run_cli_once(
             "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
         )
 
+    fresh = not any((resume, identity, placement, ollama))
+    listing = VendorListing(handle, runner, planned_prompt, fresh=fresh)
     mcp_proxy_base: str | None = None
     from dodaios.core.coding_plan import planned_session
 
@@ -487,9 +490,10 @@ async def _run_cli_once(
                 permission_mode=plain_chat.permission_mode(
                     handle, runner, session.permission_mode
                 ),
-                resume=resume,
+                resume=await listing.conversation(cwd, resume),
                 identity=identity,
             )
+            listing.finish_plan(plan)
             from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
 
             await apply_requested_speed(plan, runner, session, placement)
@@ -633,6 +637,7 @@ async def _run_cli_once(
 
         # However the turn ended, what it wrote over there comes back here.
         await remote_thread_sync.return_work(handle, placement[0], cwd, moved)
+    listing.turn_ended(plan, outcome.vendor_session)
     return outcome
 
 

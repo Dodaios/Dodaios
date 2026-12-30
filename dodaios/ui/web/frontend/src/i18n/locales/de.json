@@ -6595,6 +6595,11 @@
     "settings_updated": "Aktualisiert: Einstellungen",
     "note_saved": "Notiert"
   },
+  "first_task": {
+    "title": "Probier deinen ersten Coding-Auftrag",
+    "body": "Ein Beispielprojekt mit einem fehlschlagenden Test. Der Auftrag steht schon da, du drückst nur noch auf Senden.",
+    "open": "Beispiel öffnen"
+  },
   "provider_errors": {
     "missing_key": "Für dieses Modell ist kein API-Key hinterlegt. Verbinde einen Anbieter oder wähle ein anderes Modell.",
     "bad_key": "Der Anbieter hat den API-Key für dieses Modell abgelehnt. Prüfe den Key oder wähle ein anderes Modell.",
@@ -9527,7 +9532,8 @@
       "worktree_branch": "Läuft in einem eigenen Git-Worktree auf Branch {branch}",
       "drag_hint": "Zum Umsortieren ziehen, oder diesen Titel fokussieren und Alt mit einer Pfeiltaste drücken.",
       "add_beside": "Agent neben {pane} hinzufügen",
-      "show_in_git": "Änderungen in Git anzeigen"
+      "show_in_git": "Änderungen in Git anzeigen",
+      "voice": "Voice in {pane} starten"
     },
     "request_failed": "Anfrage fehlgeschlagen ({status}).",
     "seam": {
@@ -10422,6 +10428,41 @@
       "access_unknown": "Zugriff unbekannt",
       "starting": "Startet ebenfalls: {models}",
       "failed": "{model} ist nicht gestartet: {reason}"
+    },
+    "voice": {
+      "start": "Voice-Modus von {agent} starten",
+      "start_conversation": "Mit {agent} sprechen (eigener Voice-Modus)",
+      "start_dictation": "{agent} diktieren (eigenes Diktat)",
+      "call": {
+        "starting": "Verbinde…",
+        "listening": "Hört zu…",
+        "speaking": "{agent} spricht…",
+        "working": "{agent} arbeitet…",
+        "muted": "Dein Mikrofon ist stumm.",
+        "asking": "{agent} braucht deine Freigabe im Terminal.",
+        "off": "Drück auf das Mikrofon oder schreib.",
+        "terminal": "Terminal anzeigen",
+        "mute": "Mikrofon stummschalten",
+        "unmute": "Mikrofon wieder einschalten",
+        "send": "Gesagtes abschicken",
+        "talk": "Weitersprechen",
+        "end": "Auflegen",
+        "back": "Zurück zum Chat, der Anruf läuft weiter",
+        "cancel": "Abbrechen",
+        "more": "du kannst weiterreden",
+        "spoken": "Laut gesagt"
+      },
+      "end": "Voice beenden und zurück zum Chat",
+      "busy": "Der Agent arbeitet gerade. Starte Voice, wenn er fertig ist.",
+      "remote": "Dieser Chat läuft auf einem anderen Computer, dort ist dein Mikrofon nicht.",
+      "signed_out": "Der Voice-Modus des Agenten braucht sein Abo, keinen API-Schlüssel. Wähle für diesen Chat ein Abo-Konto.",
+      "no_conversation": "Der Agent hat noch kein Gespräch, das er fortsetzen kann. Sende zuerst eine Nachricht.",
+      "failed": "Voice ist nicht gestartet: {reason}",
+      "not_found": "Das Gespräch des Agenten wurde auf diesem Computer nicht gefunden. Sein Voice-Modus funktioniert weiterhin im Terminal."
+    },
+    "open_in_app": {
+      "action": "In der {app}-App öffnen",
+      "opened": "In der Desktop-App geöffnet. Schreibe immer nur in einer der beiden."
     },
     "groups": {
       "new": "Neue Chat-Gruppe",

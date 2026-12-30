@@ -109,12 +109,15 @@ CREATE TABLE IF NOT EXISTS charters (
     drafted       INTEGER NOT NULL DEFAULT 0,
     dropped       INTEGER NOT NULL DEFAULT 0,
     removed       TEXT NOT NULL DEFAULT '[]',
-    tried_ms      INTEGER NOT NULL DEFAULT 0
+    tried_ms      INTEGER NOT NULL DEFAULT 0,
+    stamped_ms    INTEGER NOT NULL DEFAULT 0
 )
 """
+#: Columns a table written by an earlier version lacks, with their declaration.
+_ADDED: Final[dict[str, str]] = {"stamped_ms": "INTEGER NOT NULL DEFAULT 0"}
 _COLS: Final[str] = (
     "project, confirmed, confirmed_ms, confirmed_rev, draft, draft_ms, draft_rev, basis,"
-    " missing, drafted, dropped, removed, tried_ms"
+    " missing, drafted, dropped, removed, tried_ms, stamped_ms"
 )
 
 #: One line: ``{id, text, by, file, quote, at_ms}``; ``at_ms`` is when it got its present words.
@@ -149,11 +152,15 @@ class Charter:
     removed: list[dict[str, str]] = field(default_factory=list)
     #: When a draft was last made, also one that found nothing.
     tried_ms: int = 0
+    #: The newest stamp a version had, also one that was dropped since (:func:`_read`).
+    stamped_ms: int = 0
 
     @property
     def next_stamp(self) -> int:
         """A stamp no version had before, also after a discard and when the clock went back."""
-        return max(now_ms(), 1 + max(self.confirmed_ms, self.draft_ms, self.tried_ms))
+        return max(
+            now_ms(), 1 + max(self.confirmed_ms, self.draft_ms, self.tried_ms, self.stamped_ms)
+        )
 
     @property
     def stamp(self) -> int:
@@ -188,6 +195,10 @@ def _db(path: Path) -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute(_TABLE)
         conn.execute("BEGIN IMMEDIATE")
+        have = {str(row[1]) for row in conn.execute("PRAGMA table_info(charters)")}
+        for name, declared in _ADDED.items():
+            if name not in have:  # a table written before the column existed
+                conn.execute(f"ALTER TABLE charters ADD COLUMN {name} {declared}")
         yield conn
         conn.commit()
     finally:
@@ -244,20 +255,24 @@ def _read(conn: sqlite3.Connection, project: str) -> Charter:
     ).fetchone()
     if row is None:
         return Charter(project)
+    confirmed_ms, draft_ms, tried_ms = int(row[2]), int(row[5]), int(row[12])
     return Charter(
         project=row[0],
         confirmed=_lines(row[1]),
-        confirmed_ms=int(row[2]),
+        confirmed_ms=confirmed_ms,
         confirmed_rev=row[3],
         draft=_lines(row[4]),
-        draft_ms=int(row[5]),
+        draft_ms=draft_ms,
         draft_rev=row[6],
         basis=row[7],
         missing=[str(x) for x in _list(row[8]) if x in SOURCE_KINDS],
         drafted=int(row[9]),
         dropped=int(row[10]),
         removed=[x for x in _list(row[11]) if isinstance(x, dict)],
-        tried_ms=int(row[12]),
+        tried_ms=tried_ms,
+        # With the stamps the row holds: a version this call drops (a discard, an edit back to
+        # the words in force) stays known, so no later version gets its stamp.
+        stamped_ms=max(int(row[13]), confirmed_ms, draft_ms, tried_ms),
     )
 
 
@@ -266,7 +281,7 @@ def _write(conn: sqlite3.Connection, charter: Charter) -> None:
         return "" if lines is None else json.dumps(lines, ensure_ascii=False)
 
     conn.execute(
-        f"INSERT OR REPLACE INTO charters ({_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",  # noqa: S608 - fixed column list
+        f"INSERT OR REPLACE INTO charters ({_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",  # noqa: S608 - fixed column list
         (
             charter.project,
             dump(charter.confirmed),
@@ -281,6 +296,7 @@ def _write(conn: sqlite3.Connection, charter: Charter) -> None:
             charter.dropped,
             json.dumps(charter.removed[-MAX_REMOVED:], ensure_ascii=False),
             charter.tried_ms,
+            charter.stamped_ms,
         ),
     )
 
@@ -647,7 +663,6 @@ def discard(path: Path, project: str, seen: int) -> Charter:
     """Drop what waits. A confirmed charter stays in force as it was."""
     with _db(path) as conn:
         charter = _current(conn, project, seen)
-        charter.tried_ms = max(charter.tried_ms, charter.draft_ms)
         charter.draft, charter.draft_ms, charter.draft_rev = None, 0, ""
         _write(conn, charter)
         return charter

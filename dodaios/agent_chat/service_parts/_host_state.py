@@ -64,6 +64,7 @@ class AgentChatHostState:
     _restart_recovery_task: asyncio.Task[None] | Future[None] | None
     _ruled_on_agent: dict[str, set[str]]
     _running: dict[str, _Running]
+    _outside_turns: set[str]
     _steerers: dict[str, tuple[str, Callable[..., Awaitable[bool]]]]
     _subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]]
     _tool_always: dict[str, set[str]]
