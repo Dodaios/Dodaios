@@ -332,9 +332,49 @@ Each settled merge is written down (`merges`: the run and the commit) in the
 transaction that keeps its checks, <!-- rule: keeps.one-transaction -->
 so a merge seen again, by a later pass, after a restart or by a second process
 over the same file, keeps nothing again. <!-- rule: keeps.seen-again -->
-Of a local branch Folio sees at each look the newest of its commits that the
-default branch holds: two merges between two looks are one to it (it looks
-again as soon as a follow-up ends). <!-- rule: keeps.two-local-merges-are-one -->
+The merge that ends a run is settled in the transaction that also writes the
+run down merged: when that fails (the disk is full), nothing of it is written,
+the run stays in review and the next look settles it. <!-- rule: keeps.end-in-one-transaction -->
+The rest of the run's end (its proposal, its lesson, the journal line, the
+cleanup) follows while the run reads as merged and still landing; a process
+that ends before that is through leaves it so, and the next pass ends it. <!-- rule: keeps.end-healed -->
+
+How Folio tells that a commit of a run was merged: on GitHub only the pull
+request says so, merged, at the commit it held when it was (its head); Folio
+never reads a GitHub merge from the history of the branches, so a squash or a
+rebase merge there is settled against the commit the pull request held. <!-- rule: keeps.github-from-the-pull-request -->
+Of a local branch Folio checks each commit of the run at every look: every
+commit the judge judged, passed or refused (`judgements`), the one it handed
+over, and the branch's tip when it is that commit or came after it (a commit
+of the person's own). <!-- rule: keeps.local-commits-of-the-run -->
+Such a commit is merged when the default branch holds it, or holds its change
+in another form: squashed (one commit of the default branch makes the change
+the branch made up to it, since it forked or since an earlier merged commit of
+the run) or rebased (each of the branch's own commits up to it has one there
+with the same patch), told by patch identity as `git patch-id`
+reads it (the diff without its line numbers and whitespace), against the
+default branch's commits since the run's base. <!-- rule: keeps.local-squash-or-rebase -->
+A commit of the default branch that the run's branch merged in is not a commit
+of the run, <!-- rule: keeps.merged-in-not-the-runs -->
+unless the branch's tip is that very commit: a branch moved forward to the
+default branch, by a fast-forward, reads as a branch the person added that
+commit to, as git cannot tell the two apart. A commit the default branch holds
+only because it holds a later merged commit of the run (by ancestry, or both
+rebased) came with that one: two merges between two looks are one to Folio (it
+looks again as soon as a follow-up ends). <!-- rule: keeps.two-local-merges-are-one -->
+The tip's merge ends the run; any other is settled while it waits. A change
+that landed with another patch (a conflict resolved, a line edited on the way,
+the lines around it changed since) is not seen as merged, and the run waits in
+review until the person closes it. While neither the default branch nor the
+run's branch moved since a look that decided every commit, Folio reads nothing
+again.
+When git cannot decide whether a commit was merged (the commit is gone from the
+repository, a patch cannot be read, the default branch holds more than 1,000
+commits since the run's base, or git fails), Folio makes no guess: the commit is
+written down as undecided (the run's `undecided`, and the log) and no merge is
+settled for it; when git cannot tell whether the default branch holds a commit
+that exists, nothing of the run is settled at that look, and the next look asks
+again. <!-- rule: keeps.undecided -->
 A merged pull request of a branch of the same name that is older than the run
 is not a merge of the run, <!-- rule: keeps.older-pull-request -->
 and neither is a commit the default branch shares with the branch because it
@@ -442,9 +482,16 @@ and the Learning Book reads a check without that date the same way. <!-- rule: k
 | `keeps.meanwhile-locally`: A local branch merged during a follow-up is settled at the next look | `tests/unit/folio/test_folio_runs.py::test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed[locally]` | `merge-meanwhile-locally-not-settled` |
 | `keeps.meanwhile-approved`: Such a local merge is settled before Folio merges the follow-up on an approval | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it_is_approved` | `merge-meanwhile-left-at-a-local-merge` |
 | `keeps.every-merge-of-a-run`: A run's second merge during a follow-up is settled against its own commit | `tests/unit/folio/test_folio_merges.py::test_every_merge_is_settled_once_against_its_own_commit` | `second-merge-meanwhile-not-settled` |
-| `keeps.one-transaction`: A merge is written down in the transaction that keeps its checks | `tests/unit/folio/test_folio_parts.py::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look` | `merge-written-down-before-its-checks-are-kept` |
+| `keeps.one-transaction`: A merge is written down in the transaction that keeps its checks | `tests/unit/folio/test_folio_parts.py::test_a_merge_whose_checks_could_not_be_kept_is_not_written_down` | `merge-written-down-before-its-checks-are-kept` |
 | `keeps.seen-again`: A merge seen again keeps nothing again | `tests/unit/folio/test_folio_parts.py::test_a_merge_seen_again_is_settled_once` | `merge-settled-again` |
-| `keeps.two-local-merges-are-one`: Two local merges between two looks are one: none, git does not tell a fast-forward from the merge before it, so there is nothing to hold Folio to | none | none |
+| `keeps.end-in-one-transaction`: The merge that ends a run is settled in the transaction that writes the run down merged | `tests/unit/folio/test_folio_runs.py::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look[locally]` | `run-written-merged-before-its-merge-is-settled` |
+| `keeps.end-healed`: A merged run the process left before its end is ended at the next pass | `tests/unit/folio/test_folio_runs.py::test_a_merged_run_the_process_left_before_its_end_is_ended_at_the_next_pass` | `merged-run-left-landing` |
+| `keeps.github-from-the-pull-request`: On GitHub the pull request says whether, and at which commit, it was merged | `tests/unit/folio/test_folio_runs.py::test_a_pull_request_the_person_changed_and_merged_on_github_keeps_no_check` | `merged-pull-request-read-as-seen` |
+| `keeps.local-commits-of-the-run`: Every commit the judge judged is checked for a local merge | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_whatever_it_did[the-agent-amends-its-commit]` | `rewritten-version-merge-missed` |
+| `keeps.local-squash-or-rebase`: A local branch squashed or rebased into the default branch is merged | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged[squashed]` (and `[rebased]`) | `squash-merge-not-seen` (and `rebase-merge-not-seen`) |
+| `keeps.merged-in-not-the-runs`: A commit of the default branch merged into the run's branch is not the run's | `tests/unit/folio/test_folio_runs.py::test_a_default_branch_the_agent_brought_in_is_not_read_as_a_merge` | `branch-commits-read-as-the-runs` |
+| `keeps.two-local-merges-are-one`: A commit that came with a later merged one is not a merge of its own | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge` | `merge-that-came-with-another-settled` |
+| `keeps.undecided`: A local merge git cannot decide is written down and settled for no commit | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_git_cannot_decide_is_written_down_and_settles_nothing` | `undecided-merge-settled` (and `undecided-merge-not-written-down`) |
 | `keeps.older-pull-request`: A merged pull request older than the run is not its merge | `tests/unit/folio/test_folio_runs.py::test_an_older_pull_request_of_the_branch_is_not_read_as_a_merge_of_the_run` | `older-pull-request-read-as-a-merge-of-the-run` |
 | `keeps.moved-back`: A commit shared because the default branch moved back is not a merge | `tests/unit/folio/test_folio_runs.py::test_a_default_branch_moved_back_is_not_read_as_a_merge` | `moved-back-base-read-as-a-merge` |
 | `keeps.unpublished-versions`: Later versions that never reached the pull request take nothing from its commit | `tests/unit/folio/test_folio_runs.py::test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks[its-push-is-refused]` | `judge-keeps-only-the-newest-earlier-commit` |

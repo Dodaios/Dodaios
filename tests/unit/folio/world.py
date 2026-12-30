@@ -265,11 +265,11 @@ def settled_by_settle_merge(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tu
     past: list[str] = []
     settle_merge, keep_merged = review.settle_merge, FolioStore.keep_merged
 
-    def settling(deps: Deps, run: Any, head: str) -> bool:
+    def settling(deps: Deps, run: Any, head: str, **kwargs: Any) -> bool:
         given.append((run.id, head))
         inside.append(True)
         try:
-            return settle_merge(deps, run, head)
+            return settle_merge(deps, run, head, **kwargs)
         finally:
             inside.pop()
 

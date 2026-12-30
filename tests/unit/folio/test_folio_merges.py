@@ -2,10 +2,12 @@
 
 Hypothesis writes the life of one run in review. The person asks for changes, and the
 follow-up passes the judge, fails it once first, passes naming no check, changes nothing,
-or fails for good; on GitHub its push may be refused, or GitHub not connected. The person
-merges the change, on GitHub or locally, at whatever commit it stands, also while a
-follow-up is being built, or adds a commit of their own first; or approves it, with CI
-that is still running and passes later. The app restarts, and a second process looks at
+or fails for good; on GitHub its push may be refused, or GitHub not connected; locally the
+agent may amend the branch's commit, or bring the default branch in after the person
+committed there. The person merges the change, on GitHub or locally (locally as a
+fast-forward, with a merge commit, squashed or rebased), at whatever commit it stands,
+also while a follow-up is being built, or adds a commit of their own first; or approves
+it, with CI that is still running and passes later. The app restarts, and a second process looks at
 a merge at the same moment as the first. Folio's own builder, judge and review run each
 step on real git repositories, with the fake coding thread and a fake GitHub. A step is
 one thing the person does and Folio's pass after it: the end of a run wakes Folio's loop
@@ -115,21 +117,26 @@ class FollowUp:
     the follow-up fails (``broken``). ``earlier``: the version names the first version's
     check too. ``meanwhile``: the person merges the change as it stands while the agent
     works. ``reach`` (GitHub): its push goes through, is refused, or GitHub is not
-    connected."""
+    connected. ``branch`` (locally): the agent amends the branch's commit (``amend``), or
+    the person commits on the default branch and the agent merges it in (``sync``)."""
 
     kind: str
     earlier: bool
     meanwhile: bool
     reach: str
+    branch: str = ""
 
 
 @dataclass(frozen=True)
 class Merge:
     """The person merges the change as it stands; ``own``: after a commit of their own.
-    ``two``: a second process over the same files looks at the same moment as the first."""
+    ``two``: a second process over the same files looks at the same moment as the first.
+    ``how`` (locally): ``merge`` (a fast-forward where it can), ``noff`` (a merge commit),
+    ``squash`` or ``rebase``."""
 
     own: bool
     two: bool
+    how: str = "merge"
 
 
 @dataclass(frozen=True)
@@ -153,23 +160,45 @@ class Restart:
 def lives(draw: st.DrawFn) -> tuple[str, int, list[Any]]:
     """Where the run lives (GitHub in mode 2 or 3, or a local branch), up to four steps
     that leave it in review or end it on the way, and a last one that may end it. A
-    follow-up is the step drawn most; one in three happens while the person merges."""
+    follow-up is the step drawn most; one in three happens while the person merges. A
+    follow-up that brings the default branch in changes something: one that changed
+    nothing would hand over a commit of the default branch (``docs/folio.md`` says how
+    Folio reads that)."""
     host, mode = draw(st.sampled_from([("github", 2), ("github", 3), ("local", 2)]))
-    reach = ["pushed", "pushed", "refused", "offline"] if host == "github" else [""]
+    local = host == "local"
+    reach = [""] if local else ["pushed", "pushed", "refused", "offline"]
     follow_up = st.builds(
         FollowUp,
         kind=st.sampled_from(["new", "new", "fix", "quiet", "nothing", "broken"]),
         earlier=st.booleans(),
         meanwhile=st.sampled_from([False, False, True]),
         reach=st.sampled_from(reach),
-    )
-    merge = st.builds(Merge, own=st.booleans(), two=st.booleans())
+        branch=st.sampled_from(["", "", "amend", "sync"] if local else [""]),
+    ).filter(lambda step: not (step.branch == "sync" and step.kind == "nothing"))
+    hows = ["merge", "noff", "squash", "rebase"] if local else ["merge"]
+    merge = st.builds(Merge, own=st.booleans(), two=st.booleans(), how=st.sampled_from(hows))
     on_the_way = [follow_up, follow_up, follow_up, st.just(Restart())]
     if host == "github":
         on_the_way += [st.just(Approve("pending")), st.just(Passes())]
     steps = draw(st.lists(st.one_of(on_the_way), min_size=1, max_size=4))
     last = [merge, st.just(Approve("none"))] + [st.just(Passes())] * (host == "github")
     return host, mode, [*steps, draw(st.one_of(last))]
+
+
+def land(folder: Path, branch: str, how: str) -> None:
+    """The person lands the run's local branch on the default branch, ``how`` as :class:`Merge`
+    says."""
+    if how in ("merge", "noff"):
+        git(folder, *PERSON, "merge", "-q", "--no-edit", *["--no-ff"] * (how == "noff"), branch)
+    elif how == "squash":
+        git(folder, *PERSON, "merge", "-q", "--squash", branch)
+        git(folder, *PERSON, "commit", "-qm", "the change, squashed")
+    else:
+        git(folder, "checkout", "-q", "-B", "landing", branch)
+        git(folder, *PERSON, "rebase", "-q", "main")
+        git(folder, "checkout", "-q", "main")
+        git(folder, "merge", "-q", "--ff-only", "landing")
+        git(folder, "branch", "-q", "-D", "landing")
 
 
 # ------------------------------------------------------------------ the model
@@ -337,15 +366,26 @@ class Life:
                 world.host.set(model.pull, state="MERGED", head_oid=head)
                 model.merged_at = head
             elif not github:
-                git(Path(self.run.data["folder"]), *PERSON, "merge", "-q", self.run.data["branch"])
+                folder = Path(self.run.data["folder"])
+                git(folder, *PERSON, "merge", "-q", "--no-edit", self.run.data["branch"])
                 model.merged_last = head
 
         def first(thread: FakeThread, sid: str, turn: str) -> None:
             person()
+            worktree = Path(thread.folders[sid])
+            if step.branch == "sync":  # nothing of the run is merged by it
+                folder = Path(self.run.data["folder"])
+                (folder / f"MAIN_{self.version}.md").write_text("mine\n", encoding="utf-8")
+                git(folder, "add", "-A")
+                git(folder, *PERSON, "commit", "-qm", "a commit of my own")
+                git(worktree, *PERSON, "merge", "-q", "--no-edit", "main")
             if step.kind == "nothing":
                 thread.say(sid, turn, f"Nothing needed to change.\n\n{said}")
                 return
             thread.write(sid, path, OK if step.kind == "new" else BAD)
+            if step.branch == "amend":
+                git(worktree, "add", "-A")
+                git(worktree, *PERSON, "commit", "-q", "--amend", "--no-edit")
             thread.say(sid, turn, f"Done as asked.\n\n{said}")
 
         def fixed(thread: FakeThread, sid: str, turn: str) -> None:
@@ -410,7 +450,7 @@ class Life:
                 (worktree / f"NOTE_{self.version}.md").write_text("mine\n", encoding="utf-8")
                 git(worktree, "add", "-A")
                 git(worktree, *PERSON, "commit", "-qm", "a note of my own")
-            git(Path(run.data["folder"]), *PERSON, "merge", "-q", run.data["branch"])
+            land(Path(run.data["folder"]), str(run.data["branch"]), step.how)
             model.merged_last = self.head()
         await (self.two_look() if step.two else self.look())
 
@@ -485,6 +525,26 @@ _LIFE = itertools.count()
 @given(life=lives())
 @example(life=("github", 2, [FollowUp("new", False, True, "pushed"), Merge(False, False)]))
 @example(life=("local", 2, [FollowUp("new", False, True, ""), Merge(False, True)]))
+@example(life=("local", 2, [FollowUp("new", False, True, "", "amend"), Merge(False, False)]))
+@example(life=("local", 2, [FollowUp("new", False, True, "", "sync"), Merge(False, False, "noff")]))
+@example(
+    life=(
+        "local",
+        2,
+        [FollowUp("new", True, False, "", "sync"), Merge(False, False, "squash")],
+    )
+)
+@example(
+    life=(
+        "local",
+        2,
+        [
+            FollowUp("broken", False, False, "", "amend"),
+            FollowUp("new", False, True, ""),
+            Merge(True, False, "rebase"),
+        ],
+    )
+)
 @example(
     life=(
         "github",
@@ -638,6 +698,22 @@ KINDS_OF_LIFE: dict[str, Callable[[Life_], bool]] = {
         life[0] == "github" and _approved_then_passing(life)
     ),
     "mode 3": lambda life: life[1] == 3,
+    **{
+        f"a local branch landed {how}": lambda life, how=how: (
+            life[0] == "local"
+            and any(isinstance(step, Merge) and step.how == how for step in life[2])
+        )
+        for how in ("noff", "squash", "rebase")
+    },
+    "a follow-up that amends the commit the person merged while it was built": lambda life: any(
+        f.meanwhile and f.branch == "amend" and f.kind != "nothing" for f in _follow_ups(life)
+    ),
+    "a follow-up that brings the default branch in after a merge while it was built": lambda life: (
+        any(f.meanwhile and f.branch == "sync" for f in _follow_ups(life))
+    ),
+    "the default branch brought in with nothing of the run merged": lambda life: any(
+        f.branch == "sync" and not f.meanwhile for f in _follow_ups(life)
+    ),
 }
 
 

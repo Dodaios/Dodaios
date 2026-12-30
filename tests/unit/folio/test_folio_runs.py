@@ -13,6 +13,7 @@ from dodaios.folio import store as folio_store
 from dodaios.folio.github import Pull
 from dodaios.folio.store import Proposal
 from dodaios.learning_book import build as learning_book_page
+from dodaios.self_build.code import gitcmd
 from dodaios.ui.web import learning_book_routes
 from tests.unit.self_build.code_sandbox import git, sandbox
 
@@ -1189,6 +1190,339 @@ async def test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it
     assert world.store.merges(run.id) == [first, second]
     kept = {(c.command, c.state) for c in world.store.checks(key)}
     assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "active")}
+
+
+PERSON = ("-c", "user.email=p@x", "-c", "user.name=p")
+
+
+def merge_then_rewrite(run: Any, how: str) -> Any:
+    """The person merges the run's local branch at C1 while the agent works; the follow-up
+    then rewrites the branch: ``squash`` (the agent committed a protected file and took it
+    back, so Folio's own collect makes the branch one commit on the base) or ``amend``."""
+
+    def person(thread: FakeThread, sid: str, turn: str) -> None:
+        git(Path(run.data["folder"]), *PERSON, "merge", "-q", str(run.data["branch"]))
+        worktree = Path(thread.folders[sid])
+        if how == "squash":
+            (worktree / ".env").write_text("X=1\n", encoding="utf-8")
+            git(worktree, "add", "-A")
+            git(worktree, *PERSON, "commit", "-qm", "wip")
+            (worktree / ".env").unlink()
+            git(worktree, "add", "-A")
+            git(worktree, *PERSON, "commit", "-qm", "without it")
+            thread.write(sid, "extra/test_extra.py", EXTRA_OK)
+        else:
+            (worktree / "extra").mkdir(exist_ok=True)
+            (worktree / "extra" / "test_extra.py").write_text(EXTRA_OK, encoding="utf-8")
+            git(worktree, "add", "-A")
+            git(worktree, *PERSON, "commit", "-q", "--amend", "--no-edit")
+        thread.say(sid, turn, f"Done.\n\nCHECK: {EXTRA_CHECK}")
+
+    return person
+
+
+def merge_then_bring_in(run: Any, how: str) -> Any:
+    """The person merges the run's local branch at C1 while the agent works (``noff``: with a
+    merge commit; ``ff``: a fast-forward, then a commit of their own); the agent brings the
+    default branch into its branch (``git merge main``) and adds a test."""
+
+    def person(thread: FakeThread, sid: str, turn: str) -> None:
+        folder, branch = Path(run.data["folder"]), str(run.data["branch"])
+        if how == "noff":
+            git(folder, *PERSON, "merge", "-q", "--no-ff", "--no-edit", branch)
+        else:
+            git(folder, *PERSON, "merge", "-q", branch)
+            (folder / "NOTES.md").write_text("notes\n", encoding="utf-8")
+            git(folder, "add", "NOTES.md")
+            git(folder, *PERSON, "commit", "-qm", "notes of my own")
+        git(Path(thread.folders[sid]), *PERSON, "merge", "-q", "--no-edit", "main")
+        build_in({"extra/test_extra.py": EXTRA_OK}, EXTRA_CHECK)(thread, sid, turn)
+
+    return person
+
+
+@pytest.mark.parametrize(
+    ("how", "follow_up"),
+    [
+        pytest.param("squash", merge_then_rewrite, id="the-follow-up-is-made-one-commit"),
+        pytest.param("amend", merge_then_rewrite, id="the-agent-amends-its-commit"),
+        pytest.param("noff", merge_then_bring_in, id="the-agent-merges-a-merge-commit-in"),
+        pytest.param("ff", merge_then_bring_in, id="the-agent-merges-a-fast-forward-in"),
+    ],
+)
+async def test_a_local_merge_made_while_a_follow_up_was_built_is_settled_whatever_it_did(
+    world: World, tmp_path: Path, how: str, follow_up: Any
+) -> None:
+    """A local review, mode 2. The person merges the branch at C1 while the follow-up is
+    built, and the follow-up rewrites the branch, or brings the default branch in. The next
+    look settles the merge of C1 against C1, and keeps its check; no commit of the default
+    branch is read as a merge of the run. When the person merges the follow-up's C2 too,
+    that merge is settled against C2 and ends the run."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first = run.data["head"]
+
+    world.thread.script = [follow_up(run, how)]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    await world.folio.tick()
+    run = world.store.run(run.id)
+    second = run.data["head"]
+    assert run.state == "review" and second != first, run.note
+    assert world.store.merges(run.id) == [first]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "candidate")}
+
+    git(Path(run.data["folder"]), *PERSON, "merge", "-q", "--no-edit", str(run.data["branch"]))
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is False
+    assert world.store.merges(run.id) == [first, second]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "active")}
+
+
+async def test_a_default_branch_the_agent_brought_in_is_not_read_as_a_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """A local review. While the agent builds, the person commits on the default branch and
+    the agent merges the default branch into its branch. Nothing of the run was merged:
+    Folio's look settles nothing, and the run waits in review."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    folder = next(Path(p.folder) for p in world.store.projects() if p.key == key)
+
+    def build(thread: FakeThread, sid: str, turn: str) -> None:
+        (folder / "NOTES.md").write_text("notes\n", encoding="utf-8")
+        git(folder, "add", "NOTES.md")
+        git(folder, *PERSON, "commit", "-qm", "notes of my own")
+        git(Path(thread.folders[sid]), *PERSON, "merge", "-q", "--no-edit", "main")
+        build_mul(thread, sid, turn)
+
+    world.thread.script = [build]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review", run.note
+    await world.folio.tick()
+    assert world.store.run(run.id).state == "review"
+    assert world.store.merges(run.id) == []
+    assert [c.state for c in world.store.checks(key)] == ["candidate"]
+
+
+def squash_in(folder: Path, branch: str) -> None:
+    """``git merge --squash``: the branch's change as one commit of the person's own."""
+    git(folder, *PERSON, "merge", "-q", "--squash", branch)
+    git(folder, *PERSON, "commit", "-qm", "the change, squashed")
+
+
+def rebase_in(folder: Path, branch: str) -> None:
+    """A rebase merge: each commit of the branch not there yet made again on the default
+    branch, which moves forward to the last."""
+    git(folder, "checkout", "-q", "-B", "landing", branch)
+    git(folder, *PERSON, "rebase", "-q", "main")
+    git(folder, "checkout", "-q", "main")
+    git(folder, "merge", "-q", "--ff-only", "landing")
+    git(folder, "branch", "-q", "-D", "landing")
+
+
+@pytest.mark.parametrize("land", [squash_in, rebase_in], ids=["squashed", "rebased"])
+async def test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged(
+    world: World, tmp_path: Path, land: Any
+) -> None:
+    """A local review: the run's branch holds two versions, C1 and the follow-up's C2. The
+    default branch moves on, and the person lands the branch as a squash or a rebase: no
+    commit of the branch is an ancestor of the default branch, but its change is there, by
+    patch identity (one commit, or one for each of C1 and C2). The run is merged at C2, as
+    built, and keeps C2's check; C1 came with it and was not merged on its own."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    folder, branch = Path(run.data["folder"]), str(run.data["branch"])
+    world.thread.script = [build_in({"extra/test_extra.py": EXTRA_OK}, EXTRA_CHECK)]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    (folder / "NOTES.md").write_text("notes\n", encoding="utf-8")
+    git(folder, "add", "NOTES.md")
+    git(folder, *PERSON, "commit", "-qm", "notes of my own")
+    await world.folio.tick()
+    assert world.store.merges(run.id) == []
+
+    land(folder, branch)
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is False
+    assert world.store.merges(run.id) == [after.data["head"]]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "candidate"), (EXTRA_CHECK, "active")}
+
+
+@pytest.mark.parametrize("land", [squash_in, rebase_in], ids=["squashed", "rebased"])
+async def test_a_local_branch_squashed_or_rebased_while_a_follow_up_was_built_is_merged_twice(
+    world: World, tmp_path: Path, land: Any
+) -> None:
+    """A local review. The person squashes (or rebases) the branch at C1 into the default
+    branch while the follow-up is built, and the follow-up's C2 the same way later: the
+    second lands only what C2 added. Each merge is settled against its own commit."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first, folder, branch = run.data["head"], Path(run.data["folder"]), str(run.data["branch"])
+
+    def person(thread: FakeThread, sid: str, turn: str) -> None:
+        land(folder, branch)
+        build_in({"extra/test_extra.py": EXTRA_OK}, EXTRA_CHECK)(thread, sid, turn)
+
+    world.thread.script = [person]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    await world.folio.tick()
+    run = world.store.run(run.id)
+    assert run.state == "review" and world.store.merges(run.id) == [first]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "candidate")}
+
+    land(folder, branch)
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is False
+    assert world.store.merges(run.id) == [first, run.data["head"]]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "active")}
+
+
+async def test_a_local_merge_git_cannot_decide_is_written_down_and_settles_nothing(
+    world: World, tmp_path: Path
+) -> None:
+    """A local review. C1 passed; the follow-up amends it into C2, and C1 is gone from the
+    repository (garbage collected). Whether C1's change landed cannot be told: the look
+    writes it down as undecided and settles nothing for it. The merge of C2 is settled, and
+    keeps the check C2 passed."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first, folder = run.data["head"], Path(run.data["folder"])
+
+    def amend(thread: FakeThread, sid: str, turn: str) -> None:
+        worktree = Path(thread.folders[sid])
+        (worktree / "extra").mkdir(exist_ok=True)
+        (worktree / "extra" / "test_extra.py").write_text(EXTRA_OK, encoding="utf-8")
+        git(worktree, "add", "-A")
+        git(worktree, *PERSON, "commit", "-q", "--amend", "--no-edit")
+        thread.say(sid, turn, f"Done.\n\nCHECK: {EXTRA_CHECK}")
+
+    world.thread.script = [amend]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    git(folder, "reflog", "expire", "--expire-unreachable=now", "--all")
+    git(folder, "gc", "-q", "--prune=now")
+    assert not gitcmd.git(["cat-file", "-e", first], folder).ok, "C1 is gone"
+    await world.folio.tick()
+    run = world.store.run(run.id)
+    assert run.state == "review" and run.data["undecided"] == [first]
+    assert world.store.merges(run.id) == []
+
+    git(folder, *PERSON, "merge", "-q", "--no-edit", str(run.data["branch"]))
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and world.store.merges(run.id) == [run.data["head"]]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "candidate"), (EXTRA_CHECK, "active")}, "C2 passed its own"
+
+
+def left_behind(run: Any) -> bool:
+    """Is the run's worktree still on the disk?"""
+    return Path(run.data["worktree"]).exists()
+
+
+@pytest.mark.parametrize("host", ["github", "local"], ids=["on-github", "locally"])
+async def test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look(
+    world: World, tmp_path: Path, host: str
+) -> None:
+    """The person merges the run's change; at Folio's look keeping its checks fails (the
+    disk was full). The run is not written down merged either: it stays in review, its
+    proposal too, and the next look settles the merge, keeps the check and ends the run."""
+    import sqlite3
+
+    key = await ready(world, tmp_path, mode=2, local=host == "local")
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first = run.data["head"]
+    if host == "github":
+        world.host.set(1, state="MERGED", head_oid=first)
+    else:
+        git(Path(run.data["folder"]), *PERSON, "merge", "-q", str(run.data["branch"]))
+    raw = sqlite3.connect(world.db)
+    raw.execute(
+        "CREATE TRIGGER full BEFORE UPDATE OF state ON checks"
+        " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    )
+    raw.commit()
+    await world.folio.tick()
+    failed = world.store.run(run.id)
+    assert (failed.state, failed.stage) == ("review", "review")
+    assert world.store.merges(run.id) == []
+    raw.execute("DROP TRIGGER full")
+    raw.commit()
+    raw.close()
+
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert (after.state, after.stage) == ("merged", "done")
+    assert world.store.proposal(after.proposal).state == "merged"
+    assert world.store.merges(run.id) == [first]
+    assert [(c.command, c.state) for c in world.store.checks(key)] == [(MUL_CHECK, "active")]
+    assert not left_behind(after)
+
+
+async def test_a_merged_run_the_process_left_before_its_end_is_ended_at_the_next_pass(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process ends right after a merge is settled and the run written down merged,
+    before its proposal, lesson and worktree follow. The run reads as merged and still
+    landing; the next pass ends it, once."""
+    from dodaios.folio import review
+
+    key = await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    end = review._end_merged
+
+    async def ends_here(deps: Any, run: Any) -> None:
+        raise RuntimeError("the process ended here")
+
+    monkeypatch.setattr(review, "_end_merged", ends_here)
+    await world.folio.tick()
+    left = world.store.run(run.id)
+    assert (left.state, left.stage) == ("merged", "landing")
+    assert world.store.proposal(left.proposal).state == "review"
+    assert [(c.command, c.state) for c in world.store.checks(key)] == [(MUL_CHECK, "active")]
+    assert left_behind(left)
+
+    monkeypatch.setattr(review, "_end_merged", end)
+    await world.restart()
+    await world.folio.tick()
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert (after.state, after.stage) == ("merged", "done")
+    assert world.store.proposal(after.proposal).state == "merged"
+    assert not left_behind(after)
+    said = [line["text"] for line in world.store.journal(run.id)]
+    assert said.count(world.deps.say("journal.merged")) == 1
+    assert world.store.merges(run.id) == [run.data["head"]]
 
 
 async def test_a_default_branch_moved_back_is_not_read_as_a_merge(

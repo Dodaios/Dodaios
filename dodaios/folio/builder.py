@@ -476,6 +476,9 @@ async def _check(
         # The supervisor took the work as finished and nothing changed: the agent declined.
         raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     judged = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree)
+    # Every commit judged is the run's: a local merge of any of them is one of the run's own.
+    judgements = list(dict.fromkeys([*(run.data.get("judgements") or []), judged]))
+    store.save_run(run, judgements=judgements)
     said = code_builder.scrub(text, worktree)  # a check is kept, the worktree in it is not
     passed, detail = await asyncio.to_thread(
         checks.judge_change,

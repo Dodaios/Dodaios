@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -937,6 +937,7 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
+        stages: tuple[str, ...] = (),
         limit: int = 100,
     ) -> list[Run]:
         where: list[str] = []
@@ -947,6 +948,9 @@ class FolioStore:
         if states:
             where.append(f"state IN ({', '.join('?' for _ in states)})")
             args.extend(states)
+        if stages:
+            where.append(f"stage IN ({', '.join('?' for _ in stages)})")
+            args.extend(stages)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
@@ -974,20 +978,22 @@ class FolioStore:
         run.data.update(data)
         run.updated_ms = now_ms()
         with self._lock:
-            self._conn.execute(
-                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
-                " WHERE id = ?",
-                (
-                    run.state,
-                    run.stage,
-                    json.dumps(run.data),
-                    redact_secrets(run.note),
-                    run.updated_ms,
-                    run.id,
-                ),
-            )
+            self._write_run(run)
             self._conn.commit()
         return run
+
+    def _write_run(self, run: Run) -> None:
+        self._conn.execute(
+            "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ? WHERE id = ?",
+            (
+                run.state,
+                run.stage,
+                json.dumps(run.data),
+                redact_secrets(run.note),
+                run.updated_ms,
+                run.id,
+            ),
+        )
 
     def runs_since(self, since_ms: int, *, project: str = "") -> int:
         where = "started_ms >= ?" + (" AND project = ?" if project else "")
@@ -1089,6 +1095,8 @@ class FolioStore:
         project: str = "",
         commands: Sequence[str] | None = None,
         trigger: str | None = None,
+        ends: Run | None = None,
+        corrected: bool = False,
     ) -> bool:
         """A merge of ``head``, a commit of the run, was seen: settle it, once.
 
@@ -1115,6 +1123,11 @@ class FolioStore:
         was noted. A check that is kept already keeps its folder, and an archived one stays
         archived. Each check kept here is dated now (``kept_ms``): it is in effect from the
         merge on, not from when it was noted.
+
+        ``ends`` is the run when this merge ends it: the same transaction writes it down
+        ``merged`` and still ``landing`` (with ``corrected``), also when the merge was
+        settled already, and ``ends`` takes that on once it is committed. Then a failure
+        leaves the run in review, merge and checks unwritten, and the next look settles it.
         """
         where, args = "origin = ?", [run_id]
         if commands is not None:
@@ -1127,8 +1140,12 @@ class FolioStore:
         if trigger is not None:
             kept += ", trigger = ?"
             values.append(trigger)
+        ended = None
+        if ends is not None:
+            data = {**ends.data, "corrected": corrected}
+            ended = replace(ends, state="merged", stage="landing", data=data, updated_ms=now_ms())
         # The connection commits the transaction, or rolls all of it back on any error:
-        # then nothing of the merge is written, and the next look settles it.
+        # then nothing of the merge is written, nor the run's end.
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             settled = self._conn.execute(
@@ -1140,6 +1157,11 @@ class FolioStore:
                     f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
                     [*values, *args],
                 )
+            if ended is not None:
+                self._write_run(ended)
+        if ends is not None and ended is not None:
+            ends.state, ends.stage, ends.data = ended.state, ended.stage, ended.data
+            ends.updated_ms = ended.updated_ms
         return bool(settled)
 
     def merges(self, run_id: str) -> list[str]:

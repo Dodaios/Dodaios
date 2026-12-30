@@ -471,17 +471,31 @@ reason in the pull request).
   world's run ends at its one merge. `tests/unit/folio/test_folio_merges.py`
   covers it with lives of one run that Hypothesis writes (follow-ups that pass,
   pass after a refusal, pass naming no check, change nothing or fail; pushes
-  GitHub refuses or never gets; merges on GitHub and on a local branch, also
-  while a follow-up is built, and of a commit of the person's own; approvals
-  with CI running; restarts; two processes that see one merge). After every
-  step the checks Folio keeps are exactly what the judge passed on the merged
-  commits, by a model of its own, and every merge Folio saw is settled exactly
-  once. It runs on real git repositories, so it lives 6 lives written out and
-  20 drawn, the same ones every time (about 25 s); a test holds the generator
-  to writing every kind of life the rule is about. The end-to-end tests of
-  `test_folio_runs.py` cover the merge made while a follow-up was built, on
-  GitHub and locally, the local one approved before Folio looked again, a
-  default branch moved back and a merged pull request older than the run.
+  GitHub refuses or never gets; locally, follow-ups that amend the branch's
+  commit or bring the default branch in after a commit of the person's own
+  there; merges on GitHub and on a local branch, locally as a fast-forward, with
+  a merge commit, squashed or rebased, also while a follow-up is built, and of a
+  commit of the person's own; approvals with CI running; restarts; two processes
+  that see one merge). After every step the checks Folio keeps are exactly what
+  the judge passed on the merged commits, by a model of its own, and every merge
+  Folio saw is settled exactly once. It runs on real git repositories, so it
+  lives 14 lives written out and 20 drawn, the same ones every time (about
+  35 s); a test holds the generator to writing every kind of life the rule is
+  about. Its lives never end the process between two writes of one step, merge a
+  run while a follow-up is built in any way but a fast-forward or a merge
+  commit, rewrite the branch by Folio's own one-commit squash (only the agent's
+  amend), or hand over a commit of the default branch (a follow-up that brings
+  the default branch in and changes nothing). The end-to-end tests of
+  `test_folio_runs.py` cover the merge made while
+  a follow-up was built, on GitHub and locally, the local one approved before
+  Folio looked again, and one after which the follow-up rewrote the branch (made
+  one commit, amended) or brought the default branch in (a merge commit, a
+  fast-forward); a default branch the agent brought in while nothing of the run
+  was merged; a local branch squashed or rebased, once or while a follow-up was
+  built and again; a commit git cannot decide on, gone from the repository; a
+  merge whose checks could not be kept (the disk full) and a process that ended
+  after a merge was settled; a default branch moved back and a merged pull
+  request older than the run.
 - No world has a run judged before Folio wrote down what each commit passed
   (`proofs`). Such a run is merged on the last judgement it wrote down:
   without what passed (`proved`) it keeps the candidates it named first, as

@@ -402,6 +402,15 @@ class WatchedStore(FolioStore):
         self._move("runs", run.id, before, saved.state)
         return saved
 
+    def keep_merged(self, run_id: str, head: str, *, ends: Run | None = None, **kept: Any) -> bool:
+        """The merge that ends a run writes the run down merged in its own transaction."""
+        before = "" if ends is None else ends.state
+        settled = super().keep_merged(run_id, head, ends=ends, **kept)
+        if ends is not None:
+            self._wrote(ends.project)
+            self._move("runs", ends.id, before, ends.state)
+        return settled
+
     def open_goal(self, goal: Goal) -> Goal:
         runs = self.runs(project=goal.project, limit=record.RUNS_READ)
         proposals = self.proposals(project=goal.project, limit=record.PROPOSALS_READ)

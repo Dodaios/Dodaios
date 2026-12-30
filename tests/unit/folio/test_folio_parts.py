@@ -694,11 +694,12 @@ def test_two_processes_that_see_one_merge_at_the_same_moment_settle_it_once(
     assert [c.state for c in stores[1].checks("k")] == ["active"]
 
 
-def test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look(
+def test_a_merge_whose_checks_could_not_be_kept_is_not_written_down(
     tmp_path: Path,
 ) -> None:
     """Keeping the checks of a merge failed (the disk was full): the merge is not written
-    down either, so the next look settles it and keeps them."""
+    down either, so a later call settles it and keeps them (end to end:
+    ``test_folio_runs.py::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look``)."""
     path = tmp_path / "f.db"
     store = FolioStore(path)
     store.note_check("k", "pytest a", trigger="", origin="r1")
