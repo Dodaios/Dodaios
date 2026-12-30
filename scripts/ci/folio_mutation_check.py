@@ -3096,6 +3096,15 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_BETS}::test_a_look_that_read_the_prototype_before_its_trial_writes_nothing_over_it",),
         "a look's CI mark writes nothing over a run that moved on",
     ),
+    Mutant(
+        "bet-git-warning-concludes-nothing",
+        "bets",
+        "bets.py",
+        "    if hit.code == 1 and not hit.out.strip():\n",
+        "    if hit.code == 1 and not hit.err.strip():\n",
+        (f"{_BETS}::test_nothing_matched_is_nothing_matched_beside_a_warning",),
+        "git's nothing matched is a count of 0, also beside a warning",
+    ),
 )
 
 #: The worlds whose fingerprints must match across processes.

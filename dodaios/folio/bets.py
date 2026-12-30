@@ -1278,7 +1278,9 @@ def references(folder: str, refs: Sequence[str], name: str) -> int | None:
     if not rev:
         return None
     hit = gitcmd.git(["grep", "-I", "-F", "-c", "-e", name, rev, "--"], folder)
-    if hit.code == 1 and not hit.err.strip():  # git's own answer: nothing matched
+    # git's own answer, "nothing matched", is exit 1 with nothing listed, also beside a
+    # warning (Windows warns of a config file it cannot reach); an error is 128 or more.
+    if hit.code == 1 and not hit.out.strip():
         return 0
     if not hit.ok:
         return None

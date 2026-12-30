@@ -1862,6 +1862,29 @@ def test_git_grep_that_fails_concludes_nothing(tmp_path: Path) -> None:
     assert bets.references(str(work), ["refs/heads/main"], "week_export") is None
 
 
+def test_nothing_matched_is_nothing_matched_beside_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git grep finds nothing (exit 1) and warns on stderr, as git on Windows does of a
+    config file it cannot reach: the count is 0, not "git cannot say"."""
+    work = sandbox(tmp_path)
+    real = bets.gitcmd.git
+
+    def warned(args: Any, cwd: Any, **kwargs: Any) -> Any:
+        done = real(args, cwd, **kwargs)
+        if args[0] == "grep":
+            warning = "warning: unable to access 'nul/.config/git/attributes': Invalid argument"
+            return bets.gitcmd.Result(done.code, done.out, warning)
+        return done
+
+    monkeypatch.setattr(bets.gitcmd, "git", warned)
+    assert bets.references(str(work), ["refs/heads/main"], "week_export") == 0
+    (work / "calc.py").write_text("def week_export():\n    return 1\n", encoding="utf-8")
+    git(work, "add", "calc.py")
+    git(work, "commit", "-m", "trial")
+    assert bets.references(str(work), ["refs/heads/main"], "week_export") == 1
+
+
 def broken_origin(tmp_path: Path) -> Path:
     """A project on GitHub whose fetch fails, with a stale copy of its default branch."""
     work = sandbox(tmp_path)
