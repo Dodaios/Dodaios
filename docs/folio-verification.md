@@ -302,7 +302,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   `test_folio_learning.py`; for the question about worth, area `worth`, its
   scenarios and `test_folio_worth.py`, whose fake clock pins what a world of
   8-hour steps cannot: the review hold, the switch and the moment a question
-  disappears; for the parts of the decision log no world reaches,
+  disappears; each of its mutants guards a sentence of its docs, as
+  `tests/unit/folio/worth_rules.py` maps them; for the parts of the decision
+  log no world reaches,
   such as the lot's weight in a replay, the seed a replay withholds, the cap
   per project, a proposal's size, a damaged row, a project switched off while
   its run was under way and the record call in `Folio._tick`, which the

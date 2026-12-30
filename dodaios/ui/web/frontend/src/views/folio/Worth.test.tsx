@@ -694,6 +694,65 @@ describe("the days on screen", () => {
     expect(detail.querySelector("p")?.textContent).toBe("Was it worth it? · asked 3 hours ago");
   });
 
+  /**
+   * Every kind of goal, ended either way it can reach its target, with the facts exactly as
+   * the backend sends them for it (test_folio_worth.py, "a question about a goal carries
+   * what the goal was"): what the row and the detail call it and how it ended, word for word.
+   */
+  const GOALS: { facts: Record<string, unknown>; name: string; ended: string }[] = [
+    { facts: { kind: "level", subject: "3", target: 4, span: 6, state: "met" }, name: "Reach level 4", ended: "Met" },
+    { facts: { kind: "level", subject: "3", target: 4, span: 6, state: "met_at_a_cost" }, name: "Reach level 4", ended: "Met at a cost" },
+    { facts: { kind: "source", subject: "issue", target: 2, span: 8, state: "met" }, name: "Propose better work", ended: "Met" },
+    { facts: { kind: "source", subject: "issue", target: 2, span: 8, state: "met_at_a_cost" }, name: "Propose better work", ended: "Met at a cost" },
+    { facts: { kind: "nudges", subject: "", target: 1, span: 7, state: "met" }, name: "Need fewer follow-up orders", ended: "Met" },
+    { facts: { kind: "nudges", subject: "", target: 1, span: 7, state: "met_at_a_cost" }, name: "Need fewer follow-up orders", ended: "Met at a cost" },
+  ];
+
+  it.each(GOALS)("name a goal of every kind and say how it ended, either way, word for word: $name, $ended", async ({ facts, name, ended }) => {
+    const kind = String(facts.kind);
+    state.worth!.question = { ...goalQuestion(), id: `goal-g-${kind}`, ref: `g-${kind}`, topic: `goal:${kind}`, facts: facts as FolioWorthQuestion["facts"] };
+    renderView();
+    const row = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+    expect(row.dataset.key).toBe(`worth:goal-g-${kind}`);
+    expect(within(row).getByTestId("folio-row-title").textContent).toBe(`A question for you: Was “${name}” worth it?`);
+    expect(within(row).getByTestId("folio-row-facts").textContent).toBe(ended);
+    expect(within(row).getByTestId("folio-row-when").textContent).toBe(" · asked 3 hours ago");
+    // A goal adds no kind of work to the pills, whatever its kind.
+    expect(await pills()).not.toContain(kind);
+    fireEvent.click(row);
+    const detail = within(screen.getByTestId("folio-pane")).getByTestId("folio-worth");
+    expect(within(detail).getByRole("heading", { level: 2 }).textContent).toBe(`Was “${name}” worth it?`);
+    expect(within(detail).getByRole("heading", { level: 3 }).textContent).toBe("A goal that was reached");
+    expect(within(detail).getByTestId("folio-worth-about").textContent).toBe(`${ended} · ended Dec 28, 2026`);
+  });
+
+  /** Merged changes of three kinds of work from three sources at three levels, none the fixture's own, with the facts as the backend sends them. */
+  const RUNS: { topic: string; facts: Record<string, unknown>; said: string }[] = [
+    { topic: "cell:issue/test/3", facts: { title: "Work from issue at level 3", kind: "test" }, said: "Missing test" },
+    { topic: "cell:idea/chore/2", facts: { title: "Work from idea at level 2", kind: "chore" }, said: "Upkeep" },
+    { topic: "cell:signal/feature/4", facts: { title: "Work from signal at level 4", kind: "feature" }, said: "Feature" },
+  ];
+
+  it.each(RUNS)("name a merged change by its title and its own kind of work, word for word: $said", async ({ topic, facts, said }) => {
+    const kind = String(facts.kind);
+    state.worth!.question = { ...state.worth!.question!, id: `run-r-${kind}`, ref: `r-${kind}`, topic, facts: facts as FolioWorthQuestion["facts"] };
+    renderView();
+    const row = (await screen.findAllByTestId("folio-row")).find((found) => found.dataset.type === "worth")!;
+    expect(within(row).getByTestId("folio-row-title").textContent).toBe(`A question for you: Was “${String(facts.title)}” worth it?`);
+    expect(within(row).getByTestId("folio-row-facts").textContent).toBe(`${said} · Merged`);
+    // It stands under its own kind of work and under no other.
+    pick(kind);
+    expect(questionRows()).toEqual([`worth:run-r-${kind}`]);
+    pick("fix");
+    expect(questionRows()).toEqual([]);
+    pick("all");
+    fireEvent.click(screen.getAllByTestId("folio-row").find((found) => found.dataset.type === "worth")!);
+    const detail = within(screen.getByTestId("folio-pane")).getByTestId("folio-worth");
+    expect(within(detail).getByRole("heading", { level: 2 }).textContent).toBe(`Was “${String(facts.title)}” worth it?`);
+    expect(within(detail).getByRole("heading", { level: 3 }).textContent).toBe("A merged change");
+    expect(within(detail).getByTestId("folio-worth-about").textContent).toBe(`${said} · merged Dec 28, 2026`);
+  });
+
   it("say no day when the backend gave none", async () => {
     state.worth!.question!.finished_ms = 0;
     renderView();

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -222,6 +222,17 @@ def test_each_piece_of_work_is_asked_about_once(plain: FolioStore) -> None:
     assert worth.step(plain, _here(), _facts(runs, proposals), now + worth.WEEK_MS) is True
     assert [q.state for q in worth.questions(plain)] == ["unanswered"]
     assert worth.candidates(plain, KEY, runs, proposals, now + worth.WEEK_MS) == []
+    # A goal too: answered, it is never asked about again, though it ended in the period.
+    _met(plain, "g1", "level", now + 2 * worth.WEEK_MS - HOUR)
+    assert worth.step(plain, _here(), _facts(runs, proposals), now + 2 * worth.WEEK_MS)
+    (asked,) = worth.questions(plain, states=("open",))
+    worth.answer(plain, asked.id, "worth", "", now + 2 * worth.WEEK_MS + 1)
+    assert worth.candidates(plain, KEY, runs, proposals, now + 3 * worth.WEEK_MS) == []
+    assert worth.step(plain, _here(), _facts(runs, proposals), now + 3 * worth.WEEK_MS) is False
+    assert [(q.ref, q.state) for q in worth.questions(plain)] == [
+        ("g1", "answered"),
+        ("r1", "unanswered"),
+    ]
 
 
 def test_what_can_be_asked_about(plain: FolioStore) -> None:
@@ -267,41 +278,102 @@ def _goal_ended(
     return store.settle_goal(goal, state, {"counted": 5, "value": 3}, ended)
 
 
+#: Every kind of goal Folio opens, each with what it is about (its subject), its target
+#: and its span, none shared with another kind: a level goal for level 4 (its subject is
+#: level 3), a "propose better work" goal for the issues, a "fewer follow-up orders" goal.
+_GOAL_KINDS: dict[str, tuple[str, int, int, str]] = {
+    "level": ("3", 4, 6, "runs"),
+    "source": ("issue", 2, 8, "proposals"),
+    "nudges": ("", 1, 7, "runs"),
+}
+#: How a goal ends when it reached its target: what can be asked about.
+_REACHED = ("met", "met_at_a_cost")
+#: Every other state a goal is in: never asked about.
+_NOT_REACHED = ("open", "missed", "given_up", "superseded")
+
+
+def test_every_kind_and_every_state_of_a_goal_is_tried_below() -> None:
+    """The cases below cover every kind of goal Folio opens and every state a goal can be
+    in, so a new kind or end fails here until it has a case of its own."""
+    assert sorted(_GOAL_KINDS) == sorted(goals.GUARDS)
+    assert sorted((*_REACHED, *_NOT_REACHED)) == sorted({*store_mod.GOAL_ENDS, "open"})
+
+
+def _goal_of(store: FolioStore, ident: str, kind: str, opened: int) -> Goal:
+    subject, target, span, unit = _GOAL_KINDS[kind]
+    return store.open_goal(
+        Goal(
+            id=ident,
+            project=KEY,
+            kind=kind,
+            subject=subject,
+            metric="clean_runs",
+            target=target,
+            span=span,
+            unit=unit,
+            opened_ms=opened,
+        )
+    )
+
+
+@pytest.mark.parametrize("state", _REACHED)
+@pytest.mark.parametrize(
+    ("kind", "facts"),
+    [
+        ("level", {"kind": "level", "subject": "3", "target": 4, "span": 6}),
+        ("source", {"kind": "source", "subject": "issue", "target": 2, "span": 8}),
+        ("nudges", {"kind": "nudges", "subject": "", "target": 1, "span": 7}),
+    ],
+)
 def test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended(
-    plain: FolioStore,
+    plain: FolioStore, kind: str, facts: dict[str, Any], state: str
 ) -> None:
-    """The page names a goal by what the question carries: its kind, the level it was for,
-    its target and span, how it ended, and the day it ended, never the day it opened."""
+    """The page names a goal by what the question carries: its kind, what it was about (the
+    level, the source), its target and span, how it ended, and the day it ended, never the
+    day it opened. Every kind of goal, ended either way it can reach its target. Its
+    answers count under its own kind."""
     now = 60 * DAY
-    _goal_ended(plain, "g-lv", "level", now - 10 * DAY, now - DAY, "met_at_a_cost")
-    facts = {
-        "kind": "level",
-        "subject": "2",
-        "target": 3,
-        "span": 5,
-        "state": "met_at_a_cost",
-    }
+    ended = now - DAY - 7 * HOUR
+    goal = _goal_of(plain, f"g-{kind}", kind, now - 10 * DAY)
+    plain.settle_goal(goal, state, {"counted": facts["span"], "value": facts["target"]}, ended)
+    carried = {**facts, "state": state}
     (found,) = worth.candidates(plain, KEY, [], [], now)
-    assert (found.about, found.ref, found.topic) == ("goal", "g-lv", "goal:level")
-    assert found.project == KEY
-    assert (found.facts, found.finished_ms) == (facts, now - DAY)
+    topic = {"level": "goal:level", "source": "goal:source", "nudges": "goal:nudges"}[kind]
+    assert found == worth.Candidate(KEY, "goal", f"g-{kind}", topic, carried, ended)
     # Asked, it keeps all of that, and the page gets each fact as it was asked.
     assert worth.step(plain, _here(), _facts([], []), now)
     (asked,) = worth.questions(plain)
     shown = {
-        "id": "goal-g-lv",
+        "id": f"goal-g-{kind}",
         "project": KEY,
         "about": "goal",
-        "ref": "g-lv",
-        "topic": "goal:level",
-        "facts": facts,
-        "finished_ms": now - DAY,
+        "ref": f"g-{kind}",
+        "topic": topic,
+        "facts": carried,
+        "finished_ms": ended,
         "asked_ms": now,
         "until_ms": now + 3 * DAY,
         "note_chars": 1_000,
     }
     assert worth.to_json(asked) == shown
     assert worth.page(plain, now + 1, {KEY}) == {"asking": True, "question": shown}
+    worth.answer(plain, asked.id, "not_worth", "", now + 2)
+    counted = worth.counts(plain, KEY, now + 3)["goals"]
+    assert [(row["kind"], row["worth"], row["not_worth"]) for row in counted] == [(kind, 0, 1)]
+
+
+@pytest.mark.parametrize("state", _NOT_REACHED)
+@pytest.mark.parametrize("kind", sorted(_GOAL_KINDS))
+def test_a_goal_still_open_or_ended_short_of_its_target_is_never_asked_about(
+    plain: FolioStore, kind: str, state: str
+) -> None:
+    now = 60 * DAY
+    goal = _goal_of(plain, f"g-{kind}", kind, now - 10 * DAY)
+    if state != "open":
+        plain.settle_goal(goal, state, {"counted": 1, "value": 0}, now - DAY)
+    assert worth.candidates(plain, KEY, [], [], now) == []
+    assert worth.step(plain, _here(), _facts([], []), now) is False
+    assert worth.questions(plain) == []
 
 
 def test_of_two_goals_the_one_that_ended_last_is_asked_about_not_the_one_opened_last(
@@ -318,21 +390,69 @@ def test_of_two_goals_the_one_that_ended_last_is_asked_about_not_the_one_opened_
     assert (asked.ref, asked.finished_ms) == ("g-long", now - HOUR)
 
 
-def test_a_run_at_level_three_is_asked_and_counted_under_its_own_level(plain: FolioStore) -> None:
-    """A run's topic is its cell, level included: a test from an issue at level 3 is asked
-    about as ``cell:issue/test/3``, and its answer is counted for that cell at level 3. The
-    question carries what the page names it by, its title and kind of work, and no more."""
+@pytest.mark.parametrize(
+    ("source", "kind", "level", "topic"),
+    [
+        ("issue", "test", 3, "cell:issue/test/3"),
+        ("idea", "chore", 2, "cell:idea/chore/2"),
+        ("signal", "feature", 4, "cell:signal/feature/4"),
+    ],
+)
+def test_a_question_about_a_run_carries_its_title_and_kind_and_counts_under_its_cell(
+    plain: FolioStore, source: str, kind: str, level: int, topic: str
+) -> None:
+    """A run's topic is its cell, source, kind of work and level: a test from an issue at
+    level 3 is asked about as ``cell:issue/test/3``, and its answer is counted for that
+    cell. The question carries what the page names it by, its title and kind of work, and
+    the moment it was merged."""
     now = 60 * DAY
+    merged_at = now - 5 * HOUR
+    title = f"Work from {source} at level {level}"
     work = Proposal(
-        id="p-l3", project=KEY, source="issue", kind="test", title="t", prompt="x", level=3
+        id=f"p-{source}",
+        project=KEY,
+        source=source,
+        kind=kind,
+        title=title,
+        prompt="Do it.",
+        level=level,
     )
-    merged = Run(id="r-l3", proposal=work.id, project=KEY, state="merged", updated_ms=now - HOUR)
+    merged = Run(
+        id=f"r-{source}", proposal=work.id, project=KEY, state="merged", updated_ms=merged_at
+    )
+    facts = {"title": title, "kind": kind}
+    (found,) = worth.candidates(plain, KEY, [merged], [work], now)
+    assert found == worth.Candidate(KEY, "run", f"r-{source}", topic, facts, merged_at)
     assert worth.step(plain, _here(), _facts([merged], [work]), now)
     (asked,) = worth.questions(plain)
-    assert (asked.topic, asked.facts) == ("cell:issue/test/3", {"title": "t", "kind": "test"})
+    assert worth.to_json(asked) == {
+        "id": f"run-r-{source}",
+        "project": KEY,
+        "about": "run",
+        "ref": f"r-{source}",
+        "topic": topic,
+        "facts": facts,
+        "finished_ms": merged_at,
+        "asked_ms": now,
+        "until_ms": now + 3 * DAY,
+        "note_chars": 1_000,
+    }
     worth.answer(plain, asked.id, "worth", "", now + 1)
-    (cell,) = worth.counts(plain, KEY, now + 2)["cells"]
-    assert (cell["source"], cell["kind"], cell["level"], cell["worth"]) == ("issue", "test", 3, 1)
+    assert worth.counts(plain, KEY, now + 2) == {
+        "goals": [],
+        "cells": [
+            {
+                "source": source,
+                "kind": kind,
+                "level": level,
+                "worth": 1,
+                "not_worth": 0,
+                "answered": 1,
+                "too_few": True,
+                "needed": 3,
+            }
+        ],
+    }
 
 
 def test_what_finished_in_the_last_fourteen_days_can_be_asked_about_and_nothing_older(
@@ -1107,11 +1227,12 @@ def test_an_answer_the_file_did_not_take_is_refused(
 
 def test_a_sentence_of_exactly_the_longest_length_is_kept(plain: FolioStore) -> None:
     """1,000 characters is the most the text box and the route take: kept whole. One more
-    is refused, never cut."""
+    is refused, never cut, even a blank one: it would be kept word for word too."""
     asked = _ask_and_answer(plain, "g1", "level", "", 2 * DAY)
     longest = "é" * (worth.NOTE_CHARS - 1) + "."
-    with pytest.raises(worth.Refused):
-        worth.answer(plain, asked.id, "worth", longest + "x", 2 * DAY + 1)
+    for longer in (longest + "x", longest + " "):
+        with pytest.raises(worth.Refused):
+            worth.answer(plain, asked.id, "worth", longer, 2 * DAY + 1)
     kept = worth.answer(plain, asked.id, "worth", longest, 2 * DAY + 2)
     assert kept.note == longest and len(kept.note) == worth.NOTE_CHARS
     assert worth.question(plain, asked.id).note == longest  # type: ignore[union-attr]
@@ -1161,6 +1282,7 @@ def test_the_switch_turns_the_question_off_and_changes_nothing_else(plain: Folio
 
     assert worth.set_asking(plain, False, at) is True
     assert worth.asking(plain) is False
+    assert plain.meta("worth.asking") == "0", "docs/folio.md: the switch lives in meta"
     assert worth.question(plain, open_one.id).state == "unanswered"  # type: ignore[union-attr]
     assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None}
     # Off: nothing is asked, however long it stays off ...
@@ -1196,43 +1318,123 @@ def test_stop_asking_while_the_pass_reads_the_period_asks_nothing(plain: FolioSt
     assert (asked.ref, asked.asked_ms) == ("g1", now + HOUR)
 
 
+class _WatchedLock:
+    """The store's lock, watched. Once a thread is armed (:meth:`arm`), the first moment it
+    holds the lock no more, ``then`` runs before that thread goes on: whatever another
+    thread does then, it does between two of the armed thread's locked sections, as the
+    app's threads may."""
+
+    def __init__(self, inner: threading.RLock) -> None:
+        self._inner = inner
+        self._held: dict[int, int] = {}
+        self._armed: tuple[int, Callable[[], None]] | None = None
+
+    def arm(self, then: Callable[[], None]) -> None:
+        self._armed = (threading.get_ident(), then)
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        got = self._inner.acquire(blocking, timeout)
+        if got:
+            me = threading.get_ident()
+            self._held[me] = self._held.get(me, 0) + 1
+        return got
+
+    def release(self) -> None:
+        me = threading.get_ident()
+        self._held[me] -= 1
+        self._inner.release()
+        armed = self._armed
+        if armed is not None and armed[0] == me and not self._held[me]:
+            self._armed = None
+            armed[1]()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+
+def _in_a_thread(work: Callable[[], Any]) -> list[Any]:
+    """Run ``work`` in a thread of its own, as the app runs the person's switch and Folio's
+    pass, and wait for it (10 s at most): what it returned, or what it raised."""
+    done: list[Any] = []
+
+    def run() -> None:
+        try:
+            done.append(work())
+        except BaseException as exc:  # noqa: BLE001 - handed to the test, which raises it
+            done.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(10)
+    assert done, "the other thread did not finish within 10 s"
+    if isinstance(done[0], BaseException):
+        raise done[0]
+    return done
+
+
 def test_stop_asking_pressed_as_the_pass_writes_the_question_ends_it(
     plain: FolioStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The person presses "Stop asking" the moment the pass reads the switch again to
-    write its question: the switch waits until the question is written, then ends it, so
-    none stands open with the switch off."""
+    """The person presses "Stop asking" (a thread of its own) the first moment the pass,
+    writing its question, holds the store's lock no more. The pass reads the switch again
+    and writes the question in one locked section, so that moment comes only once the
+    question is written, and the switch ends it: none stands open with the switch off.
+    Were the last look and the write two sections, or the look outside the lock, the
+    switch would land between them and the pass would write a question that stays open."""
     now = 2 * DAY
     _met(plain, "g1", "level", now - HOUR)
-    _conn, lock = plain.database()
-    read, reads = worth.asking, []
-    went_on = threading.Event()
+    watched = _WatchedLock(plain.database()[1])
+    monkeypatch.setattr(plain, "_lock", watched)
+    write = worth._ask
+    pressed: list[Any] = []
 
-    def press() -> None:
-        if lock.acquire(blocking=False):  # the pass holds no lock: the switch goes first
-            lock.release()
-            worth.set_asking(plain, False, now)
-            went_on.set()
-        else:  # the pass is writing: the switch waits for it
-            went_on.set()
-            worth.set_asking(plain, False, now)
+    def writing(store: FolioStore, chosen: worth.Candidate, at: int) -> worth.Question | None:
+        watched.arm(
+            lambda: pressed.extend(_in_a_thread(lambda: worth.set_asking(plain, False, at)))
+        )
+        return write(store, chosen, at)
 
-    presser = threading.Thread(target=press)
-
-    def last_look(store: FolioStore) -> bool:
-        on = read(store)
-        reads.append(on)
-        if len(reads) == 2:  # the pass's own look, then the one right before it writes
-            presser.start()
-            assert went_on.wait(10), "the switch never came"
-        return on
-
-    monkeypatch.setattr(worth, "asking", last_look)
+    monkeypatch.setattr(worth, "_ask", writing)
     assert worth.step(plain, _here(), _facts([], []), now)
-    assert reads == [True, True]
-    presser.join(10)
-    assert read(plain) is False
+    assert pressed == [True], "the switch came once the question was written, and ended it"
+    assert worth.asking(plain) is False
     assert [(q.ref, q.state) for q in worth.questions(plain)] == [("g1", "unanswered")]
+
+
+def test_a_pass_that_comes_in_once_stop_asking_ended_the_question_asks_nothing(
+    plain: FolioStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folio's pass (a thread of its own) comes in the first moment "Stop asking" holds the
+    store's lock no more after it ended the open question. The switch is written and the
+    question ended in one locked section, so that moment comes only once the switch is
+    off, and the pass asks nothing. Were the question ended first and the switch written
+    in another section, or with no lock around both, the pass would come in between,
+    read the switch still on, and ask a question that stays open with the switch off."""
+    now = 2 * DAY
+    _met(plain, "g1", "level", now - HOUR)
+    watched = _WatchedLock(plain.database()[1])
+    monkeypatch.setattr(plain, "_lock", watched)
+    close = worth._close_open
+    passes: list[Any] = []
+
+    def closing(store: FolioStore, at: int, *, only_due: bool) -> bool:
+        if not only_due:  # the switch ends the open question
+            watched.arm(
+                lambda: passes.extend(
+                    _in_a_thread(lambda: worth.step(plain, _here(), _facts([], []), at))
+                )
+            )
+        return close(store, at, only_due=only_due)
+
+    monkeypatch.setattr(worth, "_close_open", closing)
+    assert worth.set_asking(plain, False, now) is False
+    assert passes == [False], "the pass came in once the switch was off, and asked nothing"
+    assert worth.asking(plain) is False
+    assert worth.questions(plain) == []
+    assert worth.due(plain, now)
 
 
 def test_stop_asking_pressed_while_folio_s_pass_asks(

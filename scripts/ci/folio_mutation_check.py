@@ -91,6 +91,18 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: The weekly question about worth, on an injected clock (#2363).
 _WORTH = "tests/unit/folio/test_folio_worth.py"
+#: What a question about a run carries, over three cells none the default (#2363).
+_RUN_FACTS = (
+    f"{_WORTH}::test_a_question_about_a_run_carries_its_title_and_kind_and_counts_under_its_cell"
+)
+#: What a question about a goal carries, every kind ended either way (#2363).
+_GOAL_FACTS = f"{_WORTH}::test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended"
+#: A goal still open or ended short of its target is never asked about (#2363).
+_SHORT_OF_TARGET = (
+    f"{_WORTH}::test_a_goal_still_open_or_ended_short_of_its_target_is_never_asked_about"
+)
+#: Folio's pass, let in the moment "Stop asking" ended the question, asks nothing (#2363).
+_LET_IN = f"{_WORTH}::test_a_pass_that_comes_in_once_stop_asking_ended_the_question_asks_nothing"
 #: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
 _DECISIONS = "tests/unit/folio/test_folio_decisions.py"
 #: A rule that draws the logged lot again is judged without the seed (#2347).
@@ -1156,7 +1168,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth.py",
         '{"title": proposal.title, "kind": proposal.kind}',
         '{"title": proposal.title, "kind": "fix"}',
-        (f"{_WORTH}::test_a_run_at_level_three_is_asked_and_counted_under_its_own_level",),
+        (_RUN_FACTS,),
         "a question about a run names its kind of work",
     ),
     Mutant(
@@ -1543,7 +1555,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth.py",
         'f"cell:{proposal.source}/{proposal.kind}/{proposal.level}"',
         'f"cell:{proposal.source}/{proposal.kind}/1"',
-        (f"{_WORTH}::test_a_run_at_level_three_is_asked_and_counted_under_its_own_level",),
+        (_RUN_FACTS,),
         "a run's answers are counted under its cell, its level included",
     ),
     Mutant(
@@ -1552,7 +1564,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "worth.py",
         '"level": int(level) if level.isdigit() else 0,',
         '"level": 1,',
-        (f"{_WORTH}::test_a_run_at_level_three_is_asked_and_counted_under_its_own_level",),
+        (_RUN_FACTS,),
         "a run's answers are counted under its cell, its level included",
     ),
     Mutant(
@@ -1667,6 +1679,426 @@ MUTANTS: tuple[Mutant, ...] = (
         "ORDER BY asked_ms ASC, id DESC",
         (f"{_WORTH}::test_never_more_than_one_question_in_seven_days",),
         "the questions asked are listed newest first",
+    ),
+    # The pass's last look at the switch and its question, the switch and its end: each
+    # one locked section, so the other thread lands before or after it, never inside.
+    Mutant(
+        "worth-last-look-and-write-split",
+        "worth",
+        "worth.py",
+        "            return None\n        conn.execute(\n",
+        "            return None\n    with lock:\n        conn.execute(\n",
+        (f"{_WORTH}::test_stop_asking_pressed_as_the_pass_writes_the_question_ends_it",),
+        "the pass reads the switch again as it writes the question, in one locked section",
+    ),
+    Mutant(
+        "worth-write-outside-the-lock",
+        "worth",
+        "worth.py",
+        "            return None\n        conn.execute(\n",
+        "            return None\n    if True:\n        conn.execute(\n",
+        (f"{_WORTH}::test_stop_asking_pressed_as_the_pass_writes_the_question_ends_it",),
+        "the pass reads the switch again as it writes the question, in one locked section",
+    ),
+    Mutant(
+        "worth-switch-written-after-the-close",
+        "worth",
+        "worth.py",
+        "    with lock:\n"
+        '        store.set_meta(META_ASKING, "1" if on else "0")\n'
+        "        if on:\n"
+        "            return False\n"
+        "        return _close_open(store, now, only_due=False)\n",
+        "    closed = False\n"
+        "    if not on:\n"
+        "        with lock:\n"
+        "            closed = _close_open(store, now, only_due=False)\n"
+        "    with lock:\n"
+        '        store.set_meta(META_ASKING, "1" if on else "0")\n'
+        "    return closed\n",
+        (_LET_IN,),
+        "off, an open question ends and nothing is asked, also while Folio's pass chooses one",
+    ),
+    Mutant(
+        "worth-switch-written-after-the-close-unlocked",
+        "worth",
+        "worth.py",
+        "    with lock:\n"
+        '        store.set_meta(META_ASKING, "1" if on else "0")\n'
+        "        if on:\n"
+        "            return False\n"
+        "        return _close_open(store, now, only_due=False)\n",
+        "    closed = False if on else _close_open(store, now, only_due=False)\n"
+        '    store.set_meta(META_ASKING, "1" if on else "0")\n'
+        "    return closed\n",
+        (_LET_IN,),
+        "off, an open question ends and nothing is asked, also while Folio's pass chooses one",
+    ),
+    # What a question carries: every fact, over every kind of goal and three cells.
+    Mutant(
+        "worth-goal-kind-forgotten",
+        "worth",
+        "worth.py",
+        '"kind": goal.kind,',
+        '"kind": "level",',
+        (_GOAL_FACTS,),
+        "a question about a goal names the goal's own kind",
+    ),
+    Mutant(
+        "worth-goal-every-end-at-a-cost",
+        "worth",
+        "worth.py",
+        '"state": goal.state,',
+        '"state": "met_at_a_cost",',
+        (_GOAL_FACTS,),
+        "a question about a goal says how the goal ended",
+    ),
+    Mutant(
+        "worth-goal-target-forgotten",
+        "worth",
+        "worth.py",
+        '"target": goal.target,',
+        '"target": goal.span,',
+        (_GOAL_FACTS,),
+        "a question about a goal carries the goal's target",
+    ),
+    Mutant(
+        "worth-goal-span-forgotten",
+        "worth",
+        "worth.py",
+        '"span": goal.span,',
+        '"span": goal.target,',
+        (_GOAL_FACTS,),
+        "a question about a goal carries the goal's span",
+    ),
+    Mutant(
+        "worth-goal-topic-level",
+        "worth",
+        "worth.py",
+        'f"goal:{goal.kind}"',
+        '"goal:level"',
+        (_GOAL_FACTS, f"{_WORTH}::test_what_can_be_asked_about"),
+        "a goal's topic is its own kind of goal",
+    ),
+    Mutant(
+        "worth-run-title-forgotten",
+        "worth",
+        "worth.py",
+        '{"title": proposal.title,',
+        '{"title": proposal.prompt,',
+        (_RUN_FACTS,),
+        "a question about a run names it by its title",
+    ),
+    Mutant(
+        "worth-cell-source-forgotten",
+        "worth",
+        "worth.py",
+        'f"cell:{proposal.source}/',
+        'f"cell:scout/',
+        (_RUN_FACTS,),
+        "a run's answers are counted under its cell, its source included",
+    ),
+    Mutant(
+        "worth-run-finished-when-asked",
+        "worth",
+        "worth.py",
+        "cell_topic(proposal), facts, run.updated_ms))",
+        "cell_topic(proposal), facts, now))",
+        (
+            _RUN_FACTS,
+            f"{_WORTH}::test_the_page_says_when_the_work_was_merged_and_when_it_was_asked",
+        ),
+        "a run finished when it was merged",
+    ),
+    Mutant(
+        "worth-missed-goal-asked",
+        "worth",
+        "worth.py",
+        'ASKED_GOALS: Final[tuple[str, ...]] = ("met", "met_at_a_cost")',
+        'ASKED_GOALS: Final[tuple[str, ...]] = ("met", "met_at_a_cost", "missed")',
+        (_SHORT_OF_TARGET, f"{_WORTH}::test_what_can_be_asked_about"),
+        "a goal that ended met or met at a cost can be asked about, no other",
+    ),
+    Mutant(
+        "worth-goal-met-at-a-cost-not-asked",
+        "worth",
+        "worth.py",
+        'ASKED_GOALS: Final[tuple[str, ...]] = ("met", "met_at_a_cost")',
+        'ASKED_GOALS: Final[tuple[str, ...]] = ("met",)',
+        (_GOAL_FACTS, f"{_WORTH}::test_what_can_be_asked_about"),
+        "a goal that ended met or met at a cost can be asked about",
+    ),
+    # The rules the traceability map found unguarded (tests/unit/folio/worth_rules.py).
+    Mutant(
+        "worth-rest-every-project",
+        "worth",
+        "goals.py",
+        "rested = worth.resting(store, project, now)",
+        'rested = worth.resting(store, "", now)',
+        (f"{_WORTH}::test_two_not_worth_in_a_row_rest_the_kind_of_goal",),
+        "a kind of goal rests in its own project",
+    ),
+    Mutant(
+        "worth-run-asked-again",
+        "worth",
+        "worth.py",
+        '        if ("run", run.id) in asked:\n            continue\n',
+        "",
+        (f"{_WORTH}::test_each_piece_of_work_is_asked_about_once",),
+        "each piece of work is asked about once and never again",
+    ),
+    Mutant(
+        "worth-goal-asked-again",
+        "worth",
+        "worth.py",
+        '        if ("goal", goal.id) in asked:\n            continue\n',
+        "",
+        (f"{_WORTH}::test_each_piece_of_work_is_asked_about_once",),
+        "each piece of work is asked about once and never again",
+    ),
+    Mutant(
+        "worth-failed-run-asked",
+        "worth",
+        "worth.py",
+        'if run.state != "merged" or run.updated_ms <= since or proposal is None:',
+        'if run.state not in ("merged", "failed") or run.updated_ms <= since or proposal is None:',
+        (f"{_WORTH}::test_what_can_be_asked_about",),
+        "a merged run can be asked about, a run that ended otherwise not",
+    ),
+    Mutant(
+        "worth-oldest-work-first",
+        "worth",
+        "worth.py",
+        "-candidate.finished_ms, candidate.ref)",
+        "candidate.finished_ms, candidate.ref)",
+        (f"{_WORTH}::test_the_topic_with_the_fewest_answers_comes_first_then_the_most_even",),
+        "then the newest piece of work",
+    ),
+    Mutant(
+        "worth-week-from-the-answer",
+        "worth",
+        "worth.py",
+        "FROM worth WHERE asked_ms > ? OR state = 'open'",
+        "FROM worth WHERE closed_ms > ? OR state = 'open'",
+        (f"{_WORTH}::test_the_next_question_waits_the_whole_week",),
+        "the 7 days are counted from the moment the last question was asked, answered or not",
+    ),
+    Mutant(
+        "worth-shown-during-review",
+        "worth",
+        "worth.py",
+        "    if not asking(store) or _waiting_review(store, projects):\n        return None\n",
+        "    if not asking(store):\n        return None\n",
+        (f"{_WORTH}::test_no_question_while_a_run_waits_for_the_persons_review",),
+        "a question that is already open is not shown while a run waits for review",
+    ),
+    Mutant(
+        "worth-note-trimmed",
+        "worth",
+        "worth.py",
+        'kept = note if note.strip() else ""',
+        "kept = note.strip()",
+        (f"{_WORTH}::test_an_answer_keeps_the_sentence_word_for_word",),
+        "the sentence is kept word for word",
+    ),
+    Mutant(
+        "worth-any-answer-taken",
+        "worth",
+        "worth.py",
+        "    if said not in ANSWERS:\n",
+        "    if not said:\n",
+        (
+            f"{_WORTH}::test_an_answer_keeps_the_sentence_word_for_word",
+            f"{_WORTH}::test_a_refusal_says_why_with_a_code_the_page_words",
+        ),
+        'the two answers are "worth it" and "not worth it"',
+    ),
+    Mutant(
+        "worth-answer-always-worth",
+        "worth",
+        "worth.py",
+        "(said, kept, now, question_id),",
+        '("worth", kept, now, question_id),',
+        (f"{_WORTH}::test_an_answer_keeps_the_sentence_word_for_word",),
+        "the answer the person gave is kept",
+    ),
+    Mutant(
+        "worth-page-forgets-the-limit",
+        "worth",
+        "worth.py",
+        '"note_chars": NOTE_CHARS,',
+        '"note_chars": 0,',
+        (f"{_WORTH}::test_the_longest_sentence_is_a_thousand_characters",),
+        "the question the page gets carries the longest sentence the answer may have",
+    ),
+    Mutant(
+        "worth-note-limit-after-trimming",
+        "worth",
+        "worth.py",
+        "if len(note) > NOTE_CHARS:",
+        "if len(note.strip()) > NOTE_CHARS:",
+        (f"{_WORTH}::test_a_sentence_of_exactly_the_longest_length_is_kept",),
+        "a longer sentence than 1,000 characters is refused, never cut, blanks included",
+    ),
+    Mutant(
+        "worth-note-limit-2000",
+        "worth",
+        "worth.py",
+        "NOTE_CHARS: Final[int] = 1_000",
+        "NOTE_CHARS: Final[int] = 2_000",
+        (f"{_WORTH}::test_the_longest_sentence_is_a_thousand_characters",),
+        "a longer sentence than 1,000 characters is refused",
+    ),
+    Mutant(
+        "worth-answered-at-its-moment",
+        "worth",
+        "worth.py",
+        'if asked.state != "open" or asked.until_ms <= now:',
+        'if asked.state != "open" or asked.until_ms < now:',
+        (f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",),
+        "from the question's moment an answer is refused",
+    ),
+    Mutant(
+        "worth-shown-at-its-moment",
+        "worth",
+        "worth.py",
+        "if asked.until_ms > now and asked.project in projects:",
+        "if asked.until_ms >= now and asked.project in projects:",
+        (f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",),
+        "from the question's moment the page no longer shows it",
+    ),
+    Mutant(
+        "worth-ends-a-moment-late",
+        "worth",
+        "worth.py",
+        'clause = " AND until_ms <= ?" if only_due else ""',
+        'clause = " AND until_ms < ?" if only_due else ""',
+        (f"{_WORTH}::test_an_open_question_stays_through_every_pass_for_three_days",),
+        "the question disappears 3 days after it was asked",
+    ),
+    Mutant(
+        "worth-unanswered-breaks-a-rest",
+        "worth",
+        "worth.py",
+        'for asked in questions(store, project, states=("answered",)):\n'
+        '        if asked.about == "goal":',
+        'for asked in questions(store, project, states=("answered", "unanswered")):\n'
+        '        if asked.about == "goal":',
+        (f"{_WORTH}::test_unanswered_questions_neither_rest_nor_break_a_rest",),
+        "a question left unanswered rests nothing and does not break a run of answers",
+    ),
+    Mutant(
+        "worth-counts-swapped",
+        "worth",
+        "worth.py",
+        '        if asked.answer == "worth":\n            worth += 1\n',
+        '        if asked.answer == "not_worth":\n            worth += 1\n',
+        (f"{_WORTH}::test_the_counts_go_into_the_record_per_kind_of_goal_and_per_cell",),
+        "the answers are counted per kind of goal and per cell",
+    ),
+    Mutant(
+        "worth-needs-four-answers",
+        "worth",
+        "worth.py",
+        "ANSWERS_NEEDED: Final[int] = 3",
+        "ANSWERS_NEEDED: Final[int] = 4",
+        (f"{_WORTH}::test_three_answers_are_enough_to_say_two_are_too_few",),
+        "with fewer than 3 answers it says too few to say, with 3 it does not",
+    ),
+    Mutant(
+        "worth-needs-two-answers",
+        "worth",
+        "worth.py",
+        "ANSWERS_NEEDED: Final[int] = 3",
+        "ANSWERS_NEEDED: Final[int] = 2",
+        (f"{_WORTH}::test_three_answers_are_enough_to_say_two_are_too_few",),
+        "with fewer than 3 answers it says too few to say",
+    ),
+    Mutant(
+        "worth-rest-a-day-long",
+        "worth",
+        "worth.py",
+        "REST_MS: Final[int] = 28 * _DAY_MS",
+        "REST_MS: Final[int] = 29 * _DAY_MS",
+        (f"{_WORTH}::test_the_record_on_the_page_says_when_a_rest_ends_and_0_once_it_has",),
+        "two not worth it in a row rest that kind in its project for 28 days",
+    ),
+    Mutant(
+        "worth-rest-after-three",
+        "worth",
+        "worth.py",
+        "REST_AFTER: Final[int] = 2",
+        "REST_AFTER: Final[int] = 3",
+        (f"{_WORTH}::test_two_not_worth_in_a_row_rest_the_kind_of_goal",),
+        '"not worth it" twice in a row rests a kind of goal',
+    ),
+    Mutant(
+        "worth-rest-reads-the-oldest",
+        "worth",
+        "worth.py",
+        "said.sort(key=lambda q: (q.closed_ms, q.id), reverse=True)",
+        "said.sort(key=lambda q: (q.closed_ms, q.id), reverse=False)",
+        (f"{_WORTH}::test_worth_it_between_two_not_worth_it_rests_nothing",),
+        'a "worth it" on a resting kind ends the rest at once',
+    ),
+    Mutant(
+        "worth-switch-inverted",
+        "worth",
+        "worth.py",
+        'store.set_meta(META_ASKING, "1" if on else "0")',
+        'store.set_meta(META_ASKING, "0" if on else "1")',
+        (f"{_WORTH}::test_the_switch_turns_the_question_off_and_changes_nothing_else",),
+        '"Stop asking" turns the question off, "Ask again" turns it back on',
+    ),
+    Mutant(
+        "worth-switch-leaves-the-question-open",
+        "worth",
+        "worth.py",
+        "        return _close_open(store, now, only_due=False)\n",
+        "        return False\n",
+        (f"{_WORTH}::test_the_switch_turns_the_question_off_and_changes_nothing_else",),
+        "off, an open question ends unanswered",
+    ),
+    Mutant(
+        "worth-switch-stored-elsewhere",
+        "worth",
+        "worth.py",
+        'META_ASKING: Final[str] = "worth.asking"',
+        'META_ASKING: Final[str] = "worth.on"',
+        (f"{_WORTH}::test_the_switch_turns_the_question_off_and_changes_nothing_else",),
+        "the switch lives in meta, worth.asking",
+    ),
+    Mutant(
+        "worth-ended-question-rewritable",
+        "worth",
+        "worth.py",
+        "CREATE TRIGGER IF NOT EXISTS worth_keeps_its_end\n"
+        "BEFORE UPDATE ON worth WHEN OLD.state <> 'open'\n"
+        "BEGIN SELECT RAISE(ABORT, 'a question that ended stays as it ended'); END;\n",
+        "",
+        (f"{_WORTH}::test_folio_db_refuses_to_rewrite_what_an_open_question_asked",),
+        "folio.db refuses an update of a question that ended",
+    ),
+    Mutant(
+        "worth-page-always-on",
+        "worth",
+        "worth.py",
+        '        "asking": asking(store),\n',
+        '        "asking": True,\n',
+        (
+            f"{_WORTH}::test_the_switch_turns_the_question_off_and_changes_nothing_else",
+            f"{_WORTH}::test_the_route_takes_an_answer_or_the_switch",
+        ),
+        "GET /api/folio carries whether the question is on",
+    ),
+    Mutant(
+        "worth-refusal-without-its-code",
+        "worth",
+        "worth.py",
+        'raise Refused("no_question", "no such question")',
+        'raise Refused("not_open", "no such question")',
+        (f"{_WORTH}::test_a_refusal_says_why_with_a_code_the_page_words",),
+        "a refusal carries the code the page words in the person's language",
     ),
     # ------------------------------------------------------------ the decision log (#2347)
     Mutant(

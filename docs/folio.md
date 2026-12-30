@@ -991,7 +991,16 @@ them (7 days, 3 days, 14 days, 28 days, 1,000 characters); Folio's own pass
 asks about a run merged 14 days less a millisecond ago and not about one merged
 14 days ago; a pass while nothing qualifies is counted in SQLite's own steps:
 ten times the history takes about as many; and a `folio.db` from before the
-two indexes gets them when it is opened. Its mutants are in the
+two indexes gets them when it is opened. "Stop asking" and Folio's pass meet
+on a watched lock, not by chance: the switch lands the first moment the pass,
+writing its question, holds the store's lock no more, and the pass comes in
+the first moment the switch, having ended the open question, holds it no
+more. A question about a goal is tried for every kind of goal, ended either
+way that reaches its target, and one about a run for three cells. Every
+sentence of "Was it worth it?" and of its page in the user guide has an entry
+in `worth_rules.py` naming the tests that guard it and the mutants they kill,
+or why it has none; `test_folio_worth_rules.py` fails for a sentence without
+one, and for an entry whose test or mutant is gone. Its mutants are in the
 `folio-mutants` gate (area `worth`).
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
