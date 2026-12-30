@@ -32,7 +32,7 @@ byte for byte.
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # 115 to 150 s on one core (72 s split in two)
-python scripts/ci/folio_mutation_check.py --always               # about 10 minutes, 2 jobs
+python scripts/ci/folio_mutation_check.py --always               # about 18 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
 python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
