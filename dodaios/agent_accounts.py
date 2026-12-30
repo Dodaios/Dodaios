@@ -619,9 +619,7 @@ def found_logins(platform: Platform) -> list[AccountSnapshot]:
         if os.path.realpath(folder) in taken:
             continue
         name = folder.name.removeprefix(native.name).strip("-_. ") or folder.name
-        login = describe(
-            AgentAccount("", platform, name[:MAX_LABEL_CHARS], folder, external=True)
-        )
+        login = describe(AgentAccount("", platform, name[:MAX_LABEL_CHARS], folder, external=True))
         if not login.connected or login.mode != "subscription" or not login.email:
             continue
         if login.email.lower() not in identities:

@@ -129,7 +129,9 @@ _SIGNS_OUT: Final = _table("""
 #: the same intent), and one more coding agent, which can do more unasked than the mode
 #: they picked. What the lead may start by itself is marked on its routes. Whether a memory
 #: is private is the person's word: it outranks what the learning review says later.
+#: And whose subscription found on the computer work may run on.
 _DECIDES_FOR_THE_PERSON: Final = _table("""
+    POST /api/agent-accounts/found
     POST /api/agent-chat/lead/first-seat
     POST /api/agent-chat/sessions/{session_id}/siblings
     PUT /api/agent-chat/selection
