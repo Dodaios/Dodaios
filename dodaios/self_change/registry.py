@@ -152,7 +152,13 @@ class LockSnapshot:
 
 
 class Handler(Protocol):
-    """Reads and writes the live text of one surface. ``None`` means "does not exist"."""
+    """Reads and writes the live text of one surface. ``None`` means "does not exist".
+
+    A handler may also offer ``cascade(active, locked) -> list[tuple[Change, str]]``: after
+    a take-back, the changes of ``active`` (its surface's, in effect) whose stored text has
+    no effect beside the others then, in the order to take them back, each with why;
+    ``locked(target)`` says whether the person locked one. The registry takes them back.
+    """
 
     def read(self, target: str) -> str | None: ...
 
@@ -649,7 +655,31 @@ class SelfChangeRegistry:
             done = [self._revert_one(c, actor) for c in newer]
             done.append(self._revert_one(change, actor))
             self._say(done[-1], f"I put my {self._label(change)} back to how it was before.")
+            self._revert_resting(change.surface)
             return done
+
+    def _revert_resting(self, surface: Surface) -> list[Change]:
+        """After a take-back: every learned change still in effect whose value its handler now
+        says has no effect (``cascade``, as a value of Folio's rules that could only stand
+        beside the one taken back) is taken back too, in the handler's order, with its
+        reason, so nothing is called in effect that has none. The take-back is the
+        assistant's, not the person's. A locked one stays. A handler without ``cascade`` has
+        nothing that rests."""
+        cascade = getattr(self._handlers.get(surface), "cascade", None)
+        if cascade is None:
+            return []
+        active = [
+            c
+            for c in self.store.list(states=tuple(ACTIVE_STATES), limit=500)
+            if c.surface is surface
+        ]
+        done: list[Change] = []
+        for found, why in cascade(active, lambda target: bool(self.lock_reason(surface, target))):
+            note = f"no effect once another value was taken back: {why}"[:500]
+            moved = self._revert_one(found, GATE)
+            self.store.set_note(moved.id, note)
+            done.append(moved)
+        return done
 
     def rollback_since(self, since_ms: int, actor: str = OWNER) -> list[Change]:
         """Revert every change still in effect that was recorded at or after ``since_ms``."""
@@ -667,6 +697,8 @@ class SelfChangeRegistry:
                     done.append(self._revert_one(change, actor))
             if done:
                 self._say(done[0], f"I reverted {len(done)} of my own changes since you asked.")
+            for surface in {c.surface for c in done}:
+                self._revert_resting(surface)
             return done
 
     # ------------------------------------------------------------- locks

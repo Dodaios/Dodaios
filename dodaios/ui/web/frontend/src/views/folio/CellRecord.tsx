@@ -217,7 +217,15 @@ export function CellDetail({
 }) {
   const t = useT();
   const state = cellState(cell);
-  const meaning = cell.standing ? t(`folio.record.standing.${cell.standing}`) : state === "mastered" ? t("folio.record.mastered_title") : undefined;
+  // What "mastered" means comes from Folio's rules in effect: the backend says so only when a
+  // learned value moved it from the shipped four of five.
+  const mastered = cell.mastered_at ? fill(t("folio.record.mastered_title_at"), cell.mastered_at) : t("folio.record.mastered_title");
+  // Losing ground reads the same span: its last runs are as many as "mastered" is read over.
+  const standing =
+    cell.standing === "losing" && cell.mastered_at
+      ? fill(t("folio.record.standing.losing_at"), { n: cell.mastered_at.of })
+      : cell.standing && t(`folio.record.standing.${cell.standing}`);
+  const meaning = standing || (state === "mastered" ? mastered : undefined);
   return (
     <article className={PANE} data-testid="folio-cell" data-kind={cell.kind} data-level={cell.level} data-source={cell.source} data-state={state}>
       <DetailHead facts={joinFacts([t("folio.record.title"), !shared && word(t, "source", cell.source)])} title={cellTitle(t, cell, shared)}>

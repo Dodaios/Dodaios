@@ -171,6 +171,7 @@ export type SelfChangeSurface =
   | "routine"
   | "agent"
   | "coding_policy"
+  | "folio_policy"
   | "parameter"
   | "lesson";
 
