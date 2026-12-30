@@ -8,7 +8,7 @@ order: 3
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 phase: "-"
 audience: end-user
 tags: [configuration, settings, defaults, environment, restart, reference]
@@ -154,6 +154,32 @@ and startup sections, credentials, and single switches such as
 `computer_use.enabled` are protected from the generic Control API. Many other
 fields are advanced only. Configuration cannot install a plugin or create a
 missing host capability.
+
+## Delegated Coding Checks
+
+The assistant checks the work it delegates to coding threads. By default,
+a hard violation or a failing repository check can send a new run back for
+a correction. A stored policy may still observe without sending corrections.
+The handoff distinguishes what the worker reported, what Dodaios checked
+locally, and what CI confirmed.
+
+These advanced settings belong in the active TOML file. Restart Dodaios
+after changing them.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `[briefs] check` | `"revise"` | Return an unclear, risky or conflicting order to its writer once. Use `"note"` to record concerns without delaying the order or `"off"` to skip brief review. |
+| `[rsi] review` | `"triggered"` | Request a second opinion on selected changes. A signed-in subscription can use plan quota and receive the brief, relevant project decisions, check results and diff. Use `"off"` to disable these reviews. |
+| `[rsi] review_paid` | `false` | Allow a review to use a paid API key only when set to `true`. |
+| `[rsi] local_check_repos` | `[]` | List resolved absolute paths of individual checkouts where Dodaios may run eligible pytest commands when CI is unavailable. A separate worktree needs its own entry. |
+| `[rsi] worktree_per_run` | `false` | Request a separate Git worktree for each new delegated thread. Even with this off, a parallel order can get a worktree to protect another thread's edits. |
+| `[rsi] shared_checkout_repos` | `[]` | Keep matching repositories in their project folder. Use repository identities such as `github.com/example/project`. Conflicting orders may need to run in sequence. |
+
+**Trust only checkouts whose code you are willing to run.** Pytest
+executes project code, including new edits, with your operating system
+permissions. With an empty list, a declared Ruff check can still run in
+read-only mode with isolated settings. No dependencies are installed.
+A local check never establishes that CI passed.
 
 ## Apply and Restart Behavior
 
