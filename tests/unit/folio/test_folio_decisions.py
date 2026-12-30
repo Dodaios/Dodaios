@@ -611,6 +611,22 @@ def test_a_replay_says_too_few_until_enough_runs_it_agrees_with_have_ended(
     assert counted["too_few"] is False
 
 
+@pytest.mark.parametrize(("known", "too_few"), [(9, True), (10, False)])
+def test_a_replay_has_too_few_to_go_by_below_ten_runs_of_known_end(
+    tmp_path: Path, known: int, too_few: bool
+) -> None:
+    """The number ``docs/folio.md`` states: "below 10 runs of known end it says it has too
+    few to go by". A run the rule agrees with that is still under way does not count."""
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+    for n in range(known):
+        end(store, decide(store, log, [offer(f"p{n}")]), "clean")
+    decide(store, log, [offer("under-way")])
+    log.settle()
+    counted = log.replay()["rule"]
+    assert (counted["agree"], counted["runs"], counted["too_few"]) == (known + 1, known, too_few)
+
+
 def test_the_lot_counts_each_run_for_the_proposals_it_was_drawn_among(tmp_path: Path) -> None:
     """A rule agrees with a draw among ``k`` one time in ``k``: unweighted, the decisions with
     few alternatives would weigh more than their share."""
@@ -807,6 +823,36 @@ def test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest(
     assert [d.run for d in log.decisions("one")] == ones[:1:-1], "the newest three, newest first"
     assert [d.run for d in log.decisions("two")] == twos[::-1], "another project's stay"
     assert len(log.decisions()) == 5
+
+
+def test_the_log_keeps_each_projects_newest_however_their_decisions_interleave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound is per project: newer decisions of another project never push a project's
+    own out, whichever project's choices come in between."""
+    monkeypatch.setattr(decisions, "KEEP", 3)
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+    ones = [decide(store, log, [offer(f"o{n}")]).id for n in range(3)]
+    twos = [decide(store, log, [offer(f"t{n}", project=TWO)]).id for n in range(3)]
+    ones.append(decide(store, log, [offer("o3")]).id)
+    assert [d.run for d in log.decisions("one")] == ones[:0:-1], "its newest three"
+    assert [d.run for d in log.decisions("two")] == twos[::-1], "the other project's three"
+    twos.append(decide(store, log, [offer("t3", project=TWO)]).id)
+    assert [d.run for d in log.decisions("two")] == twos[:0:-1]
+    assert [d.run for d in log.decisions("one")] == ones[:0:-1]
+    assert len(log.decisions()) == 6
+
+
+def test_the_log_keeps_the_newest_500_decisions_of_a_project(tmp_path: Path) -> None:
+    """The number ``docs/folio.md`` states: a choice "drops its project's oldest beyond the
+    newest 500"."""
+    store = FolioStore(tmp_path / "f.db")
+    log = DecisionLog(store)
+    runs = [decide(store, log, [offer(f"p{n}")]).id for n in range(500)]
+    assert [d.run for d in log.decisions("one")] == runs[::-1], "all 500 stay"
+    runs.append(decide(store, log, [offer("p500")]).id)
+    assert [d.run for d in log.decisions("one")] == runs[:0:-1], "the oldest goes"
 
 
 def test_the_bound_folio_keeps_is_more_than_the_record_reads() -> None:

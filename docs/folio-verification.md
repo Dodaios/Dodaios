@@ -254,8 +254,10 @@ the store's runs; then Folio's rule run again on every decision. Its mutants
 plant faults in what a decision holds (the alternatives, a project's place, the
 record's order, its counts beyond the newest 10, the length of that window, the
 newest end, a goal's state and subject, the seed in the log and in the pass,
-the moment, the lot), in what a replay gives the rule (the goals, the moment,
-the seed) and in how it counts.
+the moment, the lot) and in what it must never hold (a proposal's title, a
+goal's baseline), in what a replay gives the rule (the goals, the moment, the
+seed), in how it counts and from how many runs of known end it goes by (10),
+and in the bound (the newest 500, each project's apart).
 
 ## Adding a mutant
 
