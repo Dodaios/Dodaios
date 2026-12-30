@@ -599,8 +599,9 @@ whole life, not once per look. A look whose *without* side has fewer than 8
 runs is spent: it reads "too few runs to say", and the next look waits for
 twice the runs. Between looks a lesson keeps the verdict of its last look and
 the counts it was taken on; more runs move its counts, not its verdict. Folio's
-pass (`Folio.learn()`) takes the looks that are due, and Folio ends one run at
-a time, so a look is taken on 8, 16 or 32 runs with it.
+pass (`Folio.learn()`) takes the looks that are due: on 8, 16 or 32 runs with
+it, or one or two more when runs with it ended between two passes (the look is
+named by its number either way).
 
 **Archived.** At a look, a lesson is archived when its runs merged as built
 less often with it than without it, rarer than the look's bar were the lesson

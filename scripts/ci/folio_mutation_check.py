@@ -579,7 +579,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "old-file-counts-the-origin",
         "lessons",
         "store.py",
-        "                add(lesson, run.cell, 4, 1, clean)\n",
+        "                _added(counts, lesson, run.cell, 4, 1, clean)\n",
         "                pass\n",
         (f"{_WORTH}::test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say",),
         "in a file from before, the run a lesson came from is left out of its counts",

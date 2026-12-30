@@ -487,6 +487,16 @@ def cell_parts(cell: str) -> tuple[str, str, int] | None:
     return (source, kind, int(level)) if source and kind and level.isdigit() else None
 
 
+def _added(
+    counts: dict[tuple[int, str], list[int]], lesson: int, cell: str, at: int, *add: int
+) -> None:
+    """Add ``add`` to the counts of ``lesson`` in ``cell`` from position ``at`` of
+    :data:`_LESSON_ENDS`."""
+    row = counts.setdefault((lesson, cell), [0] * len(_LESSON_ENDS))
+    for offset, value in enumerate(add):
+        row[at + offset] += value
+
+
 def _held(data: dict[str, Any]) -> frozenset[int] | None:
     """The lessons a run's prompts held (``data["lessons"]``, :meth:`FolioStore.offered`);
     ``None`` for a run whose prompts were not written down."""
@@ -616,35 +626,7 @@ class FolioStore:
             origin_of[int(lesson)] = str(origin)
             if origin:
                 taught.setdefault(str(origin), []).append((int(lesson), int(ts)))
-        ends: dict[tuple[str, str], list[int]] = {}
-        bare: dict[tuple[str, str], list[tuple[int, int]]] = {}
-        counts: dict[tuple[int, str], list[int]] = {}
-
-        def add(lesson: int, cell: str, at: int, runs: int, clean: int) -> None:
-            row = counts.setdefault((lesson, cell), [0] * len(_LESSON_ENDS))
-            row[at] += runs
-            row[at + 1] += clean
-
-        for row in self._conn.execute(f"SELECT {_RUN_COLS} FROM runs WHERE cell != ''"):  # noqa: S608 - fixed columns
-            run = self._run(row)
-            end = self._end(run)
-            if end is None:
-                continue
-            clean, held = int(end[0]), end[1]
-            tally = ends.setdefault((run.project, run.cell), [0, 0, 0, 0])
-            tally[0 if held is None else 2] += 1
-            tally[1 if held is None else 3] += clean
-            if held is None:
-                bare.setdefault((run.project, run.cell), []).append((run.started_ms, clean))
-                for lesson, ts in taught.get(run.id, ()):
-                    if run.started_ms < ts:
-                        add(lesson, run.cell, 2, -1, -clean)
-                continue
-            for lesson, _ in taught.get(run.id, ()):
-                add(lesson, run.cell, 4, 1, clean)
-            for lesson in held:
-                if lesson in origin_of and origin_of[lesson] != run.id:
-                    add(lesson, run.cell, 0, 1, clean)
+        ends, bare, counts = self._old_ends(taught, origin_of)
         for (project, cell), found in bare.items():
             found.sort()
             times = [at for at, _ in found]
@@ -652,7 +634,7 @@ class FolioStore:
             for lesson, ts in lessons.get(project, ()):
                 before = bisect_left(times, ts)
                 if before:
-                    add(lesson, cell, 2, before, cleans[before])
+                    _added(counts, lesson, cell, 2, before, cleans[before])
         self._conn.executemany(
             "INSERT INTO cell_ends (project, cell, bare, bare_clean, held, held_clean)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -667,6 +649,42 @@ class FolioStore:
             "UPDATE lessons SET runs_with = COALESCE((SELECT SUM(with_runs) FROM lesson_ends"
             " WHERE lesson_ends.lesson = lessons.id), 0)"
         )
+
+    def _old_ends(
+        self, taught: dict[str, list[tuple[int, int]]], origin_of: dict[int, str]
+    ) -> tuple[
+        dict[tuple[str, str], list[int]],
+        dict[tuple[str, str], list[tuple[int, int]]],
+        dict[tuple[int, str], list[int]],
+    ]:
+        """For :meth:`_count_ends`, every ended run of the file read once: each cell's tally;
+        per cell its runs with no record of their prompts, when they started and whether they
+        merged as built; and the lessons' counts that do not depend on when they were written."""
+        ends: dict[tuple[str, str], list[int]] = {}
+        bare: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        counts: dict[tuple[int, str], list[int]] = {}
+        for row in self._conn.execute(f"SELECT {_RUN_COLS} FROM runs WHERE cell != ''"):  # noqa: S608 - fixed columns
+            run = self._run(row)
+            end = self._end(run)
+            if end is None:
+                continue
+            clean, held = int(end[0]), end[1]
+            kept = held is not None
+            tally = ends.setdefault((run.project, run.cell), [0, 0, 0, 0])
+            tally[2 * kept] += 1
+            tally[2 * kept + 1] += clean
+            if held is None:
+                bare.setdefault((run.project, run.cell), []).append((run.started_ms, clean))
+                for lesson, ts in taught.get(run.id, ()):
+                    if run.started_ms < ts:
+                        _added(counts, lesson, run.cell, 2, -1, -clean)
+                continue
+            for lesson, _ in taught.get(run.id, ()):
+                _added(counts, lesson, run.cell, 4, 1, clean)
+            for lesson in held:
+                if origin_of.get(lesson, run.id) != run.id:
+                    _added(counts, lesson, run.cell, 0, 1, clean)
+        return ends, bare, counts
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
