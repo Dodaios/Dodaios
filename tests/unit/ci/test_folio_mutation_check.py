@@ -374,6 +374,7 @@ def test_the_tests_the_gate_runs_load():
 """
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the gates job runs on ubuntu-latest only")
 def test_every_module_the_gate_loads_is_watched(tmp_path: Path) -> None:
     """The gate runs the tests its mutants name where only the static-gates job's install
     is visible. A change to anything they load there (their conftests, every module they
@@ -384,7 +385,7 @@ def test_every_module_the_gate_loads_is_watched(tmp_path: Path) -> None:
     files = sorted({test.partition("::")[0] for mutant in check.MUTANTS for test in mutant.tests})
     conftests = sorted(
         {
-            str(folder.relative_to(ROOT) / "conftest.py")
+            (folder.relative_to(ROOT) / "conftest.py").as_posix()
             for file in files
             for folder in (ROOT / file).parents
             if folder.is_relative_to(ROOT) and (folder / "conftest.py").is_file()
