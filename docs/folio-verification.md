@@ -45,7 +45,8 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
 page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
-mutants of the decision log that no world reaches) or the check itself changed
+mutants of the decision log that no world reaches),
+`tests/unit/folio/test_charter.py` or the check itself changed
 since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
@@ -280,15 +281,16 @@ and in the bound (the newest 500, each project's apart).
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy` or
-  `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy`, `map`
+  or `charter`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories; for the rules of the page
+  `test_reachable.py`, on real git repositories; for the charter, area
+  `charter`: `test_charter.py`; for the rules of the page
   `test_folio_learning.py`; for the parts of the decision log no world reaches,
   such as the lot's weight in a replay, the seed a replay withholds, the cap
   per project, a proposal's size, a damaged row, a project switched off while
@@ -326,7 +328,18 @@ reason in the pull request).
   and a pull request the agent opened itself are not exercised.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+  (area `map`), judged by its own tests on real git repositories, and so do
+  the charter's rules (area `charter`, judged by `test_charter.py`): its
+  times and stamps (a dropped version's too, and a table an earlier version
+  wrote), its limits by the numbers `folio.md` gives, the files a draft reads,
+  which lines a later draft brings back, what makes a change wait, and that a
+  change tells the window. The charter page's own test (`Charter.test.tsx`)
+  renders answers `test_charter.py` records from the real backend into
+  `tests/unit/folio/charter_pages.json`, so what the page reads from
+  `drafted_ms` and `changed_ms`, and the length at which its fields stop, are
+  checked against what the backend returns; after changing an answer on
+  purpose, rerun `test_charter.py` with `UPDATE_CHARTER_PAGES=1`, then the
+  page's test.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What Folio's rule does (#2346)
