@@ -306,9 +306,12 @@ files lie in two top-level folders); one that failed is not stored. A
 candidate judges no change. When a change it passed is merged, the check
 becomes active, whichever run named it first, for the folder that merged change
 lived in: every later change in that folder is judged with it first. What the
-judge passed belongs to the commit it judged (`proved`, `proved_on`): a merge
-keeps a check only when the commit it merged is the very commit the judge
-passed it on, and then keeps every candidate that commit passed. The check is in
+judge passed belongs to the commit it judged (`proofs`: for every commit it
+passed, its checks and its change's folder): a merge keeps a check only when the
+commit it merged is the very commit the judge passed it on, and then keeps every
+candidate that commit passed, in any of its judgements. A later version that
+passed the judge and never reached the pull request (its push was refused, or
+GitHub was not connected) takes nothing from the commit that did. The check is in
 effect from that merge on (`kept_ms`; the Learning Book dates it then). An
 archived check stays archived, even when a merged change passed its command
 again. Only the version that was merged counts: a check the run named for an
@@ -368,13 +371,15 @@ One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
 `_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
 kinds are warnings; nothing is derived for runs that ended before. A run judged
-before Folio wrote down what passed on its change (`proved`) keeps the checks
-it named first when it is merged, as Folio did then: which version passed them
-cannot be told. A run judged before Folio wrote down its change's folder
-(`area`) leaves the folder each check it keeps was noted for (`review.settle`).
-One judged before Folio wrote down the commit its checks passed on
-(`proved_on`) keeps none of them: whether that commit is the one that was
-merged cannot be told, and a later merged change that passes a check keeps it.
+before Folio wrote down what each commit passed (`proofs`) is merged on the last
+judgement it wrote down (`review.settle`). One judged before Folio wrote down
+what passed on its change (`proved`) keeps the checks it named first when it is
+merged, as Folio did then: which version passed them cannot be told. One judged
+before Folio wrote down its change's folder (`area`) leaves the folder each
+check it keeps was noted for. One judged before Folio wrote down the commit its
+checks passed on (`proved_on`) keeps none of them: whether that commit is the
+one that was merged cannot be told, and a later merged change that passes a
+check keeps it.
 A check a merge kept before Folio wrote down when, in a file from before or by
 an older version since, is dated when it was noted, the only time the file
 holds for it; every open of the file dates such checks (`_date_kept_checks`),

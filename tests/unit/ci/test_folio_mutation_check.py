@@ -354,6 +354,60 @@ def test_a_test_the_gate_runs_cannot_import_what_ci_does_not_install(tmp_path: P
     assert outcome.code == 0, outcome.tail
 
 
+LOADS = """
+import importlib, json, sys
+
+import dodaios.folio  # noqa: F401 - the worker runs only tests that load the copy
+
+
+def test_the_tests_the_gate_runs_load():
+    for name in {names!r}:
+        importlib.import_module(name)
+    loaded = {{
+        name: module.__file__.endswith("__init__.py")
+        for name, module in list(sys.modules.items())
+        if name.partition(".")[0] in {{"conftest", "dodaios", "scripts", "tests"}}
+        and getattr(module, "__file__", None)
+    }}
+    with open({out!r}, "w", encoding="utf-8") as stream:
+        json.dump(loaded, stream)
+"""
+
+
+def test_every_module_the_gate_loads_is_watched(tmp_path: Path) -> None:
+    """The gate runs the tests its mutants name where only the static-gates job's install
+    is visible. A change to anything they load there (their conftests, every module they
+    and those import when they load, the check itself) can turn it red: say an import of a
+    package that install lacks. So every such file is watched, and one a later change adds
+    to what they load must be too (#2413). A module imported only while a test runs, inside
+    a function, is not followed (docs/folio-verification.md)."""
+    files = sorted({test.partition("::")[0] for mutant in check.MUTANTS for test in mutant.tests})
+    conftests = sorted(
+        {
+            str(folder.relative_to(ROOT) / "conftest.py")
+            for file in files
+            for folder in (ROOT / file).parents
+            if folder.is_relative_to(ROOT) and (folder / "conftest.py").is_file()
+        }
+    )
+    names = [path.removesuffix(".py").replace("/", ".") for path in conftests + files]
+    assert "conftest" in names and "tests.unit.folio.test_folio_runs" in names
+    out = tmp_path / "loaded.json"
+    probe = tmp_path / "test_loads.py"
+    probe.write_text(LOADS.format(names=names, out=str(out)), encoding="utf-8")
+    unseen = check.unseen_file(check.gate_distributions(), tmp_path)
+    outcome = check.run_tests(None, [str(probe)], unseen)
+    assert outcome.code == 0, outcome.tail
+    loaded = json.loads(out.read_text(encoding="utf-8"))
+    paths = sorted(
+        name.replace(".", "/") + ("/__init__.py" if package else ".py")
+        for name, package in loaded.items()
+    )
+    assert {"tests/unit/folio/world.py", "dodaios/ui/web/learning_book_routes.py"} <= set(paths)
+    unwatched = [path for path in paths if path not in check.watched(paths)]
+    assert unwatched == [], "add these to WATCHED in scripts/ci/folio_mutation_check.py"
+
+
 def install(site: Path, name: str, files: dict[str, str]) -> None:
     """``files`` in ``site``, recorded as installed by the distribution ``name``."""
     info = site / f"{name.replace('-', '_')}-1.0.dist-info"

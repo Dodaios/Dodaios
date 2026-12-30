@@ -86,6 +86,121 @@ WATCHED: tuple[str, ...] = (
     ".github/actions/install-locked/action.yml",
     "scripts/ci/install_locked.py",
     "scripts/native_crypto_index.py",
+    # What the tests the mutants name load in the gate's environment beyond the folders
+    # above: their conftests and every module they, and those in turn, import when they load
+    # (test_every_module_the_gate_loads_is_watched holds the list to it).
+    "conftest.py",
+    "dodaios/__init__.py",
+    "dodaios/agentic_ide/__init__.py",
+    "dodaios/agentic_ide/git_local.py",
+    "dodaios/agentic_ide/git_overview.py",
+    "dodaios/agentic_ide/github_checks.py",
+    "dodaios/agentic_ide/github_link.py",
+    "dodaios/brain/__init__.py",
+    "dodaios/brain/background_policy.py",
+    "dodaios/core/__init__.py",
+    "dodaios/core/ack_brain_config.py",
+    "dodaios/core/app_call.py",
+    "dodaios/core/blas_threads.py",
+    "dodaios/core/branding.py",
+    "dodaios/core/bus.py",
+    "dodaios/core/chat_turn.py",
+    "dodaios/core/config.py",
+    "dodaios/core/control_key.py",
+    "dodaios/core/credential_file.py",
+    "dodaios/core/env_prefix.py",
+    "dodaios/core/events.py",
+    "dodaios/core/git_safe.py",
+    "dodaios/core/google_auth_config.py",
+    "dodaios/core/http_guard.py",
+    "dodaios/core/http_pool.py",
+    "dodaios/core/identity_boot.py",
+    "dodaios/core/identity_migration.py",
+    "dodaios/core/instance.py",
+    "dodaios/core/live_config.py",
+    "dodaios/core/log_masking.py",
+    "dodaios/core/marketplace_config.py",
+    "dodaios/core/music_constants.py",
+    "dodaios/core/peer_owner.py",
+    "dodaios/core/pet_defaults.py",
+    "dodaios/core/process_utils.py",
+    "dodaios/core/protocols.py",
+    "dodaios/core/provider_failover_config.py",
+    "dodaios/core/redact.py",
+    "dodaios/core/route_safety.py",
+    "dodaios/core/secret_slots.py",
+    "dodaios/core/shared_tls.py",
+    "dodaios/core/swr_cache.py",
+    "dodaios/core/trigger_context.py",
+    "dodaios/core/turn_language.py",
+    "dodaios/core/wake_constants.py",
+    "dodaios/costs/__init__.py",
+    "dodaios/costs/aggregate.py",
+    "dodaios/costs/ledger.py",
+    "dodaios/costs/model.py",
+    "dodaios/costs/sources.py",
+    "dodaios/i18n/__init__.py",
+    "dodaios/i18n/catalog.py",
+    "dodaios/i18n/locales.py",
+    "dodaios/learning_book/__init__.py",
+    "dodaios/learning_book/book.py",
+    "dodaios/learning_book/entries.py",
+    "dodaios/learning_book/loops.py",
+    "dodaios/safety/__init__.py",
+    "dodaios/safety/bypass.py",
+    "dodaios/safety/command_look.py",
+    "dodaios/safety/origin.py",
+    "dodaios/safety/reversibility.py",
+    "dodaios/safety/shell_git.py",
+    "dodaios/self_build/__init__.py",
+    "dodaios/self_build/brain.py",
+    "dodaios/self_build/code/__init__.py",
+    "dodaios/self_build/code/brief.py",
+    "dodaios/self_build/code/builder.py",
+    "dodaios/self_build/code/commands.py",
+    "dodaios/self_build/code/context.py",
+    "dodaios/self_build/code/gitcmd.py",
+    "dodaios/self_build/code/github.py",
+    "dodaios/self_build/code/idle.py",
+    "dodaios/self_build/code/intake.py",
+    "dodaios/self_build/code/judge.py",
+    "dodaios/self_build/code/loop.py",
+    "dodaios/self_build/code/planner.py",
+    "dodaios/self_build/code/runner.py",
+    "dodaios/self_build/code/seat.py",
+    "dodaios/self_build/code/store.py",
+    "dodaios/self_build/code/triage.py",
+    "dodaios/self_build/code/watch.py",
+    "dodaios/self_build/cost.py",
+    "dodaios/self_build/ledger.py",
+    "dodaios/self_build/policy.py",
+    "dodaios/self_build/records.py",
+    "dodaios/self_build/service.py",
+    "dodaios/self_build/undo.py",
+    "dodaios/self_change/__init__.py",
+    "dodaios/self_change/gate.py",
+    "dodaios/self_change/registry.py",
+    "dodaios/self_change/store.py",
+    "dodaios/self_change/surfaces.py",
+    "dodaios/society/__init__.py",
+    "dodaios/society/notebook.py",
+    "dodaios/ui/__init__.py",
+    "dodaios/ui/web/__init__.py",
+    "dodaios/ui/web/control_auth.py",
+    "dodaios/ui/web/folio_routes.py",
+    "dodaios/ui/web/learning_book_routes.py",
+    "dodaios/ui/web/missions_auth.py",
+    "dodaios/ui/web/surface_security.py",
+    "scripts/ci/checkout_guard.py",
+    "tests/__init__.py",
+    "tests/conftest.py",
+    "tests/fakes/__init__.py",
+    "tests/unit/__init__.py",
+    "tests/unit/conftest.py",
+    "tests/unit/folio/__init__.py",
+    "tests/unit/folio/world.py",
+    "tests/unit/self_build/__init__.py",
+    "tests/unit/self_build/code_sandbox.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
 JOBS = 2
@@ -109,6 +224,12 @@ _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: Folio end to end on real git repositories, and its parts one by one: the judge's checks.
 _RUNS = "tests/unit/folio/test_folio_runs.py"
 _PARTS = "tests/unit/folio/test_folio_parts.py"
+#: A merge keeps what its own commit passed, whatever the judge passed after it.
+_LATER = "test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_passed"
+#: The person changed the pull request and merged it on GitHub; or approved a commit
+#: somebody pushed after the judgement (mode 2).
+_ON_GITHUB = "test_a_pull_request_the_person_changed_and_merged_on_github_keeps_no_check"
+_APPROVED = "test_an_approved_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge"
 #: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
 _DECISIONS = "tests/unit/folio/test_folio_decisions.py"
 #: A rule that draws the logged lot again is judged without the seed (#2347).
@@ -1048,21 +1169,10 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge",
         "review.py",
         '    if state == "merged":\n'
-        "        # What passed on the merged change, and its folder (None: judged before Folio"
-        " wrote\n"
-        "        # them down). A check the run named for an earlier version of its change is"
-        " not kept.\n"
-        '        proved = run.data.get("proved")\n'
-        "        passed = None if proved is None else [str(command) for command in proved]\n"
-        '        if passed and run.data.get("proved_on") != head:\n'
-        "            passed = []  # it passed on another commit, or on one not written down:"
-        " not this one\n"
-        '        area = run.data.get("area")\n'
-        "        store.promote_checks(run.id, project=run.project,"
-        " commands=passed, trigger=area)\n",
-        '    proved = run.data.get("proved")\n'
-        "    passed = None if proved is None else [str(command) for command in proved]\n"
-        '    area = run.data.get("area")\n'
+        "        passed, area = _kept(run, head)\n"
+        "        store.promote_checks(run.id, project=run.project, commands=passed,"
+        " trigger=area)\n",
+        "    passed, area = _kept(run, head or handed)\n"
         "    store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)\n"
         '    if state == "merged":\n',
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
@@ -1141,8 +1251,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "nothing-proved-read-as-not-written-down",
         "judge",
         "review.py",
-        "        passed = None if proved is None else [str(command) for command in proved]\n",
-        "        passed = None if not proved else [str(command) for command in proved]\n",
+        '        return [str(command) for command in proof["proved"]], proof["area"]\n',
+        '        return [str(command) for command in proof["proved"]] or None, proof["area"]\n',
         (
             f"{_SCENARIOS}::test_only_the_version_of_a_change_that_was_merged_keeps_its_checks",
             f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",
@@ -1153,8 +1263,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "unwritten-proof-keeps-nothing",
         "judge",
         "review.py",
-        "        passed = None if proved is None else [str(command) for command in proved]\n",
-        "        passed = [] if proved is None else [str(command) for command in proved]\n",
+        "    passed = None if proved is None else [str(command) for command in proved]\n",
+        "    passed = [] if proved is None else [str(command) for command in proved]\n",
         (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
@@ -1166,8 +1276,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "unwritten-proof-read-as-none",
         "judge",
         "review.py",
-        "        passed = None if proved is None else [str(command) for command in proved]\n",
-        "        passed = [str(command) for command in proved or []]\n",
+        "    passed = None if proved is None else [str(command) for command in proved]\n",
+        "    passed = [str(command) for command in proved or []]\n",
         (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
@@ -1179,14 +1289,27 @@ MUTANTS: tuple[Mutant, ...] = (
         "unwritten-folder-read-as-the-root",
         "judge",
         "review.py",
-        '        area = run.data.get("area")\n',
-        '        area = run.data.get("area", "")\n',
+        '    return passed, run.data.get("area")\n',
+        '    return passed, run.data.get("area", "")\n',
         (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
         ),
         "a run judged before Folio wrote down its change's folder leaves the folder each check it"
         " keeps was noted for",
+    ),
+    Mutant(
+        "unwritten-folder-dropped",
+        "judge",
+        "review.py",
+        '    return passed, run.data.get("area")\n',
+        "    return passed, None\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what each commit passed is merged on the last"
+        " judgement it wrote down, the folder of its change too",
     ),
     Mutant(
         "candidate-noted-for-the-root",
@@ -1204,8 +1327,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "root-merge-keeps-the-noted-folder",
         "judge",
         "review.py",
-        '        area = run.data.get("area")\n',
-        '        area = run.data.get("area") or None\n',
+        '        return [str(command) for command in proof["proved"]], proof["area"]\n',
+        '        return [str(command) for command in proof["proved"]], proof["area"] or None\n',
         (
             f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
             "_that_holds_them",
@@ -1230,8 +1353,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "area-of-the-first-file",
         "judge",
         "builder.py",
-        "        area=checks.area(changed),\n",
-        "        area=checks.area(changed[:1]),\n",
+        '"area": checks.area(changed)}',
+        '"area": checks.area(changed[:1])}',
         (
             f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
             "_that_holds_them",
@@ -1270,7 +1393,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "adopted-pull-request-keeps-what-it-named",
         "judge",
         "builder.py",
-        "        deps.store.save_run(run, adopt=number, judged=judged, proved=[])\n",
+        "        deps.store.save_run(run, adopt=number, judged=judged,"
+        ' proofs=run.data.get("proofs") or {})\n',
         "        deps.store.save_run(run, adopt=number, judged=judged)\n",
         (f"{_RUNS}::test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge",),
         "a pull request the agent opened from a branch of its own ran none of its checks, so"
@@ -1280,8 +1404,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-of-a-passed-version-kept",
         "judge",
         "builder.py",
-        "        proved=checks.proved(said, detail),\n",
-        '        proved=run.data.get("proved", checks.proved(said, detail)),\n',
+        '    proved = [*proofs.get(judged, {}).get("proved", []), *checks.proved(said, detail)]\n',
+        '    proved = [*next(reversed(proofs.values()), {}).get("proved", []),'
+        " *checks.proved(said, detail)]\n",
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "only the version that was merged counts: a check an earlier version passed, which the"
         " judge passed and the critic, the person or CI sent back, stays a candidate",
@@ -1290,8 +1415,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "folder-of-a-passed-version-kept",
         "judge",
         "builder.py",
-        "        area=checks.area(changed),\n",
-        '        area=run.data.get("area", checks.area(changed)),\n',
+        '"area": checks.area(changed)}',
+        '"area": next(iter(proofs.values()), {}).get("area", checks.area(changed))}',
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "a check becomes active for the folder that merged change lived in, not the folder of"
         " an earlier version",
@@ -1312,8 +1437,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge-proves-only-the-first-check",
         "judge",
         "builder.py",
-        "        proved=checks.proved(said, detail),\n",
-        "        proved=checks.proved(said, detail)[:1],\n",
+        "*checks.proved(said, detail)]",
+        "*checks.proved(said, detail)[:1]]",
         (f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",),
         "when a change it passed is merged, the check becomes active: every check it passed",
     ),
@@ -1413,8 +1538,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-of-another-commit-kept",
         "judge",
         "review.py",
-        '        if passed and run.data.get("proved_on") != head:\n',
-        "        if False:\n",
+        '        proof = proofs.get(head, {"proved": [], "area": None})\n',
+        '        proof = proofs.get(head) or next(reversed(proofs.values()), {"proved": [],'
+        ' "area": None})\n',
         (
             f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
             "_kept",
@@ -1427,11 +1553,21 @@ MUTANTS: tuple[Mutant, ...] = (
         " passed it on",
     ),
     Mutant(
+        "proof-of-the-last-judged-commit-kept",
+        "judge",
+        "review.py",
+        '        proof = proofs.get(head, {"proved": [], "area": None})\n',
+        '        proof = proofs.get(str(run.data.get("judged") or ""),'
+        ' {"proved": [], "area": None})\n',
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps what the judge passed on the commit it merged, not what it passed last",
+    ),
+    Mutant(
         "proof-of-an-unwritten-commit-kept",
         "judge",
         "review.py",
-        '        if passed and run.data.get("proved_on") != head:\n',
-        '        if passed and run.data.get("proved_on", head) != head:\n',
+        '    if passed and run.data.get("proved_on") != head:\n',
+        '    if passed and run.data.get("proved_on", head) != head:\n',
         (
             f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
             "_folio_did",
@@ -1442,11 +1578,31 @@ MUTANTS: tuple[Mutant, ...] = (
         "proof-held-by-the-first-version-that-passed",
         "judge",
         "builder.py",
-        "        proved_on=judged,\n",
-        '        proved_on=run.data.get("proved_on", judged),\n',
+        "    proofs[judged] = {",
+        "    proofs[next(iter(proofs), judged)] = {",
         (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
         "what the judge passed belongs to the commit it judged: a merge of a later version that"
         " passed again keeps what that version passed",
+    ),
+    Mutant(
+        "proofs-of-earlier-commits-dropped",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        "    proofs: dict[str, Any] = {}\n",
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps what the judge passed on the commit it merged, though a later version"
+        " passed the judge and never reached the pull request",
+    ),
+    Mutant(
+        "proof-of-a-commit-judged-again-replaced",
+        "judge",
+        "builder.py",
+        '*proofs.get(judged, {}).get("proved", []), ',
+        "",
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps every check the judge passed on the commit it merged, in any of its"
+        " judgements",
     ),
     Mutant(
         "merged-pull-request-read-as-handed-over",
@@ -1456,11 +1612,36 @@ MUTANTS: tuple[Mutant, ...] = (
         '        await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n'
         '        return ""\n',
         (
+            f"{_RUNS}::{_ON_GITHUB}",
             f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
             "_kept",
         ),
         "a merge keeps a check only when the commit it merged is the very commit the judge"
         " passed it on",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-published",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged",'
+        ' head=str(run.data.get("pr_head") or run.data.get("head") or ""))\n'
+        '        return ""\n',
+        (f"{_RUNS}::{_ON_GITHUB}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on, not the one Folio published",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-seen",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged",'
+        ' head=run.data.get("seen_head") or pull.head_oid)\n'
+        '        return ""\n',
+        (f"{_RUNS}::{_ON_GITHUB}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on, not the one Folio saw last",
     ),
     Mutant(
         "landed-pull-request-read-as-handed-over",
@@ -1472,6 +1653,29 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",),
         "a merge keeps a check only when the commit it merged is the very commit the judge"
         " passed it on",
+    ),
+    Mutant(
+        "landed-pull-request-read-as-judged",
+        "judge",
+        "review.py",
+        '    await settle(deps, run, "merged", head=pull.head_oid)\n\n\nasync def _look_pull',
+        '    await settle(deps, run, "merged", head=str(run.data.get("judged") or ""))\n\n\n'
+        "async def _look_pull",
+        (f"{_RUNS}::{_APPROVED}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on: an approved commit somebody pushed ran none",
+    ),
+    Mutant(
+        "approved-commit-read-as-handed-over",
+        "judge",
+        "review.py",
+        '            await settle(deps, run, "merged", head=pull.head_oid)\n'
+        '            return ""\n',
+        '            await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n'
+        '            return ""\n',
+        (f"{_RUNS}::{_APPROVED}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on: an approved commit somebody pushed ran none",
     ),
     Mutant(
         "merged-branch-read-as-handed-over",
@@ -1490,8 +1694,8 @@ MUTANTS: tuple[Mutant, ...] = (
         '    corrected = state == "merged" and bool(handed) and head != handed\n',
         "    corrected = False\n",
         (
-            f"{_SCENARIOS}::test_every_bad_end_leaves_a_lesson",
             f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
+            f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",
         ),
         "a merge the person changed first is corrected, not as built, and leaves a lesson",
     ),

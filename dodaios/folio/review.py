@@ -80,13 +80,7 @@ async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
     corrected = state == "merged" and bool(handed) and head != handed
     store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
-        # What passed on the merged change, and its folder (None: judged before Folio wrote
-        # them down). A check the run named for an earlier version of its change is not kept.
-        proved = run.data.get("proved")
-        passed = None if proved is None else [str(command) for command in proved]
-        if passed and run.data.get("proved_on") != head:
-            passed = []  # it passed on another commit, or on one not written down: not this one
-        area = run.data.get("area")
+        passed, area = _kept(run, head)
         store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)
         store.update_proposal(run.proposal, state="merged")
         if corrected and proposal is not None:
@@ -104,6 +98,22 @@ async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
             established.record(store, run, proposal, end="closed")
         builder._note(deps, run, "review", deps.say("journal.closed"))
     await builder.cleanup(deps, run, force=state != "merged", remote=state != "merged")
+
+
+def _kept(run: Run, head: str) -> tuple[list[str] | None, str | None]:
+    """The checks a merge of ``head`` keeps, and the folder they guard from then on: what
+    the judge passed on that very commit (``proofs``), none when it never passed it. A run
+    judged before Folio wrote ``proofs`` down keeps what Folio kept then: ``None`` is the
+    candidates it named first, and no folder leaves each the folder it was noted for."""
+    proofs = run.data.get("proofs")
+    if proofs is not None:
+        proof = proofs.get(head, {"proved": [], "area": None})
+        return [str(command) for command in proof["proved"]], proof["area"]
+    proved = run.data.get("proved")
+    passed = None if proved is None else [str(command) for command in proved]
+    if passed and run.data.get("proved_on") != head:
+        passed = []  # it passed on another commit, or on one not written down: not this one
+    return passed, run.data.get("area")
 
 
 # ------------------------------------------------------------------ one look

@@ -45,7 +45,21 @@ the mutants of what the page carries), `tests/unit/folio/test_folio_runs.py`
 and `tests/unit/folio/test_folio_parts.py` (they judge mutants of the judge's
 checks too, on real git repositories), `tests/unit/folio/test_folio_decisions.py`
 (it judges the mutants of the decision log that no world reaches) or the check
-itself changed since the merge base (`origin/main` without `--base`). It runs too when anything that
+itself changed since the merge base (`origin/main` without `--base`). It runs
+too when a file those tests load in the gate's environment changed: their
+conftests (`conftest.py`, `tests/conftest.py`, `tests/unit/conftest.py`) and
+every module they, and those in turn, import when they load, 112 files besides
+the folders above at the moment, among them `tests/unit/folio/world.py`, the
+Learning Book (`dodaios/learning_book/`, `dodaios/ui/web/learning_book_routes.py`),
+`dodaios/society/__init__.py` and much of `dodaios/core/`. `WATCHED` in the
+script lists each, and `test_every_module_the_gate_loads_is_watched` imports
+those tests where the gate runs them and holds the list to what they load. A
+module imported only while a test runs, inside a function, is not followed:
+about 150 more files at the moment, among them the coding threads' store
+(`dodaios/society/store.py`, which imports `aiosqlite`) and
+`dodaios/agentic_ide/git_ops.py`. A change there that turns the gate red
+passes its own pull request and is found by the next pull request that runs
+the gate. It runs too when anything that
 decides what the static-gates job installs for it (below) changed, since a
 change there can turn it red: `.github/workflows/ci.yml` (the step's list),
 `uv.lock` (its pins), the action the step uses
@@ -379,10 +393,10 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   world's driver mirrors, and for the record a decision keeps, over generated
   choices of any record, goals, moment and seed: `test_folio_decisions.py`).
   The gate runs in the static gates' light
-  environment, so a test a mutant is judged by imports nothing more than the
-  `gates` job of `ci.yml` installs: no coding run that reaches the coding
-  threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests
-  among them that way). The check runs them, with
+  environment (above), so a test a mutant is judged by imports nothing more
+  than the `gates` job of `ci.yml` installs
+  (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests among them
+  that way too). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -416,16 +430,26 @@ reason in the pull request).
   dot folder, and the merges that keep no check: of a pull request the agent
   opened from a branch of its own, of one such pull request after a follow-up
   the judge passed on Folio's branch that never reached it, of a commit pushed
-  to the pull request's branch after the judgement (mode 3), and of a commit
-  the person added to a local branch.
+  to the pull request's branch after the judgement (mode 3; in mode 2 once the
+  person approved it, merged at once or once its CI passed), of a pull request
+  the person changed and merged on GitHub themselves, and of a commit the
+  person added to a local branch.
 - A run's worktree has one commit in the world for all its versions
-  (`Workshop.head`), and no world adopts a pull request: the only merge of
-  another commit than the judged one is a corrected merge in `busy_life`.
-- No world has a run judged before Folio wrote down what passed on its change
-  (`proved`), the commit it passed on (`proved_on`) or the change's folder
-  (`area`). Without `proved` such a run keeps the candidates it named first,
-  as Folio did then; without `proved_on`, none; without `area`, it keeps them
-  for the folder each was noted for. Only the end-to-end unit test
+  (`Workshop.head`), every version that passes the judge reaches review, and
+  no world adopts a pull request: the only merge of another commit than the
+  judged one is a corrected merge in `busy_life`, and no merge follows a
+  version that passed the judge and never reached the pull request. The
+  end-to-end unit test
+  `test_folio_runs.py::test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_passed`
+  covers that: a follow-up whose push GitHub refused, one that found GitHub
+  not connected, and one that changed nothing and named no check (the same
+  commit, judged again); the merge of the earlier commit keeps what it passed.
+- No world has a run judged before Folio wrote down what each commit passed
+  (`proofs`). Such a run is merged on the last judgement it wrote down:
+  without what passed (`proved`) it keeps the candidates it named first, as
+  Folio did then; without the commit they passed on (`proved_on`), none;
+  without the change's folder (`area`), it keeps them for the folder each was
+  noted for. Only the end-to-end unit test
   `test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did`
   guards that path, with its mutants.
 - The Learning Book is not part of a world. That a check enters it dated by
@@ -522,8 +546,8 @@ like a rise.
   run may have failed or been closed with a change in another folder, so the
   check guarded a folder where no change it passed was merged, and not the
   folder where one was. Fixed with the harness: the judge also records the
-  folder of the change (`area` of the run), and the merge hands it to every
-  check it keeps.
+  folder of the change (`area`, now beside what passed in `proofs`), and the
+  merge hands it to every check it keeps.
 - A merge kept every candidate the run itself had named, besides the checks
   that passed on the merged change. A run refused and reworked names a check
   for an earlier version, which that version passes and a later one fails or
@@ -546,10 +570,18 @@ like a rise.
   folder where no merged change had passed it; where it fails on the merged
   code, it sent the next change of that folder back three times, and then it
   was archived. Fixed with the harness: the judge writes down the commit it
-  passed (`proved_on`), and a merge keeps checks only when it merged that
-  commit (`review.settle`). In `busy_life` a corrected merge now merges the
+  passed, and a merge keeps checks only when it merged that commit
+  (`review.settle`). In `busy_life` a corrected merge now merges the
   person's own commit, so the world exercises it; the end-to-end unit tests
-  cover the adopted pull request, mode 3 and a local branch.
+  cover the adopted pull request, mode 3, an approval in mode 2, a merge the
+  person made on GitHub and a local branch.
+- The judge wrote down only its last judgement. A follow-up the person asked
+  for passed the judge on a new commit and never reached the pull request
+  (GitHub refused its push, or was not connected): the review stood on the
+  earlier commit, and when that merged, it kept nothing, not even the check
+  the earlier commit had passed. Fixed with the harness: the judge writes down
+  what it passed for every commit it passed (`proofs`, in `builder._check`),
+  and a merge keeps what its own commit passed.
 - A change's folder lost a leading dot (`checks.area` stripped `./`): a check
   kept for `.storybook/` guarded `storybook/` and never judged a change in
   `.storybook/` again. Fixed with the harness.

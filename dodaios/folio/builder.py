@@ -496,17 +496,19 @@ async def _check(
         _note(deps, run, "judge", deps.say("journal.judge_failed", detail=first_line))
         return detail + "\n\nFix this, run the checks again and end with the summary."
     tested = checks.tested(list(getattr(brief, "test_commands", []) or []), detail)
+    # Per commit the judge passed: its checks, and the folder they guard from then on. A
+    # merge keeps what its own commit passed (review.settle), so a later version that never
+    # reaches the pull request takes nothing from the one that did.
+    proofs = dict(run.data.get("proofs") or {})
+    proved = [*proofs.get(judged, {}).get("proved", []), *checks.proved(said, detail)]
+    proofs[judged] = {"proved": list(dict.fromkeys(proved)), "area": checks.area(changed)}
     store.save_run(
         run,
         judged=judged,  # the one commit that is pushed or merged (publish)
         tested=judged if tested else "",  # and the one that merges without CI (review._green)
         tests=detail[:2_000],
         changed=changed[:60],
-        # The checks a merge of this very commit keeps, and the folder they guard from then on
-        # (review.settle); a merge of any other commit keeps none of them.
-        proved=checks.proved(said, detail),
-        proved_on=judged,
-        area=checks.area(changed),
+        proofs=proofs,
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
@@ -583,10 +585,10 @@ async def _adopt(deps: Deps, run: Run, project: Project, text: str) -> str | Non
                 "push it again and end with the summary and the link."
             )
         # Unread files: adopted and held, and judged before a merge (review._judge_head).
-        # The judge ran none of its checks, so its merge keeps no check: not one an earlier,
-        # refused version of the change passed (review.settle).
+        # The judge ran none of its checks: its head has no proof, so its merge keeps no
+        # check, not one an earlier, refused version of the change passed (review.settle).
         judged = "" if files is None else pull.head_oid
-        deps.store.save_run(run, adopt=number, judged=judged, proved=[])
+        deps.store.save_run(run, adopt=number, judged=judged, proofs=run.data.get("proofs") or {})
         return ""
     return None
 
