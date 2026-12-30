@@ -187,6 +187,7 @@ def _cli_seat(monkeypatch: pytest.MonkeyPatch, provider: str, seconds: float) ->
     from dodaios.google_cli.resolver import GoogleCli
 
     module: Any
+    cls: Any
     if provider == "claude-cli":
         module, cls, out = claude_cli, claude_cli.ClaudeCliBrain, b"answer"
         monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
