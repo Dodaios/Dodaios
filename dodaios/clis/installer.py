@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -93,6 +95,15 @@ def _build_script_download_command(url: str) -> list[str]:
     # command rather than a probe plus a decision.
     fetch = f"(curl -fsSL '{url}' || wget -qO- '{url}')"
     return ["sh", "-c", f"{fetch} | sh"]
+
+
+def command_line(argv: list[str]) -> str:
+    """``argv`` as one line for a shell of this system.
+
+    An install script is a pipeline inside a single argument. Joined with bare
+    spaces the outer shell reads that pipeline itself and stops at its syntax.
+    """
+    return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
 
 
 class CliInstaller:

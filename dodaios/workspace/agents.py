@@ -1090,12 +1090,10 @@ def install_command(name: str) -> str | None:
         chosen = available[0] if available else None
     if chosen in (None, "manual"):
         return None
-    from dodaios.clis.installer import CliInstaller
+    from dodaios.clis.installer import CliInstaller, command_line
 
     argv = CliInstaller().build_command(agent.spec, chosen)  # type: ignore[arg-type]
-    if not argv:
-        return None
-    return " ".join(argv)
+    return command_line(argv) if argv else None
 
 
 def coding_agents() -> list[WorkspaceAgent]:
