@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { NOTE_SURFACE, type LearnedChange, type Measurement } from "@/lib/selfImprovementApi";
 import { relativeTime } from "../selfBuild/shared";
 import { claimWords, isPolicy, policyProof, policySentence } from "./policy";
@@ -99,7 +100,14 @@ export function ChangeDetail({
           )
         ) : folio ? (
           <>
-            <p className="mt-2 text-2xl font-semibold tabular-nums text-foreground-strong" data-testid="si-detail-values">
+            {/* An order reads as names, a sentence long: it is set as text, a number as a figure. */}
+            <p
+              className={cn(
+                "mt-2 font-semibold tabular-nums text-foreground-strong",
+                Array.isArray(change.after) ? "text-base leading-relaxed" : "text-2xl",
+              )}
+              data-testid="si-detail-values"
+            >
               {folioValues(t, before, change.after, locale)}
             </p>
             <p className="mt-1 text-sm tabular-nums text-muted-foreground">
@@ -255,7 +263,12 @@ export function ChangeDetail({
               {change.admitted && (
                 <li>{fill(t("self_improvement.detail.date_admitted"), { date: new Date(change.admitted.ts_ms).toLocaleString(locale) })}</li>
               )}
-              <li>{fill(t("self_improvement.detail.date_since"), { date: new Date(change.since_ms).toLocaleString(locale) })}</li>
+              {/* A candidate is not in effect: it says when it was proposed. */}
+              <li>
+                {fill(t(change.state === "proposed" ? "self_improvement.detail.date_proposed" : "self_improvement.detail.date_since"), {
+                  date: new Date(change.since_ms).toLocaleString(locale),
+                })}
+              </li>
               {change.last_check && (
                 <li>{fill(t("self_improvement.detail.date_checked"), { date: new Date(change.last_check.ts_ms).toLocaleString(locale) })}</li>
               )}

@@ -145,6 +145,7 @@
       "dates": "Fechas",
       "date_admitted": "Aceptado: {date}",
       "date_since": "En vigor desde: {date}",
+      "date_proposed": "Propuesto: {date}",
       "date_checked": "Última comprobación: {date}",
       "measurement": "Medición",
       "note_unmeasured": "Aún sin medir: todavía no se puede saber si esta nota ayuda. Está en vigor hasta que la deshagas."

@@ -145,6 +145,7 @@
       "dates": "Dates",
       "date_admitted": "Let in: {date}",
       "date_since": "In effect since: {date}",
+      "date_proposed": "Proposed: {date}",
       "date_checked": "Last checked: {date}",
       "measurement": "Measurement",
       "note_unmeasured": "Not measured yet: nothing can tell yet whether this note helps. It is in effect until you take it back."

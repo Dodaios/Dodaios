@@ -145,6 +145,7 @@
       "dates": "日期",
       "date_admitted": "采纳：{date}",
       "date_since": "生效自：{date}",
+      "date_proposed": "提出于：{date}",
       "date_checked": "最近检查：{date}",
       "measurement": "测量",
       "note_unmeasured": "尚未测量：目前还无法判断这条笔记是否有帮助。在你撤回之前，它一直生效。"

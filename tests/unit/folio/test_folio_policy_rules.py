@@ -163,7 +163,7 @@ def test_a_learned_value_changes_what_the_choice_and_the_record_read(
     assert choose([due, still], now=START).proposal.id == "a"  # type: ignore[union-attr]
 
     cell = record.Cell("scout", "k", 1, outcomes=tuple(LETTERS[m] for m in "cccff"))
-    assert not cell.mastered
+    assert not cell.mastered and cell.to_json(0)["mastered_at"] is None, "as shipped"
     learned(rules, {"cell.mastered_span": 3, "cell.mastered_clean": 2})
     assert cell.mastered and cell.to_json(0)["mastered_at"] == {"clean": 2, "of": 3}
 

@@ -224,7 +224,8 @@ class Cell:
             **counts,
             "nudges": median(list(self.nudges)),
             "mastered": self.mastered,
-            #: What "mastered" means under the policy in effect: ``clean`` of the last ``of``.
+            #: What "mastered" means when a learned value moved it: ``clean`` of the last ``of``;
+            #: ``None`` while it is as shipped (:data:`MASTERED_CLEAN` of :data:`MASTERED_SPAN`).
             "mastered_at": _mastered_at(),
             "progress": self.progress(),
             "last": self.last(),
@@ -241,9 +242,10 @@ class Cell:
         ]
 
 
-def _mastered_at() -> dict[str, int]:
+def _mastered_at() -> dict[str, int] | None:
     rules = policy.current()
-    return {"clean": rules["cell.mastered_clean"], "of": rules["cell.mastered_span"]}
+    found = {"clean": rules["cell.mastered_clean"], "of": rules["cell.mastered_span"]}
+    return None if found == {"clean": MASTERED_CLEAN, "of": MASTERED_SPAN} else found
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:

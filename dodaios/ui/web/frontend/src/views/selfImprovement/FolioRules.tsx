@@ -70,14 +70,14 @@ export function rulesState(rules: FolioRules): string {
   return measure.low > 0 ? "better" : "worse";
 }
 
-/** The facts of the rules' row, without the time: one of them names where they stand. */
+/** The facts of the rules' row, without the time: where they stand first, so a narrow row cuts the counts, never that. */
 export function rulesFacts(t: T, rules: FolioRules): string[] {
   const state = rulesState(rules);
   if (state === "fixed") return [t("self_improvement.folio.fixed_short"), fill(t("self_improvement.folio.log"), rules.log)];
   if (state === "unmeasured") return [t("self_improvement.folio.unmeasured")];
   const measure = rules.measure as FolioMeasure;
   if (state === "guard") return [fill(t("self_improvement.folio.guard_short"), { ...measure.mastered })];
-  return [folioCounts(t, measure), folioCertainty(t, measure, measure.low, measure.high)].filter(Boolean);
+  return [folioCertainty(t, measure, measure.low, measure.high), folioCounts(t, measure)].filter(Boolean);
 }
 
 /** A value's state on this list: resting when it has no effect, else its change's state. */
@@ -194,7 +194,7 @@ export function FolioRulesSection({
               meta={
                 <Meta
                   testId="si-folio-change-meta"
-                  facts={[folioValue(t, change.after ?? change.default, locale), word]}
+                  facts={[word, folioValue(t, change.after ?? change.default, locale)]}
                   when={relativeTime(change.since_ms, locale, now)}
                 />
               }

@@ -145,6 +145,7 @@
       "dates": "Daten",
       "date_admitted": "Aufgenommen: {date}",
       "date_since": "In Kraft seit: {date}",
+      "date_proposed": "Vorgeschlagen: {date}",
       "date_checked": "Zuletzt geprüft: {date}",
       "measurement": "Messung",
       "note_unmeasured": "Noch nicht gemessen: Noch lässt sich nicht sagen, ob diese Notiz hilft. Sie ist in Kraft, bis du sie zurücknimmst."

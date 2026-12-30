@@ -1838,7 +1838,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "page-oldest-first",
         "policy",
         "policy.py",
-        'return sorted(changes, key=lambda c: c["since_ms"], reverse=True)',
+        'return sorted(changes, key=lambda c: (c["since_ms"], order[c["id"]]), reverse=True)',
         "return changes",
         (
             f"{_RULES}::test_the_page_lists_the_values_the_newest_first_and_one_that_rests_as_resting",

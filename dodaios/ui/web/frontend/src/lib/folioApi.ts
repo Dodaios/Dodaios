@@ -250,10 +250,10 @@ export interface FolioCell {
   declined: number;
   /** The median number of follow-up orders its runs needed. */
   nudges: number;
-  /** At least four of its last five runs merged unchanged (as shipped; `mastered_at` says it under the rules in effect). */
+  /** At least four of its last five runs merged unchanged, the newest too (as shipped; `mastered_at` says it when a learned value moved it). */
   mastered: boolean;
-  /** What "mastered" means under Folio's rules in effect: `clean` of its last `of` runs (absent on an older backend). */
-  mastered_at?: { clean: number; of: number };
+  /** What "mastered" means when a learned value of Folio's rules moved it: `clean` of its last `of` runs; null or absent while it is as shipped. */
+  mastered_at?: { clean: number; of: number } | null;
   progress: FolioProgress;
   /** Its last settled runs, the newest first, five at most. */
   last: FolioCellRun[];
@@ -701,6 +701,14 @@ function normalizeLast(raw: unknown): FolioCellRun[] {
     .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome, at_ms: count(run.at_ms) }));
 }
 
+/** What "mastered" means under a learned value: both counts whole and at least one, else as shipped (null). */
+function normalizeMasteredAt(raw: unknown): FolioCell["mastered_at"] {
+  const found = raw && typeof raw === "object" ? (raw as { clean?: unknown; of?: unknown }) : null;
+  const clean = count(found?.clean);
+  const of = count(found?.of);
+  return clean >= 1 && of >= clean ? { clean, of } : null;
+}
+
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {
   return {
     source: (text(raw.source) || "scout") as ProposalSource,
@@ -714,6 +722,7 @@ function normalizeCell(raw: Partial<FolioCell>): FolioCell {
     declined: count(raw.declined),
     nudges: count(raw.nudges),
     mastered: Boolean(raw.mastered),
+    mastered_at: normalizeMasteredAt(raw.mastered_at),
     progress: normalizeProgress((raw.progress ?? {}) as Partial<FolioProgress>),
     last: normalizeLast(raw.last),
     standing: raw.standing === "losing" || raw.standing === "resting" ? raw.standing : "",

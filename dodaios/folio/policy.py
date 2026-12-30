@@ -1601,7 +1601,9 @@ def _changes_shown(
                 else "",
             }
         )
-    return sorted(changes, key=lambda c: c["since_ms"], reverse=True)
+    # The newest first; of two in the same millisecond, the later recorded.
+    order = {c["id"]: n for n, c in enumerate(changes)}
+    return sorted(changes, key=lambda c: (c["since_ms"], order[c["id"]]), reverse=True)
 
 
 def overview(store: FolioStore, registry: SelfChangeRegistry | None) -> dict[str, Any]:

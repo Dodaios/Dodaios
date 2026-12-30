@@ -154,7 +154,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     const measure = await screen.findByTestId("si-folio-measure");
     expect(measure.dataset.state).toBe("unclear");
     expect(within(measure).getByTestId("si-folio-measure-meta").textContent).toBe(
-      "merged as built in 7 of 30 decisions drawn by lot, the fixed rule in 6 of 30 · not certain yet · 3 hours ago",
+      "not certain yet · merged as built in 7 of 30 decisions drawn by lot, the fixed rule in 6 of 30 · 3 hours ago",
     );
     expect(measure.textContent).not.toMatch(/points|%/);
 
@@ -168,7 +168,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].dataset.state).toBe("trial");
     expect(rows[0].textContent).toContain("Last runs a kind of work is judged mastered over");
-    expect(within(rows[0]).getByTestId("si-folio-change-meta").textContent).toBe("4 · On trial · 2 days ago");
+    expect(within(rows[0]).getByTestId("si-folio-change-meta").textContent).toBe("On trial · 4 · 2 days ago");
 
     // The counts and the log are in the rules' own detail; nothing is said beyond them.
     fireEvent.click(measure);
@@ -229,7 +229,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     const rows = await screen.findAllByTestId("si-folio-change");
     expect(rows.map((r) => r.dataset.changeId)).toEqual(["f1", "f0"]);
     expect(within(rows[1]).getByTestId("si-folio-change-meta").textContent).toBe(
-      "new work, then losing ground, then still being learned, then due again, then mastered, then flat · Kept · 5 days ago",
+      "Kept · new work, then losing ground, then still being learned, then due again, then mastered, then flat · 5 days ago",
     );
     expect(rows.every((r) => r.dataset.locked === "true")).toBe(true);
 
@@ -266,11 +266,14 @@ describe("Folio's own rules on the Self-improvement page", () => {
     expect(screen.queryAllByTestId("si-change-row")).toHaveLength(0);
     const [row] = screen.getAllByTestId("si-folio-change");
     expect(row.dataset.state).toBe("proposed");
-    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("4 · Waiting · yesterday");
+    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("Waiting · 4 · yesterday");
 
     fireEvent.click(row);
     const detail = await screen.findByTestId("si-change-detail");
     expect(within(detail).getByTestId("si-detail-folio-waiting").textContent).toContain("waits for decisions drawn by lot to tell");
+    // Not in effect, so it never says since when it is.
+    expect(detail.textContent).toContain("Proposed: ");
+    expect(detail.textContent).not.toContain("In effect since");
     expect(within(detail).queryByTestId("si-detail-undo")).toBeNull();
 
     fireEvent.click(within(detail).getByRole("button", { name: "Close" }));
@@ -339,7 +342,7 @@ describe("Folio's own rules on the Self-improvement page", () => {
     renderView();
     const [row] = await screen.findAllByTestId("si-folio-change");
     expect(row.dataset.state).toBe("resting");
-    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("11 · no effect in this version · 2 days ago");
+    expect(within(row).getByTestId("si-folio-change-meta").textContent).toBe("no effect in this version · 11 · 2 days ago");
     fireEvent.click(row);
     const rests = await screen.findByTestId("si-detail-folio-rests");
     expect(rests.textContent).toBe("cell.mastered_span must be 3 to 5, not 11");
