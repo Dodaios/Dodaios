@@ -1127,22 +1127,19 @@ class FolioStore:
         if trigger is not None:
             kept += ", trigger = ?"
             values.append(trigger)
-        with self._lock:
+        # The connection commits the transaction, or rolls all of it back on any error:
+        # then nothing of the merge is written, and the next look settles it.
+        with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                settled = self._conn.execute(
-                    "INSERT OR IGNORE INTO merges (run, head, at_ms) VALUES (?, ?, ?)",
-                    (run_id, head, now_ms()),
-                ).rowcount
-                if settled:
-                    self._conn.execute(
-                        f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
-                        [*values, *args],
-                    )
-            except BaseException:
-                self._conn.rollback()  # nothing of it is written: the next look settles it
-                raise
-            self._conn.commit()
+            settled = self._conn.execute(
+                "INSERT OR IGNORE INTO merges (run, head, at_ms) VALUES (?, ?, ?)",
+                (run_id, head, now_ms()),
+            ).rowcount
+            if settled:
+                self._conn.execute(
+                    f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                    [*values, *args],
+                )
         return bool(settled)
 
     def merges(self, run_id: str) -> list[str]:
