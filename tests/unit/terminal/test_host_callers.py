@@ -204,8 +204,10 @@ async def test_one_the_host_cannot_find_gets_nothing_done(
         def listed(here: tuple[str, int], there: tuple[str, int]) -> None:
             line = SimpleNamespace(laddr=here, raddr=there, status=status, pid=ended.pid)
             if leaves.startswith(("while the host has no", "after the list")):
-                short = {"files left": _no_files, "memory left": _no_memory}
-                fails = short.get(leaves[-10:], _gone)
+                fails = {
+                    "while the host has no files left": _no_files,
+                    "while the host has no memory left": _no_memory,
+                }.get(leaves, _gone)
                 monkeypatch.setattr(psutil.Process, "net_connections", fails)
                 monkeypatch.setattr(psutil, "net_connections", fails)
             elif leaves.endswith("program by program"):
