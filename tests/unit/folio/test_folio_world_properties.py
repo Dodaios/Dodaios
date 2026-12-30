@@ -19,6 +19,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from dodaios.folio import capability, goals, record
+from dodaios.folio.decisions import current, replay
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from tests.folio_world import claims, oracles, worlds
 from tests.folio_world.driver import Outage, Plan, Trace, World
@@ -144,6 +145,21 @@ def test_everything_moves_only_as_the_doc_allows(plan: Plan) -> None:
     assert claims.bets_kept(trace) == []
     assert claims.predictions_from_the_past(trace) == []
     assert claims.failures_leave_lessons(trace) == []
+
+
+@WORLDS
+@given(plans())
+def test_the_decision_log_replays_every_choice_of_any_world(plan: Plan) -> None:
+    """#2347: in any world, every run Folio chose by itself left its decision with all the
+    rule read, none the person sealed did; Folio's rule, replayed on the log, makes every
+    choice again, given the seed, and every one not drawn by lot without it."""
+    trace = World(plan).run()
+    log = claims.log_of(trace)
+    assert len(log) == len(claims.chosen(trace))
+    assert claims.decisions_logged(trace) == []
+    assert claims.replay_reproduces(trace) == []
+    counted = replay(current, log)
+    assert counted["rule"]["agree"] == sum(1 for d in log if not d.lot)
 
 
 # ------------------------------------------------------------------ over records

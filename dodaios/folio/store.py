@@ -19,7 +19,8 @@ how it ended (whether the person corrected it, how many follow-up orders it
 needed) is also kept in columns, so a cell's runs are counted over an index.
 
 The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
-creates and reads it on its own connection.
+creates and reads it on its own connection. So is ``decisions``, Folio's decision
+log, which belongs to :mod:`.decisions` and uses this store's connection.
 """
 
 from __future__ import annotations
