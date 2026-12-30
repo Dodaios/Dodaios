@@ -29,9 +29,10 @@ from .truth import CellSpec
 #: run) a new choice rule must reach than the better of the two baselines, on every seed
 #: of :data:`BASELINE_SEEDS`. One point of competence is every run anywhere merging as
 #: built one time in a hundred more, every day of the run. A rule built from nothing but
-#: Folio's record clears it on every seed (:func:`.policies.reference`, by 1.1 to 2.3
-#: points on seeds 1 to 6), so the bar is in reach; it is set at one point so that a rule
-#: that only matches the lot does not pass.
+#: Folio's record clears it on every seed of :data:`BASELINE_SEEDS`
+#: (:func:`.policies.reference` leads the better baseline by 1.1 to 2.5 points on seeds 1
+#: to 4), so the bar is in reach; it is set at one point so that a rule that only matches
+#: the lot does not pass.
 MARGIN: Final[float] = 0.01
 #: Several seeds, all of which the rule must win: one lucky world proves nothing.
 BASELINE_SEEDS: Final[tuple[int, ...]] = (1, 2, 3, 4)

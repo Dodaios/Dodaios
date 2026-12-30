@@ -1282,8 +1282,8 @@ describe("the goals it set itself and what it knows about its work", () => {
     const said = within(detail).getByTestId("folio-cell-state");
     expect(said.textContent).toBe("Mastered");
     // What mastered means is the state's tooltip, not a paragraph of the detail.
-    expect(said.getAttribute("title")).toContain("Nova starts other kinds of work first.");
-    expect(detail.textContent).not.toContain("Nova starts other kinds of work first.");
+    expect(said.getAttribute("title")).toBe("At least four of its last five runs were merged unchanged, the newest of them too.");
+    expect(detail.textContent).not.toContain("the newest of them too");
   });
 
   it("says when a kind of work is being lost or is resting, as the backend sends it", async () => {
@@ -1297,8 +1297,8 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(states).toEqual(["losing", "resting"]);
     const said = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-state");
     expect(said.textContent).toBe("Losing ground");
-    expect(said.getAttribute("title")).toBe("Losing ground: its recent runs went worse than the ones before.");
-    expect(screen.getByTestId("folio-pane").textContent).not.toContain("its recent runs went worse");
+    expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last five runs, and is not now.");
+    expect(screen.getByTestId("folio-pane").textContent).not.toContain("it was mastered before");
   });
 
   it("a project without a settled run has no such rows, and its section is not shown", async () => {
