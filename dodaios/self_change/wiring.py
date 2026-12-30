@@ -113,6 +113,24 @@ def _install_params(data_dir: Path) -> Any:
         return None
 
 
+def _install_folio_policy(data_dir: Path) -> Any:
+    """Make the learned values of Folio's rules the ones Folio reads (one small file).
+
+    A file that cannot be opened costs the learned values for this run (Folio's fixed
+    rules apply), never the start.
+    """
+    from dodaios.folio import policy
+
+    try:
+        return policy.install(data_dir)
+    except (OSError, ValueError, TypeError):  # a folder it cannot look into: defaults apply
+        log.warning(
+            "Folio's learned rule values could not be loaded; defaults apply", exc_info=True
+        )
+        policy.install(None)
+        return None
+
+
 def install(
     data_dir: Path, config: Any, loop_of: Any = lambda: None, *, publish: Any = None
 ) -> SelfChangeRegistry:
@@ -125,10 +143,16 @@ def install(
     from dodaios.rsi.policy import store_for
 
     # Coding policies (``[rsi]``): versions, diff and rollback like every self-change.
-    registry.register_handler(Surface.CODING_POLICY, store_for(data_dir))
+    try:
+        registry.register_handler(Surface.CODING_POLICY, store_for(data_dir))
+    except Exception:  # broad-except: one bad file must not switch off the others' gate
+        log.warning("coding policies could not be loaded; none is changed this run", exc_info=True)
     learned = _install_params(data_dir)
     if learned is not None:
         registry.register_handler(Surface.PARAMETER, learned)
+    folio_rules = _install_folio_policy(data_dir)
+    if folio_rules is not None:
+        registry.register_handler(Surface.FOLIO_POLICY, folio_rules)
     registry.register_reverter(_LESSON_PREFIX, _revert_lesson)
     set_current(registry)
     return registry
@@ -155,7 +179,7 @@ def mirror_build(registry: SelfChangeRegistry, record: Any) -> None:
                 State.LIVE,
             )
         ):
-            registry.store.move(existing.id, State.REVERTED, actor="self-build", note="undone")
+            registry.move_external(existing.id, State.REVERTED, actor="self-build", note="undone")
         return
     surface = _KIND_SURFACE.get(kind)
     if surface is None:

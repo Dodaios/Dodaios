@@ -62,8 +62,8 @@ EXPECTED_BOOT_ORDER = [
 # Twelve added route groups and twelve retired groups relative to the prior base,
 # plus the IDE debugger's group (/api/agentic-ide/debug), mounted before the IDE's own,
 # plus the first-screen snapshot and its late-part route beside /api/ui/bootstrap.
-EXPECTED_ROUTE_COUNT = 137
-EXPECTED_ROUTE_DIGEST = "7c0c16e59f3b4d5b9dfe9e4c6f4732966ce566c99f41d54f427f190ddab32f76"
+EXPECTED_ROUTE_COUNT = 131
+EXPECTED_ROUTE_DIGEST = "b445b5dd8422ae74b6547bbee59cbc9d09b256573131c5df71625c3dd1747203"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:

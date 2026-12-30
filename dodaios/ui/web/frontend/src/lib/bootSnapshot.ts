@@ -35,6 +35,7 @@ export function firstScreenReads(): string[] {
     "/api/onboarding/state",
     "/api/jarvis-agent/status",
     "/api/agentic-ide/projects",
+    "/api/agent-chat/thread-groups",
     "/api/agentic-ide/workspaces",
     "/api/agent-chat/lead",
     "/api/agent-chat/attention",

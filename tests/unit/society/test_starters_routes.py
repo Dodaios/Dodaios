@@ -1,7 +1,6 @@
-"""Starters install through the normal create path on every runtime and seat.
+"""Starters install through the normal create path on every seat.
 
-Headless: no keys, no network. The external runtimes' setup is faked, so a
-Hermes or OpenClaw agent is created exactly as the dialog would create it.
+Headless: no keys, no network.
 """
 
 from __future__ import annotations
@@ -19,19 +18,6 @@ from dodaios.tasks.store import TaskStore
 from dodaios.ui.web.society_routes import router
 
 
-@pytest.fixture
-def ensured(monkeypatch) -> list[str]:
-    from dodaios.agent_runtimes import manager
-
-    calls: list[str] = []
-
-    async def _ensure(runtime: str, *args, **kwargs):
-        calls.append(runtime)
-
-    monkeypatch.setattr(manager, "ensure", _ensure)
-    return calls
-
-
 def _client(tmp_path: Path, task_store: TaskStore | None = None):
     runtime = SocietyRuntime(tmp_path, seed_starter_team=False)
     app = FastAPI()
@@ -43,14 +29,11 @@ def _client(tmp_path: Path, task_store: TaskStore | None = None):
     return TestClient(app), runtime
 
 
-#: (seat, expected runner) — brain/API seat, the Claude and Codex CLIs, and
-#: the two ACP runtimes.
+#: Brain/API seat, the Claude and Codex CLIs.
 SEATS = [
-    ({"provider": "openai", "model": "gpt-5.2"}, None),
-    ({"provider": "claude-api", "account_id": "subscription"}, None),
-    ({"provider": "openai-codex"}, None),
-    ({"provider": "openai", "runtime": "hermes"}, "hermes-cli"),
-    ({"provider": "openai", "runtime": "openclaw"}, "openclaw-cli"),
+    {"provider": "openai", "model": "gpt-5.2"},
+    {"provider": "claude-api", "account_id": "subscription"},
+    {"provider": "openai-codex"},
 ]
 
 
@@ -69,10 +52,8 @@ def test_gallery_lists_every_starter(tmp_path: Path):
     )
 
 
-@pytest.mark.parametrize("seat,runner", SEATS, ids=lambda v: str(v))
-def test_every_starter_creates_an_agent_on_every_runtime(
-    tmp_path: Path, ensured: list[str], seat: dict, runner: str | None
-):
+@pytest.mark.parametrize("seat", SEATS, ids=lambda v: str(v))
+def test_every_starter_creates_an_agent_on_every_seat(tmp_path: Path, seat: dict):
     client, runtime = _client(tmp_path)
     with client:
         try:
@@ -85,7 +66,6 @@ def test_every_starter_creates_an_agent_on_every_runtime(
                 body = res.json()
                 agent = body["agent"]
                 assert agent["provider"] == seat["provider"]
-                assert agent["runtime"] == seat.get("runtime", "jarvis")
                 assert agent["approval_mode"] == "bypass"
                 assert agent["approval_rules"]["always_allow"] == []
                 assert agent["approval_rules"]["require_approval"] == list(
@@ -96,19 +76,14 @@ def test_every_starter_creates_an_agent_on_every_runtime(
                 resolved = resolve_runner(
                     agent["provider"],
                     surface="society",
-                    runtime="" if agent["runtime"] == "jarvis" else agent["runtime"],
                     account_id=agent.get("account_id", ""),
                 )
                 assert resolved != "unknown"
-                if runner:
-                    assert resolved == runner
         finally:
             client.portal.call(runtime.close)
-    if seat.get("runtime"):
-        assert set(ensured) == {seat["runtime"]}
 
 
-def test_install_applies_name_tools_and_companion(tmp_path: Path, ensured: list[str]):
+def test_install_applies_name_tools_and_companion(tmp_path: Path):
     client, runtime = _client(tmp_path)
     companion = {"shape": "drop", "color": "#c9a227"}
     with client:

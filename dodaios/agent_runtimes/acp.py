@@ -1,14 +1,11 @@
 """Client side of one Agent Client Protocol (ACP) prompt turn.
 
 ACP is JSON-RPC 2.0 over the agent process' stdio, one JSON object per line
-(https://agentclientprotocol.com). Hermes (``hermes acp``) and OpenClaw
-(``openclaw acp``) both speak it, and it is the interface their projects
-version and document for embedding hosts — which is why Jarvis drives them
-through it instead of their CLI flags or internal APIs: an upstream update
-keeps working as long as the protocol does.
+(https://agentclientprotocol.com). Devin and Antigravity threads run over it:
+an upstream update keeps working as long as the protocol does.
 
 One :class:`AcpTurn` drives one process from handshake to the prompt's
-response (a warm process, ``warm.Lease``, starts at the session or the prompt):
+response:
 
 1. ``initialize`` (protocol version + client capabilities),
 2. ``session/load`` of the stored conversation, or ``session/new``,
@@ -35,7 +32,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import (
@@ -51,14 +48,14 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
 )
 from dodaios.agent_chat.terminal_activity import TerminalActivity, terminal_fields
-from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
-    has_meaningful_usage,
     is_plausible_context,
     normalize_usage,
 )
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
+from dodaios.trust.hard_limits import may_touch_a_limit
+from dodaios.trust.hooks import refusal_without_card
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +85,7 @@ _STOPPED_EARLY: Final[dict[str, str]] = {
     "cancelled": "The turn was cancelled before it finished.",
 }
 
-#: ``mcp_<server>_<tool>`` (Hermes), ``<server>__<tool>`` and
+#: ``mcp_<server>_<tool>``, ``<server>__<tool>`` and
 #: ``<server>.<tool>`` spellings of a tool on this app's own MCP server, per
 #: name that server is registered under. Normalised to the
 #: ``mcp__<server>__<tool>`` form the society checkpoints and quests read.
@@ -100,12 +97,8 @@ _OWN_TOOL_PREFIXES: Final[tuple[tuple[str, str], ...]] = tuple(
 _IDENTIFIER: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][\w.:-]{0,120}$")
 
 #: What a ``cancelled`` stop reason means when this client never sent
-#: ``session/cancel``: the runtime ended the run on its own (OpenClaw does so
-#: for a run that failed before its reply).
+#: ``session/cancel``: the runtime ended the run on its own.
 _ENDED_BY_RUNTIME: Final[str] = "The runtime ended the run before it finished."
-
-#: Replies a runtime keeps out of the chat on purpose (OpenClaw's silent tokens).
-_SILENT_REPLY: Final[re.Pattern[str]] = re.compile(r"^\W*(NO_REPLY|HEARTBEAT_OK)\W*$")
 
 #: Reasoning effort levels from lightest to deepest, for snapping onto narrower ladders.
 _EFFORT_ORDER: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
@@ -123,6 +116,20 @@ class AcpIO(Protocol):
         ...
 
 
+#: Stands for the control key in a hosted turn's record, which can reach the disk
+#: (the turn host's spool); a key in a file is a key in every backup (AP-12).
+_KEY_PLACEHOLDER: Final[str] = "{dodaios-control-key}"
+
+
+def _swap_key(values: Mapping[str, Any], *, stored: bool) -> dict[str, str]:
+    """``values`` with the control key as its placeholder, or back again."""
+    from dodaios.core.control_key import get_control_key
+
+    key = get_control_key() or ""
+    old, new = (key, _KEY_PLACEHOLDER) if stored else (_KEY_PLACEHOLDER, key)
+    return {str(k): str(v).replace(old, new) if old else str(v) for k, v in values.items()}
+
+
 def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
     servers: list[McpServer] = []
     for raw in raw_servers or ():
@@ -132,10 +139,10 @@ def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
             McpServer(
                 name=str(raw.get("name") or ""),
                 url=str(raw.get("url") or ""),
-                headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
+                headers=_swap_key(raw.get("headers") or {}, stored=False),
                 command=str(raw.get("command") or ""),
                 args=[str(a) for a in (raw.get("args") or ())],
-                env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
+                env=_swap_key(raw.get("env") or {}, stored=False),
             )
         )
     return servers
@@ -146,15 +153,9 @@ def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
     return str(value) if value else None
 
 
-def _opt_dict(data: Mapping[str, Any], key: str) -> dict[str, Any] | None:
-    value = data.get(key)
-    return dict(value) if isinstance(value, Mapping) else None
-
-
 def _acp_turn_from_hosted_meta(
     cls: type[AcpTurn], turn_id: str, data: Mapping[str, Any]
 ) -> AcpTurn:
-    raw_window = data.get("context_window")
     return cls(
         turn_id=turn_id,
         cwd=str(data.get("cwd") or ""),
@@ -163,12 +164,8 @@ def _acp_turn_from_hosted_meta(
         mcp_servers=_mcp_servers_from_meta(data.get("mcp_servers")),
         auto_allow=bool(data.get("auto_allow")),
         auto_deny=bool(data.get("auto_deny")),
-        always_ask=bool(data.get("always_ask")),
         client_name=str(data.get("client_name") or "dodaios"),
         client_version=str(data.get("client_version") or ""),
-        report_session=_opt_str(data, "report_session"),
-        session_meta=_opt_dict(data, "session_meta"),
-        prompt_meta=_opt_dict(data, "prompt_meta"),
         mode=str(data.get("mode") or ""),
         model=str(data.get("model") or ""),
         effort=str(data.get("effort") or ""),
@@ -176,7 +173,6 @@ def _acp_turn_from_hosted_meta(
         idle_limit=bool(data.get("idle_limit", True)),
         sign_in_hint=str(data.get("sign_in_hint") or ""),
         runner=str(data.get("runner") or ""),
-        context_window=int(raw_window) if isinstance(raw_window, int) else None,
         context_model=str(data.get("context_model") or ""),
     )
 
@@ -393,38 +389,11 @@ class AcpTurn:
     auto_allow: bool = False
     #: Refuse every permission request without asking (Plan mode: read only).
     auto_deny: bool = False
-    #: "Always ask": an "allow always" answer allows this one call only.
-    always_ask: bool = False
-    #: Native tools the person allowed for the rest of the chat ("allow
-    #: always" on a native tool's card, :meth:`native_permission`). Shared
-    #: with the chat, which owns the set.
+    #: Tools the person allowed for good on a card while the agent was told "once"
+    #: (:meth:`_always`): answered here for the rest of the turn.
     native_always: set[str] = field(default_factory=set)
-    #: The answers the model gateway gave this turn, ``(text, tool calls)``
-    #: oldest first (``gateway.turn_replies``). OpenClaw's bridge streams a
-    #: turn's later messages as offsets into the previous one, cutting their
-    #: start off; the shown text is repaired from these.
-    reply_texts: Callable[[], list[tuple[str, int]]] | None = None
     client_name: str = "dodaios"
     client_version: str = ""
-    #: What the chat stores as its vendor session instead of the ACP session
-    #: id (OpenClaw addresses the conversation by a fixed session key).
-    report_session: str | None = None
-    #: A warm process (``warm.Lease``) answered ``initialize`` already: its
-    #: result, so the turn starts at the session instead of the handshake.
-    initialized: dict[str, Any] | None = None
-    #: The ACP session already open in that process with this turn's
-    #: parameters: the turn goes straight to ``session/prompt``.
-    open_session: str = ""
-    #: ``_meta`` of ``session/new`` / ``session/load`` (OpenClaw: which
-    #: Gateway session, and whether to reset it) and of ``session/prompt``
-    #: (OpenClaw: this prompt's thinking level).
-    session_meta: dict[str, Any] | None = None
-    prompt_meta: dict[str, Any] | None = None
-    #: Replies the runtime posts as the assistant's message when the turn
-    #: failed before any model call (OpenClaw: an unsupported thinking level,
-    #: an interruption). The first group of a match is the reason; such a
-    #: reply ends the turn as an error instead of showing as the answer.
-    failure_replies: tuple[re.Pattern[str], ...] = ()
     #: The session mode this turn must run in. It is set, and confirmed by the
     #: agent, before the prompt is sent; otherwise nothing is sent.
     mode: str = ""
@@ -443,14 +412,10 @@ class AcpTurn:
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
     #: Optional callback receiving native titles from ``session_info_update``.
     on_title: Callable[[str], None] | None = None
-    #: Coding-agent runner name (``agy-cli``, ``devin-cli``, ``hermes-cli``, ``openclaw-cli``).
+    #: Coding-agent runner name (``agy-cli``, ``devin-cli``).
     runner: str = ""
-    #: Known context window size from the runtime route, if any.
-    context_window: int | None = None
     #: Model id reported in ``context_usage`` when not switching via ACP ``_plan_model``.
     context_model: str = ""
-    #: Optional gateway usage snapshot ``() -> (usage, ctx_used, ctx_window, model)``.
-    usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
     #: Inline ``(mime, base64)`` image blocks attached when ``promptCapabilities.image`` is true.
     image_blocks: list[tuple[str, str]] = field(default_factory=list)
 
@@ -467,13 +432,11 @@ class AcpTurn:
     saw_result: bool = False
     stop_reason: str = ""
     emitted_tool_ids: set[str] = field(default_factory=set)
-    #: The runtime answered ``session/prompt`` with a result: its process and
-    #: the Gateway behind it work, whatever the turn's own outcome.
-    prompt_answered: bool = False
     #: Shared live usage/context tracker synced with ``UsageWatch`` and stream chunks.
     usage_tracker: LiveUsageTracker | None = field(default=None, init=False)
 
     # --- what the agent announced in ``initialize`` ---
+    initialized: dict[str, Any] | None = field(default=None, init=False)
     agent_name: str = ""
     agent_version: str = ""
     can_load: bool = False
@@ -494,10 +457,7 @@ class AcpTurn:
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
     _spawn_tools: set[str] = field(default_factory=set, init=False)
-    _failure_reply: str = field(default="", init=False)
     _cancel_sent: bool = field(default=False, init=False)
-    #: Text was shown after the last tool call (``_flush_text``).
-    _text_since_tool: bool = field(default=False, init=False)
     #: The agent's to-do list as it was last told, and how often it was told.
     _plan: list[dict[str, str]] = field(default_factory=list, init=False)
     _plan_calls: int = field(default=0, init=False)
@@ -509,31 +469,18 @@ class AcpTurn:
 
     def place_remote(self, cwd: str) -> None:
         """Bind session/new and session/load to the actual host before initialize."""
-        if self.initialized is not None or self.open_session:
-            raise ValueError("A warm runtime cannot be moved to another computer.")
+        if self.initialized is not None:
+            raise ValueError("A running agent cannot be moved to another computer.")
         self.cwd = cwd
         # The local process's stdio commands and loopback URLs are not
         # transferable. Remote tools have their own authenticated bridge.
         self.mcp_servers = []
 
     def opening_frame(self) -> str:
-        """The first request, written as soon as the process is there.
-
-        ``initialize`` for a fresh process. On a warm one (``initialized``)
-        the session request, or ``session/prompt`` straight away when the
-        session is already open.
-        """
-        if self.initialized is None:
-            return frame_line(
-                initialize_request(_INITIALIZE_ID, self.client_version, self.client_name)
-            )
-        self._take_initialize(self.initialized)
-        if self.open_session:
-            self._acp_session = self.open_session
-            self.vendor_session = self.report_session or self._acp_session
-            return frame_line(self._prompt_request())
-        request = self._session_request()
-        return frame_line(request) if request is not None else ""
+        """``initialize``, written as soon as the process is there."""
+        return frame_line(
+            initialize_request(_INITIALIZE_ID, self.client_version, self.client_name)
+        )
 
     def to_hosted_meta(self) -> dict[str, Any]:
         """Serializable turn config so a restarted app can rebuild this state."""
@@ -545,21 +492,17 @@ class AcpTurn:
                 {
                     "name": server.name,
                     "url": server.url,
-                    "headers": dict(server.headers),
+                    "headers": _swap_key(server.headers, stored=True),
                     "command": server.command,
                     "args": list(server.args),
-                    "env": dict(server.env),
+                    "env": _swap_key(server.env, stored=True),
                 }
                 for server in self.mcp_servers
             ],
             "auto_allow": self.auto_allow,
             "auto_deny": self.auto_deny,
-            "always_ask": self.always_ask,
             "client_name": self.client_name,
             "client_version": self.client_version,
-            "report_session": self.report_session,
-            "session_meta": dict(self.session_meta) if self.session_meta else None,
-            "prompt_meta": dict(self.prompt_meta) if self.prompt_meta else None,
             "mode": self.mode,
             "model": self.model,
             "effort": self.effort,
@@ -567,7 +510,6 @@ class AcpTurn:
             "idle_limit": self.idle_limit,
             "sign_in_hint": self.sign_in_hint,
             "runner": self.runner,
-            "context_window": self.context_window,
             "context_model": self.context_model,
         }
 
@@ -614,9 +556,12 @@ class AcpTurn:
 
     def _session_params(self) -> dict[str, Any]:
         servers = self.mcp_servers
-        if self.supported_mcp_only and not self.can_http_mcp:
+        if self.can_http_mcp:
+            # A server with both transports needs no process of its own here.
+            servers = [replace(s, command="") if s.url and s.command else s for s in servers]
+        elif self.supported_mcp_only:
             servers = [server for server in servers if server.command]
-        return session_params(self.cwd, servers, self.session_meta)
+        return {"cwd": self.cwd, "mcpServers": [server.to_acp() for server in servers]}
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
         info = res["agentInfo"] if isinstance(res.get("agentInfo"), dict) else {}
@@ -655,8 +600,6 @@ class AcpTurn:
             "sessionId": self._acp_session,
             "prompt": prompt_blocks,
         }
-        if self.prompt_meta:
-            params["_meta"] = dict(self.prompt_meta)
         return _request(_PROMPT_ID, "session/prompt", params)
 
     def _signed_out(self, error: dict[str, Any] | None) -> bool:
@@ -801,7 +744,8 @@ class AcpTurn:
         # the same work order again, including while replaying hosted input.
         if self.saw_result or (rid == _INITIALIZE_ID and self.initialized is not None):
             return
-        error = obj.get("error") if isinstance(obj.get("error"), dict) else None
+        sent = obj.get("error")  # any non-null value is a refusal, also a bare text
+        error = sent if isinstance(sent, dict) or sent is None else {"message": str(sent)}
         result = obj.get("result")
         if rid == _INITIALIZE_ID:
             if error is not None:
@@ -823,9 +767,8 @@ class AcpTurn:
     async def _on_session(self, error: dict[str, Any] | None, result: Any, io: AcpIO) -> None:
         """The session is open, or could not be opened."""
         self._replaying = False
-        # Hermes answers an unknown id with an empty result ({}), the
-        # spec with null or an error; a real load always describes the
-        # session (models, modes, _meta).
+        # An unknown id is answered with null, an error or an empty result;
+        # a real load always describes the session (models, modes, _meta).
         if error is not None or (self.resume and not result):
             if self._signed_out(error):
                 self._fail(self.sign_in_hint)
@@ -840,7 +783,7 @@ class AcpTurn:
         if not self._acp_session:
             self._fail("ACP session/new returned no session id")
             return
-        self.vendor_session = self.report_session or self._acp_session
+        self.vendor_session = self._acp_session
         self._capture_session_model(res)
         problem = self._plan_setup(res)
         if problem:
@@ -869,21 +812,15 @@ class AcpTurn:
             self._fail(hint or _error_text(error))
             return
         res = result if isinstance(result, dict) else {}
-        self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
         usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
         if usage_ev is not None:
             await io.emit(usage_ev)
-        await self._sync_gateway_usage(io)
         tracker = self._tracker()
         if not tracker.prefer_watcher_context:
             ctx_ev = tracker.finish_context_event()
             if ctx_ev is not None:
                 await io.emit(ctx_ev)
-        if self._failure_reply:
-            self._fail(self._failure_reply.strip())
-            return
-        await self._show_lost_final(io)
         early = _STOPPED_EARLY.get(self.stop_reason, "")
         if self.stop_reason == "cancelled" and not self._cancel_sent:
             early = _ENDED_BY_RUNTIME
@@ -947,73 +884,40 @@ class AcpTurn:
         name = self._tool_names.get(call_id) or _tool_name(call)
         args = call["rawInput"] if isinstance(call.get("rawInput"), dict) else {}
         summary = str(call.get("title") or name)[:200]
-        if self.auto_deny:
-            decision = "deny"
-        elif self.auto_allow:
-            decision = "allow"
-        else:
+        decision = self._answer_without_card(name, args)
+        if not decision:
             await self._flush_text(io)
             decision = await io.ask(call_id, name, args, summary)
-            if decision == "allow_always" and self.always_ask:
-                decision = "allow"
-        wanted: tuple[str, ...]
-        if decision == "allow_always":
-            wanted = ("allow_always", "allow_once")
-        elif decision == "allow":
-            wanted = ("allow_once", "allow_always")
-        elif decision == "deny":
-            wanted = ("reject_once", "reject_always")
-        else:
-            return {"outcome": "cancelled"}
-        for kind in wanted:
+            if decision == "allow_always":
+                decision = self._always(name)
+        for kind in _ANSWER_KINDS.get(decision, ()):
             if by_kind.get(kind):
                 return {"outcome": "selected", "optionId": by_kind[kind]}
         return {"outcome": "cancelled"}
 
-    async def native_permission(
-        self,
-        io: AcpIO,
-        call_id: str,
-        name: str,
-        args: dict[str, Any],
-        title: str = "",
-        *,
-        read_only: bool = False,
-    ) -> str:
-        """Decide one native tool call the runtime cannot ask about itself.
+    def _always(self, name: str) -> str:
+        """What the agent hears of an "always" on the card.
 
-        OpenClaw relays only exec approvals over ACP; its file tools (write,
-        edit, apply_patch) are asked about here instead, by Dodaios' gate
-        plugin in the Gateway (``openclaw_gate``). The chat's stance decides
-        as for ``session/request_permission``: Bypass allows, Plan refuses,
-        anything else shows the approval card on the tool's row. A reading
-        tool (``read_only``) runs freely, also in Plan, and asks in "Always
-        ask" only. Returns ``allow`` / ``allow_always`` / ``deny`` / ``cancel``.
+        Only this once for a connected tool that may touch a hard limit. The agent would
+        never ask about it again, whatever it is to do next: it is remembered here instead.
         """
-        if read_only and (self.auto_allow or not self.always_ask):
+        if may_touch_a_limit(name):
+            self.native_always.add(name)
             return "allow"
+        return "allow_always"
+
+    def _answer_without_card(self, name: str, args: dict[str, Any]) -> str:
+        """The stance's own answer, ``""`` when the person is asked. Bypass sends no secret."""
         if self.auto_deny:
             return "deny"
-        if self.auto_allow:
-            return "allow"
-        if name in self.native_always and not self.always_ask:
-            return "allow"
-        call_id = call_id or uuid.uuid4().hex
-        await self._flush_text(io)
-        if call_id not in self.emitted_tool_ids:
-            # The approval card sits on a tool row; give it one.
-            await self._tool_start(
-                {"toolCallId": call_id, "title": title or name, "rawInput": args,
-                 "_meta": {"toolName": name}},
-                io,
-            )
-        summary = str(title or name)[:200]
-        decision = await io.ask(call_id, self._tool_names.get(call_id) or name, args, summary)
-        if decision == "allow_always":
-            if self.always_ask:
+        if self.auto_allow or name in self.native_always:
+            from dodaios.agent_chat.approval_bridge import rules_never_cover
+
+            if refusal_without_card(name, args):
+                return "deny"
+            if self.auto_allow or not rules_never_cover(name, args, self.cwd):
                 return "allow"
-            self.native_always.add(name)
-        return decision
+        return ""
 
     # ----------------------------------------------------------------- updates
 
@@ -1026,15 +930,6 @@ class AcpTurn:
         if not text:
             return
         await self._flush_thought(io)
-        if self._failure_reply:
-            # The rest of a failure notice that arrived in several chunks.
-            self._failure_reply += text
-            return
-        reason = _failure_reason(text, self.failure_replies)
-        if reason:
-            # The runtime's own failure notice, not the model's answer.
-            self._failure_reply = reason
-            return
         if not self._text_id:
             self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
         self._text_parts.append(text)
@@ -1083,6 +978,7 @@ class AcpTurn:
                 await io.emit(ev)
         elif kind == "config_option_update":
             self._capture_session_model(update)
+            await self._on_mode_option(update, io)
         elif kind == "plan":
             await self._on_todo_list(update, io)
         elif kind == "available_commands_update":
@@ -1149,6 +1045,18 @@ class AcpTurn:
                 "so Dodaios stopped it."
             )
 
+    async def _on_mode_option(self, update: dict[str, Any], io: AcpIO) -> None:
+        """The newer way to report the mode: a config option of category ``mode``."""
+        sent = update.get("configOptions")
+        for item in sent if isinstance(sent, list) else []:
+            if not isinstance(item, dict) or "mode" not in (item.get("category"), item.get("id")):
+                continue
+            offered = item.get("options")
+            values = [o.get("value") for o in offered or [] if isinstance(o, dict)]
+            if self.mode in values:  # else it names its modes in another way
+                await self._on_mode({"currentModeId": item.get("currentValue")}, io)
+            return
+
     async def _on_todo_list(self, update: dict[str, Any], io: AcpIO) -> None:
         # The agent's to-do list, whole on every update: told as a list
         # call when it changed, so the thread shows it as a checklist.
@@ -1179,10 +1087,9 @@ class AcpTurn:
             else (raw_args if isinstance(raw_args, dict) else {})
         )
         if not args and (path := _location_path(update)):
-            # Hermes sends no input for its own file tools, only where they act.
+            # Some agents send no input for their own file tools, only where they act.
             args = {"path": path}
         self.emitted_tool_ids.add(call_id)
-        self._text_since_tool = False
         self._tool_names[call_id] = name
         self._tool_started[call_id] = time.perf_counter()
         await io.emit(
@@ -1312,71 +1219,12 @@ class AcpTurn:
         self._text_id = ""
         if not text.strip():
             return
-        text = self._repaired(text)
         self.emitted_text = True
-        self._text_since_tool = True
         self.result_text = text
         await io.emit(
             make_event(
                 "assistant_text",
                 {"turn_id": self.turn_id, "message_id": message_id, "text": text},
-            )
-        )
-
-    def _replies(self) -> list[tuple[str, int]]:
-        if self.reply_texts is None:
-            return []
-        try:
-            return list(self.reply_texts())
-        except Exception:  # noqa: BLE001 — a repair never decides more than the shown text
-            log.debug("acp: model replies unreadable", exc_info=True)
-            return []
-
-    def _repaired(self, streamed: str) -> str:
-        """``streamed`` with a start the runtime's stream cut off put back.
-
-        OpenClaw's bridge sends each message of a turn as the part beyond the
-        length of the text it sent before, so a later message (after a tool
-        call, or its own "isolated finalization" pass) arrives without its
-        first characters. The model gateway saw the whole answer: a streamed
-        text that is the end of a longer answer of this turn is that answer.
-        """
-        shown = streamed.strip()
-        for text, _calls in reversed(self._replies()):
-            whole = text.strip()
-            if whole == shown:
-                return streamed
-            if len(whole) > len(shown) and whole.endswith(shown):
-                return whole
-        return streamed
-
-    async def _show_lost_final(self, io: AcpIO) -> None:
-        """The turn's final answer when the runtime's stream dropped it whole.
-
-        A final message no longer than the text streamed before it arrives as
-        nothing at all (the same offset fault as :meth:`_repaired`). When the
-        turn's last answer came after the last tool call and nothing was shown
-        since, it is shown here.
-        """
-        if self._text_since_tool or not self.emitted_tool_ids:
-            return
-        final = ""
-        for text, calls in reversed(self._replies()):
-            if calls:
-                return  # the last model call asked for a tool: no answer followed
-            if text.strip():
-                final = text.strip()
-                break
-        if not final or _SILENT_REPLY.match(final):
-            return
-        message_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
-        self.emitted_text = True
-        self._text_since_tool = True
-        self.result_text = final
-        await io.emit(
-            make_event(
-                "assistant_text",
-                {"turn_id": self.turn_id, "message_id": message_id, "text": final},
             )
         )
 
@@ -1418,7 +1266,6 @@ class AcpTurn:
             self.usage_tracker = LiveUsageTracker(
                 turn_id=self.turn_id,
                 runner=self.runner,
-                context_window=self.context_window,
                 context_model=reported_model,
             )
         else:
@@ -1427,8 +1274,6 @@ class AcpTurn:
                 self.usage_tracker.runner = self.runner
             if reported_model and not self.usage_tracker.context_model:
                 self.usage_tracker.context_model = reported_model
-            if self.context_window and not self.usage_tracker.context_window:
-                self.usage_tracker.context_window = self.context_window
         return self.usage_tracker
 
     def _capture_session_model(self, payload: dict[str, Any]) -> None:
@@ -1446,31 +1291,6 @@ class AcpTurn:
 
     async def _emit_stream_usage(self, chars: int, io: AcpIO) -> None:
         ev = self._tracker().note_stream_chars(chars)
-        if ev is not None:
-            await io.emit(ev)
-        await self._sync_gateway_usage(io)
-
-    async def _sync_gateway_usage(self, io: AcpIO) -> None:
-        if self.usage_snapshot is None:
-            return
-        try:
-            gw_usage, ctx_used, ctx_win, gw_model = self.usage_snapshot()
-        except Exception:  # broad-except: telemetry snapshot never fails a turn
-            log.debug("acp: gateway usage snapshot unreadable", exc_info=True)
-            return
-        if not gw_usage and ctx_used <= 0:
-            return
-        tracker = self._tracker()
-        if has_meaningful_usage(gw_usage):
-            for k, v in gw_usage.items():
-                if v > self.usage.get(k, 0):
-                    self.usage[k] = v
-        ev = tracker.note_cumulative_usage(
-            gw_usage,
-            model=gw_model or self.context_model or self.model,
-            context_used=ctx_used or None,
-            context_window=ctx_win or self.context_window,
-        )
         if ev is not None:
             await io.emit(ev)
 
@@ -1504,7 +1324,7 @@ class AcpTurn:
         ctx_win = (
             int(size_raw)
             if isinstance(size_raw, int | float) and not isinstance(size_raw, bool) and size_raw > 0
-            else self.context_window
+            else None
         )
         ctx_used = (
             int(used_raw)
@@ -1566,11 +1386,20 @@ class AcpTurn:
         self.saw_result = True
 
 
+#: A card's answer -> the agent's options that say it, the best one first. An
+#: answer without one cancels the request.
+_ANSWER_KINDS: Final[dict[str, tuple[str, ...]]] = {
+    "allow_always": ("allow_always", "allow_once"),
+    "allow": ("allow_once", "allow_always"),
+    "deny": ("reject_once", "reject_always"),
+}
+
+
 def _tool_name(update: dict[str, Any]) -> str:
     """Best tool name an ACP tool call carries.
 
     ACP has no tool-name field; agents put it in ``_meta`` or use it as the
-    ``title`` for tools they do not render specially (Hermes does both for
+    ``title`` for tools they do not render specially (some do both for
     MCP tools). A descriptive title falls back to the tool ``kind``.
     """
     meta = update["_meta"] if isinstance(update.get("_meta"), dict) else {}
@@ -1603,40 +1432,11 @@ def _location_path(update: dict[str, Any]) -> str:
     return ""
 
 
-def _failure_reason(text: str, patterns: tuple[re.Pattern[str], ...]) -> str:
-    """The reason in ``text`` when it is one of the runtime's failure replies ("" otherwise)."""
-    stripped = text.strip()
-    for pattern in patterns:
-        match = pattern.match(stripped)
-        if match:
-            return (match.group(1) if match.groups() else stripped).strip()
-    return ""
-
-
 def _error_text(error: dict[str, Any]) -> str:
     message = str(error.get("message") or "error")
     data = error.get("data")
-    if isinstance(data, dict):
-        # Hermes' ACP SDK nests this local configuration failure under
-        # details. Translate only the known numeric contract; never expose
-        # arbitrary upstream details (which may contain provider bodies).
-        detail = str(data.get("details") or "")
-        bounds = re.search(
-            r"context window of ([\d,]+) tokens, which is below the minimum "
-            r"([\d,]+) required by Hermes Agent\.", detail,
-        )
-        if bounds:
-            actual, minimum = bounds.groups()
-            return (
-                f"Hermes requires at least {minimum} context tokens; this model has {actual}. "
-                "Increase the model context in Settings or choose a model with a larger window."
-            )
-        # A Gateway UNAVAILABLE reply behind the SDK's generic wrapper: the
-        # known conditions as a reason, never the reply itself.
-        if known := gateway_unavailable_reason(detail):
-            return known
     if isinstance(data, str) and data:
-        return gateway_unavailable_reason(data) or f"{message}: {data}"
+        return f"{message}: {data}"
     if isinstance(data, dict) and data.get("message"):
         return f"{message}: {data['message']}"
     return message
@@ -1680,16 +1480,6 @@ def initialize_request(
             "clientInfo": {"name": client_name, "version": client_version or "0"},
         },
     }
-
-
-def session_params(
-    cwd: str, mcp_servers: list[McpServer], meta: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """``session/new`` / ``session/load`` parameters."""
-    params: dict[str, Any] = {"cwd": cwd, "mcpServers": [s.to_acp() for s in mcp_servers]}
-    if meta:
-        params["_meta"] = dict(meta)
-    return params
 
 
 def frame_line(frame: dict[str, Any]) -> str:

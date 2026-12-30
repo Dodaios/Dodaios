@@ -91,6 +91,25 @@ def test_note_remembers_in_the_vault_and_asks_back_once(tmp_path, monkeypatch) -
         vault.close()
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "I need to pick up my HIV medication on Friday",
+        "I have to send the election results article to Tom on Friday",
+        "I have to call Frau Krebs on Friday",
+    ],
+)
+def test_a_promise_on_a_private_topic_is_kept_out_of_mind_and_still_asked_back(
+    tmp_path, monkeypatch, said: str
+) -> None:
+    vault = MemoryVault(tmp_path / "vault.db")
+    monkeypatch.setattr(open_loops, "_vault", lambda: vault)
+    assert open_loops.note_user_text(said) == 1
+    [memory] = vault.list()
+    assert memory.due_at and (memory.sensitivity == "sensitive") is ("HIV" in said)
+    assert "HIV" not in vault.profile_block()
+
+
 def test_without_a_vault_nothing_happens(monkeypatch) -> None:
     monkeypatch.setattr(open_loops, "_vault", lambda: None)
     assert open_loops.note_user_text("I'll call Max tomorrow.") == 0

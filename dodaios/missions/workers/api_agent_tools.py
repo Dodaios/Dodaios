@@ -36,7 +36,10 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import urlsplit
 
+from dodaios.core.inline_programs import INLINE_PROGRAM_FLAGS, SHELLS, STARTERS, program_name
+from dodaios.core.process_tree import descendants, kill_each, session_groups
 from dodaios.missions.isolation.job_object import WindowsJobObject
+from dodaios.safety.bypass import app_program_env
 
 from .process_utils import create_worker_subprocess, resolve_node_executable
 
@@ -144,7 +147,9 @@ WORKER_TOOL_SPECS: tuple[dict[str, Any], ...] = (
             "Run one program directly in the workspace and return stdout and stderr. "
             "This is not a shell: provide the executable name and each argument "
             "separately. Shell chaining, redirection, inline code, absolute paths "
-            "outside the workspace, and parent traversal are unsupported."
+            "outside the workspace, and parent traversal are unsupported. So are programs "
+            "that start another one (timeout, xargs, npx, uvx, pnpm exec, yarn exec): run a "
+            "package script instead, such as npm run build."
         ),
         "input_schema": {
             "type": "object",
@@ -183,61 +188,48 @@ _DEFAULT_COMMAND_TIMEOUT = 120.0
 _MAX_COMMAND_TIMEOUT = 600.0
 _MIN_COMMAND_TIMEOUT = 0.1
 _COMMAND_STOP_GRACE_S = 0.25
+_OUTPUT_DRAIN_S = 2.0
 _MAX_COMMAND_ARGS = 256
 _MAX_COMMAND_ARG_CHARS = 8_192
 _MAX_COMMAND_TOTAL_CHARS = 65_536
 
 # A direct process runner has no reason to launch a shell. Blocking every common
 # spelling also keeps a model from reintroducing shell evaluation indirectly.
-_SHELL_PROGRAMS = frozenset(
-    {
-        "bash",
-        "busybox",
-        "cmd",
-        "cmd.exe",
-        "command",
-        "csh",
-        "dash",
-        "env",
-        "env.exe",
-        "fish",
-        "ksh",
-        "powershell",
-        "powershell.exe",
-        "pwsh",
-        "pwsh.exe",
-        "pythonw",
-        "pythonw.exe",
-        "sh",
-        "setsid",
-        "tcsh",
-        "wsl",
-        "wsl.exe",
-        "zsh",
-    }
-)
+_SHELL_PROGRAMS = SHELLS | STARTERS | {"pythonw"}
+# Project tools that start the program named after them: ``uv run pytest``.
+_RUNNERS = frozenset("bundle conda hatch pdm pipenv poetry uv".split())
 
-# Inline program flags turn an interpreter into another unreviewable command
-# string. Script files and ``python -m <module>`` remain available for tests and
-# builds, but the script/module must be named explicitly in argv.
-_INLINE_PROGRAM_FLAGS: dict[str, frozenset[str]] = {
-    "node": frozenset({"-e", "--eval", "-p", "--print"}),
-    "node.exe": frozenset({"-e", "--eval", "-p", "--print"}),
-    "perl": frozenset({"-e", "-E"}),
-    "py": frozenset({"-c"}),
-    "py.exe": frozenset({"-c"}),
-    "python": frozenset({"-c"}),
-    "python.exe": frozenset({"-c"}),
-    "python3": frozenset({"-c"}),
-    "python3.exe": frozenset({"-c"}),
-    "ruby": frozenset({"-e"}),
-}
+# Subcommands that fetch or start another program. npm also takes short forms.
+_PACKAGE_EXEC = {"npm": {"exe", "exec", "explore", "x"}, "bun": {"x"}} | dict.fromkeys(
+    ("pnpm", "yarn"), {"dlx", "exec"}
+)
+# Git accepts a shortened long option: ``--upload-p=<command>`` is ``--upload-pack``.
+_GIT_STARTS_PROGRAM = re.compile(
+    r"-c(?:$|[\w.-]+=)|--(?:conf|exe|extc|open|rec(?![ou])|up(?!d))|alias\.|ext::|.*=!",
+    re.IGNORECASE,
+)
+_GIT_PROGRAM_LETTERS = {"clone": "-u", "difftool": "-x", "grep": "-O", "rebase": "-x"}
 
 _PATH_VALUE_OPTION = re.compile(
     r"^(?:--?(?:chdir|cwd|directory|git-dir|output|prefix|root|target|work-tree))=(.*)$",
     re.IGNORECASE,
 )
 _COMPACT_PATH_OPTION = re.compile(r"^(?:-[ILo]|/F[deo])(.+)$", re.IGNORECASE)
+# ``-C/etc``, ``-xf/etc`` and ``-C../x``, but not ``-rrequirements/dev.txt`` or ``-ihttps://host``.
+_LETTERS_AND_A_PATH = re.compile(
+    # The letters of ``tar -xvzf/etc/a.tgz`` and ``curl -sSLo/etc/x``.
+    r"^-(?:[a-z]{1,3}|(?-i:[Acdrtux][aBhijJklmoOpPsSUvwWzZ]*f|[fkLsSv]+o))"
+    r"(/[^/]+.*|(?:~|\.\.)(?:[\\/].*)?|[a-z]:[\\/](?![\\/]).*)$",
+    re.IGNORECASE,
+)
+# ``-C/``, ``-xC//``, ``-itv/:/host``; the ``-d/`` of cut is a separator.
+_ROOT_BEHIND_A_LETTER = re.compile(r"^-(?=(?:[a-z]*C/+$|[a-z]*v/[^:]*:))[a-zC]+(/.*)")
+
+_NAMED_VALUE = re.compile(  # ``if=/path``, ``PREFIX=~/path``
+    r"^[A-Za-z_][\w.-]*=(/[^/].*|[~.].*|[A-Za-z]:[\\/].*)$"
+)
+# Only they read a path that way: to ``docker run -e A=/x`` or a script it is text.
+_READS_NAMED_VALUES = frozenset({"dd", "gmake", "make", "mingw32-make", "nmake", "scons"})
 
 # Only process-launch essentials cross into a local command. In particular no
 # provider/API credential, keyring selector, cloud token, or user PYTHONPATH is
@@ -294,6 +286,40 @@ class CommandPolicyError(ValueError):
     """Raised when a requested process cannot cross the worker boundary."""
 
 
+def _takes_inline_program(program: str, args: Sequence[str]) -> bool:
+    """Whether an interpreter is given program text instead of a file or module."""
+    flag = INLINE_PROGRAM_FLAGS.get(program_name(program))
+    if flag is None:
+        return False
+    after_option = False
+    for arg in args:  # its own options end at the script or module
+        if flag.match(arg):
+            return True
+        if arg.startswith("-m") or not (arg.startswith("-") or after_option):
+            return False
+        after_option = arg.startswith("-")  # the next word can be a value
+    return False
+
+
+def _subcommands(args: Sequence[str]) -> set[str]:
+    """The word that names the subcommand, or both candidates when an option leads."""
+    words = [arg.casefold() for arg in args if not arg.startswith("-")]
+    return set(words[: 2 if args[:1] and args[0].startswith("-") else 1])
+
+
+def _git_starts_program(args: Sequence[str]) -> bool:
+    """Whether git gets configuration, an alias or an option that names a program."""
+    words, subcommands = {arg.casefold() for arg in args}, _subcommands(args)
+    letters = tuple(_GIT_PROGRAM_LETTERS.get(word, "\0") for word in subcommands)
+    return (
+        "config" in words
+        or "filter-branch" in subcommands
+        or {"submodule", "foreach"} <= words  # ``git grep foreach`` only looks for the word
+        or {"bisect", "run"} <= words
+        or any(_GIT_STARTS_PROGRAM.match(arg) or arg.startswith(letters) for arg in args)
+    )
+
+
 def _safe_path(worktree: Path, rel: str) -> Path:
     """Resolve ``rel`` inside ``worktree``; reject any escape.
 
@@ -310,8 +336,23 @@ def _safe_path(worktree: Path, rel: str) -> Path:
     return target
 
 
-def _validate_command_path(value: str, *, worktree: Path) -> None:
-    """Reject direct and option-embedded paths that can leave ``worktree``."""
+def _path_behind_letters(value: str, worktree: Path) -> str | None:
+    """The path in ``-C/etc`` or ``-xf../a``. ``-ka/b`` is a word: there is no ``/b``."""
+    if root := _ROOT_BEHIND_A_LETTER.match(value):
+        return root.group(1)
+    match = _LETTERS_AND_A_PATH.match(value)
+    path = match.group(1) if match else None
+    # Asked below the worktree: on Windows ``/b`` lies on the drive the command runs on.
+    if path and path.startswith("/") and not os.path.lexists(worktree / ("/" + path.split("/")[1])):
+        return None
+    return path
+
+
+def _validate_command_path(value: str, *, worktree: Path, named_values: bool = False) -> None:
+    """Reject direct and option-embedded paths that can leave ``worktree``.
+
+    ``named_values``: whether ``name=/value`` can be a path for this program.
+    """
     if not value:
         return
     if "\x00" in value or "\r" in value or "\n" in value:
@@ -325,8 +366,12 @@ def _validate_command_path(value: str, *, worktree: Path) -> None:
         # Treat every GNU-style ``--option=/path`` value as a possible path,
         # not only the common names above. Unknown tools invent option names.
         candidate = value.split("=", 1)[1]
+    elif letters_path := _path_behind_letters(value, worktree):
+        candidate = letters_path
     else:
-        compact_match = _COMPACT_PATH_OPTION.match(value)
+        compact_match = _COMPACT_PATH_OPTION.match(value) or (
+            _NAMED_VALUE.match(value) if named_values else None
+        )
         if compact_match:
             candidate = compact_match.group(1)
 
@@ -380,8 +425,8 @@ def _validated_command(
     ):
         raise CommandPolicyError("program must be an executable name from PATH, not a path")
 
-    normalized = executable.casefold()
-    if normalized in _SHELL_PROGRAMS:
+    command_name = program_name(executable)
+    if command_name in _SHELL_PROGRAMS:
         raise CommandPolicyError(
             f"unsupported command {executable!r}: shell and command-wrapper "
             "programs are not available; "
@@ -409,37 +454,34 @@ def _validated_command(
             f"command arguments must total at most {_MAX_COMMAND_TOTAL_CHARS} characters"
         )
 
-    inline_flags = _INLINE_PROGRAM_FLAGS.get(normalized, frozenset())
-    if any(arg in inline_flags for arg in argv):
+    # ``uv run python -c``: a program that a runner starts is held to the same rule.
+    if _takes_inline_program(executable, argv) or (
+        command_name in _RUNNERS
+        and {"exec", "run"} & set(argv)
+        and any(
+            program_name(arg) in SHELLS or _takes_inline_program(arg, argv[i:])
+            for i, arg in enumerate(argv, start=1)
+        )
+    ):
         raise CommandPolicyError(
             f"unsupported command {executable!r}: inline program text is disabled; "
             "run a workspace script or module instead"
         )
-    command_name = Path(normalized).stem
     if command_name == "find" and any(
-        arg.casefold() in {"-exec", "-execdir", "--exec"} for arg in argv
+        arg.casefold() in {"-exec", "-execdir", "--exec", "-ok", "-okdir"} for arg in argv
     ):
         raise CommandPolicyError("unsupported command: find execution actions are disabled")
-    if command_name == "git":
-        lowered = tuple(arg.casefold() for arg in argv)
-        if "config" in lowered or "-c" in lowered or any(
-            arg.startswith("--config-env")
-            or (arg.startswith("-c") and "=" in arg)
-            or arg.startswith("--exec-path")
-            or arg.startswith("alias.")
-            or "=!" in arg
-            for arg in lowered
-        ):
-            raise CommandPolicyError(
-                "unsupported command: git configuration and executable aliases are disabled"
-            )
-    if command_name in {"npm", "npx"}:
-        subcommand = argv[0].casefold() if argv else ""
-        if command_name == "npx" or subcommand in {"exec", "x"}:
-            raise CommandPolicyError(
-                "unsupported command: package-exec wrappers are disabled; use a "
-                "reviewed workspace package script"
-            )
+    if command_name == "git" and _git_starts_program(argv):
+        raise CommandPolicyError(
+            "unsupported command: git configuration, executable aliases and options "
+            "that start another program are disabled"
+        )
+    package_exec = _PACKAGE_EXEC.get(command_name, set())
+    if command_name in {"npx", "bunx"} or _subcommands(argv) & package_exec:
+        raise CommandPolicyError(
+            "unsupported command: package-exec wrappers are disabled; use a "
+            "reviewed workspace package script"
+        )
     if command_name in {"curl", "wget"}:
         lowered = tuple(arg.casefold() for arg in argv)
         blocked_options = {"--config", "-k", "--input-file", "-i"}
@@ -460,7 +502,9 @@ def _validated_command(
             )
 
     for arg in argv:
-        _validate_command_path(arg, worktree=worktree)
+        _validate_command_path(
+            arg, worktree=worktree, named_values=command_name in _READS_NAMED_VALUES
+        )
     return executable, argv
 
 
@@ -574,7 +618,7 @@ def _command_environment(
             env[key] = safe_value
             env[key.casefold()] = safe_value
     env.update(_copy_ca_environment(raw_env, runtime_dir=runtime_dir))
-    return env
+    return app_program_env(env)
 
 
 def _resolve_program(program: str, env: Mapping[str, str]) -> tuple[str, tuple[str, ...]]:
@@ -633,6 +677,12 @@ def _resolve_program(program: str, env: Mapping[str, str]) -> tuple[str, tuple[s
     return resolved, ()
 
 
+def _write_new(path: Path, text: str) -> None:
+    """Write a file that must not exist yet: earlier commands can write to its folder."""
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def _prepare_windows_gated_launch(
     executable: str,
     args: Sequence[str],
@@ -676,12 +726,12 @@ def _prepare_windows_gated_launch(
     launch_dir = runtime_dir / "windows-launch"
     launch_dir.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex
-    script_path = launch_dir / "contained-command.ps1"
+    script_path = launch_dir / f"contained-command-{token}.ps1"
     payload_path = launch_dir / f"payload-{token}.txt"
     gate_path = launch_dir / f"gate-{token}"
     with contextlib_suppress(FileNotFoundError):
         gate_path.unlink()
-    script_path.write_text(_WINDOWS_GATE_SCRIPT, encoding="utf-8")
+    _write_new(script_path, _WINDOWS_GATE_SCRIPT)
     payload_path.write_text(
         "".join(
             base64.b64encode(word.encode("utf-8")).decode("ascii") + "\n"
@@ -729,26 +779,24 @@ def _prepare_posix_gated_launch(
     launch_dir = runtime_dir / "posix-launch"
     launch_dir.mkdir(parents=True, exist_ok=True)
     token = uuid.uuid4().hex
-    script_path = launch_dir / "contained-command.sh"
+    script_path = launch_dir / f"contained-command-{token}.sh"
     gate_path = launch_dir / f"gate-{token}"
     with contextlib_suppress(FileNotFoundError):
         gate_path.unlink()
-    script_path.write_text(_POSIX_GATE_SCRIPT, encoding="ascii")
+    _write_new(script_path, _POSIX_GATE_SCRIPT)
     return [str(shell), str(script_path), str(gate_path), executable, *args], gate_path
 
 
-async def _read_limited(stream: asyncio.StreamReader | None) -> str:
-    """Drain a process stream while retaining only bounded UTF-8 output."""
+async def _read_limited(stream: asyncio.StreamReader | None, kept: bytearray) -> None:
+    """Drain a process stream into ``kept``, which holds a bounded part of it."""
     if stream is None:
-        return ""
-    kept = bytearray()
+        return
     while True:
         chunk = await stream.read(4096)
         if not chunk:
             break
         if len(kept) < _MAX_OUTPUT_CHARS:
             kept.extend(chunk[: _MAX_OUTPUT_CHARS - len(kept)])
-    return bytes(kept).decode("utf-8", errors="replace")
 
 
 async def _wait_for_exit(proc: asyncio.subprocess.Process, timeout_s: float = 2.0) -> None:
@@ -784,16 +832,22 @@ async def _terminate_posix_group(proc: asyncio.subprocess.Process) -> None:
     """Terminate the process session created by ``create_worker_subprocess``."""
     import signal  # noqa: PLC0415
 
-    with contextlib_suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(proc.pid, signal.SIGTERM)
+    def signal_session(number: int) -> None:
+        for group in session_groups(proc.pid):
+            with contextlib_suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(group, number)
+
+    # A detached child has a session of its own; it is found only while its parent lives.
+    children = descendants(proc.pid) if proc.returncode is None else []
+    signal_session(signal.SIGTERM)
     try:
         await asyncio.wait_for(proc.wait(), timeout=_COMMAND_STOP_GRACE_S)
     except TimeoutError:
         pass
     # The leader may already have exited while a background grandchild still
-    # owns the group, so always attempt the final group kill.
-    with contextlib_suppress(ProcessLookupError, PermissionError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    # owns a group, so always attempt the final kill.
+    signal_session(signal.SIGKILL)
+    kill_each(children)
     await _wait_for_exit(proc)
 
 
@@ -863,8 +917,9 @@ async def _run_command(
             runtime_dir=runtime_dir,
         )
     proc: asyncio.subprocess.Process | None = None
-    stdout_task: asyncio.Task[str] | None = None
-    stderr_task: asyncio.Task[str] | None = None
+    stdout_task: asyncio.Task[None] | None = None
+    stderr_task: asyncio.Task[None] | None = None
+    stdout, stderr = bytearray(), bytearray()
     timed_out = False
     try:
         proc = await create_worker_subprocess(
@@ -911,8 +966,8 @@ async def _run_command(
             # The fixed launcher cannot start the target before this exact line.
             gate_path.write_text("go", encoding="ascii")  # noqa: ASYNC240
 
-        stdout_task = asyncio.create_task(_read_limited(proc.stdout))
-        stderr_task = asyncio.create_task(_read_limited(proc.stderr))
+        stdout_task = asyncio.create_task(_read_limited(proc.stdout, stdout))
+        stderr_task = asyncio.create_task(_read_limited(proc.stderr, stderr))
         try:
             await asyncio.wait_for(proc.wait(), timeout=timeout_s)
         except TimeoutError:
@@ -930,9 +985,10 @@ async def _run_command(
             elif proc is not None:
                 await _terminate_posix_group(proc)
 
-        stdout = await stdout_task
-        stderr = await stderr_task
-        output = (stdout + stderr)[:_MAX_OUTPUT_CHARS]
+        # Bounded: a detached process that keeps the pipe open must not hold the answer.
+        await asyncio.wait({stdout_task, stderr_task}, timeout=_OUTPUT_DRAIN_S)
+        output = stdout.decode("utf-8", "replace") + stderr.decode("utf-8", "replace")
+        output = output[:_MAX_OUTPUT_CHARS]
         if timed_out:
             return (f"Command timed out after {timeout_s:g}s", True)
         returncode = proc.returncode
@@ -1023,6 +1079,8 @@ def execute_worker_tool(
         return (f"Missing required argument: {exc}", True)
     except OSError as exc:
         return (f"OS error: {exc}", True)
+    except (ValueError, RuntimeError) as exc:  # a NUL byte, a loop of links, half a character
+        return (f"Invalid argument: {exc}", True)
 
 
 async def execute_worker_tool_async(
@@ -1060,6 +1118,8 @@ async def execute_worker_tool_async(
         return (f"Missing required argument: {exc}", True)
     except OSError as exc:
         return (f"OS error: {exc}", True)
+    except (ValueError, RuntimeError) as exc:  # a loop of links in the path of an argument
+        return (f"Invalid argument: {exc}", True)
 
 
 _WRITE_TOOLS = frozenset({"Write", "Edit"})

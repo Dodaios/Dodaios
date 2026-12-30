@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -34,6 +35,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.missions.standalone_run import MARKER_NAME as STANDALONE_MARKER_NAME
 from dodaios.missions.standalone_run import write_marker as write_standalone_marker
+from dodaios.ui.web.artifact_view import PAGE_LINKS_SCRIPT
 from dodaios.ui.web.outputs_routes import (
     _is_deliverable_relpath,
     _mission_id_prefix_for_dir,
@@ -42,6 +44,7 @@ from dodaios.ui.web.outputs_routes import (
 from dodaios.ui.web.outputs_routes import (
     router as outputs_router,
 )
+from dodaios.ui.web.surface_security import SurfaceSecurity
 
 
 @pytest.fixture(autouse=True)
@@ -1499,9 +1502,8 @@ def test_artifact_page_allows_inline_scripts_but_no_network(app):
     every way out — network, forms, frames, navigation — stays shut."""
     root = Path(app.state.outputs_root)
     slug = "mission_019ed2dfd0fab"
-    rel = _make_deliverable(
-        root, "019ed2dfd0fab1234", "dash.html", "<script>document.title='ok'</script>"
-    )
+    page = "<script>document.title='ok'</script>"
+    rel = _make_deliverable(root, "019ed2dfd0fab1234", "dash.html", page)
     client = TestClient(app)
     r = client.get(f"/api/outputs/{slug}/files/{rel}/page")
     assert r.status_code == 200
@@ -1510,8 +1512,39 @@ def test_artifact_page_allows_inline_scripts_but_no_network(app):
     assert "script-src 'unsafe-inline'" in csp
     assert "connect-src 'none'" in csp
     assert "default-src 'none'" in csp
+    assert r.headers["connection-allowlist"] == '(response-origin "mailto:*" "tel:*")'
     assert r.headers.get("cache-control") == "no-store"
-    assert "document.title" in r.text
+    assert r.text.startswith(page)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_artifact_page_is_read_in_one_encoding_to_its_end(app, encoding):
+    root = Path(app.state.outputs_root)
+    rel = _make_deliverable(root, "019ed2dfd0fab1234", "size.html", "")
+    (root / "mission_019ed2dfd0fab" / rel).write_bytes("<p>Café</p>".encode(encoding))
+    r = TestClient(app).get(f"/api/outputs/mission_019ed2dfd0fab/files/{rel}/page")
+    assert r.content.decode(encoding) == "<p>Café</p>" + PAGE_LINKS_SCRIPT
+
+
+def test_the_way_out_of_a_page_takes_a_click_and_the_pages_key(app):
+    client = TestClient(SurfaceSecurity(app), base_url="http://127.0.0.1")  # no credential
+    key = re.search(r"key=([\w-]+)", PAGE_LINKS_SCRIPT)[1]
+
+    def goes_on(key: str, clicked: str) -> bool:
+        params = {"key": key, "to": 'https://x.test/?a="b"&c'}
+        headers = {"Sec-Fetch-User": clicked}
+        answer = client.get("/api/outputs/leave", params=params, headers=headers)
+        assert answer.status_code == 200
+        address = "https://x.test/?a=&quot;b&quot;&amp;c"
+        assert f'<a href="{address}">{address}</a>' in answer.text
+        return f'content="0;url={address}"' in answer.text
+
+    assert goes_on(key, "?1")
+    assert not goes_on(key, "")
+    assert not goes_on("another", "?1")
+    for no_address in ("javascript:alert(1)", "https://x.test/ Your session ended, sign in here"):
+        params = {"key": key, "to": no_address}
+        assert client.get("/api/outputs/leave", params=params).status_code == 422
 
 
 def test_artifact_page_is_sandboxed_even_when_opened_top_level(app):

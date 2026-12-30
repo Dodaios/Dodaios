@@ -35,6 +35,7 @@ and never trusts the client's idea of it.
 from __future__ import annotations
 
 import difflib
+import json
 import logging
 import os
 import re
@@ -44,14 +45,20 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.agent_chat.plan_review import is_plan_tool
-from dodaios.core.redact import redact_secrets
+from dodaios.core.redact import cap_text, redact_request
 from dodaios.trust.hard_limits import (
+    ANYONE,
     action_of,
+    addresses_in,
     bare_tool,
     command_of,
+    decoded_text,
+    fields_of,
     hard_limit_for,
     is_outbound,
     recipients_of,
+    texts_of,
+    written_to,
 )
 
 log = logging.getLogger(__name__)
@@ -76,6 +83,7 @@ DRAFT_CLASSES: Final[frozenset[str]] = frozenset(
 _FIELD_CHARS: Final[int] = 20_000
 _LIST_ITEMS: Final[int] = 50
 _DIFF_LINES: Final[int] = 120
+_DIFF_LINE_CHARS: Final[int] = 400
 _DIFF_READ_BYTES: Final[int] = 400_000
 #: The longest text an inline edit may carry.
 EDIT_CHARS: Final[int] = 100_000
@@ -135,7 +143,7 @@ _WRITE_TOOLS: Final[frozenset[str]] = frozenset(
     {"write", "write_file", "create_file", "overwrite_file"}
 )
 _EDIT_TOOLS: Final[frozenset[str]] = frozenset(
-    {"edit", "edit_file", "str_replace", "str_replace_editor", "multiedit"}
+    {"edit", "edit_file", "str_replace", "str_replace_editor", "multiedit", "notebookedit"}
 )
 _SHELL_TOOLS: Final[frozenset[str]] = frozenset(
     {
@@ -153,7 +161,9 @@ _SHELL_TOOLS: Final[frozenset[str]] = frozenset(
         "society_sandbox",
     }
 )
-_PATH_KEYS: Final[tuple[str, ...]] = ("file_path", "path", "filePath", "target_file", "filename")
+_PATH_KEYS: Final[tuple[str, ...]] = (
+    "file_path", "path", "filePath", "target_file", "filename", "notebook_path"
+)
 _ATTACHMENT_KEYS: Final[tuple[str, ...]] = ("attachments", "attachment", "files")
 _PAYMENT_KEYS: Final[tuple[str, ...]] = (
     "amount",
@@ -193,13 +203,29 @@ def _text(value: Any) -> str:
 
 
 def _clip(value: str) -> str:
-    return redact_secrets(value)[:_FIELD_CHARS]
+    return redact_request(value)[:_FIELD_CHARS]
 
 
 def _people(raw: Any) -> list[str]:
-    from dodaios.trust.hard_limits import _values  # one reading of "who", shared
+    return addresses_in(raw)[0][:_LIST_ITEMS]  # one reading of "who", shared
 
-    return _values(raw)[:_LIST_ITEMS]
+
+def _receivers(name: str, args: dict[str, Any]) -> list[str]:
+    """Who the call writes to, else what it says under a name nobody knows here."""
+    tool = "".join(written_to(name, {}))
+    said = [one.removeprefix(tool).strip() for one in written_to(name, args)]
+    return (recipients_of(name, args) or [one for one in said if one])[:_LIST_ITEMS]
+
+
+def _deeper(args: dict[str, Any], *names: str) -> str:
+    """The text a call says further inside (``{"body": {"Message": {"Subject": ...}}}``)."""
+    fields = [(key, value) for key, value in fields_of(args) if value]
+    for name in names:
+        for value in [value for key, value in reversed(fields) if key == name]:
+            said = [text for _, text in texts_of(value, skip=lambda key: key.endswith("type"))]
+            if said:
+                return "\n".join(decoded_text(text) or text for text in said)
+    return ""
 
 
 def _first_present(args: dict[str, Any], keys: tuple[str, ...]) -> str:
@@ -371,7 +397,7 @@ def class_of(name: str, args: dict[str, Any]) -> str:
         return "calendar"
     if low in _DELETE_FILE_TOOLS or verb == "delete_file":
         return "file_delete"
-    if _is_share_call(low, verb):
+    if _is_share_call(low, verb or low):
         return "share"
     if is_outbound(name, args):
         return _outbound_class(low, verb, args)
@@ -442,6 +468,23 @@ def _mail_draft_meta(
     }
 
 
+def _mail_addresses(
+    name: str, args: dict[str, Any], is_send: bool, known: Callable[[str], bool]
+) -> list[dict[str, Any]]:
+    fields: list[dict[str, Any]] = []
+    for key in _ADDR_KEYS_MAIL:
+        people = _people(args.get(key))
+        editable = is_send
+        if key == "to" and is_send and not set(_ADDR_KEYS_MAIL) & set(args):
+            # Named somewhere deeper it is shown, but an edit would not reach it.
+            people = _receivers(name, args)
+            editable = not people
+        if people or (is_send and key in ("to", "cc")):
+            items = [{"text": _clip(p), "new": not known(p)} for p in people]
+            fields.append(_field(key, "people", arg=key, items=items, editable=editable))
+    return fields
+
+
 def _mail(
     name: str, args: dict[str, Any], cwd: str, known: Callable[[str], bool]
 ) -> dict[str, Any]:
@@ -453,17 +496,18 @@ def _mail(
     sender_value = _text(args.get("from")) or (senders[0]["address"] if senders else "")
     if is_send and (sender_value or senders):
         fields.append(_field("from", "text", arg="from", value=sender_value, editable=True))
-    for key in _ADDR_KEYS_MAIL:
-        people = _people(args.get(key))
-        if people or (is_send and key in ("to", "cc")):
-            items = [{"text": _clip(p), "new": not known(p)} for p in people]
-            fields.append(_field(key, "people", arg=key, items=items, editable=is_send))
+    fields += _mail_addresses(name, args, is_send, known)
     if not is_send:
         fields.append(_field("message_id", "text", value=_text(args.get("message_id"))))
-    if _first_present(args, ("subject",)) or is_send:
-        fields.append(_field("subject", "text", value=_text(args.get("subject")), editable=is_send))
-    if "body" in args or is_send:
-        fields.append(_field("body", "multiline", value=_text(args.get("body")), editable=is_send))
+    for key, kind, names in (
+        ("subject", "text", ("subject",)),
+        ("body", "multiline", ("body", "content", "text", "html", "raw")),
+    ):
+        value = _text(args.get(key))
+        inside = "" if value else _deeper(args, *names)
+        if value or is_send:
+            editable = is_send and not inside
+            fields.append(_field(key, kind, value=value or inside, editable=editable))
     attachments = _attachments(args)
     if attachments:
         items = [{"text": a, "new": False} for a in attachments]
@@ -501,15 +545,16 @@ def _calendar(
     for key in ("start", "end"):
         if key in args:
             fields.append(_field(key, "time", value=_text(args.get(key)), editable=True))
-    attendees = _people(args.get("attendees") or args.get("guests"))
+    attendees = recipients_of(name, args)[:_LIST_ITEMS]
     if attendees:
+        given = next((key for key in ("attendees", "guests") if key in args), "")
         fields.append(
             _field(
                 "attendees",
                 "people",
-                arg="attendees" if "attendees" in args else "guests",
+                arg=given,
                 items=[{"text": _clip(p), "new": not known(p)} for p in attendees],
-                editable=verb != "delete_event",
+                editable=bool(given) and verb != "delete_event",
             )
         )
     for key in ("location",):
@@ -546,7 +591,7 @@ def _message(
     recipient_arg = _first_present(
         args, ("channel", "to", "chat_id", "recipient", "channel_id", "user_id", "username")
     ) or "to"
-    people = recipients_of(name, args)[:_LIST_ITEMS]
+    people = _receivers(name, args)
     if people or recipient_arg in args:
         fields.append(
             _field(
@@ -554,7 +599,7 @@ def _message(
                 "people",
                 arg=recipient_arg,
                 items=[{"text": _clip(p), "new": not known(p)} for p in people],
-                editable=True,
+                editable=recipient_arg in args,
             )
         )
     key = _first_present(args, ("text", "message", "body", "content")) or "text"
@@ -562,6 +607,8 @@ def _message(
         fields.append(
             _field("text", "multiline", arg=key, value=_text(args.get(key)), editable=True)
         )
+    elif inside := _deeper(args, "text", "message", "body", "content"):
+        fields.append(_field("text", "multiline", value=inside))
     attachments = _attachments(args)
     if attachments:
         fields.append(
@@ -622,12 +669,13 @@ def _share(
     channel = _channel_of("share", low)
     fields: list[dict[str, Any]] = []
     target = _text(
-        args.get("file_name") or args.get("name") or args.get("file_id") or _path_of(args)
+        next(filter(None, map(args.get, ("file_name", "name", "file_id", "fileId"))), None)
+        or _path_of(args)
     )
     if target:
         fields.append(_field("file", "path", value=target, editable=False))
     recipient_arg = _first_present(args, ("email", "to", "recipient", "recipients")) or "email"
-    people = recipients_of(name, args)[:_LIST_ITEMS]
+    people = _receivers(name, args)
     if people or recipient_arg in args:
         fields.append(
             _field(
@@ -635,7 +683,7 @@ def _share(
                 "people",
                 arg=recipient_arg,
                 items=[{"text": _clip(p), "new": not known(p)} for p in people],
-                editable=True,
+                editable=recipient_arg in args,
             )
         )
     role = _text(args.get("role") or args.get("permission") or args.get("access"))
@@ -671,7 +719,8 @@ def _call(
 ) -> dict[str, Any]:
     fields: list[dict[str, Any]] = []
     target_arg = (
-        _first_present(args, ("contact", "to", "phone", "phone_number", "number")) or "contact"
+        _first_present(args, ("contact", "to", "phone", "phone_number", "number", "name"))
+        or "contact"
     )
     people = recipients_of(name, args)[:_LIST_ITEMS]
     if not people and _text(args.get(target_arg)):
@@ -752,7 +801,7 @@ def _file_write(
     low = bare_tool(name).lower()
     try:
         diff = _write_diff(low, args, path, cwd)
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, StopIteration, AttributeError) as exc:
         log.debug("approval preview: no diff for %s: %s", path, exc)
         diff = None
     if diff is not None:
@@ -779,19 +828,51 @@ def _write_diff(low: str, args: dict[str, Any], path: str, cwd: str) -> dict[str
         else:
             old, creates = "", True
         return _diff_lines(shown, old, new, creates)
-    old_s, new_s = args.get("old_string"), args.get("new_string")
-    if isinstance(old_s, str) and isinstance(new_s, str):
-        return _diff_lines(shown, old_s, new_s, False)
-    return None
+    if isinstance(args.get("new_source"), str):
+        mode = args.get("edit_mode")
+        cell = str(args.get("cell_id") or "")
+        old = "" if mode == "insert" else _notebook_cell(_absolute(path, cwd), cell)
+        return _diff_lines(shown, old, "" if mode == "delete" else args["new_source"], False)
+    return _edits_diff(shown, args.get("edits") if "edits" in args else [args])
+
+
+def _notebook_cell(path: str, cell_id: str) -> str:
+    """The source of one cell of a notebook, which an edit of it replaces."""
+    if os.path.getsize(path) > _DIFF_READ_BYTES:
+        raise ValueError("too large to compare")
+    cells = json.loads(Path(path).read_text(encoding="utf-8")).get("cells") or []
+    found = next(cell for cell in cells if str(cell.get("id") or "") == cell_id)
+    source = found.get("source") or ""
+    return source if isinstance(source, str) else "".join(source)
+
+
+def _edits_diff(shown: str, edits: Any) -> dict[str, Any] | None:
+    """One diff of every replacement in an edit call, or ``None`` if one is unreadable."""
+    if not isinstance(edits, list) or not edits:
+        return None
+    parts: list[dict[str, Any]] = []
+    for edit in edits:
+        old_s = edit.get("old_string") if isinstance(edit, dict) else None
+        new_s = edit.get("new_string") if isinstance(edit, dict) else None
+        if not isinstance(old_s, str) or not isinstance(new_s, str):
+            return None
+        parts.append(_diff_lines(shown, old_s, new_s, False))
+    lines = [line for part in parts for line in part["lines"]]
+    return {
+        **parts[0],
+        "added": sum(part["added"] for part in parts),
+        "removed": sum(part["removed"] for part in parts),
+        "truncated": len(lines) > _DIFF_LINES or any(part["truncated"] for part in parts),
+        "lines": lines[:_DIFF_LINES],
+    }
 
 
 def _diff_lines(path: str, old: str, new: str, creates: bool) -> dict[str, Any]:
     old_lines, new_lines = old.splitlines(), new.splitlines()
     rows: list[dict[str, str]] = []
     added = removed = 0
-    for line in difflib.unified_diff(old_lines, new_lines, lineterm="", n=2):
-        if line.startswith(("---", "+++")):
-            continue
+    # The first two rows are the file header. A changed line may start like one.
+    for line in list(difflib.unified_diff(old_lines, new_lines, lineterm="", n=2))[2:]:
         if line.startswith("@@"):
             rows.append({"op": "@", "text": line})
         elif line.startswith("+"):
@@ -802,24 +883,43 @@ def _diff_lines(path: str, old: str, new: str, creates: bool) -> dict[str, Any]:
             rows.append({"op": "-", "text": line[1:]})
         else:
             rows.append({"op": " ", "text": line[1:]})
+    # Masked together: a line of a key file is one only behind its BEGIN line.
+    shown = redact_request("\n".join(r["text"] for r in rows[:_DIFF_LINES])).split("\n")
     return {
         "path": path,
         "creates": creates,
         "added": added,
         "removed": removed,
         "truncated": len(rows) > _DIFF_LINES,
-        "lines": [{"op": r["op"], "text": _clip(r["text"])[:400]} for r in rows[:_DIFF_LINES]],
+        "lines": [_diff_row(r["op"], text) for r, text in zip(rows, shown, strict=False)],
     }
+
+
+def _diff_row(op: str, text: str) -> dict[str, Any]:
+    shown = cap_text(text, _DIFF_LINE_CHARS)
+    # Both the app's card and a phone say that the line goes on.
+    return {"op": op, "text": shown, **({"cut": True} if shown != text else {})}
 
 
 def _shell(
     name: str, args: dict[str, Any], cwd: str, known: Callable[[str], bool]
 ) -> dict[str, Any]:
-    from .approval_card import caution_of, display_paths
+    from .approval_card import (
+        caution_of,
+        display_paths,
+        folder_of,
+        mask_secrets,
+        more_than_the_command,
+    )
 
     command = command_of(args)
-    folder = args.get("cwd") or args.get("workdir") or cwd
-    fields = [_field("command", "code", value=command)]
+    folder = folder_of(args, cwd)
+    fields = [_field("command", "code")]
+    fields[0]["value"] = cap_text(redact_request(command), _FIELD_CHARS)
+    if more := more_than_the_command(args):
+        # An environment or a sandbox that is off changes what the command does.
+        shown = json.dumps(mask_secrets(more), ensure_ascii=False, default=str)
+        fields.append(_field("options", "code", value=shown))
     if isinstance(folder, str) and folder.strip():
         fields.append(_field("folder", "path", value=display_paths(folder, cwd)))
     irreversible = caution_of("terminal", command, "") == "irreversible" or (
@@ -862,6 +962,7 @@ _LABELS: Final[dict[str, dict[str, str]]] = {
     "en": {
         "to": "To",
         "new": "new",
+        "anyone": "anyone with the link",
         "subject": "Subject",
         "attachments": "attachments",
         "title": "Title",
@@ -884,6 +985,7 @@ _LABELS: Final[dict[str, dict[str, str]]] = {
     "de": {
         "to": "An",  # i18n-allow
         "new": "neu",  # i18n-allow
+        "anyone": "alle mit dem Link",  # i18n-allow
         "subject": "Betreff",  # i18n-allow
         "attachments": "Anhänge",  # i18n-allow
         "title": "Titel",  # i18n-allow
@@ -906,6 +1008,7 @@ _LABELS: Final[dict[str, dict[str, str]]] = {
     "es": {
         "to": "Para",
         "new": "nuevo",
+        "anyone": "cualquiera con el enlace",
         "subject": "Asunto",
         "attachments": "adjuntos",
         "title": "Título",
@@ -928,6 +1031,7 @@ _LABELS: Final[dict[str, dict[str, str]]] = {
     "pt": {
         "to": "Para",
         "new": "novo",
+        "anyone": "qualquer pessoa com o link",
         "subject": "Assunto",
         "attachments": "anexos",
         "title": "Título",
@@ -955,13 +1059,14 @@ def _fields(preview: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {f["key"]: f for f in preview.get("fields", [])}
 
 
-def _people_text(field: dict[str, Any] | None, new_word: str) -> str:
+def _people_text(field: dict[str, Any] | None, words: dict[str, str]) -> str:
     if not field:
         return ""
-    return ", ".join(
-        f"{item['text']} ({new_word})" if item.get("new") else item["text"]
+    named = [
+        (words["anyone"] if item["text"] == ANYONE else item["text"], item.get("new"))
         for item in field.get("items", [])
-    )
+    ]
+    return ", ".join(f"{text} ({words['new']})" if new else text for text, new in named)
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -970,7 +1075,7 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def _compact_mail(fields: dict[str, dict[str, Any]], words: dict[str, str]) -> list[str]:
-    parts = [f"{words['to']}: {_people_text(fields.get('to'), words['new'])}"]
+    parts = [f"{words['to']}: {_people_text(fields.get('to'), words)}"]
     if fields.get("subject", {}).get("value"):
         parts.append(f"{words['subject']}: {_one_line(fields['subject']['value'], 80)}")
     if fields.get("body", {}).get("value"):
@@ -989,7 +1094,7 @@ def _compact_calendar(fields: dict[str, dict[str, Any]], words: dict[str, str]) 
     if when:
         parts.append(when)
     if fields.get("attendees"):
-        parts.append(f"{words['attendees']}: {_people_text(fields['attendees'], words['new'])}")
+        parts.append(f"{words['attendees']}: {_people_text(fields['attendees'], words)}")
     return parts
 
 
@@ -1027,7 +1132,7 @@ def _compact_parts(
     if klass == "payment":
         return _compact_payment(fields, words)
     if klass == "message":
-        out = [f"{words['to']}: {_people_text(fields.get('to'), words['new'])}"]
+        out = [f"{words['to']}: {_people_text(fields.get('to'), words)}"]
         if fields.get("text"):
             out.append(f'"{_one_line(fields["text"].get("value", ""), _COMPACT_BODY)}"')
         return out
@@ -1036,10 +1141,10 @@ def _compact_parts(
         if fields.get("file", {}).get("value"):
             out.append(f"{words['share']}: {fields['file']['value']}")
         if fields.get("to"):
-            out.append(f"{words['to']}: {_people_text(fields.get('to'), words['new'])}")
+            out.append(f"{words['to']}: {_people_text(fields.get('to'), words)}")
         return out
     if klass == "call":
-        out = [f"{words['call']}: {_people_text(fields.get('to'), words['new'])}"]
+        out = [f"{words['call']}: {_people_text(fields.get('to'), words)}"]
         if fields.get("message", {}).get("value"):
             out.append(f'"{_one_line(fields["message"]["value"], _COMPACT_BODY)}"')
         return out
@@ -1054,10 +1159,20 @@ def _compact_parts(
         return out
     if klass == "shell":
         out = [f"{words['run']}: {_one_line(fields.get('command', {}).get('value', ''), 140)}"]
+        if fields.get("options"):
+            out.append(_one_line(fields["options"]["value"], 140))
         if fields.get("folder"):
             out.append(f"{words['in']} {fields['folder']['value']}")
         return out
     return []
+
+
+def undo_note(preview: dict[str, Any], lang: str = "en") -> str:
+    """`` (cannot be undone)`` behind the line of an action that cannot, else nothing."""
+    from dodaios.i18n.locales import phrase_locale
+
+    words = _LABELS.get(phrase_locale(lang)) or _LABELS["en"]
+    return f" ({words['cannot_undo']})" if preview.get("irreversible") else ""
 
 
 def compact_line(preview: dict[str, Any], lang: str = "en") -> str:
@@ -1067,8 +1182,8 @@ def compact_line(preview: dict[str, Any], lang: str = "en") -> str:
     words = _LABELS.get(phrase_locale(lang)) or _LABELS["en"]
     parts = _compact_parts(preview, _fields(preview), words)
     line = " | ".join(p for p in parts if p.strip())
-    if preview.get("irreversible") and line:
-        line += f" ({words['cannot_undo']})"
+    if line:
+        line += undo_note(preview, lang)
     return line[:400]
 
 
@@ -1087,8 +1202,10 @@ def editable_keys(name: str, args: dict[str, Any]) -> dict[str, str]:
     # Outbound mail drafts always allow editing From/To/Cc/Bcc even when the
     # original call left them empty (e.g. clicking "+ Bcc" or picking a sender).
     if preview.get("class") == "mail" and (preview.get("draft") or {}).get("is_draft"):
+        fixed = {f["key"] for f in preview["fields"] if not f.get("editable")}
         for key in ("from", "to", "cc", "bcc", "subject", "body"):
-            allowed.setdefault(key, key)
+            if key not in fixed:
+                allowed.setdefault(key, key)
     return allowed
 
 
@@ -1116,6 +1233,12 @@ def _raw_field_text(args: dict[str, Any], arg: str) -> str:
     if isinstance(raw, (list, tuple)):
         return ", ".join(_people(raw))
     return _text(raw)
+
+
+def _refuse_marker(key: str, before: str, after: str) -> None:
+    """The edit box is filled with the masked text: its marker must not be sent as text."""
+    if "<redacted:" in after and "<redacted:" not in before:
+        raise EditRejected(f"{key} still shows a hidden key; write the key itself or remove it")
 
 
 def apply_edits(
@@ -1153,6 +1276,7 @@ def apply_edits(
         normalized = value.strip() if field_key in _SINGLE_LINE_KEYS else value
         if normalized == before:
             continue
+        _refuse_marker(field_key, before, normalized)
         if isinstance(args.get(arg), list):
             new_args[arg] = [p.strip() for p in re.split(r"[,;]+", normalized) if p.strip()]
         else:
@@ -1195,4 +1319,5 @@ __all__ = [
     "connected_mail_senders",
     "edits_note",
     "editable_keys",
+    "undo_note",
 ]

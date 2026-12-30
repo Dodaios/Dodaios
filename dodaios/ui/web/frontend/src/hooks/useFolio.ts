@@ -19,7 +19,7 @@ import { folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi"
 export const folioKeys = {
   all: ["folio"] as const,
   overview: () => ["folio", "overview"] as const,
-  diff: (run: string) => ["folio", "diff", run] as const,
+  diff: (run: string, head: string) => ["folio", "diff", run, head] as const,
 };
 
 export const FOLIO_POLL_MS = 30_000;
@@ -36,10 +36,10 @@ export function useFolio() {
   });
 }
 
-/** The changes of one run on a local branch; read when its review is opened. */
-export function useFolioDiff(run: string, enabled: boolean) {
+/** The changes of one run, up to the commit an approval of this page covers (`head`). */
+export function useFolioDiff(run: string, head: string, enabled: boolean) {
   return useQuery({
-    queryKey: folioKeys.diff(run),
+    queryKey: folioKeys.diff(run, head),
     queryFn: ({ signal }) => folioApi.diff(run, signal),
     enabled: enabled && Boolean(run),
     retry: false,
@@ -48,27 +48,40 @@ export function useFolioDiff(run: string, enabled: boolean) {
 }
 
 export interface FolioActions {
-  /** Run one action under a control's key. Resolves true when it went through. */
-  run: (key: string, action: () => Promise<unknown>) => Promise<boolean>;
+  /**
+   * Run one action under a control's key. Resolves true when it went through. When several
+   * controls share one key (they must run one at a time), `place` names the one that started
+   * it, and `place(key)` says it back.
+   */
+  run: (key: string, action: () => Promise<unknown>, place?: string) => Promise<boolean>;
   /** Change a project; the answer is written into the page at once. */
   setProject: (key: string, patch: Parameters<typeof folioApi.setProject>[1]) => Promise<boolean>;
   busy: (key: string) => boolean;
   /** The backend's sentence for the last failure of this control, or "". */
   error: (key: string) => string;
+  /**
+   * Where the last action under this key started, or "" when it named no place. It is kept
+   * here with the busy flag and the error, not in the view: a view that is left and opened
+   * again still says the answer beside the control that caused it, and nowhere else.
+   */
+  place: (key: string) => string;
 }
 
 export function useFolioActions(): FolioActions {
   const client = useQueryClient();
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const [places, setPlaces] = useState<Readonly<Record<string, string>>>({});
   // A second click while the first is under way must not send the action twice.
   const inFlight = useRef(new Set<string>());
 
   const run = useCallback(
-    async (key: string, action: () => Promise<unknown>) => {
+    async (key: string, action: () => Promise<unknown>, place = "") => {
       if (inFlight.current.has(key)) return false;
       inFlight.current.add(key);
       setBusyKeys(new Set(inFlight.current));
+      // Only an action that starts moves the place: a refused second click leaves the first's.
+      setPlaces((old) => (old[key] === place ? old : { ...old, [key]: place }));
       setErrors((old) => {
         if (!(key in old)) return old;
         const next = { ...old };
@@ -109,7 +122,8 @@ export function useFolioActions(): FolioActions {
       setProject,
       busy: (key: string) => busyKeys.has(key),
       error: (key: string) => errors[key] ?? "",
+      place: (key: string) => places[key] ?? "",
     }),
-    [run, setProject, busyKeys, errors],
+    [run, setProject, busyKeys, errors, places],
   );
 }

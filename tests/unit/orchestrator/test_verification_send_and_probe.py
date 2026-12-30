@@ -38,6 +38,9 @@ class Service:
     def pending_approvals(self, _session_id: str) -> list[str]:
         return self.approvals
 
+    def turn_order(self, _session_id: str, _turn_id: str) -> dict[str, Any]:
+        return {}  # the person's own work
+
     async def send(self, session_id: str, text: str, **kwargs: Any) -> str:
         if self.fail is not None:
             raise self.fail

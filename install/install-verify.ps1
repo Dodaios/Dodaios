@@ -1,4 +1,4 @@
-# Personal Jarvis — verifying one-liner for Windows (Wave 3 supply-chain).
+# Dodaios — verifying one-liner for Windows (Wave 3 supply-chain).
 #
 # Usage:
 #   irm https://github.com/Dodaios/Dodaios/releases/download/<TAG>/install-verify.ps1 | iex
@@ -18,7 +18,8 @@
 #                               install.ps1.cosign.sig (Wave 2 addition).
 #
 #   Axis C (build-env, SLSA L3 + in-toto layout): slsa-verifier checks the
-#                               SLSA L3 provenance (personal-jarvis.intoto.jsonl)
+#                               SLSA L3 provenance (dodaios.intoto.jsonl,
+#                               or personal-jarvis.intoto.jsonl on older tags)
 #                               for the installer artifact AND the verifier
 #                               cross-checks the in-toto layout's pinned
 #                               functionary identity-regexp against the
@@ -167,7 +168,8 @@ $EXPECTED_INTOTO_IDENTITY_REGEXP = "^https://github\.com/$ExpectedRepoRegex/\.gi
 
 # Filename of the SLSA L3 provenance attestation. The release uploads
 # this file under exactly this name; SA-2 owns the workflow contract.
-$SLSA_PROVENANCE_FILENAME = 'personal-jarvis.intoto.jsonl'
+$SLSA_PROVENANCE_FILENAME        = 'dodaios.intoto.jsonl'
+$LEGACY_SLSA_PROVENANCE_FILENAME = 'personal-jarvis.intoto.jsonl'
 
 # Filename of the content-anchor layout assertion uploaded to the release.
 # Wave-5 audit Finding 3 renamed this from `layout.template.json` to
@@ -266,6 +268,16 @@ function Write-VerifyErr([string]$Text) {
 function Write-VerifyLog([string]$Text) {
     $script:VInFail = $false
     if ($Text.Trim()) { Write-Host "        $($Text.Trim())" }
+}
+# Leaving a signature out of a release must not be a way around axis D.
+function Assert-PqSignatureWaived([string]$Name) {
+    Write-VerifyErr "  $Name.mldsa.sig not present in release $Tag."
+    if ($env:JARVIS_INSTALL_ALLOW_NO_PQ -ne '1') {
+        Write-VerifyErr '  refusing - axis D requires <artifact>.mldsa.sig per release.'
+        Write-VerifyErr '  if this is a legacy (pre-Wave-5.1) tag, set $env:JARVIS_INSTALL_ALLOW_NO_PQ=1 to bypass.'
+        exit 1
+    }
+    Write-VerifyErr '  proceeding under $env:JARVIS_INSTALL_ALLOW_NO_PQ=1 (override acknowledged).'
 }
 
 Write-Host ''
@@ -505,7 +517,7 @@ try {
         Write-VerifyErr "    raw SAN: $SanText"
         exit 1
     }
-    if ($CertSan -notmatch $IdentityRegex) {
+    if ($CertSan -cnotmatch $IdentityRegex) {
         Write-VerifyErr '  axis A SAN cross-check FAILED.'
         Write-VerifyErr "    SAN:    $CertSan"
         Write-VerifyErr "    regex:  $IdentityRegex"
@@ -533,7 +545,7 @@ try {
         Write-VerifyErr "    SAN: $CertSan"
         exit 1
     }
-    if ($SanTag -ne $Tag) {
+    if ($SanTag -cne $Tag) {
         Write-VerifyErr "  axis A: SAN tag $SanTag does not match requested tag $Tag - refusing (possible downgrade replay)."
         Write-VerifyErr "    SAN:           $CertSan"
         Write-VerifyErr "    SAN tag:       $SanTag"
@@ -598,17 +610,26 @@ try {
     # But the SLSA provenance records the ENTIRE build environment - sources,
     # inputs, build commands, runner image. Changed inputs => changed digests
     # => slsa-verifier rejects.
-    $SlsaProvenancePath = Join-Path $Staging $SLSA_PROVENANCE_FILENAME
-    $ProvenanceUrl      = "$RelBase/$SLSA_PROVENANCE_FILENAME"
+    $ResolvedProvenanceName = $SLSA_PROVENANCE_FILENAME
+    $SlsaProvenancePath     = Join-Path $Staging $ResolvedProvenanceName
+    $ProvenanceUrl          = "$RelBase/$ResolvedProvenanceName"
 
     try {
         Invoke-WebRequest -Uri $ProvenanceUrl -OutFile $SlsaProvenancePath -UseBasicParsing | Out-Null
     } catch {
-        Write-VerifyErr "  failed to fetch SLSA provenance from $ProvenanceUrl"
-        Write-VerifyErr "  is the tag '$Tag' actually a Wave-3 release with SLSA L3 provenance?"
-        exit 1
+        Remove-Item -LiteralPath $SlsaProvenancePath -Force -ErrorAction SilentlyContinue
+        $ResolvedProvenanceName = $LEGACY_SLSA_PROVENANCE_FILENAME
+        $SlsaProvenancePath     = Join-Path $Staging $ResolvedProvenanceName
+        $ProvenanceUrl          = "$RelBase/$ResolvedProvenanceName"
+        try {
+            Invoke-WebRequest -Uri $ProvenanceUrl -OutFile $SlsaProvenancePath -UseBasicParsing | Out-Null
+        } catch {
+            Write-VerifyErr "  failed to fetch SLSA provenance from $RelBase/$SLSA_PROVENANCE_FILENAME or $ProvenanceUrl"
+            Write-VerifyErr "  is the tag '$Tag' actually a Wave-3 release with SLSA L3 provenance?"
+            exit 1
+        }
     }
-    Write-VerifyOk "      SLSA provenance downloaded ($SLSA_PROVENANCE_FILENAME)"
+    Write-VerifyOk "      SLSA provenance downloaded ($ResolvedProvenanceName)"
     # AXIS-C INVOCATION (part 1): slsa-verifier verify-artifact pins:
     #   --source-uri:  the repo whose build emitted the provenance (must
     #                  match EXPECTED_REPO)
@@ -727,14 +748,14 @@ try {
         exit 1
     }
 
-    if ($LayoutEntry.Regexp -ne $EXPECTED_INTOTO_IDENTITY_REGEXP) {
+    if ($LayoutEntry.Regexp -cne $EXPECTED_INTOTO_IDENTITY_REGEXP) {
         Write-VerifyErr '  identity_regexp mismatch:'
         Write-VerifyErr "    expected: $EXPECTED_INTOTO_IDENTITY_REGEXP"
         Write-VerifyErr "    actual:   $($LayoutEntry.Regexp)"
         Write-VerifyErr '  refusing to execute - supply-chain layout has drifted from the pin.'
         exit 1
     }
-    if ($LayoutEntry.Issuer -ne $EXPECTED_OIDC_ISSUER) {
+    if ($LayoutEntry.Issuer -cne $EXPECTED_OIDC_ISSUER) {
         Write-VerifyErr '  issuer mismatch:'
         Write-VerifyErr "    expected: $EXPECTED_OIDC_ISSUER"
         Write-VerifyErr "    actual:   $($LayoutEntry.Issuer)"
@@ -937,18 +958,19 @@ try {
             }
         }
 
-        # AXIS-A on payload-commit.txt
+        # AXIS-A on payload-commit.txt. The identity is install.ps1's own, which stage
+        # [7/13] bound to the requested tag: a file of another release is refused.
         & $CosignBin verify-blob `
             --certificate                  $PayloadCommitPem `
             --signature                    $PayloadCommitSig `
             --bundle                       $PayloadCommitBundle `
-            --certificate-identity-regexp  $IdentityRegex `
+            --certificate-identity         $CertSan `
             --certificate-oidc-issuer      $EXPECTED_OIDC_ISSUER `
             --insecure-ignore-tlog=false `
             $PayloadCommitFile
         if ($LASTEXITCODE -ne 0) {
             Write-VerifyErr '  axis E (payload-commit): axis A (cosign keyless) verification FAILED.'
-            Write-VerifyErr '  payload-commit.txt is NOT signed by the same workflow that signed install.ps1.'
+            Write-VerifyErr '  payload-commit.txt is NOT signed by the same workflow for the requested release.'
             Write-VerifyErr '  refusing - possible attacker-substituted commit pin.'
             exit 1
         }
@@ -971,7 +993,7 @@ try {
             Invoke-WebRequest -Uri "$RelBase/payload-commit.txt.mldsa.sig" -OutFile $PayloadCommitMldsaSig -UseBasicParsing -ErrorAction Stop | Out-Null
             $PqOk = $true
         } catch {
-            Write-VerifyWarn '  WARNING: payload-commit.txt.mldsa.sig not present (likely a pre-Wave-5.1 release).'
+            Assert-PqSignatureWaived 'payload-commit.txt'
         }
         if ($PqOk) {
             $OpensslCmd2 = Get-Command openssl.exe -ErrorAction SilentlyContinue
@@ -1048,18 +1070,18 @@ try {
             }
         }
 
-        # AXIS-A on requirements.txt (Fulcio keyless)
+        # AXIS-A on requirements.txt (Fulcio keyless), same tag as install.ps1
         & $CosignBin verify-blob `
             --certificate                   $ReqPem `
             --signature                     $ReqSig `
             --bundle                        $ReqBundle `
-            --certificate-identity-regexp   $IdentityRegex `
+            --certificate-identity          $CertSan `
             --certificate-oidc-issuer       $EXPECTED_OIDC_ISSUER `
             --insecure-ignore-tlog=false `
             $ReqFile
         if ($LASTEXITCODE -ne 0) {
             Write-VerifyErr '  Wave 6: axis A (cosign keyless) verification on requirements.txt FAILED.'
-            Write-VerifyErr '  requirements.txt is NOT signed by the same workflow that signed install.ps1.'
+            Write-VerifyErr '  requirements.txt is NOT signed by the same workflow for the requested release.'
             Write-VerifyErr '  refusing - possible attacker-substituted dependency lockfile.'
             exit 1
         }
@@ -1081,7 +1103,7 @@ try {
         try {
             Invoke-WebRequest -Uri "$RelBase/requirements.txt.mldsa.sig" -OutFile $ReqMldsaSig -UseBasicParsing -ErrorAction Stop | Out-Null
         } catch {
-            Write-VerifyWarn '  WARNING: requirements.txt.mldsa.sig not present (likely a pre-Wave-6.1 release).'
+            Assert-PqSignatureWaived 'requirements.txt'
             $ReqMldsaAvailable = $false
         }
         if ($ReqMldsaAvailable) {
@@ -1133,4 +1155,6 @@ try {
 }
 finally {
     Remove-Item -Recurse -Force -Path $Staging -ErrorAction SilentlyContinue
+    # They describe this release only, and this window may install another one later.
+    Remove-Item Env:JARVIS_PAYLOAD_COMMIT, Env:JARVIS_AUTHENTICATED_REQUIREMENTS -ErrorAction SilentlyContinue
 }

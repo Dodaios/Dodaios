@@ -55,8 +55,8 @@ function stubServer(identity: PublishIdentityWire, opts?: { validateErrors?: unk
             version: body.version,
             pr_url: "https://github.com/Dodaios/marketplace/pull/1",
             install: {
-              cli: `jarvis marketplace install ${body.name}`,
-              runner: `uvx --from personal-jarvis jarvis marketplace install ${body.name}`,
+              cli: `dodaios marketplace install ${body.name}`,
+              runner: `uvx --from dodaios dodaios marketplace install ${body.name}`,
               prompt: `Install the "${body.name}" skill from the community marketplace.`,
             },
           },

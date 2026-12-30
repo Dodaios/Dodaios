@@ -136,7 +136,7 @@ yields nothing.
 |---|---|
 | `install/keys/offline-ceremony.pub` | Ed25519 public key in PEM format. Committed in plain. Its SHA-256(DER(SPKI)) fingerprint `1e8f2fa590e6454daff34e88e7bde8ffcf04b1eb235f0ca11ff9ebc65e2d1d3a` is inlined into both verifier scripts and cross-checked at stage `[3/13]`. |
 | `WAVE2_OFFLINE_KEY_B64` (GitHub Actions secret) | Ed25519 private key, base64 of the PKCS#8 PEM. **Never committed** — held only in GitHub's encrypted secret store plus a local backup in the maintainer's password manager. |
-| `install/tuf/1.root.json` | TUF root metadata version 1: lists both trust axes (`fulcio_oidc` + `offline_ceremony`) with `threshold=2` on every role. Expires 365 days from generation (2027-05-26). |
+| `install/tuf/1.root.json` | TUF root metadata version 1: lists both trust axes (`fulcio_oidc` + `offline_ceremony`) with `threshold=2` on every role. Expires 365 days from generation (2027-05-26). A draft: no client reads it. |
 | `docs/supply-chain/wave2-key-ceremony.md` | Step-by-step ceremony log: how the key was generated, why 2-of-2 closes xz-utils, production-deployment migration path. |
 
 ### 3.3 Key custody — private key only in a GitHub Actions secret
@@ -211,7 +211,7 @@ field). Before expiry, AND any time the key is suspected compromised:
    The new file MUST embed the previous key's keyid as a *revoked* entry
    inside `unrecognized_fields.wave2_revocation` so the verifier knows to
    reject artifacts signed by the old key.
-5. Append a row to §8 (rotation history) with the date, reason, and the
+5. Append a row to §9 (rotation history) with the date, reason, and the
    first tag signed under the new key.
 
 ---
@@ -265,7 +265,8 @@ slsa-verifier (https://github.com/slsa-framework/slsa-verifier) is the
 reference implementation maintained by the SLSA project. Its only
 non-trivial job from our perspective is `verify-artifact`, which:
 
-1. Reads the SLSA in-toto provenance (`personal-jarvis.intoto.jsonl`).
+1. Reads the SLSA in-toto provenance (`dodaios.intoto.jsonl`, falling back
+   to the earlier `personal-jarvis.intoto.jsonl` copy on older releases).
 2. Verifies the provenance's bundled Sigstore certificate against the
    SLSA generator's pinned issuer + identity.
 3. Confirms the artifact's SHA-256 digest is in the provenance's
@@ -277,31 +278,36 @@ We pin slsa-verifier by **SHA-256 of the platform binary**, exactly like
 we pin cosign in §2 / §6. The bootstrap-trust rationale is identical:
 you cannot verify a signature without a trusted verifier, so somewhere
 the chain has to terminate on a hash baked in by humans. Pinning by
-git-tag (`@v2.6.0`) is **not** sufficient — tags are mutable refs, a
+git-tag (`@v2.7.0`) is **not** sufficient — tags are mutable refs, a
 repo-takeover would let an attacker swap the binary under the tag.
 
 ### 4.3 What is committed in the verifier and the workflow
 
 **Verifier-side (`install/install-verify.sh` + `install/install-verify.ps1`):**
 
-| Constant | Current value (Wave 3) | What it pins |
+| Constant | Current value | What it pins |
 |---|---|---|
-| `SLSA_VERIFIER_VERSION` | `v2.6.0` | The slsa-verifier release we will download. |
-| `SLSA_VERIFIER_SHA256_LINUX_AMD64` | `1c9c0d6a272063f3def6d233fa3372adbaff1f5a3480611a07c744e73246b62d` | Pinned bytes of `slsa-verifier-linux-amd64`. |
-| `SLSA_VERIFIER_SHA256_LINUX_ARM64` | `92b28eb2db998f9a6a048336928b29a38cb100076cd587e443ca0a2543d7c93d` | Pinned bytes of `slsa-verifier-linux-arm64`. |
-| `SLSA_VERIFIER_SHA256_DARWIN_AMD64` | `f838adf01bbe62b883e7967167fa827bbf7373f83e2d7727ec18e53f725fee93` | Pinned bytes of `slsa-verifier-darwin-amd64`. |
-| `SLSA_VERIFIER_SHA256_DARWIN_ARM64` | `8740e66832fd48bbaa479acd5310986b876ff545460add0cb4a087aec056189c` | Pinned bytes of `slsa-verifier-darwin-arm64`. |
-| `SLSA_VERIFIER_SHA256_WINDOWS` | `37ca29ad748e8ea7be76d3ae766e8fa505362240431f6ea7f0648c727e2f2507` | Pinned bytes of `slsa-verifier-windows-amd64.exe`. |
+| `SLSA_VERIFIER_VERSION` | `v2.7.0` | The slsa-verifier release we will download. |
+| `SLSA_VERIFIER_SHA256_LINUX_AMD64` | `499befb675efcca9001afe6e5156891b91e71f9c07ab120a8943979f85cc82e6` | Pinned bytes of `slsa-verifier-linux-amd64`. |
+| `SLSA_VERIFIER_SHA256_LINUX_ARM64` | `dc3845d7605f666a0938389c1c5735230e50b32a547867ffd351fb14df928167` | Pinned bytes of `slsa-verifier-linux-arm64`. |
+| `SLSA_VERIFIER_SHA256_DARWIN_AMD64` | `36694b43ab23be234add09272e5faf77349d7e267bf65c01dc9bcdf58c4f496e` | Pinned bytes of `slsa-verifier-darwin-amd64`. |
+| `SLSA_VERIFIER_SHA256_DARWIN_ARM64` | `84d9122ce12e0c79080844285fd5c4976407ed3463e434a1b21b0979c46b1e55` | Pinned bytes of `slsa-verifier-darwin-arm64`. |
+| `SLSA_VERIFIER_SHA256_WINDOWS` | `61ff8b1cca6ac0012b0ba906367836f64a389444766be437df2a69f71285f43b` | Pinned bytes of `slsa-verifier-windows-amd64.exe`. |
 | `EXPECTED_SLSA_SOURCE_URI` | `github.com/Dodaios/Dodaios` | Source URI passed to `slsa-verifier verify-artifact`. |
 | `EXPECTED_INTOTO_IDENTITY_REGEXP` | `^https://github\.com/Dodaios/Dodaios/\.github/workflows/sign-installer\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$` | Functionary identity_regexp the in-toto layout MUST pin. Catch-all values (`.*`, `.+`, `^.*$`, `^.+$`, `""`) are rejected explicitly. |
-| `SLSA_PROVENANCE_FILENAME` | `personal-jarvis.intoto.jsonl` | Filename the workflow uploads the SLSA L3 provenance under. |
-| `INTOTO_LAYOUT_FILENAME` | `layout.template.json` | Filename the workflow uploads the in-toto layout template under. |
+| `SLSA_PROVENANCE_FILENAME` | `dodaios.intoto.jsonl` | Primary filename the workflow uploads the SLSA L3 provenance under (`LEGACY_SLSA_PROVENANCE_FILENAME` falls back to `personal-jarvis.intoto.jsonl` for older tags). |
+| `INTOTO_LAYOUT_FILENAME` | `layout-content-anchor.json` (`layout.template.json` before Wave 5, §10.4) | Filename the workflow uploads the layout document under. |
+
+Wave 3 first pinned `v2.6.0`. It rejects the `dsse:0.0.1` entries our provenance
+generator writes, so both scripts moved to `v2.7.0`; the comment above the pin in
+each script gives the details. §9 has no row for that change yet.
 
 **Workflow-side (SA-2 scope, summarised here for the trust-root reader):**
-The release workflow uploads three files per release in addition to the
-Wave 1+2 trio: `personal-jarvis.intoto.jsonl` (the SLSA L3 provenance
-generated by `slsa-framework/slsa-github-generator`), `layout.template.json`
-(the in-toto layout copied from `install/in-toto/layout.template.json`),
+The release workflow uploads the SLSA L3 provenance generated by
+`slsa-framework/slsa-github-generator` under `dodaios.intoto.jsonl` and as a
+byte-identical compatibility copy `personal-jarvis.intoto.jsonl` (for verifiers
+from older releases), alongside `layout-content-anchor.json`
+(the layout document copied from `install/in-toto/layout-content-anchor.json`),
 and a checksums manifest that anchors both. The SLSA generator runs in a
 reusable workflow whose Sigstore identity the calling repo cannot
 override — this is what makes the build-environment attestation
@@ -315,7 +321,7 @@ places:
 1. `https://github.com/slsa-framework/slsa-verifier/blob/main/SHA256SUM.md`
    — the README that lists all hashes per release. Easiest to cross-check
    from a fresh machine in 10 seconds.
-2. `https://github.com/slsa-framework/slsa-verifier/releases/download/v2.6.0/slsa-verifier-<platform>.intoto.jsonl`
+2. `https://github.com/slsa-framework/slsa-verifier/releases/download/v2.7.0/slsa-verifier-<platform>.intoto.jsonl`
    — the SLSA generator's *own* provenance for each binary. Verify-able
    with a *previous* slsa-verifier (or any SLSA-aware tool).
 
@@ -325,11 +331,11 @@ cross-check both in under a minute.
 
 ### 4.5 Bumping the slsa-verifier pin (rotation procedure)
 
-Same discipline as the cosign rotation in §5 below. Skipping any step
+Same discipline as the cosign rotation in §6 below. Skipping any step
 is a documented bug.
 
 1. **Open the new slsa-verifier release page on GitHub.** Note the exact
-   tag (e.g. `v2.7.0`).
+   tag (the examples below use `v2.7.0`).
 2. **Independently observe SHA256SUM.md** from at least two networks
    (home, mobile tether, VPN exit). Compare bytes:
    ```
@@ -344,7 +350,7 @@ is a documented bug.
 4. **Bump the constants** in both `install-verify.sh` and `install-verify.ps1`:
    `SLSA_VERIFIER_VERSION`, all five `SLSA_VERIFIER_SHA256_*` (Linux
    amd64, Linux arm64, Darwin amd64, Darwin arm64, Windows amd64).
-5. **Append a row to §8 — "rotation history"** with the new version, who
+5. **Append a row to §9 — "rotation history"** with the new version, who
    reviewed, and the verification evidence.
 6. **PR review by ≥1 maintainer other than the bumper** (when more than
    one maintainer exists; today the project has 1 maintainer — same Wave
@@ -358,14 +364,14 @@ else) or the repo is forked under a new slug, the layout's
 must both change. They are tightly coupled by design — a verifier whose
 pin matches a permissive layout regexp would collapse axis C.
 
-1. Update `install/in-toto/layout.template.json` (`keys.*.keyval.identity`
+1. Update `install/in-toto/layout-content-anchor.json` (`keys.*.keyval.identity`
    AND `keys.*.keyval.identity_regexp`).
 2. Update `EXPECTED_INTOTO_IDENTITY_REGEXP` in both verifier scripts to
    the **byte-for-byte** identical regexp.
 3. Re-sign + re-publish the layout under the next release. Old releases
    still reference the old layout/regexp; the verifier pin matches the
    tag-specific layout uploaded with each release.
-4. Append a row to §8.
+4. Append a row to §9.
 
 ### 4.7 What §4 does NOT claim
 
@@ -462,7 +468,9 @@ The PQ public key fingerprint is pinned in three places:
 Stage `[12/13]` of both verifiers downloads the released pubkey and
 asserts SHA-256(DER(SPKI)) equality against the inlined heredoc — a
 release-asset-only swap is caught BEFORE any signature math runs (same
-defense pattern as the Wave-2 offline key at stage `[3/13]`).
+defense pattern as the Wave-2 offline key at stage `[3/13]`). With an OpenSSL
+older than 3.5, which cannot read the key, the shell verifier compares the
+key's base64 text instead.
 
 ### 5.3 Transition strategy — PQ runs IN PARALLEL with classical
 
@@ -472,6 +480,9 @@ TRANSITION MODE:
 
 - **OpenSSL ≥ 3.5 present:** axis D is enforced hard-closed. A failed
   ML-DSA verify aborts the install, same as a failed axis A/B/C.
+- **No `.mldsa.sig` in the release**, for the installer, `payload-commit.txt` or
+  `requirements.txt`: refused with any OpenSSL, unless the operator sets
+  `JARVIS_INSTALL_ALLOW_NO_PQ=1` for a tag from before Wave 5.1.
 - **OpenSSL < 3.5 OR openssl absent:** axis D is SKIPPED with an
   explicit `WARNING: PQ verification SKIPPED (OpenSSL 3.5+ not available)`
   log line. The classical axes A+B+C have already validated, so the
@@ -528,7 +539,7 @@ ceremony in `docs/supply-chain/wave2-key-ceremony.md`:
 5. Update the inlined heredoc + `PQ_MLDSA65_PUBKEY_FINGERPRINT` in BOTH
    `install/install-verify.sh` AND `install/install-verify.ps1` to the new
    fingerprint.
-6. Append an entry to §8 "Rotation history".
+6. Append an entry to §9 "Rotation history".
 
 The verifier rejects releases signed with the OLD key automatically:
 the inlined fingerprint cross-check in `[12/13]` catches both an
@@ -572,7 +583,7 @@ is a documented bug.
    `install-verify.ps1`: `COSIGN_VERSION`, `COSIGN_SHA256_LINUX_AMD64`,
    `COSIGN_SHA256_LINUX_ARM64`, `COSIGN_SHA256_DARWIN_AMD64`,
    `COSIGN_SHA256_DARWIN_ARM64`, `COSIGN_SHA256_WINDOWS`.
-5. **Append a row to this document's §8 — "rotation history"** with the
+5. **Append a row to this document's §9 — "rotation history"** with the
    new version, who reviewed, and the verification evidence.
 6. **Bump `cosign-release:` in `.github/workflows/sign-installer.yml`** to
    match.
@@ -679,6 +690,10 @@ The verifier now extracts the `@refs/tags/<X>` suffix from the SAN URI
 and compares it BYTE-FOR-BYTE against the resolved `$TAG`. Drift => fail-
 closed with: `axis A: SAN tag <X> does not match requested tag <Y> —
 refusing (possible downgrade replay)`.
+
+The files checked after that stage, `payload-commit.txt` and
+`requirements.txt`, have to carry a certificate with exactly this identity
+(`--certificate-identity`), not one of any tag.
 
 This closes the freshness-only barrier. An attacker who serves
 `v0.5.0` bytes under a fresh URL while the operator asked for `v0.6.0`
@@ -799,17 +814,16 @@ malicious **even though the verifier accepts them**:
 
 1. **Immediately publish a GitHub Security Advisory** marking the affected
    tag as malicious. This is the only "kill-switch" Wave 1 has.
-2. **Yank the GitHub Release** (this does not retroactively unverify
-   already-installed clients — Wave 2's TUF metadata refresh will).
+2. **Yank the GitHub Release and delete its tag** (this does not reach
+   already-installed clients; nothing does that automatically).
 3. **Search Rekor for the malicious entry**:
    `https://search.sigstore.dev/?logIndex=...` or via the cosign CLI
    `cosign tree --remote ...`. Confirm whether the malicious release was
    signed under the expected OIDC identity (= repo-takeover or workflow
    poisoning) vs. a different identity (= our pin defended).
 4. **Post-mortem.** Append the findings to
-   `docs/supply-chain/red-team-log.md`. Update this document's §8 with
+   `docs/supply-chain/red-team-log.md`. Update this document's §9 with
    the rotation if any pins changed in response.
 
-There is no automated revocation in Wave 1. Wave 2 introduces TUF root
-metadata which gives every installed client a way to check for a
-revocation announcement at install/upgrade time.
+There is no automated revocation. The TUF metadata in `install/tuf/` was
+designed for it, but no client reads it (`install/tuf/SIGNING.md`).

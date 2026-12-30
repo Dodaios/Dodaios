@@ -15,11 +15,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
+
+from dodaios.core.git_safe import all_but_args, not_checked, unchecked_edits, unchecked_files
 
 __all__ = ["Check", "DelegateRecord", "Verification", "verify_record"]
 
@@ -96,6 +99,44 @@ def _verdict(checks: list[Check], *, proven: bool) -> Verdict:
     return "unverified"
 
 
+def _diff_stat(folder: Path, git_out: GitReader) -> tuple[list[str] | None, str]:
+    """What ``git diff --stat`` and, for the files Git cannot check, the index say; and a note."""
+    try:
+        hidden = unchecked_files(folder)
+        shown = all_but_args(hidden)
+        edits = unchecked_edits(folder, hidden)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("verify: %s cannot be compared: %s", folder, exc)
+        return None, str(exc)
+    stat = git_out(["diff", "--stat", "HEAD", *shown], folder)
+    if stat is None:
+        return None, not_checked(edits)
+    parts = stat.strip().splitlines()[-1:]
+    if hidden:
+        names = [f":(top,literal){name}" for name in sorted(hidden)]
+        staged = git_out(["diff", "--cached", "--name-only", "HEAD", "--", *names], folder)
+        if staged:
+            parts.append(f"{len(staged.splitlines())} staged file(s)")
+    return parts, not_checked(edits)
+
+
+def _changes(
+    folder: Path, git_out: GitReader, stat: list[str], status: str, hidden: str
+) -> Check:
+    ahead = (git_out(["rev-list", "--count", "origin/main..HEAD"], folder) or "0").strip()
+    untracked = [ln for ln in status.splitlines() if ln.startswith("??")]
+    parts = list(stat)
+    if untracked:
+        parts.append(f"{len(untracked)} new file(s)")
+    if ahead not in ("", "0"):
+        parts.append(f"{ahead} commit(s) ahead of main")
+    if parts:
+        return Check("changes", True, "; ".join([*parts, hidden] if hidden else parts))
+    if hidden:
+        return Check("changes", None, hidden)
+    return Check("changes", False, "no diff, new file or commit")
+
+
 def _check_coding(record: DelegateRecord, git_out: GitReader) -> Verification:
     checks: list[Check] = []
     folder = Path(record.cwd) if record.cwd else None
@@ -104,27 +145,15 @@ def _check_coding(record: DelegateRecord, git_out: GitReader) -> Verification:
         return Verification(
             record.job_id, "coding", "unverified", "The job's folder cannot be read.", checks
         )
-    stat = git_out(["diff", "--stat", "HEAD"], folder)
+    stat, hidden = _diff_stat(folder, git_out)
     status = git_out(["status", "--porcelain"], folder)
     if stat is None and status is None:
         checks.append(Check("git", None, "not a git repository or git is unavailable"))
         return Verification(
             record.job_id, "coding", "unverified", "The folder's changes cannot be read.", checks
         )
-    ahead = (git_out(["rev-list", "--count", "origin/main..HEAD"], folder) or "0").strip()
-    untracked = [ln for ln in (status or "").splitlines() if ln.startswith("??")]
-    has_ahead = ahead not in ("", "0")
-    changed = bool((stat or "").strip() or untracked or has_ahead)
-    parts: list[str] = []
-    if (stat or "").strip():
-        parts.append((stat or "").strip().splitlines()[-1])
-    if untracked:
-        parts.append(f"{len(untracked)} new file(s)")
-    if has_ahead:
-        parts.append(f"{ahead} commit(s) ahead of main")
-    checks.append(
-        Check("changes", changed, "; ".join(parts) if changed else "no diff, new file or commit")
-    )
+    changes = _changes(folder, git_out, stat or [], status or "", hidden)
+    checks.append(changes)
     tests_ok: bool | None = None
     if record.test_command and record.test_result:
         tests_ok = record.test_result.lower() in ("passed", "pass", "ok", "success")
@@ -134,7 +163,9 @@ def _check_coding(record: DelegateRecord, git_out: GitReader) -> Verification:
     verdict = _verdict(checks, proven=tests_ok is True)
     summary = {
         "verified": "Changes exist and the recorded tests passed.",
-        "unverified": "Changes exist, but nothing proves they work (no recorded passing test).",
+        "unverified": "Nothing shows whether the job changed anything."
+        if changes.ok is None
+        else "Changes exist, but nothing proves they work (no recorded passing test).",
         "failed": "The claim does not hold; see the failed check.",
     }[verdict]
     return Verification(record.job_id, "coding", verdict, summary, checks)

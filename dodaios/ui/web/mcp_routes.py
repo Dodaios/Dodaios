@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,6 +25,7 @@ from pydantic import BaseModel
 
 from dodaios.core.config import get_secret, set_secret
 from dodaios.core.events import BrainToolsChanged
+from dodaios.core.redact import redact_secrets
 from dodaios.mcp import state as mcp_state
 from dodaios.mcp.registry import BOOTSTRAP_SERVERS, MCPRegistry, MCPServerSpec
 from dodaios.ui.web.error_text import diagnostic_text
@@ -30,6 +33,14 @@ from dodaios.ui.web.error_text import diagnostic_text
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/mcps", tags=["mcps"])
+
+# Starting a server runs its program, which a person approves each time, so these
+# are not app actions (``app_actions.catalog``); a search names the tool that asks.
+_NOT_AN_APP_ACTION = {
+    "x-jarvis-exclude": True,
+    "x-jarvis-instead": "manage-mcp-server with action enable: it asks the person where your "
+    "chat asks.",
+}
 
 
 # ----------------------------------------------------------------------
@@ -75,7 +86,7 @@ def _spec_to_dict(
         "credentials_status": credentials_status,
         "credentials_complete": all(credentials_status.values()) if credentials_status else True,
         "platform_notes": spec.platform_notes,
-        "install_command": list(spec.install_command),
+        "install_command": _shown_args(spec.install_command),
         "is_bootstrap": spec.name in bootstrap_names,
         "enabled": spec.name in state.get("enabled", []),
         "status": "running" if is_running else "stopped",
@@ -86,6 +97,14 @@ def _spec_to_dict(
 
 def _get_registry(request: Request) -> MCPRegistry | None:
     return getattr(request.app.state, "mcp_registry", None)
+
+
+def _require_readable_config() -> None:
+    """A slip in mcp.json is the person's to repair: say where instead of replacing the file."""
+    try:
+        mcp_state.load_config(for_change=True)
+    except mcp_state.McpConfigUnreadable as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 def _get_tool_registry(request: Request) -> dict[str, Any] | None:
@@ -207,7 +226,7 @@ async def list_mcps(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/{name}/enable")
+@router.post("/{name}/enable", openapi_extra=_NOT_AN_APP_ACTION)
 async def enable_mcp(name: str, request: Request) -> dict[str, Any]:
     """Enables an MCP server: status check FIRST, only persists
     ``enabled=true`` in mcp.json on success.
@@ -224,6 +243,7 @@ async def enable_mcp(name: str, request: Request) -> dict[str, Any]:
     spec = registry.get_spec(name)
     if spec is None:
         raise HTTPException(404, f"MCP server '{name}' unknown.")
+    _require_readable_config()
 
     # Already active? Just persist enabled=true, no restart needed.
     if name in registry.active_clients():
@@ -258,13 +278,11 @@ async def enable_mcp(name: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "name": name, "enabled": True, "started": True}
 
 
-@router.post("/{name}/disable")
+@router.post("/{name}/disable", summary="Turn an MCP server off")
 async def disable_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:
         raise HTTPException(503, "MCP registry not initialized.")
-
-    mcp_state.disable(name)
 
     active = registry.active_clients()
     if name in active:
@@ -279,10 +297,15 @@ async def disable_mcp(name: str, request: Request) -> dict[str, Any]:
     await _sync_tools_for_server(request, registry, name, adding=False)
     await _publish_brain_tools_changed(request, f"mcp_disabled:{name}")
 
+    # Last, so an mcp.json that cannot be written still leaves the server stopped.
+    _require_readable_config()
+    mcp_state.disable(name)
     return {"ok": True, "name": name, "enabled": False, "stopped": True}
 
 
-@router.post("/{name}/start")
+@router.post(
+    "/{name}/start", summary="Start an MCP server now", openapi_extra=_NOT_AN_APP_ACTION
+)
 async def start_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:
@@ -309,7 +332,7 @@ async def start_mcp(name: str, request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/{name}/stop")
+@router.post("/{name}/stop", summary="Stop a running MCP server until it is started again")
 async def stop_mcp(name: str, request: Request) -> dict[str, Any]:
     registry = _get_registry(request)
     if registry is None:
@@ -333,6 +356,7 @@ async def stop_mcp(name: str, request: Request) -> dict[str, Any]:
 
 @router.post("/import-claude-desktop")
 async def import_claude_desktop(request: Request) -> dict[str, Any]:
+    _require_readable_config()
     count, names, note, note_code, note_params = mcp_state.import_claude_desktop_coded()
 
     registry = _get_registry(request)
@@ -363,7 +387,7 @@ class CredentialsPayload(BaseModel):
     credentials: dict[str, str]
 
 
-@router.post("/{name}/check")
+@router.post("/{name}/check", openapi_extra=_NOT_AN_APP_ACTION)
 async def check_mcp(name: str, request: Request) -> dict[str, Any]:
     """Probe start: starts the server, verifies the handshake + tool listing,
     then stops it again. Does not change `enabled` — connection test only.
@@ -462,19 +486,112 @@ async def set_credentials(
     }
 
 
-def _mask_env_literals(block: dict[str, Any]) -> dict[str, Any]:
-    """A copy of an mcp.json server block with literal ``env`` values hidden.
+_HIDDEN = "••••••"
+_REFERENCE = re.compile(r"(?:\w+ )?\$\{?\w+\}?")
+_SECRET_NAME = re.compile(
+    r"(?i)pass(word|wd|phrase)|secret|token|(api|access)[_-]?key|credential|cookie|auth(?!ors?\b)"
+    r"|(?<!com)(?<!by)pass(?!-?[a-z])"
+    r"|(?<![a-z])(key|bearer|pat|jwt|otp|pin|pw|pwd|sig|signature)(?![a-z])"
+)
+#: ``-u name:password``, but no ``-u 1000:1000`` and no address.
+_LOGIN_OPTIONS = frozenset({"-u", "-U", "--user", "--login", "--proxy-user", "--basic"})
+_LOGIN = re.compile(
+    rf"""((?:^|\s)(?:{"|".join(sorted(_LOGIN_OPTIONS))})[\s=]*["']?[\w.@+-]+:)"""
+    r"(?!//|(?:\d+|\$\{?\w+\}?)(?:\s|$))\S+"
+)
+#: Short options that carry a password or key as often as a port or a package.
+_SHORT_SECRETS = frozenset({"-p", "-k"})
+_PORT_OR_PACKAGE = re.compile(r"[\d.:]+|@[a-z\d./@-]+")
+_HEADER_OPTIONS = frozenset({"-H", "--header", "--headers"})
+_OPTION = re.compile(r"-[A-Za-z]|--[a-z][a-z\d-]*(=.*)?")
+#: An argument that is one URL and nothing else, or ``--url=…`` / ``MCP_URL=…`` with one.
+_ONE_URL = re.compile(r"(?:[\w.-]+=)?\w[\w+.-]*://\S*")
+_URL_IN_TEXT = re.compile(r"\w[\w+.-]*://\S+")
+#: ``--api-key=…``, ``TOKEN=…`` or the ``Authorization: …`` of a header argument.
+_NAMED_VALUE = re.compile(r"([\w. -]+)([=:]\s*)(.+)", re.DOTALL)
+#: Long enough for a key, and no word: letters and digits mixed, or a UUID.
+_OPAQUE = re.compile(
+    r"(?<![\w-])(?:(?=\w*\d)(?=\w*[A-Za-z])\w{20,}"
+    r"|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})(?![\w-])"
+)
 
-    ``$NAME`` references resolve from the credential store and are safe to
-    show; anything else may be a pasted token and is not.
-    """
+
+def _hidden(value: Any) -> str:
+    """Hides ``value``, unless it is a ``$NAME`` that the credential store resolves."""
+    return value if isinstance(value, str) and _REFERENCE.fullmatch(value) else _HIDDEN
+
+
+def _shown_text(text: str) -> str:
+    return _OPAQUE.sub(_HIDDEN, redact_secrets(_LOGIN.sub(rf"\1{_HIDDEN}", text)))
+
+
+def _shown_url(url: str) -> str:
+    """``url`` without its login and any key in its path or query."""
+    address = re.split(r"[?#]", url, maxsplit=1)[0]
+    query = url[len(address) :]
+    address = _shown_text(re.sub(r"(?<=://)[^/]*@", f"{_HIDDEN}@", address))
+    # A path names things in words; letters and digits mixed are an account's own part.
+    address = re.sub(r"(?<=/)(?=\w*\d)(?=\w*[A-Za-z])\w{12,}(?=/|$)", _HIDDEN, address)
+    if not query:
+        return address
+    shown = []
+    for name, equals, value in (part.partition("=") for part in query[1:].split("&")):
+        if not equals:
+            shown.append(_hidden(name) if name else "")
+        else:
+            shown.append(f"{name}={value if _is_setting(name, value) else _hidden(value)}")
+    return address + query[0] + "&".join(shown)
+
+
+def _is_setting(name: str, value: str) -> bool:
+    """``read_only=true``: a short word or number under a name that is no key's."""
+    return not _SECRET_NAME.search(name) and bool(re.fullmatch(r"[a-z_,]{1,20}|\d{1,6}", value))
+
+
+def _shown_args(args: Iterable[Any]) -> list[str]:
+    """A server's command line without the keys written into it."""
+    shown: list[str] = []
+    option = ""  # the one this argument may be the value of
+    for arg in map(str, args):
+        named = _NAMED_VALUE.fullmatch(arg)
+        is_value = bool(option) and not _OPTION.fullmatch(arg)
+        if is_value and option in _HEADER_OPTIONS:
+            name = named[1] + named[2] if named and named[2].startswith(":") else ""
+            shown.append(name + _hidden(arg[len(name) :]))
+        elif is_value and option in _SHORT_SECRETS:
+            shown.append(arg if _PORT_OR_PACKAGE.fullmatch(arg) else _hidden(arg))
+        elif is_value and option in _LOGIN_OPTIONS and not _ONE_URL.fullmatch(arg):
+            shown.append(_shown_text(f"{option} {arg}")[len(option) + 1 :])
+        elif is_value and _SECRET_NAME.search(option):
+            shown.append(_hidden(arg))
+        else:
+            shown.append(_shown_arg(arg, named))
+        option = arg if arg.startswith("-") and not named else ""
+    return shown
+
+
+def _shown_arg(arg: str, named: re.Match[str] | None) -> str:
+    """One argument that no option in front of it explains."""
+    if _ONE_URL.fullmatch(arg):
+        return _shown_url(arg)
+    name = named[1] if named and not re.search(r"\s", named[1]) else ""
+    if named and (_SECRET_NAME.search(name) or name in _HEADER_OPTIONS):
+        return name + named[2] + _hidden(named[3])
+    if _SECRET_NAME.search(arg) and re.search(r"[\s{]", arg):
+        return _hidden(arg)  # a whole command line, or settings as JSON, a key among them
+    return _shown_text(_URL_IN_TEXT.sub(lambda url: _shown_url(url[0]), arg))
+
+
+def _without_literals(block: dict[str, Any]) -> dict[str, Any]:
+    """A copy of an mcp.json server block with every value hidden that may be a pasted key."""
     out = dict(block)
-    env = out.get("env")
-    if isinstance(env, dict):
-        out["env"] = {
-            k: (v if isinstance(v, str) and v.startswith("$") else "••••••")
-            for k, v in env.items()
-        }
+    for field in ("env", "headers"):
+        if isinstance(out.get(field), dict):
+            out[field] = {k: _hidden(v) for k, v in out[field].items()}
+    if isinstance(out.get("args"), list):
+        out["args"] = _shown_args(out["args"])
+    if isinstance(out.get("url"), str):
+        out["url"] = _shown_url(out["url"])
     return out
 
 
@@ -486,7 +603,9 @@ async def mcp_files(name: str, request: Request) -> dict[str, Any]:
     built-in default that was never written there); ``definition.json`` is the
     spec the registry actually runs — command, transport, URL, required
     credentials, platform notes — so a built-in server is readable too.
-    Secrets never appear: env literals are masked and headers are omitted.
+    Literal ``env`` and ``headers`` values are masked, and so is what an option's name
+    or its own shape shows to be a key in the arguments or the URL. A short key that
+    nothing announces (``mysql -pX``) stays readable.
     """
     import json
 
@@ -500,7 +619,7 @@ async def mcp_files(name: str, request: Request) -> dict[str, Any]:
     files: list[dict[str, Any]] = []
     if entry is not None:
         text = json.dumps(
-            {"mcpServers": {name: _mask_env_literals(entry)}}, indent=2, ensure_ascii=False
+            {"mcpServers": {name: _without_literals(entry)}}, indent=2, ensure_ascii=False
         )
         files.append({"path": "mcp.json", "size": len(text.encode("utf-8")), "text": text})
     if spec is not None:
@@ -509,8 +628,8 @@ async def mcp_files(name: str, request: Request) -> dict[str, Any]:
             "display": spec.display,
             "description": spec.description,
             "transport": spec.transport,
-            "install_command": list(spec.install_command),
-            "url": spec.url,
+            "install_command": _shown_args(spec.install_command),
+            "url": spec.url and _shown_url(spec.url),
             "required_auth": list(spec.required_auth),
             "platform_notes": spec.platform_notes,
             "mandatory": spec.mandatory,
@@ -607,6 +726,7 @@ async def delete_mcp(name: str, request: Request) -> dict[str, Any]:
     without the enable flag.
     """
     registry = _get_registry(request)
+    _require_readable_config()
 
     # Check the spec — block a mandatory server (bootstrap-only, no mcp.json entry)
     entry = mcp_state.get_server_entry(name)

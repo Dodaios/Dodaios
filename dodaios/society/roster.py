@@ -32,8 +32,9 @@ from pydantic import ValidationError
 
 from .companion import random_companion, validate_avatar_companion
 from .events import (
+    SCHEDULER_ACTOR,
+    USER_ACTOR,
     AgentApprovalMode,
-    AgentRuntime,
     AgentState,
     BrowserMode,
     Checkpoint,
@@ -84,6 +85,10 @@ class RosterError(ValueError):
     def __init__(self, reason: FailureReason, message: str) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+#: Ids that mean something else on the board (its actors) or in the vault (``society/shared/``).
+_RESERVED_IDS: Final[frozenset[str]] = frozenset({SCHEDULER_ACTOR, USER_ACTOR, "shared"})
 
 
 def slugify(name: str) -> str:
@@ -202,9 +207,6 @@ class AgentRecord:
     #: Where the agent's work executes: ``None`` = this computer, else the id
     #: of a connected machine (``dodaios.computers``) reached over SSH.
     computer_id: str | None = None
-    #: The agent loop that executes turns (``AgentRuntime``); ``jarvis`` for
-    #: every agent created before runtimes existed.
-    runtime: AgentRuntime = AgentRuntime.JARVIS
     execution_environment: ExecutionEnvironment = ExecutionEnvironment.LOCAL
 
     @property
@@ -249,7 +251,6 @@ class AgentRecord:
             "browser_mode": str(self.browser_mode),
             "browser_allowed_domains": list(self.browser_allowed_domains),
             "computer_id": self.computer_id,
-            "runtime": str(self.runtime),
             "execution_environment": str(self.execution_environment),
             "session_id": self.session_id,
             "created_ms": self.created_ms,
@@ -301,7 +302,6 @@ class AgentRecord:
                 str(x) for x in _loads(row.get("browser_allowed_domains_json"), [])
             ],
             computer_id=str(row["computer_id"]) if row.get("computer_id") else None,
-            runtime=AgentRuntime(str(row.get("runtime") or "jarvis")),
             execution_environment=ExecutionEnvironment(row.get("execution_environment") or "local"),
             created_ms=int(row.get("created_ms") or 0),
             updated_ms=int(row.get("updated_ms") or 0),
@@ -338,7 +338,6 @@ _EDITABLE: Final[frozenset[str]] = frozenset(
         "browser_mode",
         "browser_allowed_domains",
         "computer_id",
-        "runtime",
         "execution_environment",
     }
 )
@@ -404,79 +403,6 @@ def _validate_computer(value: Any) -> str | None:
     return computer_id
 
 
-#: Roster columns whose change moves an agent off the model route its
-#: Hermes / OpenClaw runtime was granted.
-_SEAT_COLUMNS: Final[tuple[str, ...]] = ("provider", "model", "account_id")
-
-
-def _seat_left(before: dict[str, Any], after: dict[str, Any]) -> bool:
-    """Whether a runtime agent's model gateway grants stopped being its own.
-
-    True for an agent on Hermes / OpenClaw whose provider, model or paying
-    account changed, or that was archived.
-    """
-    if str(after.get("runtime") or "jarvis") == "jarvis":
-        return False
-    if str(after.get("state") or "") == str(AgentState.ARCHIVED) != str(before.get("state") or ""):
-        return True
-    return any(str(before.get(key) or "") != str(after.get(key) or "") for key in _SEAT_COLUMNS)
-
-
-def _revoke_runtime_grants(agent_id: str) -> None:
-    """Drop the agent's model gateway tokens, so a runtime process still
-    holding one cannot spend the old seat; the next turn is granted anew."""
-    from dodaios.agent_runtimes import gateway
-
-    revoke = getattr(gateway, "revoke_agent", None)
-    if revoke is None:  # a build without grant revocation: tokens end with the app
-        return
-    try:
-        revoked = revoke(agent_id)
-    except Exception:  # noqa: BLE001 — the roster change stands; the stale grant is logged
-        log.warning("society: runtime grants of %s not revoked", agent_id, exc_info=True)
-        return
-    log.info("society: revoked %s runtime gateway grant(s) of %s", revoked, agent_id)
-
-
-def _runtime_left(before: dict[str, Any], after: dict[str, Any]) -> str:
-    """The runtime whose background processes an agent no longer needs ("" = none).
-
-    An archived Hermes / OpenClaw agent keeps no warm process or OpenClaw
-    Gateway (about 1.3 GB each) running. (An agent's runtime never changes.)
-    """
-    runtime = str(before.get("runtime") or "jarvis")
-    if runtime == "jarvis":
-        return ""
-    archived = str(after.get("state") or "") == str(AgentState.ARCHIVED)
-    was_archived = str(before.get("state") or "") == str(AgentState.ARCHIVED)
-    return runtime if archived and not was_archived else ""
-
-
-#: Runtime stops still running (kept so they are not collected mid-way).
-_STOPPING: set[asyncio.Task[None]] = set()
-
-
-async def _stop_runtime_processes(runtime: str, agent_id: str) -> None:
-    """Stop ``agent_id``'s processes of ``runtime`` if its driver ever started."""
-    from dodaios.agent_runtimes import started_drivers
-
-    for found in started_drivers():
-        if getattr(found, "name", "") != runtime:
-            continue
-        try:
-            await found.stop(agent_id)
-            log.info("society: stopped the %s processes of %s", runtime, agent_id)
-        except Exception:  # noqa: BLE001 — the roster change stands; idle reaping still applies
-            log.warning("society: %s processes of %s not stopped", runtime, agent_id,
-                        exc_info=True)
-
-
-def _schedule_runtime_stop(runtime: str, agent_id: str) -> None:
-    task = asyncio.get_running_loop().create_task(_stop_runtime_processes(runtime, agent_id))
-    _STOPPING.add(task)
-    task.add_done_callback(_STOPPING.discard)
-
-
 def _check_sandbox_placement(row: dict[str, Any]) -> None:
     if row.get("execution_environment", "local") != "sandbox":
         return
@@ -489,22 +415,13 @@ def _check_sandbox_placement(row: dict[str, Any]) -> None:
         )
     runner = resolve_runner(
         str(row.get("provider") or ""), surface="society",
-        runtime=str(row.get("runtime") or "jarvis"), account_id=str(row.get("account_id") or ""),
+        account_id=str(row.get("account_id") or ""),
     )
     if runner != "brain":
         raise RosterError(
             FailureReason.BLOCKED_BY_POLICY,
             "Choose a Dodaios API or local model for the code sandbox. "
-            "Native CLI agents and external runtimes are not sandboxed yet.",
-        )
-
-
-def _check_runtime_placement(runtime: Any, computer_id: Any) -> None:
-    """An external runtime (Hermes, OpenClaw) runs on this computer only, for now."""
-    if str(runtime or "jarvis") != "jarvis" and computer_id:
-        raise RosterError(
-            FailureReason.BLOCKED_BY_POLICY,
-            "Hermes and OpenClaw agents run on this computer; clear the connected computer first",
+            "Native CLI agents are not sandboxed yet.",
         )
 
 
@@ -534,8 +451,6 @@ def _coerce(field_name: str, value: Any) -> Any:
         return _enum(AgentApprovalMode, value, field_name)
     if field_name == "browser_mode":
         return _enum(BrowserMode, value, field_name)
-    if field_name == "runtime":
-        return _enum(AgentRuntime, value, field_name)
     if field_name == "browser_allowed_domains":
         if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
             raise RosterError(
@@ -645,6 +560,14 @@ class Roster:
             number += 1
         return candidate
 
+    async def _id_is_taken(self, agent_id: str) -> bool:
+        """A deleted agent keeps its slug (and its workspace folder), and some ids are the
+        society's own; the new agent starts clean under its own id."""
+        if agent_id in _RESERVED_IDS:
+            return True
+        held = await self._store.get_agent_row(agent_id)
+        return held is not None and held.get("state") == str(AgentState.ARCHIVED)
+
     async def _fresh_agent_id(self) -> str:
         while True:
             candidate = f"agent-{secrets.token_hex(4)}"
@@ -720,10 +643,7 @@ class Roster:
             if existing is not None:
                 return await self._hydrate(existing), False
             agent_id = slugify(clean_name)
-            held = await self._store.get_agent_row(agent_id)
-            if held is not None and held.get("state") == str(AgentState.ARCHIVED):
-                # A deleted agent keeps its slug (and its workspace folder);
-                # the new one starts clean under its own id.
+            if await self._id_is_taken(agent_id):
                 agent_id = await self._fresh_agent_id()
         if tier_value is Tier.LEAD and agent_id != LEAD_AGENT_ID:
             raise RosterError(
@@ -733,11 +653,6 @@ class Roster:
             raise RosterError(
                 FailureReason.TIER_NOT_ALLOWED, "the lead always runs on this computer"
             )
-        if tier_value is Tier.LEAD and str(fields.get("runtime") or "jarvis") != "jarvis":
-            raise RosterError(
-                FailureReason.TIER_NOT_ALLOWED, "the lead always runs on the app's own brain"
-            )
-        _check_runtime_placement(fields.get("runtime"), fields.get("computer_id"))
         if tier_value is Tier.LEAD and "approval_mode" in fields:
             raise RosterError(
                 FailureReason.BLOCKED_BY_POLICY,
@@ -831,13 +746,6 @@ class Roster:
                 raise RosterError(
                     FailureReason.TIER_NOT_ALLOWED, "the lead always runs on this computer"
                 )
-            if key == "runtime" and str(value) != str(current.get("runtime") or "jarvis"):
-                # Chosen once, at creation: the agent's sessions, memory folder
-                # and tools all belong to that runtime.
-                raise RosterError(
-                    FailureReason.BLOCKED_BY_POLICY,
-                    "an agent's runtime is chosen when it is created and cannot change",
-                )
             if key == "tier" and str(value) == str(Tier.LEAD) and agent_id != LEAD_AGENT_ID:
                 raise RosterError(
                     FailureReason.TIER_NOT_ALLOWED, "only the assistant itself is the lead"
@@ -850,11 +758,6 @@ class Roster:
                 if await self._store.get_agent_row(str(value)) is None:
                     raise RosterError(FailureReason.TARGET_UNKNOWN, f"parent {value!r} not found")
             columns[_JSON_FIELDS.get(key, key)] = _coerce(key, value)
-        if "runtime" in columns or "computer_id" in columns:
-            _check_runtime_placement(
-                columns.get("runtime", current.get("runtime")),
-                columns.get("computer_id", current.get("computer_id")),
-            )
         _check_sandbox_placement({**current, **columns})
         try:
             await self._store.update_agent(agent_id, columns)
@@ -866,11 +769,6 @@ class Roster:
         assert row is not None
         record = await self._hydrate(row)
         await self.refresh()
-        if _seat_left(current, row):
-            _revoke_runtime_grants(agent_id)
-        if left := _runtime_left(current, row):
-            # Off the request: a Gateway may take seconds to stop.
-            _schedule_runtime_stop(left, agent_id)
         return record
 
     async def archive(self, agent_id: str) -> AgentRecord:

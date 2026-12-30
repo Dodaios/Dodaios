@@ -142,11 +142,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--debug", action="store_true", help="Debug logging + console attach.")
     # Phase 5:
     parser.add_argument("--phase5-doctor", action="store_true", dest="phase5_doctor",
-                        help="Checks Phase-5 prerequisites (admin helper, "
-                             "vision deps, kill hotkey, cost config).")
-    parser.add_argument("--install-admin-helper", action="store_true",
-                        dest="install_admin_helper",
-                        help="Generates the HMAC secret + registers the admin helper shortcut.")
+                        help="Checks Phase-5 prerequisites "
+                             "(vision deps, kill hotkey, cost config).")
     parser.add_argument("--orb-doctor", action="store_true", dest="orb_doctor",
                         help="Dry-run diagnostic: where would the orb spawn? "
                              "Reads jarvis.toml + EnumDisplayMonitors, without "
@@ -268,18 +265,10 @@ def _cmd_phase5_doctor() -> int:
     except Exception as exc:  # noqa: BLE001
         lines.append(f"[FAIL] Harness entry points not readable: {exc}")
 
-    try:
-        eps = list(entry_points(group="jarvis.tool"))
-        have_admin = any(ep.name == "dispatch-to-admin" for ep in eps)
-        lines.append(f"[{'OK' if have_admin else 'FAIL'}] Tool plugin "
-                      f"'dispatch-to-admin' in entry-points index: {have_admin}")
-    except Exception as exc:  # noqa: BLE001
-        lines.append(f"[FAIL] Tool entry points not readable: {exc}")
-
     # Config sections
     raw = cfg._RAW_CONFIG if hasattr(cfg, "_RAW_CONFIG") else {}
     phase5_sections = [
-        "vision", "computer_use", "admin_helper", "task_queue",
+        "vision", "computer_use", "task_queue",
         "kill_switch", "cost",
     ]
     for section in phase5_sections:
@@ -287,14 +276,6 @@ def _cmd_phase5_doctor() -> int:
         enabled = sect.get("enabled", False) if isinstance(sect, dict) else False
         lines.append(f"[{'ON ' if enabled else 'OFF'}] jarvis.toml:[{section}] "
                       f"enabled={enabled}")
-
-    # Admin HMAC
-    try:
-        secret = cfg.get_secret("jarvis_admin_hmac", "JARVIS_ADMIN_HMAC")
-        lines.append(f"[{'OK' if secret else 'MISS'}] HMAC secret "
-                      f"in credential manager: {'present' if secret else 'missing'}")
-    except Exception as exc:  # noqa: BLE001
-        lines.append(f"[FAIL] HMAC secret check: {exc}")
 
     # Vision deps
     try:
@@ -476,23 +457,6 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
     )
 
 
-def _cmd_install_admin_helper() -> int:
-    """Generates the HMAC shared secret (if missing) in the Credential Manager."""
-    try:
-        from dodaios.admin.launcher import ensure_admin_secret
-    except ImportError as exc:
-        print(f"Admin helper launcher not importable: {exc}", file=sys.stderr)
-        return 1
-    try:
-        secret = ensure_admin_secret()
-    except Exception as exc:  # noqa: BLE001
-        print(f"Admin HMAC generation failed: {exc}", file=sys.stderr)
-        return 2
-    print(f"Admin HMAC secret ready (length: {len(secret)} bytes).")
-    print("The helper will be launched via UAC prompt on the next admin op.")
-    return 0
-
-
 async def _run_tray_app(debug: bool = False) -> int:
     """Tray app event loop — the ``--tray`` opt-in, not the product entry point.
 
@@ -639,8 +603,6 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_orb_doctor()
     if args.doctor:
         return _cmd_doctor(as_json=args.json_output)
-    if args.install_admin_helper:
-        return _cmd_install_admin_helper()
     if args.uninstall:
         return _cmd_uninstall(args)
     if args.reset_onboarding:
@@ -798,7 +760,7 @@ def _launch_detached() -> int:
 def _missing_desktop_dependency() -> str | None:
     """Explain a missing window toolkit, or ``None`` when the desktop can run.
 
-    The base install is deliberately window-less (``pip install personal-jarvis``
+    The base install is deliberately window-less (``pip install dodaios``
     ships the server; the window lives in the ``[full]`` extra), so an arbitrary
     downloader typing ``jarvis`` can legitimately have no pywebview. Without
     this check they get a bare ``ModuleNotFoundError`` traceback — and under
@@ -812,7 +774,7 @@ def _missing_desktop_dependency() -> str | None:
         return None
     return (
         "The desktop window needs pywebview, which this install does not have.\n"
-        "  Install it:  pip install 'personal-jarvis[full]'\n"
+        "  Install it:  pip install 'dodaios[full]'\n"
         f"  Or run without a window:  {main_command()} serve"
     )
 

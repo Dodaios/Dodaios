@@ -132,6 +132,27 @@ async def test_a_busy_agent_chat_queues_and_runs_the_message_next():
     }
 
 
+async def test_a_waiting_message_keeps_who_wrote_it():
+    chat = BusyChat()
+    authors: list[dict | None] = []
+
+    async def send(session_id, _text, _attachments=None, *, tool_choices=None, author=None) -> str:
+        if chat.is_running(session_id):
+            raise SessionBusy(session_id)
+        authors.append(author)
+        return "turn-1"
+
+    chat.send = send
+    jarvis = {"agent_id": "jarvis", "name": "Dodaios"}
+    await send_or_queue(chat, "society:scout", "at once", author=jarvis)
+    chat.busy.add("society:scout")
+    await send_or_queue(chat, "society:scout", "later", author=jarvis)
+    await send_or_queue(chat, "society:scout", "the person's")
+    chat.busy.clear()
+    await _until(lambda: len(authors) == 3)
+    assert authors == [jarvis, jarvis, None]
+
+
 async def test_waiting_messages_keep_their_order():
     chat = BusyChat()
     chat.busy.add("society:scout")
@@ -200,8 +221,8 @@ async def test_a_message_that_fails_to_start_is_reported_and_the_next_runs():
 
 
 async def test_a_message_behind_a_long_running_turn_still_runs():
-    # A Hermes agent's first turn may set its runtime up for many minutes; the
-    # message behind it waits for that turn, not for a fixed idle timer.
+    # A turn may run for many minutes; the message behind it waits for that
+    # turn, not for a fixed idle timer.
     chat = BusyChat()
     chat.busy.add("society:scout")
     queue_id = (await send_or_queue(chat, "society:scout", "after the setup"))[1]

@@ -166,6 +166,25 @@ def default_history_path() -> Path:
     return Path(user_data_dir()) / "data" / "dictation_history.json"
 
 
+def _audio_dir_beside(history_path: Path) -> Path:
+    return history_path.parent / "dictation_audio"
+
+
+def prune_kept_recordings(cfg: Any) -> int:
+    """Age out the kept audio of the default history under ``[dictation]``'s limits.
+
+    Blocking; deliberately without the switches: a recording kept before one
+    was turned off still goes when its days are over.
+    """
+    from dodaios.dictation.audio import prune_audio
+
+    return prune_audio(
+        max_files=int(getattr(cfg, "audio_max_files", 20)),
+        retention_days=int(getattr(cfg, "audio_retention_days", 7)),
+        directory=_audio_dir_beside(default_history_path()),
+    )
+
+
 class DictationHistory:
     """Append-only-ish store of recent dictations. Never raises to the caller.
 
@@ -213,7 +232,7 @@ class DictationHistory:
         ``stats_path``: a history pointed at a temporary directory must not
         be able to purge the real user's audio.
         """
-        return self._path.parent / "dictation_audio"
+        return _audio_dir_beside(self._path)
 
     def stats(self) -> DictationStats:
         """The lifetime-counter sidecar bound to this history."""
@@ -450,7 +469,7 @@ class DictationHistory:
         Deliberately total: the entries, the kept audio and the lifetime
         counters all go. Leaving the streak standing after someone asked for
         their dictation history to be deleted would be a quiet lie about what
-        the app still knows.
+        the app still knows. ``False`` when any of it is still on disk.
         """
         try:
             with self._lock:
@@ -459,13 +478,17 @@ class DictationHistory:
             log.warning("could not clear the dictation history", exc_info=True)
             return False
         try:
-            from dodaios.dictation.audio import purge_dictation_audio
+            from dodaios.dictation.audio import kept_recordings, purge_dictation_audio
 
             purge_dictation_audio(directory=self.audio_dir)
-            self.stats().reset()
+            reset = self.stats().reset()
+            # What a crash left half-written holds the same words.
+            for leftover in self._path.parent.glob(".dictation_*.tmp"):
+                leftover.unlink(missing_ok=True)
+            return reset and not kept_recordings(directory=self.audio_dir)
         except Exception:  # noqa: BLE001
             log.warning("could not purge the dictation sidecars", exc_info=True)
-        return True
+            return False
 
     def _record_stats(self, entry: DictationEntry) -> None:
         """Feed one entry to the lifetime counters. Never raises."""

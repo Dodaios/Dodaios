@@ -76,16 +76,19 @@ describe("jumpToMessage", () => {
     await expect(jumpToMessage({ seq: 5 }, { timeoutMs: 0 })).resolves.toBe(false);
   });
 
-  it("stops waiting when the page is gone", async () => {
+  it("ends without an answer when the page is gone", async () => {
     // The wait outlives a closed window, and in the test run a torn-down
-    // document: its next look must end quietly instead of throwing from a timer.
+    // document. Its next look must not throw, and must not report "not found"
+    // either: the caller would show that on the page that is gone.
     vi.useFakeTimers();
     try {
-      const waiting = jumpToMessage({ seq: 5 });
+      const answered = vi.fn();
+      void jumpToMessage({ seq: 5 }).then(answered);
       vi.stubGlobal("document", undefined);
       await vi.advanceTimersByTimeAsync(150);
       vi.unstubAllGlobals();
-      await expect(waiting).resolves.toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(answered).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();

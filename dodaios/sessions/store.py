@@ -29,12 +29,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from dodaios.core.redact import redact_data
+
 from .constants import VOICE_MODE_UNKNOWN
 from .models import SessionListItem, VoiceEventRow, VoiceSessionRow, VoiceTurnRow
 
 log = logging.getLogger(__name__)
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+#: Event fields that carry a failure's own words: a provider's or a tool's error text.
+_FAILURE_FIELDS = ("error", "message", "detail", "reason")
 
 
 class SessionStore:
@@ -480,7 +484,14 @@ class SessionStore:
         kind: str,
         payload: dict[str, Any],
     ) -> int:
-        """Append a raw event, returns the assigned seq."""
+        """Append a raw event, returns the assigned seq.
+
+        Failure texts are masked; the transcript is what the person said and stays.
+        """
+        payload = {
+            **payload,
+            **{key: redact_data(payload[key]) for key in _FAILURE_FIELDS if key in payload},
+        }
         with self._lock:
             cur = self._c.execute(
                 """

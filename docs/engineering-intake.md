@@ -97,7 +97,7 @@ flowchart TD
   exceptional.
 - `society/coding_threads.py` uses the same check and stores the ticket in
   thread owner state. Team requests instead converge at
-  `ui/web/team_thread_routes.py`. The team tool requires approval for a
+  `ui/web/team_thread_routes.py`. Outside Bypass the team tool requires approval for a
   start. `agent_chat/team/engine.py` coordinates members using
   `prompts.py` or `plan_prompts.py`. The port sets `direct_user=False` and
   records the coordinator as author. At baseline the delegate team check

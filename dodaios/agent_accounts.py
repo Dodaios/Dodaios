@@ -63,10 +63,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -140,6 +141,11 @@ def _native_dir_template(platform: Platform) -> str:
     return spec.native_dir if spec is not None else "~"
 
 
+def usual_dir(platform: Platform) -> str:
+    """The config folder of a login nobody moved, as it is written (``~/.claude``)."""
+    return _native_dir_template(platform)
+
+
 def _display(platform: Platform) -> str:
     """What this CLI is called on screen."""
     from dodaios.workspace import agents as workspace_agents
@@ -180,6 +186,14 @@ class AgentAccount:
     label: str
     config_dir: Path
     builtin: bool = False
+    #: The folder is the person's, made outside this app (:func:`adopt_login`).
+    #: Its login is used as it is; nothing in it is ever changed or erased.
+    external: bool = False
+
+    @property
+    def keeps_own_setup(self) -> bool:
+        """Whether the folder has the person's own setup, so none is carried into it."""
+        return self.builtin or self.external
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -188,6 +202,7 @@ class AgentAccount:
             "label": self.label,
             "config_dir": str(self.config_dir),
             "builtin": self.builtin,
+            **({"external": True} if self.external else {}),
         }
 
 
@@ -213,8 +228,20 @@ class AccountSnapshot:
             "message": self.message,
             "email": self.email,
             "tier": self.tier,
+            "plan": self.plan,
             "warning": self.warning,
         }
+
+    @property
+    def plan(self) -> str:
+        """The plan as its vendor names it ("Claude Max"); ``""`` when the login does not say."""
+        if not (self.connected and self.mode == "subscription" and self.tier):
+            return ""
+        if self.account.platform == "claude":
+            from dodaios.claude_auth import subscription_label
+
+            return subscription_label(self.tier)
+        return self.tier
 
 
 # ---------------------------------------------------------------- storage
@@ -224,6 +251,12 @@ def _store_path() -> Path:
     from dodaios.core.paths import user_data_dir
 
     return user_data_dir() / "agent_accounts.json"
+
+
+def store_path() -> Path:
+    """Public name for the list of the logins and which one is active, read at CALL time as
+    :func:`native_dir` is."""
+    return _store_path()
 
 
 def _accounts_root() -> Path:
@@ -409,6 +442,7 @@ def _parse_account(raw: Any) -> AgentAccount | None:
         label=label.strip()[:MAX_LABEL_CHARS],
         config_dir=directory,
         builtin=False,
+        external=raw.get("external") is True,
     )
 
 
@@ -528,12 +562,7 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
     clean_label = (label or "").strip()[:MAX_LABEL_CHARS]
     if not clean_label:
         raise AccountError("An account needs a name.")
-    existing = [a for a in list_accounts(platform) if not a.builtin]
-    if len(existing) >= MAX_ACCOUNTS_PER_PLATFORM:
-        raise AccountError(
-            f"{_display(platform)} already has the maximum of "
-            f"{MAX_ACCOUNTS_PER_PLATFORM} extra accounts."
-        )
+    _refuse_when_full(platform)
     account_id = f"{platform}:{uuid4().hex[:12]}"
     directory = _accounts_root() / platform / f"{_slug(clean_label)}-{account_id[-6:]}"
     try:
@@ -547,12 +576,70 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
         config_dir=directory,
         builtin=False,
     )
+    return _store_account(account)
+
+
+def _refuse_when_full(platform: Platform) -> None:
+    existing = [a for a in list_accounts(platform) if not a.builtin]
+    if len(existing) >= MAX_ACCOUNTS_PER_PLATFORM:
+        raise AccountError(
+            f"{_display(platform)} already has the maximum of "
+            f"{MAX_ACCOUNTS_PER_PLATFORM} extra accounts."
+        )
+
+
+def _store_account(account: AgentAccount) -> AgentAccount:
     with _WRITE_LOCK:
         state = _store_for_update()
         state["accounts"] = [*state["accounts"], account.to_dict()]
         _write_store(state)
-    logger.info("Agent accounts: added {} account {!r}", platform, clean_label)
+    logger.info("Agent accounts: added {} account {!r}", account.platform, account.label)
     return account
+
+
+def found_logins(platform: Platform) -> list[AccountSnapshot]:
+    """Subscriptions of this CLI that are signed in beside its own folder and not added yet.
+
+    Whoever uses two subscriptions in a terminal gives the CLI a second folder
+    next to its own (``~/.claude-work`` beside ``~/.claude``). Offered is what
+    this app can run without a new sign-in, and only another identity: a backup
+    of the main folder holds the same login. A few small file reads, no process.
+    """
+    known = snapshots(platform)
+    taken = {os.path.realpath(s.account.config_dir) for s in known}
+    identities = {s.email.lower() for s in known if s.connected and s.email}
+    native = Path(os.path.expanduser(_native_dir_template(platform)))
+    try:
+        beside = sorted(p for p in native.parent.glob(f"{native.name}?*") if p.is_dir())
+    except OSError as exc:
+        logger.info("Agent accounts: {} could not be searched: {}", native.parent, exc)
+        return []
+    found: list[AccountSnapshot] = []
+    for folder in beside:
+        if os.path.realpath(folder) in taken:
+            continue
+        name = folder.name.removeprefix(native.name).strip("-_. ") or folder.name
+        login = describe(AgentAccount("", platform, name[:MAX_LABEL_CHARS], folder, external=True))
+        if not login.connected or login.mode != "subscription" or not login.email:
+            continue
+        if login.email.lower() not in identities:
+            identities.add(login.email.lower())
+            found.append(login)
+    return found
+
+
+def adopt_login(platform: Platform, config_dir: str) -> AgentAccount:
+    """Add one of :func:`found_logins` by its folder. Nothing is copied or signed in."""
+    if platform not in platforms():
+        raise AccountError(f"Unknown platform: {platform}")
+    login = next(
+        (s.account for s in found_logins(platform) if str(s.account.config_dir) == config_dir),
+        None,
+    )
+    if login is None:
+        raise AccountError("That login is not there any more.")
+    _refuse_when_full(platform)
+    return _store_account(replace(login, id=f"{platform}:{uuid4().hex[:12]}"))
 
 
 def rename_account(account_id: str, label: str) -> AgentAccount:
@@ -575,13 +662,7 @@ def rename_account(account_id: str, label: str) -> AgentAccount:
                 entries.append(entry)
         state["accounts"] = entries
         _write_store(state)
-    return AgentAccount(
-        id=account.id,
-        platform=account.platform,
-        label=clean_label,
-        config_dir=account.config_dir,
-        builtin=False,
-    )
+    return replace(account, label=clean_label)
 
 
 def set_active(platform: Platform, account_id: str) -> AgentAccount:
@@ -605,7 +686,8 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
     """Forget an added account, optionally erasing its directory.
 
     ``remove_files=False`` is the default on purpose: forgetting is reversible
-    (re-add and point at the same folder), erasing a login is not.
+    (re-add and point at the same folder), erasing a login is not. The folder of
+    an ``external`` account is the person's own and stays either way.
     """
     account = resolve(account_id)
     if account is None:
@@ -623,7 +705,7 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
             platform: value for platform, value in state["active"].items() if value != account_id
         }
         _write_store(state)
-    if remove_files:
+    if remove_files and not account.external:
         try:
             shutil.rmtree(account.config_dir)
         except OSError as exc:
@@ -800,7 +882,18 @@ _MODE_FILES: dict[Platform, _ModeFile] = {
     "codex": _ModeFile(
         name="config.toml",
         fmt="toml",
-        keys=(("approval_policy",), ("sandbox_mode",)),
+        keys=(
+            ("approval_policy",),
+            ("sandbox_mode",),
+            ("approvals_reviewer",),
+            ("default_permissions",),
+            ("profile",),
+        ),
+    ),
+    "grok-build": _ModeFile(
+        name="config.toml",
+        fmt="toml",
+        keys=(("ui", "permission_mode"), ("ui", "approval_mode"), ("ui", "yolo")),
     ),
 }
 
@@ -809,7 +902,7 @@ _MODE_FILES: dict[Platform, _ModeFile] = {
 #: apart from one we put there, so a later global change follows through while a
 #: deliberate per-account choice is left alone. Losing the file is harmless — the
 #: account's existing values then simply count as the user's own.
-_MIRROR_FILE = "jarvis-inherited-mode.json"
+MIRROR_FILE = "jarvis-inherited-mode.json"
 
 #: Distinguishes "this setting is absent" from "this setting is set to None".
 _MISSING: Any = object()
@@ -897,13 +990,27 @@ def _dump_settings(doc: Any, fmt: str) -> str:
     return tomlkit.dumps(doc)
 
 
-def _write_settings(path: Path, text: str) -> bool:
-    """Atomic replace — a half-written settings file must never be readable."""
+def replace_file(path: Path, text: str, *, newline: str | None = None) -> None:
+    """Replace ``path`` in one step and keep its mode; a new file is its owner's alone.
+
+    A CLI's settings can hold tokens, and a half-written file must never be read.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:  # a new file has no mode to keep: private
+        mode = 0o600
+    tmp = path.with_name(f"{path.name}.{uuid4().hex[:8]}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as handle:
+        handle.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _write_settings(path: Path, text: str) -> bool:
+    try:
+        replace_file(path, text)
     except OSError as exc:
         logger.warning("Agent accounts: {} could not be updated: {}", path, exc)
         return False
@@ -922,7 +1029,9 @@ def mode_file_name(platform: Platform) -> str | None:
     return None if spec is None else spec.name
 
 
-def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
+def inherit_default_mode(
+    platform: Platform, account_id: str | None, *, same_is_copied: bool = False
+) -> bool:
     """Carry the user's default operating mode into a redirected config home.
 
     Superseded for the common case by :func:`dodaios.agent_config_parity.
@@ -949,16 +1058,18 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
     file records what was last copied across, so a setting that no longer matches
     it is a deliberate per-account choice and is left exactly as it is; one that
     still matches follows a later change of the global default. An account with
-    no such setting at all simply receives the global one.
+    no such setting at all simply receives the global one. ``same_is_copied``: the app has
+    put the whole file into this account, so a value equal to the global one came from there.
 
     Returns True when something was actually written. Never raises: a spawn must
     not fail because a settings file could not be read or updated — the pane then
     opens in the CLI's own fallback, which is the behaviour that existed before.
     """
     account = resolve(account_id)
-    if account is None or account.platform != platform or account.builtin:
+    if account is None or account.platform != platform or account.keeps_own_setup:
         # The built-in account reads the native directory itself. Nothing was
         # redirected, so nothing was lost, so there is nothing to carry over.
+        # An external folder has the setup the person gave it.
         return False
     spec = _MODE_FILES.get(platform)
     if spec is None:
@@ -971,8 +1082,9 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
         # No global preference recorded — the CLI's own default is the answer.
         return False
 
-    mirror_path = account.config_dir / _MIRROR_FILE
-    mirrored = _read_settings(mirror_path, "json") or {}
+    mirror_path = account.config_dir / MIRROR_FILE
+    recorded = _read_settings(mirror_path, "json")
+    mirrored = recorded or {}
     settings_path = account.config_dir / spec.name
     doc = _open_settings(settings_path, spec.fmt)
     if doc is None:
@@ -987,7 +1099,8 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
         dotted = ".".join(key)
         current = _setting_at(doc, key)
         previous = mirrored[dotted] if dotted in mirrored else _MISSING
-        if current is not _MISSING and current != previous:
+        copied = (_MISSING, previous, wanted) if same_is_copied else (_MISSING, previous)
+        if current not in copied:
             # Set by hand for this account. That outranks the global default.
             continue
         if current != wanted:
@@ -995,7 +1108,7 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
             applied.append(dotted)
         updated[dotted] = wanted
 
-    if not applied and updated == mirrored:
+    if not applied and updated == recorded:
         return False
     if applied and not _write_settings(settings_path, _dump_settings(doc, spec.fmt)):
         return False
@@ -1013,6 +1126,21 @@ def inherit_default_mode(platform: Platform, account_id: str | None) -> bool:
             ", ".join(applied),
         )
     return bool(applied)
+
+
+def without_inherited(
+    platform: Platform, config_dir: Path, data: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The settings ``data`` of an added login without the mode :func:`inherit_default_mode`
+    put there: what is left is the login's own choice."""
+    spec = _MODE_FILES.get(platform)
+    copied = _read_settings(config_dir / MIRROR_FILE, "json") or {}
+    own = copy.deepcopy(dict(data))
+    for key in spec.keys if spec is not None else ():
+        dotted = ".".join(key)
+        if dotted in copied and _setting_at(own, key) == copied[dotted]:
+            _setting_at(own, key[:-1]).pop(key[-1])
+    return own
 
 
 # ------------------------------------------------------------------ status
@@ -1068,6 +1196,11 @@ def _describe_generic(account: AgentAccount) -> AccountSnapshot:
     variable genuinely redirects the CLI — and the pane itself will say if a
     login is missing, which is the one place that can actually know.
     """
+    from dodaios import single_logins
+
+    single = single_logins.get(account.platform)
+    if single is not None:
+        return single.snapshot()
     spec = _account_spec(account.platform)
     markers = tuple(getattr(spec, "login_markers", ()) or ())
     if not markers:
@@ -1203,7 +1336,7 @@ def login_renewed_since(platform: Platform, account_id: str | None, marker: floa
 
 
 def _describe_codex(account: AgentAccount) -> AccountSnapshot:
-    from dodaios.codex_auth import codex_login_in
+    from dodaios.codex_auth import codex_login_in, codex_plan_in
 
     connected, mode, email = codex_login_in(account.config_dir)
     if not connected:
@@ -1220,6 +1353,7 @@ def _describe_codex(account: AgentAccount) -> AccountSnapshot:
             mode="subscription",
             message=f"Signed in via ChatGPT ({email})." if email else "Signed in via ChatGPT.",
             email=email,
+            tier=codex_plan_in(account.config_dir),
         )
     return AccountSnapshot(
         account=account,
@@ -1324,11 +1458,12 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
     command at all — a CLI whose only sign-in lives inside its TUI cannot be
     driven from here, and saying so beats opening an empty terminal.
     """
+    from dodaios import single_logins
     from dodaios.core.path_augment import ensure_cli_paths
     from dodaios.workspace import agents as workspace_agents
 
     entry = workspace_agents.get_agent(account.platform)
-    spec = entry.account if entry is not None else None
+    spec = (entry.account if entry is not None else None) or single_logins.get(account.platform)
     login_argv = tuple(getattr(spec, "login_argv", ()) or ())
     if entry is None or not login_argv:
         raise AccountError(
@@ -1342,7 +1477,8 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
         raise FileNotFoundError(
             f"{entry.display_name} is not installed" + (f" (run: {hint})." if hint else ".")
         )
-    return [binary, *login_argv]
+    direct = workspace_agents.behind_win_shim(entry, binary)
+    return [*(direct or (binary,)), *login_argv]
 
 
 def login_command(account: AgentAccount) -> tuple[list[str], str]:
@@ -1436,6 +1572,7 @@ __all__ = [
     "MAX_SWITCH_AT_PERCENT",
     "MIN_SWITCH_AT_PERCENT",
     "MAX_LABEL_CHARS",
+    "MIRROR_FILE",
     "SCHEMA_VERSION",
     "AccountError",
     "AccountSnapshot",
@@ -1469,4 +1606,5 @@ __all__ = [
     "spawn_env",
     "stale_login_marker",
     "start_login",
+    "without_inherited",
 ]

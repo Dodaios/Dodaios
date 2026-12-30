@@ -28,6 +28,7 @@ import { isApiRunner, pickAgentChatFolder, preloadLocalModel, type CuratedModel 
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { runningTurn, sideThreadOf } from "@/components/agentchat/reduce";
 import { permissionModeIcon } from "@/components/agentchat/permissionIcons";
+import { useModeText } from "@/components/agentchat/useModeText";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
@@ -608,6 +609,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     [effortLevels, t],
   );
 
+  const modeText = useModeText();
   const permissionModes = useMemo(
     () => (provider?.permission_modes ?? []).filter((m) => m.id !== "plan"),
     [provider],
@@ -635,13 +637,13 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           return {
             value: m.id,
             label: m.label,
-            searchText: m.description,
+            searchText: modeText(m),
             icon: <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden />,
           };
         }),
       },
     ],
-    [permissionModes],
+    [permissionModes, modeText],
   );
   // The front page's permission menu: each stance with its glyph, its name
   // and one quiet line on what it lets through. The 16 px glyph sits beside
@@ -655,19 +657,19 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           return {
             value: m.id,
             label: m.label,
-            description: m.description || undefined,
-            searchText: m.description,
+            description: modeText(m) || undefined,
+            searchText: modeText(m),
             icon: <Icon className="h-4 w-4 shrink-0" aria-hidden />,
           };
         }),
       },
     ],
-    [permissionModes],
+    [permissionModes, modeText],
   );
   // While Plan is on, the permission pill shows the mode Build would return to.
   const permissionValue = planOn ? planReturnMode(draft, provider) : draft.permissionMode;
-  const permissionDescription =
-    (provider?.permission_modes ?? []).find((m) => m.id === draft.permissionMode)?.description ?? "";
+  const pickedMode = (provider?.permission_modes ?? []).find((m) => m.id === draft.permissionMode);
+  const permissionDescription = pickedMode ? modeText(pickedMode) : "";
   const permissionLabel = permissionModes.find((m) => m.id === permissionValue)?.label ?? "";
 
   const canSend =
@@ -874,9 +876,6 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       <ComposerTypeahead
         anchorRef={cardRef}
         open={typeahead.open && !commands.open}
-        // A coding thread's list is the CLI's own, flat like the CLI shows it;
-        // the assistant's and the agents' lists keep their headings.
-        grouped={surface === "jarvis" || surface === "society"}
         trigger={typeahead.token?.trigger ?? null}
         items={typeahead.items}
         loading={typeahead.loading}

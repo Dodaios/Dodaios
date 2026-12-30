@@ -18,6 +18,8 @@ from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
+from dodaios.workspace import cli_voice
+
 from . import prompt_history, recap_engine, resume_store
 from .activity import NO_READING, Reading, has_work_behind_it, observed
 from .agent_sessions import ResumeHandle, can_fork
@@ -173,6 +175,9 @@ class Terminal:
     model: str = ""
     effort: str = ""
     permission_mode: str = ""
+    #: What its programs tell the app about who they work for, when an agent opened the pane
+    #: (``pane_launch.opened_for``). Empty for the person's own.
+    told: dict[str, str] = field(default_factory=dict)
     #: When `apply_picks` last changed each of the three (epoch seconds), so
     #: the timeline can tell a pick the chat just typed in from the older
     #: value the CLI's record still carries until its next reply.
@@ -188,6 +193,11 @@ class Terminal:
     # own handle in `resume`), so a restart afterwards resumes the copy rather
     # than forking the original a second time.
     fork_from: ResumeHandle | None = None
+    # Set on a pane opened for a chat thread's own conversation (the CLI's
+    # built-in voice mode, :mod:`.thread_voice`): that thread's session id, and
+    # when the pane took the conversation over (ms).
+    thread_id: str = ""
+    thread_since_ms: int = 0
     # Where this pane's agent RUNS when that is a connected computer rather
     # than this machine (``dodaios.computers``): the computer's id, the folder
     # there, and the snapshot commit the code left here as. The agent then
@@ -594,6 +604,9 @@ class Terminal:
             # Can this pane be forked with its conversation? False for a CLI
             # without a fork of its own — the fork then starts a fresh chat.
             "can_fork": can_fork(self.agent),
+            # The CLI's own voice mode (None = it has none). A pane on another
+            # computer would open that computer's microphone.
+            "cli_voice": None if self.computer_id else cli_voice.describe(self.agent),
         }
 
     def to_row(self) -> dict[str, Any]:
@@ -647,6 +660,9 @@ class Terminal:
             "archived": self.archived,
             "account": self.account,
             "account_label": account_label(self.account),
+            "cli_voice": None if self.computer_id else cli_voice.describe(self.agent),
+            "thread_id": self.thread_id,
+            "voice_call": _session().thread_voice.call_of(self),
         }
 
     def reading(self) -> Reading:
@@ -685,9 +701,12 @@ class Terminal:
             model=self.model,
             effort=self.effort,
             permission_mode=self.permission_mode,
+            told=self.told,
             folder=self.folder,
             branch=self.branch,
             fork_from=self.fork_from,
+            thread_id=self.thread_id,
+            thread_since_ms=self.thread_since_ms,
             computer_id=self.computer_id,
             remote_folder=self.remote_folder,
             offload_snapshot=self.offload_snapshot,
@@ -714,3 +733,21 @@ class Terminal:
     def cwd(self, workspace_folder: str) -> str:
         """The folder this pane's agent runs in: its own worktree, else the workspace's."""
         return self.folder or workspace_folder
+
+
+def output_viewers(term: Terminal) -> list[Any]:
+    """Every output callback this pane should write to, newest last.
+
+    Falls back to the owner slot alone when nothing registered — a test (or any
+    caller) that sets ``viewer_output`` by hand still gets its output.
+    """
+    if term.watchers:
+        return [viewer.output for viewer in term.watchers]
+    return [term.viewer_output] if term.viewer_output is not None else []
+
+
+def exit_viewers(term: Terminal) -> list[Any]:
+    """The same, for the one-shot "the agent stopped" callback."""
+    if term.watchers:
+        return [viewer.exit for viewer in term.watchers if viewer.exit is not None]
+    return [term.viewer_exit] if term.viewer_exit is not None else []

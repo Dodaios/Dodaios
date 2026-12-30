@@ -3,13 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { CuratedModel } from "@/lib/agentChatApi";
 import type { ProviderOption } from "@/store/agentChat";
 
-import { runtimeSeats } from "../chat/modelChoices";
 import type { BrainSeat } from "./brainPicker";
 import {
   accessModels,
   API_KEY_ACCOUNT,
   billedPerUse,
-  blockedReasonKey,
   costRank,
   defaultModel,
   pickableOption,
@@ -88,7 +86,7 @@ describe("providerChoices", () => {
   it("offers Claude both ways on Jarvis when both work, each with its own account value", () => {
     const [choice] = providerChoices([claude], { "claude-api": ["api", "subscription"] });
     const [sub, api] = choice.options;
-    expect([sub.kind, sub.accountId, sub.extraUsage]).toEqual(["subscription", SUBSCRIPTION_ACCOUNT, false]);
+    expect([sub.kind, sub.accountId]).toEqual(["subscription", SUBSCRIPTION_ACCOUNT]);
     // The subscription is Claude Code with its own aliases; the key gets real model ids only.
     expect(accessModels(sub).map((m) => m.id)).toContain("opusplan");
     expect([api.kind, api.accountId]).toEqual(["api", API_KEY_ACCOUNT]);
@@ -101,15 +99,6 @@ describe("providerChoices", () => {
     expect(choice.options.map((o) => o.kind)).toEqual(["api"]);
   });
 
-  it("marks Claude's login on Hermes / OpenClaw as extra usage", () => {
-    const seats = runtimeSeats([claude, openai], ["claude-api", "openai"], [], ["claude-api"]);
-    const [first] = providerChoices(seats, { "claude-api": ["api", "subscription"] }, true);
-    expect(first.options.map((o) => [o.kind, o.accountId, o.extraUsage])).toEqual([
-      ["subscription", SUBSCRIPTION_ACCOUNT, true],
-      ["api", API_KEY_ACCOUNT, false],
-    ]);
-  });
-
   it("keeps a single seat as is when the backend names no ways (an older backend)", () => {
     const [choice] = providerChoices([claude]);
     expect(choice.options.map((o) => [o.kind, o.accountId])).toEqual([["subscription", ""]]);
@@ -119,74 +108,13 @@ describe("providerChoices", () => {
     expect(providerChoices([ollama, openai, claude]).map((c) => c.id)).toEqual(["claude", "ollama", "openai"]);
   });
 
-  it("never starts a Hermes / OpenClaw agent on Claude's extra usage while a plan is connected", () => {
-    // Codex on ChatGPT reaches Hermes through the subscription gateway.
-    const seats = runtimeSeats([claude, codex, openai], ["claude-api", "openai-codex", "openai"], ["openai-codex"], ["claude-api"]);
-    const choices = providerChoices(seats, { "claude-api": ["api", "subscription"] }, true);
-    expect(choices[0].id).toBe("openai");
-    const picked = pickableOption(choices[0]);
-    expect([picked?.kind, picked?.seat.provider.id, billedPerUse(picked)]).toEqual(["subscription", "openai-codex", false]);
-    const claudeChoice = choices.find((c) => c.id === "claude")!;
-    expect(billedPerUse(pickableOption(claudeChoice))).toBe(true);
-  });
-
-  it("prefers a local model over a per-use one, and says when only per-use is left", () => {
-    const seats = runtimeSeats([claude, ollama], ["claude-api", "ollama"], [], ["claude-api"]);
-    const choices = providerChoices(seats, { "claude-api": ["subscription"] }, true);
-    expect(choices.map((c) => c.id)).toEqual(["ollama", "claude"]);
-    expect(costRank(pickableOption(choices[0])!)).toBe(1);
-    const only = providerChoices(runtimeSeats([claude], ["claude-api"], [], ["claude-api"]), { "claude-api": ["subscription"] }, true);
-    expect(billedPerUse(pickableOption(only[0]))).toBe(true);
-  });
-
   it("picks a provider's cheapest open access unless one is asked for", () => {
     const [choice] = providerChoices([codex, openai]);
     expect(pickableOption(choice)?.kind).toBe("subscription");
     expect(pickableOption(choice, "api")?.kind).toBe("api");
     expect(billedPerUse(null)).toBe(false);
-  });
-
-  it("shows a refused Claude login with its reason but never picks it", () => {
-    const seats = runtimeSeats([claude, openai], ["claude-api", "openai"], [], ["claude-api"]);
-    const choices = providerChoices(
-      seats, { "claude-api": ["api", "subscription"] }, true,
-      { "claude-api": { subscription: "extra_usage_off" } },
-    );
-    const claudeChoice = choices.find((c) => c.id === "claude")!;
-    expect(claudeChoice.options.map((o) => [o.kind, o.blocked ?? ""])).toEqual([
-      ["subscription", "extra_usage_off"],
-      ["api", ""],
-    ]);
-    expect(pickableOption(claudeChoice, "subscription")?.kind).toBe("api");
-  });
-
-  it("lists a refused access the backend no longer names as working", () => {
-    const seats = runtimeSeats([claude], ["claude-api"], [], ["claude-api"]);
-    const [choice] = providerChoices(seats, {}, true, { "claude-api": { subscription: "extra_usage_spent" } });
-    expect(choice.options.map((o) => [o.kind, o.blocked])).toEqual([["subscription", "extra_usage_spent"]]);
-    expect(pickableOption(choice)).toBeNull();
-  });
-
-  it("sorts a provider whose every access is refused last", () => {
-    const seats = runtimeSeats([claude, openai], ["claude-api", "openai"], [], ["claude-api"]);
-    const order = providerChoices(seats, { "claude-api": ["subscription"] }, true, {
-      "claude-api": { subscription: "extra_usage_off" },
-    }).map((c) => c.id);
-    expect(order).toEqual(["openai", "claude"]);
-  });
-
-  it("tolerates a backend without access_blocked", () => {
-    const seats = runtimeSeats([claude], ["claude-api"], [], ["claude-api"]);
-    const [choice] = providerChoices(seats, { "claude-api": ["subscription"] }, true);
-    expect(choice.options.every((o) => !o.blocked)).toBe(true);
-  });
-});
-
-describe("blockedReasonKey", () => {
-  it("explains known refusals and falls back to a plain sentence", () => {
-    expect(blockedReasonKey("extra_usage_off")).toBe("society.create_agent.access_blocked_extra_usage_off");
-    expect(blockedReasonKey("extra_usage_spent")).toBe("society.create_agent.access_blocked_extra_usage_spent");
-    expect(blockedReasonKey("something_new")).toBe("society.create_agent.access_blocked");
+    const [local] = providerChoices([ollama]);
+    expect([costRank(choice.options[0]), costRank(local.options[0]), costRank(choice.options[1])]).toEqual([0, 1, 2]);
   });
 });
 
@@ -202,27 +130,22 @@ describe("defaultModel", () => {
 
 
 describe("startingOption", () => {
-  // On Hermes / OpenClaw Claude's login is billed as extra usage; the API key per use.
-  const [claudeChoice] = providerChoices([claude], { "claude-api": ["subscription", "api"] }, true);
+  const [claudeChoice] = providerChoices([claude], { "claude-api": ["subscription", "api"] });
 
   it("never starts on a remembered seat billed per use", async () => {
     const { startingOption } = await import("./SeatFields");
-    const withLocal = { ...claudeChoice, options: [...claudeChoice.options, { kind: "local" as const, seat: ollama, accountId: "", extraUsage: false }] };
-    expect(startingOption(withLocal, undefined, "subscription")?.kind).toBe("local");
-    expect(startingOption(withLocal, undefined, "local")?.kind).toBe("local");
+    expect(startingOption(claudeChoice, undefined, "api")?.kind).toBe("subscription");
   });
 
   it("keeps what the person picked in this dialog, and warns there", async () => {
     const { startingOption } = await import("./SeatFields");
-    const picked = startingOption(claudeChoice, "subscription");
-    expect(picked?.extraUsage).toBe(true);
+    const picked = startingOption(claudeChoice, "api");
+    expect(picked?.kind).toBe("api");
     expect(billedPerUse(picked)).toBe(true);
   });
 
   it("starts on the plan when the remembered access is the plan", async () => {
     const { startingOption } = await import("./SeatFields");
-    const [jarvisClaude] = providerChoices([claude], { "claude-api": ["subscription", "api"] }, false);
-    expect(startingOption(jarvisClaude, undefined, "subscription")?.kind).toBe("subscription");
-    expect(startingOption(jarvisClaude, undefined, "subscription")?.extraUsage).toBe(false);
+    expect(startingOption(claudeChoice, undefined, "subscription")?.kind).toBe("subscription");
   });
 });

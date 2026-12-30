@@ -142,12 +142,38 @@ _FORBIDDEN_ATTRIBUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         ("importlib", "import_module"),
     }
 )
-# Jarvis-Agent-review-MAJOR: cast the codefence regex broadly — all language
-# tags, incl. `python3`/`pycon`/`ipython`/empty. Plus the `~~~` tilde variant.
+#: Refused in any use. The other forbidden calls are ordinary words: refused
+#: (``v = vars``) unless the block gives the name a value of its own.
+_FORBIDDEN_NAMES: Final[frozenset[str]] = frozenset({"eval", "exec", "getattr", "__import__"})
+#: What starts a program in ``asyncio``, on the module, a loop or under any alias.
+_PROGRAM_STARTERS: Final[frozenset[str]] = frozenset(
+    {"create_subprocess_shell", "create_subprocess_exec", "subprocess_shell", "subprocess_exec"}
+)
+#: The dunders ordinary code reads. Any other one opens a module or a class from the
+#: inside (``pathlib.__dict__["os"]``, ``f.__globals__``, ``print.__self__``).
+_PLAIN_DUNDERS: Final[frozenset[str]] = frozenset(
+    f"__{name}__"
+    for name in (
+        "name file doc all version class module qualname cause init post_init new call "
+        "enter exit aenter aexit iter next aiter anext len getitem setitem delitem contains "
+        "setattr eq hash str repr slots"
+    ).split()
+)
+#: Refused below a listed module and under any name (``from pathlib import os as z``):
+#: many modules hold one of these.
+_RUNNER_MODULES: Final[frozenset[str]] = frozenset(
+    {"os", "sys", "subprocess", "builtins", "importlib"}
+)
+# A fence: backticks or tildes, an info string whose first word is the language
+# (`python title="x.py"`, `{.python}`), then the text up to the next fence or the
+# end. Every fence is read as an opening one: pairing them let one stray fence
+# before a block hide it.
 _CODE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:```|~~~)([a-zA-Z0-9_+-]*)\s*\n(.*?)(?:```|~~~)",
+    r"(?<![`~])(```|~~~)[`~]*+[ \t]*+\{?\.?([a-zA-Z0-9_+-]*+)([^\n`]*)\n(?=(.*?)(?:\1|\Z))",
     re.DOTALL,
 )
+#: What Markdown allows before a fence on its line: a quote or a list marker.
+_BEFORE_FENCE: Final[str] = " \t>-*+.)0123456789"
 _PYTHON_LANG_TAGS: Final[frozenset[str]] = frozenset(
     {"", "python", "py", "python3", "pycon", "ipython", "python2"}
 )
@@ -167,9 +193,57 @@ def _load_safe_imports() -> frozenset[str]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        # Top-level module (before the first dot)
-        allowed.add(stripped.split(".", 1)[0])
+        allowed.add(stripped)
     return frozenset(allowed)
+
+
+def _import_allowed(module: str, allowed: frozenset[str]) -> bool:
+    """A listed module or one below it; ``urllib.parse`` does not open ``urllib.request``."""
+    parts = module.split(".")
+    if any(part.lstrip("_") in _RUNNER_MODULES for part in parts):
+        return False
+    return any(".".join(parts[:end]) in allowed for end in range(1, len(parts) + 1))
+
+
+def _import_and_name_findings(node: ast.AST, allowed: frozenset[str]) -> list[str]:
+    """Imports off the list, and a forbidden name in any use (``e = eval``)."""
+    if isinstance(node, ast.Import):
+        return [
+            f"forbidden_import: {alias.name}"
+            for alias in node.names
+            if not _import_allowed(alias.name, allowed)
+        ]
+    if isinstance(node, ast.ImportFrom):
+        module = node.module or ""
+        if node.level or not all(
+            _import_allowed(f"{module}.{alias.name}", allowed)
+            and alias.name not in _PROGRAM_STARTERS
+            for alias in node.names
+        ):
+            return [f"forbidden_import_from: {'.' * node.level}{module}"]
+    elif isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
+        return [f"forbidden_call: {node.id}"]
+    elif isinstance(node, ast.Attribute) and node.attr.lstrip("_") in _RUNNER_MODULES:
+        return [f"forbidden_module: {node.attr}"]
+    name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
+    if name in _PROGRAM_STARTERS:
+        return [f"forbidden_call: {name}"]
+    if re.fullmatch(r"__\w+__", name) and name not in _PLAIN_DUNDERS:
+        return [f"forbidden_reflection: {name}"]
+    return []
+
+
+def _kept_call_findings(tree: ast.AST) -> list[str]:
+    """A forbidden call in any use (``v = vars``), unless the block gives the name a
+    value of its own."""
+    nodes = list(ast.walk(tree))
+    own = {node.arg for node in nodes if isinstance(node, ast.arg)}
+    names = [node for node in nodes if isinstance(node, ast.Name)]
+    own.update(node.id for node in names if isinstance(node.ctx, ast.Store))
+    refused = _FORBIDDEN_CALLS - _FORBIDDEN_NAMES
+    if any(isinstance(node, ast.ImportFrom) and node.names[0].name == "*" for node in nodes):
+        refused |= _RUNNER_MODULES  # ``from uuid import *`` brings ``os`` along
+    return [f"forbidden_call: {node.id}" for node in names if node.id in refused - own]
 
 
 def _walk_python_block(code: str, allowed_imports: frozenset[str]) -> list[str]:
@@ -186,26 +260,20 @@ def _walk_python_block(code: str, allowed_imports: frozenset[str]) -> list[str]:
         findings.append(f"syntax_error: {exc.msg}")
         return findings
 
+    findings.extend(_kept_call_findings(tree))
     for node in ast.walk(tree):
-        # Imports — allowlist only
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                top = alias.name.split(".", 1)[0]
-                if top not in allowed_imports:
-                    findings.append(f"forbidden_import: {alias.name}")
-        elif isinstance(node, ast.ImportFrom):
-            top = (node.module or "").split(".", 1)[0]
-            if top and top not in allowed_imports:
-                findings.append(f"forbidden_import_from: {node.module}")
+        findings.extend(_import_and_name_findings(node, allowed_imports))
 
         # Calls — direct names, attribute pairs, and subscript bypass
-        elif isinstance(node, ast.Call):
+        if isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name) and func.id in _FORBIDDEN_CALLS:
                 findings.append(f"forbidden_call: {func.id}")
             elif isinstance(func, ast.Attribute):
-                if isinstance(func.value, ast.Name):
-                    pair = (func.value.id, func.attr)
+                if isinstance(func.value, ast.Name | ast.Attribute):
+                    # ``pathlib.os.system`` is ``os.system`` through a neighbour.
+                    owner = func.value
+                    pair = (owner.id if isinstance(owner, ast.Name) else owner.attr, func.attr)
                     if pair in _FORBIDDEN_ATTRIBUTES:
                         findings.append(f"forbidden_call: {pair[0]}.{pair[1]}")
                     if (
@@ -222,7 +290,7 @@ def _walk_python_block(code: str, allowed_imports: frozenset[str]) -> list[str]:
                             f"subprocess_shell_true: {pair[0]}.{pair[1]}"
                         )
                 # `builtins.eval(...)` as attribute-of-attribute: __builtins__.eval
-                elif (
+                if (
                     isinstance(func.value, ast.Attribute)
                     and isinstance(func.value.value, ast.Name)
                 ):
@@ -270,15 +338,18 @@ def safe_lint_skill_body(body: str) -> list[str]:
     """Inspects all code blocks in the skill body.
 
     Jarvis-Agent-review-MAJOR (Phase 7.5): the codefence language is no
-    longer restricted to `python|py`. All tags + tilde fences are scanned;
-    on an unknown/empty tag, `ast.parse` heuristically detects
-    whether it's Python code.
+    longer restricted to `python|py`: every Python tag and both fence styles
+    are scanned; without a tag, `ast.parse` heuristically detects whether it's
+    Python code. A block tagged as another language is not read: the lint warns
+    about code the assistant would be told to run, it does not sandbox a skill.
     """
     allowed = _load_safe_imports()
     findings: list[str] = []
     for match in _CODE_BLOCK_RE.finditer(body):
-        lang = (match.group(1) or "").lower()
-        code = match.group(2)
+        lang, info, code = match.group(2).lower(), match.group(3), match.group(4)
+        before = body[body.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if info.strip() and before.strip(_BEFORE_FENCE):
+            continue  # a sentence that mentions a fence, not one that opens a block
         if lang in _PYTHON_LANG_TAGS:
             if not lang and not _block_looks_like_python(code):
                 # Empty tag + not Python → ignore (e.g. a plain-text block)

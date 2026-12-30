@@ -1,15 +1,19 @@
 # The README figures
 
-`README.md` is built like a research paper, and its figures do two different jobs.
-The maintainer asked for both on 30 November 2026: figures that prove what the text
-claims, and figures that look like the ones in a paper.
+From 30 November to December 2026 `README.md` was built like a research paper, with
+figures that prove what the text claims and figures that explain a method. The README
+of 23 December 2026 shows none of them ([positioning](positioning.md)). The files
+stay here, with the way to make them again, for the next text that needs one.
 
 | Figure | File | Made by |
 | --- | --- | --- |
-| Results of the learning rounds | `assets/readme/results-learning.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
+| Results of the learning rounds | `assets/readme/results-learning.png` | `scripts/readme_figures.py` |
 | The three key components | `assets/readme/method-overview.png` | an image model, prompt below |
 | From a sentence to a pull request | `assets/readme/method-orchestration.png` | an image model, prompt below |
-| Pull requests merged per week | `assets/readme/results-shipping.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
+| Pull requests merged per week | `assets/readme/results-shipping.png` | `scripts/readme_figures.py` |
+
+`scripts/readme_figures.py` also draws a `-dark.png` variant of both plots; only the
+light ones are kept here.
 
 ## Figures of measured values
 

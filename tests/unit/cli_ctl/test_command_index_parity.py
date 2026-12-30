@@ -8,8 +8,17 @@ fails on any group or command that disagrees in either direction.
 """
 from __future__ import annotations
 
+import ast
+import inspect
+import re
+import textwrap
+
+from dodaios.app_actions.catalog import is_excluded
+from dodaios.app_actions.route_classes import RUNS_FREELY
 from dodaios.cli_ctl.command_index import (
     COMMAND_INDEX,
+    KEPT_COMMANDS,
+    PERSONS_COMMANDS,
     TOP_LEVEL_COMMANDS,
     command_names,
     render_command_index,
@@ -63,7 +72,57 @@ def test_every_live_group_and_command_is_in_the_index() -> None:
 
 def test_render_is_compact_and_names_the_direct_call_rule() -> None:
     text = render_command_index()
-    assert "skills:" in text and "enable <name>" in text
+    assert "skills:" in text and "disable <name>" in text
     assert "do not spend rounds on --help" in text
     assert len(text) < 3000, len(text)
     assert command_names("skills")[:2] == ("list", "show")
+
+
+def _requests(callback) -> set[tuple[str, str]]:  # noqa: ANN001
+    """``(method, path)`` pairs a command can ask for, read from its source: calling
+    every command could change the machine the test runs on."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(callback)))
+    texts = {
+        "".join(str(p.value) if isinstance(p, ast.Constant) else "x" for p in node.values)
+        if isinstance(node, ast.JoinedStr)
+        else str(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.JoinedStr | ast.Constant)
+    }
+    methods = texts & {"GET", "POST", "PUT", "PATCH", "DELETE"}
+    return {(m, path) for m in methods for path in texts if path.startswith("/api/")}
+
+
+def _asks_first(method: str, path: str) -> bool:
+    """A change without a template in the table asks the person, which a command cannot."""
+    free = (re.sub(r"\{[^}]+\}", "x", entry) for entry in RUNS_FREELY)
+    whole = not path.endswith("/")  # the fixed part of an f-string is no path
+    return method != "GET" and whole and f"{method} {path}" not in free
+
+
+def test_the_index_offers_no_command_the_app_refuses() -> None:
+    from dodaios.cli_ctl.__main__ import app
+
+    # The path of these two says nothing; their request carries a credential.
+    refused = {("clis", "connect"), ("marketplace", "connect-pat")}
+    persons = {*refused, ("config", "language")}  # a group of its own, all below /api/control
+    seen = 0
+    for group in app.registered_groups:
+        for command in group.typer_instance.registered_commands:
+            requests = _requests(command.callback) - {("GET", "/api/control/auth/probe")}
+            seen += bool(requests)
+            name = command.name or command.callback.__name__.replace("_", "-")
+            if any(is_excluded(path, m) for m, path in requests):
+                persons.add((group.name, name))
+            if any(is_excluded(path, m) or _asks_first(m, path) for m, path in requests):
+                refused.add((group.name, name))
+    assert seen > 60
+    assert refused == {(group, name) for group, names in KEPT_COMMANDS.items() for name in names}
+    assert persons == {(g, name) for g, names in PERSONS_COMMANDS.items() for name in names}
+    shown = {
+        line.strip().split(": ", 1)[0]: {
+            entry.split(" ", 1)[0] for entry in line.split(": ", 1)[1].split(", ")
+        }
+        for line in render_command_index().splitlines()[1:]
+    }
+    assert not [(group, name) for group, name in refused if name in shown[group]]

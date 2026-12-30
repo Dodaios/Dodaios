@@ -4,7 +4,7 @@
 * ``GET    /api/memory/vault/items``           memories (``kind``, ``origin``, ``since``,
   ``until``, ``q``, ``history``, ``sort``, ``offset``/``limit`` paging, ``total``).
 * ``POST   /api/memory/vault/forget``          forget a selection; answers an undo token.
-* ``POST   /api/memory/vault/undo/{token}``    bring a just-forgotten selection back.
+* ``POST   /api/memory/vault/undo/{undo_id}``  bring a just-forgotten selection back.
 * ``POST   /api/memory/vault/items``           add one in the user's words.
 * ``PUT    /api/memory/vault/items/{id}``      edit: a new version supersedes it.
 * ``POST   /api/memory/vault/items/{id}/pin``  pin or unpin.
@@ -13,6 +13,7 @@
 * ``GET    /api/memory/vault/items/{id}/history``
 * ``GET    /api/memory/vault/activity``        recent changes.
 * ``PUT    /api/memory/vault/items/{id}/scope`` mark it work, private or neither.
+* ``PUT    /api/memory/vault/items/{id}/sensitive`` never keep it in mind, or allow it again.
 * ``GET    /api/memory/vault/export``          zip: ``format=all``, ``bundle`` or ``markdown``.
 * ``POST   /api/memory/vault/import``          a bundle zip as the request body.
 * ``POST   /api/memory/vault/import/read``     another assistant's export -> review list.
@@ -35,7 +36,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from dodaios.memory.vault.models import KINDS, ORIGINS, SCOPES, Memory
+from dodaios.memory.vault.models import KINDS, ORIGINS, SCOPES, Erased, Memory
 
 router = APIRouter(prefix="/api/memory/vault", tags=["memory"])
 
@@ -69,6 +70,10 @@ class ScopeBody(BaseModel):
     scope: str = Field(max_length=20)
 
 
+class SensitiveBody(BaseModel):
+    sensitive: bool
+
+
 class ForeignUpload(BaseModel):
     #: The file name, only to tell JSON from text.
     name: str = Field(default="", max_length=300)
@@ -97,35 +102,30 @@ class PauseBody(BaseModel):
 #: How long a forgotten selection can be brought back (seconds).
 UNDO_WINDOW_SECONDS = 60
 _undo_lock = threading.Lock()
-_undo: dict[str, tuple[float, list[Memory]]] = {}
+_undo: dict[str, tuple[float, Erased]] = {}
 
 
-def _stash_for_undo(memories: list[Memory]) -> str:
-    """Hold the erased versions in this process only, for the undo window."""
-    now = time.monotonic()
+def _stash_for_undo(erased: Erased) -> str:
+    """Hold what was erased in this process only, for the undo window."""
     token = secrets.token_urlsafe(12)
     with _undo_lock:
-        for key in [k for k, (until, _) in _undo.items() if until <= now]:
-            del _undo[key]
-        _undo[token] = (now + UNDO_WINDOW_SECONDS, memories)
+        _undo[token] = (time.monotonic() + UNDO_WINDOW_SECONDS, erased)
+    timer = threading.Timer(UNDO_WINDOW_SECONDS, _drop_undo, (token,))
+    timer.daemon = True
+    timer.start()
     return token
+
+
+def _drop_undo(token: str) -> None:
+    with _undo_lock:
+        _undo.pop(token, None)
 
 
 def _forget_chains(vault: Any, ids: list[str], reason: str) -> tuple[int, str | None]:
     """Forget each id with its versions. Returns (rows erased, undo token)."""
-    seen: set[str] = set()
-    saved: list[Memory] = []
-    erased = 0
-    for memory_id in ids:
-        if memory_id in seen:
-            continue
-        chain = vault.history(memory_id)
-        seen.update(m.id for m in chain)
-        count = vault.forget(memory_id, reason=reason)
-        if count:
-            erased += count
-            saved.extend(chain)
-    return erased, (_stash_for_undo(saved) if saved else None)
+    erased = vault.forget_many(ids, reason=reason)
+    count = len(erased.memories)
+    return count, (_stash_for_undo(erased) if count else None)
 
 
 def _vault() -> Any:
@@ -248,7 +248,7 @@ def items(
     }
 
 
-@router.post("/items")
+@router.post("/items", summary="Remember a fact: add a memory")
 def add(body: NewMemory) -> dict[str, Any]:
     vault = _vault()
     try:
@@ -265,12 +265,15 @@ def add(body: NewMemory) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if result.action == "refused":
         raise HTTPException(status_code=422, detail="that looks like a secret; not saved")
-    _changed()
     memory = result.memory
+    if body.sensitive and memory is not None and memory.sensitivity == "normal":
+        vault.set_sensitive(memory.id, True)  # their word now outranks an earlier "Not private"
+        memory = vault.get(memory.id)
+    _changed()
     return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
 
 
-@router.put("/items/{memory_id}")
+@router.put("/items/{memory_id}", summary="Correct a memory")
 def edit(memory_id: str, body: EditMemory) -> dict[str, Any]:
     vault = _vault()
     try:
@@ -292,15 +295,20 @@ def edit(memory_id: str, body: EditMemory) -> dict[str, Any]:
     return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
 
 
-@router.post("/items/{memory_id}/pin")
+@router.post("/items/{memory_id}/pin", summary="Pin or unpin a memory")
 def pin(memory_id: str, body: PinBody) -> dict[str, Any]:
-    if not _vault().pin(memory_id, body.pinned):
+    from dodaios.memory.vault.lessons import note_owner_pin
+
+    vault = _vault()
+    memory = vault.get(memory_id)
+    if memory is None or not vault.pin(memory_id, body.pinned):
         raise HTTPException(status_code=404, detail="no such memory")
+    note_owner_pin(vault, memory)
     _changed()
     return {"ok": True}
 
 
-@router.post("/items/{memory_id}/end")
+@router.post("/items/{memory_id}/end", summary="Mark a memory as no longer true")
 def end(memory_id: str) -> dict[str, Any]:
     if not _vault().invalidate(memory_id, reason="ended in the memory section"):
         raise HTTPException(status_code=404, detail="no current memory with that id")
@@ -308,7 +316,7 @@ def end(memory_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.delete("/items/{memory_id}")
+@router.delete("/items/{memory_id}", summary="Forget a memory and all its versions")
 def forget(memory_id: str) -> dict[str, Any]:
     count, token = _forget_chains(_vault(), [memory_id], "forgotten in the memory section")
     if not count:
@@ -329,11 +337,14 @@ def forget_many(body: ForgetMany) -> dict[str, Any]:
     return {"forgotten": count, "undo_token": token, "undo_seconds": UNDO_WINDOW_SECONDS}
 
 
-@router.post("/undo/{token}")
-def undo_forget(token: str) -> dict[str, Any]:
-    """Bring back what a forget just erased, while the undo window is open."""
+@router.post("/undo/{undo_id}", summary="Undo forgetting a memory")
+def undo_forget(undo_id: str) -> dict[str, Any]:
+    """Bring back what a forget just erased, while the undo window is open.
+
+    ``undo_id`` is the ``undo_token`` the forget returned.
+    """
     with _undo_lock:
-        entry = _undo.pop(token, None)
+        entry = _undo.pop(undo_id, None)
     if entry is None or entry[0] <= time.monotonic():
         raise HTTPException(status_code=410, detail="the undo window has closed")
     restored = _vault().restore(entry[1])
@@ -404,6 +415,15 @@ def set_scope(memory_id: str, body: ScopeBody) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="no such memory")
     _changed()
     return {"ok": True, "scope": body.scope}
+
+
+@router.put("/items/{memory_id}/sensitive")
+def set_sensitive(memory_id: str, body: SensitiveBody) -> dict[str, Any]:
+    """Mark a memory as private (looked up only, never always in mind), or take the mark back."""
+    if not _vault().set_sensitive(memory_id, body.sensitive):
+        raise HTTPException(status_code=404, detail="no such memory")
+    _changed()
+    return {"ok": True}
 
 
 @router.post("/import/read")
@@ -512,7 +532,7 @@ def export(
     )
 
 
-@router.post("/import")
+@router.post("/import", summary="Import memories from an exported bundle")
 async def import_bundle(request: Request) -> dict[str, Any]:
     import asyncio
 

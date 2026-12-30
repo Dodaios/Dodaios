@@ -5,9 +5,10 @@ app. Coding threads are manufactured as real workpieces inside a bright,
 metric-grid **Precision Gigafactory** hall where articulated robot teams
 collaborate from the first streamed token to the delivered result.
 
-Open it with the Factory button on the rail, from **Settings → Tools →
-Factory**, with the quick switcher, or by voice ("open the factory"). The
-Agents board remains unchanged.
+Open it with the quick switcher or by voice ("open the factory"). The section opens
+on Fjord Works (`components/alpine/`), a landscape that a separate local Unreal renderer
+streams; its **Orders** button leads to the hall described here
+([run the renderer](../unreal/FjordWorks/Tools/Run-FjordWorks.md)).
 
 ## The Production Chain (8 Real Stages)
 

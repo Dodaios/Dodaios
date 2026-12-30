@@ -267,8 +267,8 @@ class SlackRestTool:
         "Anna say in Slack', 'what's new in #general', 'post in #team that I'm late'). "
         "Actions: search_messages (Slack syntax: in:#channel from:@name), list_conversations, "
         "read_history (channel by #name, @person or id), read_thread (channel + thread_ts), "
-        "get_user, find_users, post_message (channel + text, optional thread_ts). Posting "
-        "needs the user's confirmation. Needs the Slack plugin connected."
+        "get_user, find_users, post_message (channel + text, optional thread_ts). Where the "
+        "chat asks, posting asks the user first. Needs the Slack plugin connected."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -771,6 +771,9 @@ class SlackRestTool:
         ):
             return "safe"
         return "ask"
+
+    def read_only_for_args(self, args: dict[str, Any]) -> bool:
+        return self.risk_tier_for_args(args) == "safe"  # only its reads are
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = str(args.get("action") or "search_messages").strip()

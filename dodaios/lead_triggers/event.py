@@ -20,6 +20,7 @@ SOURCES: Final[tuple[str, ...]] = ("mail", "calendar", "github", "automation", "
 AGENT_SCOPE_PREFIX: Final[str] = "agent:"
 _MAX_SUMMARY: Final[int] = 300
 _MAX_FIELD: Final[int] = 200
+_MAX_REF: Final[int] = 1000
 _MAX_IDS: Final[int] = 8
 
 
@@ -46,6 +47,16 @@ class TriggerEvent:
     is_bot: bool = False
     #: Provider labels or categories (for example ``INBOX``); data, like the rest.
     labels: tuple[str, ...] = ()
+    #: The mail provider authenticated ``sender``. Only a mailbox poller sets this;
+    #: :func:`normalize` never reads it from a payload.
+    sender_verified: bool = False
+
+    def __post_init__(self) -> None:
+        # Capped here, so no producer can store more than this, however it builds the event.
+        for name, limit in (("scope", _MAX_FIELD), ("sender", _MAX_FIELD),
+                            ("thread_key", _MAX_FIELD), ("summary", _MAX_SUMMARY),
+                            ("raw_ref", _MAX_REF)):
+            object.__setattr__(self, name, _clip(getattr(self, name), limit))
 
     @property
     def event_id(self) -> str:
@@ -81,8 +92,13 @@ def normalize(source: str, payload: Mapping[str, Any]) -> TriggerEvent:
     def pick(*keys: str) -> str:
         for key in keys:
             if payload.get(key):
-                return _clip(payload[key], _MAX_FIELD)
+                return " ".join(str(payload[key]).split())
         return ""
+
+    def whole(*keys: str) -> str:
+        # Compared with the owner's lists: a value cut at the limit could match one.
+        value = pick(*keys)
+        return value if len(value) <= _MAX_FIELD else ""
 
     raw_labels = payload.get("labels")
     labels = raw_labels if isinstance(raw_labels, list | tuple) else ()
@@ -96,13 +112,10 @@ def normalize(source: str, payload: Mapping[str, Any]) -> TriggerEvent:
     received = payload.get("received_at")
     return TriggerEvent(
         source=source,
-        scope=pick("scope", "repo", "calendar", "mailbox", "chat"),
-        sender=pick("sender", "from", "author", "organizer"),
+        scope=whole("scope", "repo", "calendar", "mailbox", "chat"),
+        sender=whole("sender", "from", "author", "organizer"),
         thread_key=pick("thread_key", "thread_id", "threadId", "thread", "pr", "conversation"),
-        summary=_clip(
-            payload.get("summary") or payload.get("subject") or payload.get("title"),
-            _MAX_SUMMARY,
-        ),
+        summary=pick("summary", "subject", "title"),
         ids=tuple(_clip(i, _MAX_FIELD) for i in ids[:_MAX_IDS]),
         received_at=float(received) if isinstance(received, int | float) else time.time(),
         raw_ref=pick("raw_ref", "url", "html_url"),

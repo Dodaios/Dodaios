@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -151,32 +152,58 @@ _SECRET_RES: Final[tuple[re.Pattern[str], ...]] = (
         r"[^\s\"']{8,}"
     ),
 )
+# What a person writes around one: ``"password": "…"``, ``**Password:** …``,
+# ``client_secret=…``, a login in an address. Only taken out before sharing; an installed
+# template is not refused over a line that merely looks like one of these.
+_WRITTEN_SECRET_RES: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(
+        r"(?i)(?<![\w-])[\w-]{0,40}?(?:api[ _-]?key|secret|passw(?:or[dt]|d)|passwd|pwd|passphrase|"
+        r"token|kennwort|contrase[nñ]a|senha|palavra-passe|密码|密钥|令牌)"  # i18n-allow
+        r"[\"'`*_~]*\s*[:=][\s\"'`*_~]*"
+        # Not a placeholder, nor the name of a variable; a word alone is no secret.
+        r"(?![$<{%\[…]|\.\.|your\b|(?-i:[A-Z][A-Z0-9_]+)(?![^\s\"'`.,;)]))"
+        r"(?=\S*\d|\S{16})[^\s\"'`]{8,}"
+    ),
+    re.compile(r"(?i)\b(?:bearer|basic)\s+(?=\S*\d)[\w.~+/=-]{16,}"),
+    re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
+    re.compile(
+        r"\b(?:xai-|gsk_|glpat-|hf_|npm_|pypi-|SG\.|AQ\.|[sr]k_live_|whsec_|xapp-|jctl_)[\w.-]{16,}"
+        r"|(?<!\d)\d{6,12}:[\w-]{30,}"
+    ),
+)
 _URL_SECRET_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)([?&](?:token|key|api_key|apikey|secret|sig|signature|access_token|auth|password)=)"
-    r"[^&\s#)]+"
+    r"(?!\[removed\])[^&\s#)]+"
 )
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"(?<![\w.%+-])[\w.%+-]+@(?:(?:[^\W_]|-)+\.)+[^\W\d_]{2,}(?![^\W_])"
 )
 # Home folders: they name the machine and, nearly always, the person. A path
 # ends before trailing sentence punctuation ("… copies in /home/x/notes.").
 _PATH_TAIL: Final[str] = r"[^\s\"'`)]*[^\s\"'`).,;:!?]"
 _HOME_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(?:\b[A-Za-z]:[\\/]+Users[\\/]+"
+    # A Windows folder may hold spaces; the next backslash says it goes on.
+    r"(?i)(?:\b[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:*?\"'`<>|\n]{1,64}\\+)*"
     + _PATH_TAIL
-    + r"|/Users/"
-    + _PATH_TAIL
-    + r"|/home/"
+    + r"|/(?:Users|home)/(?:[^\s/]+(?-i:(?: [A-ZÀ-Þ][^\s/]*){1,2})/)?"
     + _PATH_TAIL
     + r")"
 )
 # International numbers only (a leading +): bare digit runs are dates, ids and
 # version numbers far more often than phone numbers.
 _PHONE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}(?!\w)"
+    r"(?<![^\W_]|\+)\+\d(?:[ ./()\u2013-]{0,4}\d){7,14}(?!\d)"
 )
 _PRIVATE_IP_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b"
+    r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?!\.?\d)"
+)
+#: Characters that only look different: the wide forms of ASCII and the odd spaces.
+_FOLD: Final[dict[int, int]] = {
+    **{code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)},
+    **dict.fromkeys((0xA0, 0x2007, 0x202F, 0x3000), 0x20),
+}
+_INVISIBLE: Final[re.Pattern[str]] = re.compile(
+    "(?<=[!-~])[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]+(?=[!-~])"
 )
 
 #: Example addresses a public template may legitimately show.
@@ -200,17 +227,18 @@ def scrub_text(text: str, field_name: str) -> tuple[str, list[Finding]]:
     findings: list[Finding] = []
 
     def _sub(pattern: re.Pattern[str], kind: str, placeholder: str, value: str) -> str:
-        def _replace(match: re.Match[str]) -> str:
+        parts, end = [], 0
+        for match in pattern.finditer(value.translate(_FOLD)):  # same length: same places
             found = match.group(0)
             if kind == "email" and found.lower().split("@", 1)[-1] in _EXAMPLE_DOMAINS:
-                return found
+                continue
             findings.append(Finding(kind=kind, field=field_name, hint=_mask(found)))
-            return placeholder
+            parts += [value[end : match.start()], placeholder]
+            end = match.end()
+        return "".join([*parts, value[end:]])
 
-        return pattern.sub(_replace, value)
-
-    out = text
-    for pattern in _SECRET_RES:
+    out = _INVISIBLE.sub("", unicodedata.normalize("NFC", text))
+    for pattern in (*_SECRET_RES, *_WRITTEN_SECRET_RES):
         out = _sub(pattern, "secret", "[secret removed]", out)
 
     def _url(match: re.Match[str]) -> str:
@@ -333,6 +361,19 @@ class ShareDraft:
         }
 
 
+def _shared_categories(raw: Any) -> tuple[list[str], list[Finding]]:
+    """The tags to publish; one with something private in it is left out."""
+    kept: list[str] = []
+    findings: list[Finding] = []
+    for category in raw or []:
+        if isinstance(category, str) and category.strip():
+            _, found = scrub_text(category, "categories")
+            findings += found
+            if not found:
+                kept.append(_clip(category.lower(), 32))
+    return kept[:MAX_CATEGORIES], findings
+
+
 def build_draft(agent: AgentRecord, overlay: dict[str, Any] | None = None) -> ShareDraft:
     """The shareable template for ``agent``, with ``overlay`` edits applied.
 
@@ -357,11 +398,18 @@ def build_draft(agent: AgentRecord, overlay: dict[str, Any] | None = None) -> Sh
     )
     summary, found = scrub_text(raw_summary, "summary")
     findings += found
+    name, found = scrub_text(agent.name, "name")
+    findings += found
+    raw_listing_name = str(overlay.get("listing_name") or slugify(name)).strip().lower()
+    listing_name, found = scrub_text(raw_listing_name, "listing_name")
+    findings += found
+    categories, found = _shared_categories(overlay.get("categories"))
+    findings += found
 
     effort = str(agent.effort or "").strip().lower()
     template: dict[str, Any] = {
         "schema": TEMPLATE_SCHEMA,
-        "name": agent.name,
+        "name": name,
         "title": _clip(title, MAX_TITLE_CHARS),
         "instructions": _fit_bytes(instructions.strip(), MAX_INSTRUCTIONS_BYTES),
         "tier": str(agent.tier) if str(agent.tier) in _TIERS else "specialist",
@@ -379,15 +427,9 @@ def build_draft(agent: AgentRecord, overlay: dict[str, Any] | None = None) -> Sh
         ),
         "avatar": public_avatar(agent.avatar),
     }
-    categories = [
-        _clip(str(c).lower(), 32)
-        for c in (overlay.get("categories") or [])
-        if isinstance(c, str) and c.strip()
-    ][:MAX_CATEGORIES]
-    listing_name = str(overlay.get("listing_name") or slugify(agent.name)).strip().lower()
     listing = {
-        "name": listing_name,
-        "title": agent.name,
+        "name": listing_name if listing_name == raw_listing_name else slugify(listing_name),
+        "title": name,
         "description": _clip(summary, MAX_SUMMARY_CHARS),
         "categories": categories,
         "version": str(overlay.get("version") or _next_version(overlay.get("published"))),
@@ -520,7 +562,26 @@ def validate_template(template: Any, listing: dict[str, Any] | None = None) -> l
             errors.append("write a one-line summary for the store card")
         elif len(description) > MAX_SUMMARY_CHARS:
             errors.append(f"the summary is longer than {MAX_SUMMARY_CHARS} characters")
+        errors += _private_leftovers(template, listing)
     return errors
+
+
+def _private_leftovers(template: dict[str, Any], listing: dict[str, Any]) -> list[str]:
+    """One error per text of the finished draft that still holds something private."""
+    shared = {
+        "name": template.get("name"),
+        "title": template.get("title"),
+        "instructions": template.get("instructions"),
+        "summary": listing.get("description"),
+        "listing id": listing.get("name"),
+        "listing title": listing.get("title"),
+        "categories": "\n".join(str(c) for c in listing.get("categories") or []),
+    }
+    return [
+        f"the {label} still holds a credential or a personal detail"
+        for label, text in shared.items()
+        if isinstance(text, str) and scrub_text(text, label)[1]
+    ]
 
 
 # ---------------------------------------------------------------------------

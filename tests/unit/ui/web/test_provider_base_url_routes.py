@@ -78,13 +78,9 @@ def test_put_clear_resets_to_vendor_default(
     assert recorded_writes == [("ollama", None)]
 
 
-def test_endpoint_change_releases_scoped_clients_and_old_catalog(
-    server, recorded_writes, monkeypatch,
-):
+def test_endpoint_change_releases_scoped_clients_and_old_catalog(server, recorded_writes):
     import time
 
-    from dodaios.agent_runtimes import gateway
-    from dodaios.agent_runtimes.model_limits import ModelLimits
     from dodaios.brain.model_catalog import ModelInfo
     from dodaios.core.config import BrainProviderConfig
     from tests.unit.brain.test_turn_override import _manager
@@ -99,13 +95,6 @@ def test_endpoint_change_releases_scoped_clients_and_old_catalog(
     catalog = server.app.state.model_catalog
     catalog._cache["ollama"] = (time.time(), [ModelInfo("old-model", "Old model")])
     catalog._fetch_failed_at["ollama"] = time.time()
-    local_grant = gateway.Grant("test", "ollama")
-    remote_grant = gateway.Grant("test", "openai")
-    monkeypatch.setattr(gateway, "_CATALOG", object())
-    monkeypatch.setattr(gateway, "_MODEL_LIMITS", {
-        local_grant: {"model": ModelLimits(128_000)},
-        remote_grant: {"model": ModelLimits(200_000)},
-    })
     with TestClient(server.app) as client:
         response = client.put("/api/providers/ollama/base-url", json={"base_url": "http://new:11434"})
     assert response.status_code == 200
@@ -113,8 +102,6 @@ def test_endpoint_change_releases_scoped_clients_and_old_catalog(
     assert not any(key[0].startswith("ollama") for key in brain._brain_cache)
     assert brain._brain_cache[("other@society/test", "model")] is unrelated
     assert "ollama" not in catalog._cache and "ollama" not in catalog._fetch_failed_at
-    assert gateway._CATALOG is None and local_grant not in gateway._MODEL_LIMITS
-    assert gateway._MODEL_LIMITS[remote_grant]["model"].context_window == 200_000
 
 
 def test_put_rejects_non_http_scheme(
@@ -197,3 +184,63 @@ def test_set_provider_base_url_preserves_bom(tmp_path, monkeypatch) -> None:
     assert raw.startswith("﻿")
     doc = tomlkit.parse(raw.lstrip("﻿"))
     assert doc["brain"]["providers"]["ollama"]["base_url"] == "http://gpu.lan:11434"
+
+
+_WITH_LOGIN = "https://team:CANARY-KEY@gw.example/v1"
+
+
+def test_put_refuses_a_login_in_the_url(
+    server: WebServer, recorded_writes: list[tuple[str, str | None]]
+) -> None:
+    """The client would send it instead of the stored key, and the file is shown and tracked."""
+    with TestClient(server.app) as client:
+        resp = client.put("/api/providers/litellm/base-url", json={"base_url": _WITH_LOGIN})
+    assert resp.status_code == 422
+    assert "CANARY-KEY" not in resp.text
+    assert recorded_writes == []
+
+
+def test_a_card_that_works_without_a_key_takes_a_login_in_the_url(
+    server: WebServer, recorded_writes: list[tuple[str, str | None]], tmp_path, monkeypatch
+) -> None:
+    """It is the only way to reach a self-hosted server behind one."""
+    from dodaios.core import config as cfg
+    from dodaios.providers.catalog import PROVIDERS
+
+    url = "http://me:pw@gpu.lan:11434"
+    with TestClient(server.app) as client:
+        resp = client.put("/api/providers/ollama/base-url", json={"base_url": url})
+    assert (resp.status_code, recorded_writes) == (200, [("ollama", url)])
+    path = tmp_path / "jarvis.toml"
+    path.write_text(f'[brain.providers.ollama]\nbase_url = "{url}"\n', encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(path))
+    cfg.clear_config_cache()
+    assert cfg.resolve_provider_endpoint("ollama").base_url == url
+    assert cfg.load_config().brain.providers["ollama"].base_url == url
+    keyless = {s.id for s in PROVIDERS if s.supports_base_url and s.auth_mode == "none"}
+    assert keyless == cfg.KEYLESS_SERVERS
+
+
+@pytest.mark.parametrize("from_object", [False, True])
+@pytest.mark.parametrize(
+    "toml",
+    [
+        f'[brain.providers.litellm]\nbase_url = "{_WITH_LOGIN}"\n',
+        f'[team_proxy]\nenabled = true\nurl = "{_WITH_LOGIN}"\n',
+    ],
+    ids=["provider", "team-proxy"],
+)
+def test_a_login_in_a_hand_written_url_is_ignored(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, toml: str, from_object: bool
+) -> None:
+    from dodaios.core import config as cfg
+
+    path = tmp_path / "jarvis.toml"
+    path.write_text(toml, encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(path))
+    cfg.clear_config_cache()
+    endpoint = cfg.resolve_provider_endpoint(
+        "litellm", config=cfg.load_config() if from_object else None
+    )
+    assert (endpoint.base_url or "").startswith("https://gw.example/v1")
+    assert "CANARY-KEY" not in str(cfg.load_config().model_dump())

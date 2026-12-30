@@ -240,3 +240,32 @@ def test_evidence_cannot_be_edited_and_an_older_file_gains_the_new_parts(tmp_pat
         with pytest.raises(sqlite3.Error, match="append-only"):
             registry.store._db().execute(statement)
     registry.close()
+
+
+def test_the_audit_says_what_really_happened(world: World) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.self_change import wiring
+
+    for state in ("trial", "kept", "undone"):
+        build = SimpleNamespace(
+            id="b1",
+            kind=SimpleNamespace(value="agent"),
+            state=SimpleNamespace(value=state),
+            title="a helper",
+            artefact={},
+            proof={"passed": True},
+        )
+        wiring.mirror_build(world.registry, build)
+        wiring.mirror_build(world.registry, build)  # told twice, moved once
+    assert [row["action"] for row in world.audit] == ["propose", "promote", "rollback"]
+    assert {(r["origin_detail"], r["approval"]) for r in world.audit} == {("self-build", "none")}
+
+    change = world.candidate(4)
+
+    def full(*_: Any) -> None:
+        raise OSError("disk full")
+
+    world.params.write = full  # type: ignore[method-assign]
+    assert world.registry.admit(change.id, better(), live="fp_now").state is State.BLOCKED
+    assert (world.audit[-1]["action"], world.audit[-1]["outcome"]) == ("admit", "failed")

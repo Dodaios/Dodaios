@@ -51,10 +51,25 @@ def test_the_reported_list_is_the_slash_list(tmp_path: Path):
     assert {r["kind"] for r in rows} == {"command"}
     # Another seat's list is its own (Claude's reported commands never leak to Codex).
     codex_names = {
-        r["value"] for r in typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"]
+        r["value"]
+        for r in typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"]
     }
     assert "deploy" not in codex_names
     assert {"compact", "review", "init"} <= codex_names
+
+
+def test_only_app_supplied_hints_can_be_localized(tmp_path: Path):
+    typeahead.remember_cli_commands(
+        "claude-cli", tmp_path, [*REPORT, {"name": "ask", "description": "Custom behavior"}]
+    )
+    items = typeahead.suggest(
+        runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent"
+    )
+    by_name = {row["value"]: row for row in items["items"]}
+    assert by_name["handover"]["localize_hint"] is True
+    for name in ("ask", "goal", "effort", "usage"):
+        assert not by_name[name].get("localize_hint")
+    assert by_name["ask"]["hint"] == "Custom behavior"
 
 
 def test_the_disk_does_not_add_to_what_the_cli_reports(tmp_path: Path, monkeypatch):
@@ -105,6 +120,24 @@ def test_a_thread_without_a_turn_asks_the_cli_once(tmp_path: Path, monkeypatch):
     other.mkdir()
     _slash(other)
     assert [folder for _, folder in asked] == [tmp_path, other]
+
+
+def test_the_folders_own_commands_join_the_answer_that_leaves_its_settings_out(
+    tmp_path: Path, monkeypatch
+):
+    for file in ("commands/ship.md", "commands/git/sync.md", "skills/tidy/SKILL.md"):
+        path = tmp_path / ".claude" / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\ndescription: Own\n---\nx", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    monkeypatch.undo()  # the real ``_ask_cli``
+    monkeypatch.setattr(runner_cli, "read_claude_commands", lambda _runner, _cwd: REPORT)
+    for folder in (tmp_path, tmp_path / "pkg"):
+        rows = {r.value: r.hint for r in typeahead.cli_commands("claude-cli", folder)}
+        assert {name for name, hint in rows.items() if hint == "Own"} == {
+            "ship", "git:sync", "tidy"
+        }
+        assert "goal" in rows
 
 
 def test_an_old_list_is_asked_again(tmp_path: Path, monkeypatch):
@@ -208,9 +241,11 @@ def test_the_probe_sends_the_handshake_only_and_leaves_nothing_behind(tmp_path, 
     assert runner_cli.read_claude_commands("claude-cli", tmp_path) == REPORT
     argv = seen["argv"]
     assert argv[0] == "claude" and "--print" in argv
-    # Typing "/" is not work: no session file, no MCP server, no hook.
+    # Typing "/" is not work: no session file, no MCP server, no hook, and nothing
+    # of the folder's own settings, which can name programs to run.
     assert "--no-session-persistence" in argv and "--strict-mcp-config" in argv
     assert json.loads(argv[argv.index("--settings") + 1]) == {"disableAllHooks": True}
+    assert argv[argv.index("--setting-sources") + 1] == "user"
     # The handshake is all the CLI is told; stdin then ends, so no turn starts.
     sent = [json.loads(line) for line in seen["input"].decode("utf-8").splitlines()]
     assert [m["type"] for m in sent] == ["control_request"]

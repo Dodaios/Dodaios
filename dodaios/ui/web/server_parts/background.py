@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -386,6 +387,20 @@ class BackgroundServicesMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001 -- a diagnostic must never block boot
             logger.opt(exception=exc).debug("Duplicate distribution check did not schedule.")
 
+    def _schedule_dictation_audio_prune(self) -> None:
+        """Age out kept dictation recordings, also when nobody dictates again (ADR-0049)."""
+        from dodaios.core import boot_queue
+
+        def _prune() -> None:
+            from dodaios.dictation.history import prune_kept_recordings
+
+            prune_kept_recordings(self.cfg.dictation)
+
+        async def _run() -> None:
+            await asyncio.to_thread(_prune)
+
+        boot_queue.submit("dictation-audio-prune", _run, priority=boot_queue.LATER)
+
     def _schedule_appshot_shortcut(self) -> None:
         """Arm the global appshot shortcut once the wake model has loaded.
 
@@ -519,3 +534,10 @@ class BackgroundServicesMixin(_HostBase):
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         self._refresh_registry_tasks.clear()
+
+        dcr_prewarm = sys.modules.get("dodaios.marketplace.dcr_prewarm")
+        if dcr_prewarm is not None:
+            try:
+                await dcr_prewarm.clear_prepared_dcr_flows()
+            except Exception as exc:  # noqa: BLE001  # broad-except: shutdown stays best-effort
+                logger.opt(exception=exc).debug("Prepared OAuth flow cleanup failed")

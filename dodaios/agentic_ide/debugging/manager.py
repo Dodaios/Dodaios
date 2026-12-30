@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import os
 import re
+import shlex
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +103,39 @@ def resolve_launch(
         label=relative.as_posix(),
     )
     return kind, launch
+
+
+def shell_line(sent: Mapping[str, Any]) -> tuple[str, str]:
+    """What a request with the fields ``sent`` has the debugger run, as the shell line that
+    would do the same, and the workspace it starts in: an agent's is judged as that line is.
+
+    Code that calls something in a program which does not say it works for an agent
+    (``DebugSession.told``) counts as the person's there. That is a line without the mark."""
+    from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV
+
+    try:
+        session = get_manager().get(str(sent.get("session_id") or ""))
+    except DebugError:
+        session = None  # none yet: this request starts one
+    lines: list[list[str]] = []
+    if session is None:
+        given = str(sent.get("args") or "")
+        try:
+            words = shlex.split(given, posix=os.name != "nt")
+        except ValueError:  # the start refuses it as well
+            words = given.split()
+        module = ["-m"] if sent.get("module") else []
+        lines = [["python", *module, str(sent.get("program") or ""), *words]]
+    stops = sent.get("breakpoints")
+    code = [sent.get("expression")]
+    if isinstance(stops, list):
+        code += [stop.get("condition") for stop in stops if isinstance(stop, dict)]
+    for text in map(str, filter(None, code)):
+        unmarked = session is not None and session.told != ASSISTANT and re.search(r"[(`]", text)
+        front = ["env", "-u", ASSISTANT_CALLER_ENV] if unmarked else []
+        lines.append([*front, "python", "-c", text])
+    workspace_id = session.workspace_id if session else str(sent.get("workspace_id") or "")
+    return "\n".join(map(shlex.join, lines)), workspace_id
 
 
 def _pause_dict(root: Path, pause: Pause, seq: int) -> dict[str, Any]:

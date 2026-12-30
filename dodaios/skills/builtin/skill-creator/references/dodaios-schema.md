@@ -73,7 +73,7 @@ risk_policy:
 **Tier meaning:**
 - `safe` — runs without interaction, no logging highlight.
 - `monitor` — runs, but the UI flags the call.
-- `ask` — the executor pauses and asks the user via a toast.
+- `ask` — outside Bypass the executor pauses and asks the user via a toast.
 - `block` — the tool is not executed; error in the runner.
 
 **Whitelist override:** ``[safety.whitelist.commands]`` in ``jarvis.toml`` can

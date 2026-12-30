@@ -10,9 +10,14 @@ fails when the seats drift.
 ## What the lead has
 
 - The shared tool set, built in one place (`BrainSupervisorToolGateway.lead_tools`).
-- Delegation: `spawn-worker` is offered to the lead's chat over MCP. A coding thread,
-  a society seat and a worker keep the recursion guard (`_withheld_for` in
-  `dodaios/mcp/dodaios_tools_server.py`). The older vehicles (`multi-spawn`,
+- Delegation: `spawn-worker`, `delegate_to_agent` and `agentic-ide-spawn-terminals`
+  are offered to the lead's chat over MCP. A society seat and a worker keep the
+  recursion guard and are offered none of them. A coding thread of the person has
+  `delegate_to_agent`, whose agent works within its own limits, and opens coding
+  terminals with `agentic-ide-spawn-terminals` and `agentic-ide-fanout` (`_withheld_for`
+  in `dodaios/mcp/dodaios_tools_server.py`). The guard is against recursion by habit and
+  no wall: a coding thread keeps `run-app-action`.
+  The older vehicles (`multi-spawn`,
   `dispatch-with-review`, `dispatch-to-harness`, `dispatch-to-admin`,
   `spawn-subagents`) stay withheld from every chat, as on the brain seat.
 - Addressed coding (`workspace-orchestrate`, `workspace-git`), the board
@@ -48,10 +53,11 @@ fails when the seats drift.
   the chat's events are masked the same way. Settings → Trust → Vault lists the
   vault by name and kind, adds, replaces and deletes; a value never comes back, to
   the page or to the model. A command that would read the secret store itself (the
-  Keychain item, a keyring, the file store) is refused in `run_shell`,
-  `society_shell` and, on a Claude Code assistant seat, by a `PreToolUse` hook in
-  every permission mode (`credential_broker/vault_guard.py`). That guard is lexical:
-  on macOS the store is readable by any process of the person
+  Keychain item, a keyring, the file store) or a coding CLI's sign-in file, or search a
+  folder above it by `grep`, `rg`, or a plain `find` or `Get-ChildItem`, is refused in
+  `run_shell`, `society_shell` and, on a Claude Code assistant seat, by a `PreToolUse`
+  hook in every permission mode (`credential_broker/vault_guard.py`). That guard is
+  lexical: on macOS the store is readable by any process of the person
   (`core/keychain_bundle.py`), so it stops the obvious read, not code written to get
   round it.
 - The login card: `society_request_login` is one of the chat's own hands too
@@ -76,7 +82,7 @@ planned argv takes them away where the CLI has a flag (`identity_turn_flags` in
 
 | Seat | Connectors / user MCP | Web | Shell | Sub-agents |
 | --- | --- | --- | --- | --- |
-| Claude Code, GLM | `--strict-mcp-config` (only the Dodaios server) | `WebSearch`, `WebFetch` removed | lead: `Bash`, `PowerShell` and friends removed, shell is `run_shell` (tiered by command impact); society: kept, in the seat's workspace | `Task`, `Agent` removed |
+| Claude Code, GLM | `--strict-mcp-config` (only the Dodaios server) | `WebSearch`, `WebFetch` removed | lead: `Bash`, `PowerShell` and friends removed, shell is `run_shell` (tiered by command impact); society: kept, in the seat's workspace; removed in Claude's Auto if one of the agent's ask-first rules is about a command line, which only `society_shell` checks there | `Task`, `Agent` removed |
 | Codex | `--ignore-user-config`, apps/plugins/browser features off | `web_search="disabled"` | lead: the sandbox of the chat's stance (workspace-write by default); society: no shell | multi-agent off for society only |
 | Grok Build | gap: user MCP config is still read | `--disable-web-search` | gap: native shell stays | gap |
 | agy, OpenCode, Kimi, Cursor, DeepSeek harness | gap: no flag | gap | gap | gap |
@@ -85,6 +91,20 @@ Shell choice for the lead on Claude Code: through `run_shell`, not a confined ve
 shell. A vendor shell cannot be confined to a folder (`cd` leaves it) and is not
 audited, while `run_shell` is tiered by `command_impact`, takes `cwd` and `timeout_s`,
 and its destructive commands ask on the chat's card. The vendor's file tools stay.
+
+What asks on a Claude Code seat: it starts in `--permission-mode default` and its
+prompts are answered on the chat card. In a coding thread the rules in the person's own
+`~/.claude/settings.json` apply as in a terminal, so a tool allowed there runs without a
+card. An assistant (the lead or a team agent) also gets ask rules for this process only
+(`--settings`, `runner_cli/claude.py`) for `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
+`Bash`, `PowerShell` and `Monitor`: Claude Code checks deny, then ask, then allow rules
+across all settings sources, so the person's own allow list cannot skip an assistant's
+card. The person's deny rules always apply, and that file is never edited. Reads of
+Dodaios' own tools (`readOnlyHint`) are answered without a card
+(`runner_cli.dodaios_read_free`). In Bypass nothing asks: a prompt the CLI still sends is
+answered by the app. An "always allow" there: [risky-actions.md](risky-actions.md). The
+Codex seat of a team agent has no hands but Dodaios' own tools (read-only sandbox,
+`approval_policy="never"`), which ask like those of the brain seat.
 
 When the app cannot offer its own MCP server (no control key yet) nothing is taken
 away: the vendor's tools are all the chat has.
@@ -96,7 +116,7 @@ command line. Closing them needs a per-CLI config file written for the turn.
 
 Two constant blocks ride in the lead conversation's prompt, on the brain runner and on
 the CLI identity alike, and nowhere else (not on a society seat, a worker or a plain
-call): `LEAD_DOCTRINE` (`dodaios/brain/lead_doctrine.py`, at most 1,800 characters, placed
+call): `LEAD_DOCTRINE` (`dodaios/brain/lead_doctrine.py`, at most 2,800 characters, placed
 right after the persona) and the ecosystem map (`dodaios/brain/lead_ecosystem.py`, after
 the team card). The brain runner marks the turn with `TurnOverride.lead`; the CLI identity
 asks `render_surface_prompt(lead=True)`. Both blocks are byte-stable, so they stay in the
@@ -108,7 +128,7 @@ read path of every section (a lead tool, or a `GET /api/...` app action). A new 
 section without a read path fails `tests/unit/brain/test_lead_ecosystem.py`.
 
 Three thin tools reach the gaps the map exposed, all over the routes the UI uses:
-`team_thread` (start asks first and returns a `job_id`; status, answer and the controls),
+`team_thread` (outside Bypass start asks first; it returns a `job_id`; status, answer and the controls),
 `costs_summary` (today and week per agent, seat and model, seats in trouble, plan headroom)
 and `artifacts` (list, files, read, living pages). They are lead-only
 (`LEAD_ONLY_TOOLS` in the manifest); a call keeps its native paths.

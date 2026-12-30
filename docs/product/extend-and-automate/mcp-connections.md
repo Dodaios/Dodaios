@@ -8,7 +8,7 @@ order: 4
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [mcp, connections, tools, integrations, safety]
@@ -19,9 +19,11 @@ Model Context Protocol (MCP) is a standard that lets an external server
 describe tools Dodaios can call. After you connect a trusted server, its tools
 can become available for relevant chat, voice, and Dodaios-Agent work.
 
-The **MCPs** view manages custom servers. It is not a server catalog or a
-general OAuth sign-in screen. If the service is available in **Plugins**, use
-that guided connection instead.
+The **MCPs** view manages custom servers from a configuration file. It is not a
+server catalog or a general OAuth sign-in screen. If the service is available
+in **Plugins**, use that guided connection instead. A remote server that is not
+in the catalog can be added there by its address, with browser sign-in or an
+access token: open **Plugins**, select **Add**, then **Custom connector (URL)**.
 
 ## Before You Start
 
@@ -47,13 +49,14 @@ new connection.
 > [!warning]
 > Never put a password, token, API key, or authorization value directly in
 > `mcp.json`, chat, voice input, a command, or a screenshot. The **MCPs** view
-> has no general credential form for an arbitrary custom server.
+> has no credential form for a custom server.
 
 ## Add a Connection
 
 ### Add a Server Manually
 
-1. Open **MCPs**, then select **mcp.json**. Dodaios opens the JSON editor.
+1. Open **Plugins** and select **MCPs**. Then choose **Add > Edit mcp.json**.
+   Dodaios opens the JSON editor.
 2. Add the server under `mcpServers` with the exact command supplied by its
    publisher. Keep it disabled while you review it.
 
@@ -71,7 +74,7 @@ new connection.
    }
    ```
 
-3. Select **Save**. The server appears as **disconnected**. Saving the file
+3. Select **Save**. The server appears as **Disconnected**. Saving the file
    reloads its definition, but does not start it.
 4. Review the server name, executable, arguments, and access before enabling
    it.
@@ -92,8 +95,8 @@ Remote URL-only entries are not imported.
 
 1. Review the Claude Desktop file first. Import copies each new server's
    command, arguments, and environment entries. Do not import raw credentials.
-2. If the MCP list is empty, select **Import Claude Desktop config**. If a
-   server already appears, use `dodaios mcps import-claude-desktop` instead.
+2. Choose **Add > Import Claude Desktop config**, or run
+   `dodaios mcps import-claude-desktop`.
 3. Existing Dodaios entries with the same name stay unchanged. Every imported
    server starts disabled.
 4. Open **mcp.json** and review each imported entry before enabling it.
@@ -106,7 +109,8 @@ manually.
 Turn on the switch in the server's row. Dodaios starts the command or opens the
 HTTP session, completes the MCP handshake, and requests the tool list. It saves
 `enabled: true` only after that connection succeeds. A failure leaves the
-server disabled and shows **error**.
+server disabled and shows **Error**. Select the row to see the server's
+command, tools, and files; **Check connection** is under **More actions**.
 
 The command-line interface reaches the same running Dodaios service and is also
 available on a headless host:
@@ -135,13 +139,14 @@ closes its current session, stops its local stdio process when applicable,
 removes its tools from new assistant requests, and keeps the configuration for
 later.
 
-To remove a server completely, disable it first and then run
-`dodaios mcps delete <name> --yes`. The explicit `--yes` is required because
-deletion is destructive. The **MCPs** view has no delete button.
+To remove a server completely, open its row and choose **More actions > Remove
+server**, or run `dodaios mcps delete <name> --yes`. The explicit `--yes` is
+required because deletion is destructive. Both stop a running server first and
+delete its `mcp.json` entry. A built-in server falls back to its default and
+stays in the list.
 
-Removing an entry directly in the JSON editor can leave its previously loaded
-row or tools visible for the rest of the session. If that happens, restart
-Dodaios after saving. Disabling before removal avoids leaving an active process.
+Removing an entry directly in the JSON editor does not stop a connection that
+is already open. Disable the server first, or restart Dodaios after saving.
 
 ## Credentials and OAuth
 
@@ -157,9 +162,10 @@ present. It does not save a secret or start a sign-in flow.
 
 The **MCPs** view cannot perform OAuth for an arbitrary server, refresh its
 grant, or safely onboard a new custom token. When a service appears in
-**Plugins**, connect it there. A plugin can provide browser authorization,
-protected credential storage, connection health, and MCP-backed tools without
-creating a separate entry in **MCPs**.
+**Plugins**, or when its server accepts a URL connection, connect it there. A
+plugin or custom connector can provide browser authorization, protected
+credential storage, connection health, and MCP-backed tools without creating a
+separate entry in **MCPs**.
 
 ## Understand Tool Access and Safety
 
@@ -174,7 +180,9 @@ creating a separate entry in **MCPs**.
 Custom MCP tools use Dodaios's configured default tool risk tier, which is
 **monitor** in the standard configuration. Monitor-tier calls are recorded and
 run without asking first. A blacklist can block a call, a whitelist can mark it
-safe, and a configuration that assigns the **ask** tier requires confirmation.
+safe, and a configuration that assigns the **ask** tier asks according to the
+permission mode in use; Bypass answers such calls for you. Adding or enabling a
+server through the assistant needs your approval too, except in Bypass.
 Dodaios does not infer that a delete, send, or publish tool is consequential
 from the server's description alone.
 
@@ -211,7 +219,7 @@ A successful custom connection follows this flow:
 
 ## Check That It Works
 
-1. Enable one trusted server and confirm that its row says **connected**.
+1. Enable one trusted server and confirm that its row says **Connected**.
 2. Run `dodaios mcps list` and confirm that the server reports at least one tool
    with the expected name.
 3. Ask your assistant for one small, read-only action and name the server explicitly.
@@ -224,14 +232,15 @@ A successful custom connection follows this flow:
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| **JSON-Syntax** while saving | The editor content is not valid JSON | Check commas, straight quotes, and braces, then confirm that the root contains an `mcpServers` object |
-| The switch returns to off or shows **error** | Dodaios could not start the command, reach the URL, authorize, complete the handshake, or list tools | Check the publisher's configuration, launcher installation, URL, saved credential reference, and service status |
+| **JSON syntax** while saving | The editor content is not valid JSON | Check commas, straight quotes, and braces, then confirm that the root contains an `mcpServers` object |
+| The switch returns to off or shows **Error** | Dodaios could not start the command, reach the URL, authorize, complete the handshake, or list tools | Check the publisher's configuration, launcher installation, URL, saved credential reference, and service status |
 | The error says `npx` or `node` is missing | The local server needs Node.js on the Dodaios host | Install Node.js 18 or newer, restart Dodaios so it sees the updated path, then check the server again |
 | Import reports no new servers | The Windows Claude Desktop file is missing, unreadable, has no command-based entries, or every name already exists | Review that file or add the intended server manually |
 | A credential is incomplete | `required_auth` names a credential Dodaios cannot find | Use a packaged plugin when available; do not paste the missing value into `mcp.json` |
 | The server connects but Dodaios chooses another tool | The request does not clearly match the advertised names and descriptions | Name the server and request one concrete action; add a skill only when you need repeatable guidance |
 | Calls fail immediately after several failures | The server is in its one-minute failure cooldown | Wait about a minute, check the server itself, then try one read-only action |
-| A removed entry still appears | The JSON editor reloaded the file but retained a previously loaded runtime definition | Disable before removal and restart Dodaios if the stale entry remains |
+| A removed entry's tools still answer | The entry was deleted in the JSON editor while the server was connected | Restart Dodaios, and use **Remove server** or disable it first next time |
+| A removed built-in server still appears | Built-in servers return to their default after removal | Leave it disabled |
 | A URL-only SSE entry never appears | The current live registry does not load that legacy shape reliably | Use the publisher's streamable-HTTP endpoint, a stdio server, or a packaged plugin |
 
 ## Next Steps

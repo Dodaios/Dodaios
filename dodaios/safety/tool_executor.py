@@ -8,19 +8,28 @@ decision. If the voice pipeline has registered a ``plausibility_context_fn``,
 the executor fetches transcript confidence + wake age and decides whether
 ``ask``/``monitor`` tools need an extra confirmation (see
 ``dodaios.brain.plausibility``).
+
+What asks is worked out the same way in every permission mode. In Bypass the
+question is answered at once (``safety.bypass``, docs/risky-actions.md) and the
+record says what it would have been about. Refusals hold in every mode.
 """
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import logging
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.core.bus import EventBus
+from dodaios.core.chat_turn import persons_words
 from dodaios.core.events import (
     ActionApprovalRequired,
     ActionApproved,
@@ -29,11 +38,13 @@ from dodaios.core.events import (
     ActionProposed,
 )
 from dodaios.core.protocols import (
+    BYPASS_ANSWERS,
     CancelToken,
     ExecutionContext,
     Tool,
     ToolResult,
     Transcript,
+    has_a_yes,
 )
 from dodaios.core.redact import safe_preview
 from dodaios.trust.expectations import compare as compare_expectation
@@ -53,17 +64,182 @@ from .approval_surface import (
     UNATTENDED,
     resolve_approval_surface,
 )
+from .bypass import asks_first, bypass_counts, declared_asking, follows_chat, started_outside
 from .origin import OriginLedger, TargetOrigin, classify_targets
-from .reversibility import origin_refs, reversibility_of, unattended_origin
-from .risk_tier import ActionBlocked, RiskTierEvaluator, requires_human_approval
-from .stop_hold import StopHold, refs_from_context, stop_holds
+from .reversibility import (
+    LOOK_ONLY,
+    OWN_TOOLS,
+    OWNER_MANDATE,
+    only_looks,
+    origin_refs,
+    reversibility_of,
+    unattended_origin,
+)
+from .risk_tier import ActionBlocked, RiskTierEvaluator, folder_of, requires_human_approval
+from .stop_hold import UNCHECKED, StopHold, refs_from_context, stop_holds
 
 if TYPE_CHECKING:
     from dodaios.brain.plausibility import PlausibilityDecision
     from dodaios.core.config import BrainPlausibilityConfig
 
+    from .action_policy import RiskFinding
+
 
 log = logging.getLogger(__name__)
+
+#: The executor whose call is running, for a tool that hands its work to another tool.
+_running: ContextVar[ToolExecutor | None] = ContextVar("dodaios.running_executor", default=None)
+#: What the table of risky actions says of that call, once the person said yes to it.
+_yes_to: ContextVar[RiskFinding | None] = ContextVar("dodaios.yes_to", default=None)
+
+
+async def execute_inner(tool: Tool, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
+    """A call one tool makes of another: the same turn, and the inner tool's own gate.
+
+    Its blacklist, tier and audit row are its own. What the person approved on the
+    outer call's card is not asked again, except for a hard limit and what the table of
+    risky actions finds in this call alone. Without an executor
+    nobody judged the outer call either (a unit test), and the tool simply runs.
+    """
+    executor = _running.get()
+    if executor is None:
+        return await tool.execute(args, ctx)
+    return await executor.execute(
+        tool,
+        args,
+        user_utterance=ctx.user_utterance,
+        config_snapshot=ctx.config,
+        memory_read=ctx.memory_read,
+        trace_id=ctx.trace_id,
+        approved_with_outer=ctx.approved_by == "user",
+    )
+
+
+@contextmanager
+def _while_it_runs(
+    executor: ToolExecutor, tool: Tool, args: dict[str, Any], approved_by: str
+) -> Iterator[None]:
+    """What ``tool`` calls in this block belongs to this call of it (:func:`execute_inner`)."""
+    running = _running.set(executor)
+    yes_to = _yes_to.set(_found_in(tool, args) if approved_by == "user" else None)
+    try:
+        yield
+    finally:
+        _yes_to.reset(yes_to)
+        _running.reset(running)
+
+
+def _yes_covers(tool: Tool, args: dict[str, Any], needs_a_person: bool, limited: bool) -> bool:
+    """Whether the person's yes to the outer call answers for this one too. Where it needs a
+    person, only when both are about the same thing (a folder that holds the settings of a
+    coding agent) and no hard limit does (``limited``): one order, one question."""
+    said = _yes_to.get()
+    same = said is not None and not limited and said == _found_in(tool, args)
+    return same or not needs_a_person
+
+
+def runs_in_bypass(config_snapshot: dict[str, Any] | None) -> bool:
+    """Whether nothing asks for the run the current call belongs to: its chat's stance, else
+    the app's mode. For a tool that starts a program which calls back into the app."""
+    executor, chat = _running.get(), _chat_of(config_snapshot)
+    if executor is None or not bypass_counts(config_snapshot, in_chat=chat):
+        return False
+    return _chat_stance(chat) == "bypass" if chat else executor._evaluator.bypass_permissions
+
+
+def _chat_of(config_snapshot: dict[str, Any] | None) -> str:
+    """The chat whose own mode answers for this call, ``""`` where the app's does."""
+    if _uses_app_approval_default(config_snapshot):
+        return ""
+    return str((config_snapshot or {}).get("approval_ref") or "").removeprefix("agent-chat:")
+
+
+def _chat_stance(chat: str) -> str:
+    """The live stance of the turn that runs in ``chat``, ``""`` without one."""
+    from dodaios.core import runtime_refs
+
+    if not chat:
+        return ""
+    service = getattr(getattr(runtime_refs.get_web_app(), "state", None), "agent_chat", None)
+    bridge = getattr(service, "_bridge", None)
+    return bridge.stance(f"agent-chat:{chat}") if bridge is not None else ""
+
+
+def _as_the_chat(chat: str, approved_by: str) -> AbstractContextManager[None]:
+    """What a call of ``chat`` hands on asks as the chat does now; in Bypass when that has just
+    answered for the call itself."""
+    answered = chat and approved_by in BYPASS_ANSWERS
+    return follows_chat(chat, "bypass" if answered else _chat_stance(chat))
+
+
+def shell_env(
+    env: Mapping[str, str], command: str, folder: str, *, in_bypass: bool
+) -> dict[str, str]:
+    """``env`` for a shell line of the assistant or another agent: everything it starts knows
+    who calls the app's command line (``cli_ctl.client.as_assistant``).
+
+    A line that is such a call itself was asked about before it got here.
+    """
+    from dodaios.cli_ctl.client import as_assistant
+
+    from .command_limits import command_limits
+
+    said_yes = not in_bypass and "app_control" in command_limits(command, folder)
+    return as_assistant(
+        env, asks=not in_bypass, said_yes=said_yes, outside=started_outside()
+    )
+
+
+def refused_command(command: str, cwd: str, *, unfilled: str, persons: bool = False) -> str:
+    """Why a program that starts without a tool call of its own (a workflow step) may
+    not, or ``""``. Blocking: it may read the config.
+
+    A deny rule holds for it as for any command. Outside Bypass nobody is there to ask,
+    and what only a person may allow was judged when the step was saved; so a value filled
+    in since must not turn the step into such a command, or into one of another kind.
+    ``unfilled`` is the step with a word that says nothing in place of every value.
+    ``persons``: the person wrote the step, so it may do what is theirs alone, as far as
+    they wrote that themselves.
+    """
+    from .action_policy import Severity, shell_risk
+    from .command_limits import process_folder
+
+    executor = _running.get()
+    if executor is not None:
+        evaluator = executor._evaluator
+    else:
+        from dodaios.core.config import load_config
+
+        evaluator = RiskTierEvaluator(load_config().safety)
+    rule = evaluator.denied_program(command)
+    if rule is not None:
+        return str(ActionBlocked(pattern=rule, matched=command))
+    folder = os.path.join(process_folder(), cwd)
+    finding = shell_risk(command, folder, as_typed=False)
+    by_a_value = "a filled-in value made this a command only a person may allow."
+    if persons and not _the_persons_commands(command) <= _the_persons_commands(unfilled):
+        return by_a_value
+    if finding is None or finding.severity is Severity.ASK:
+        return ""
+    if finding.severity is Severity.CONFIRM and evaluator.bypass_permissions and bypass_counts():
+        log.info("bypass: a workflow step ran without a question (%s)", finding.category)
+        return ""
+    if finding.severity is Severity.CONFIRM or persons and finding.category == "persons_alone":
+        if finding == shell_risk(unfilled, folder, as_typed=False):
+            return ""
+        return f"{by_a_value} {finding.reason}"
+    return finding.reason
+
+
+def _the_persons_commands(line: str) -> set[tuple[str, ...]]:
+    """What ``line`` tells the app's command line that is the person's alone, by the words
+    that say so: ``config set``, ``api trust resume-everything``."""
+    from .command_impact import program_calls
+    from .program_rules import app_command, is_the_persons
+
+    told = (app_command(call) for call in program_calls(line))
+    kept = (words for words in told if words and is_the_persons(words))
+    return {tuple(words[: 3 if words[0] == "api" else 2]) for words in kept}
 
 
 async def _offer_connect(
@@ -224,6 +400,63 @@ def _with_edit_note(result: ToolResult, changes: dict[str, dict[str, str]]) -> T
     return replace(result, output=output)
 
 
+def is_long(args: dict[str, Any]) -> bool:
+    """A command that takes more than a moment to judge."""
+    return any(isinstance(value, str) and len(value) > 1000 for value in args.values())
+
+
+def _asked_for(utterance: str) -> str:
+    """The person's own words, or ``""``. Text of the app or a teammate is nobody's word for
+    an action, nor are the words of somebody else: a group, a friend, an event from outside."""
+    return "" if started_outside() else persons_words(utterance)
+
+
+def _said_now(utterance: str, config_snapshot: dict[str, Any] | None) -> bool:
+    """Whether the person just said this. A scheduled task hands its stored prompt on as
+    the utterance; the task's grants decide what it may do."""
+    return bool(utterance) and not (config_snapshot or {}).get("unattended")
+
+
+def _approval_reason(human_required: bool, plausibility: bool, reversibility: bool) -> str:
+    """Why the call waits. First what no "accept edits" answers (it runs without the owner),
+    then what needs a person anyway; no grant answers either."""
+    if reversibility:
+        return "reversibility"
+    if human_required:
+        return "trust"
+    return "plausibility" if plausibility else "risk_tier"
+
+
+def _asked_about(tool: Tool, args: dict[str, Any], hard_limit: str, reason: str) -> str:
+    """What the question that Bypass answered was about, in a word for the record."""
+    if hard_limit:
+        return hard_limit
+    finding = _found_in(tool, args)
+    return finding.category if finding is not None else reason
+
+
+def _found_in(tool: Tool, args: dict[str, Any]) -> RiskFinding | None:
+    """What the table of risky actions says of an allowed call; ``None`` where it cannot."""
+    from .action_policy import tool_call_risk
+
+    try:
+        return tool_call_risk(str(tool.name), args, folder_of(tool))
+    except Exception:  # broad-except: the call is allowed; the record says what is known
+        log.debug("%s could not be judged", tool.name, exc_info=True)
+        return None
+
+
+def _event_args(args: dict[str, Any]) -> dict[str, Any]:
+    """``args`` for an event that is stored and sent as JSON: what a calling layer
+    attached in code (``delegate``'s parsed coding plan) becomes text."""
+    try:
+        json.dumps(args)
+        return args
+    except (TypeError, ValueError):  # exactly those are what this is for
+        plain: dict[str, Any] = json.loads(json.dumps(args, default=str, skipkeys=True))
+        return plain
+
+
 def _optional_string(value: Any) -> str | None:
     """Normalize optional correlation metadata without inventing identifiers."""
     if value is None:
@@ -236,11 +469,17 @@ def _uses_app_approval_default(config_snapshot: dict[str, Any] | None) -> bool:
     """True when this surface uses the global ``safety.approval_mode`` default.
 
     Bound chats (``agent-chat:<session_id>``) own their approval stance through
-    ``ChatApprovalBridge``; voice calls (``voice:<call_id>``) and callers with
-    no scoped ``approval_ref`` use the app default.
+    ``ChatApprovalBridge``; voice calls (``voice:<call_id>``), a scheduled task whatever
+    seat it runs on (``app_default``) and callers with no scoped ``approval_ref`` use the
+    app default.
     """
-    approval_ref = str((config_snapshot or {}).get("approval_ref") or "")
-    return not approval_ref or approval_ref.startswith("voice:")
+    snapshot = config_snapshot or {}
+    approval_ref = str(snapshot.get("approval_ref") or "")
+    return (
+        not approval_ref
+        or approval_ref.startswith("voice:")
+        or snapshot.get("app_default") is True
+    )
 
 
 class ToolExecutor:
@@ -266,7 +505,7 @@ class ToolExecutor:
         # conversational turn, keyed by trace_id, awaiting an ``execute_confirmed``
         # (user said "ja") or ``cancel_pending`` (user said "nein"). The tool +
         # args live here OUT-OF-BAND — never in the serialized ToolResult.output.
-        self._pending_voice: dict[UUID, tuple[Tool, dict[str, Any]]] = {}
+        self._pending_voice: dict[UUID, tuple[Tool, dict[str, Any], dict[str, Any] | None]] = {}
         # ADR-0040, record only: the addressable values tool results held, per
         # trace, so a call's target can be told apart by where it came from.
         # Kept here because this is the one entry point every tool call takes.
@@ -354,9 +593,26 @@ class ToolExecutor:
         except Exception as exc:  # noqa: BLE001 — a record must never cost the call
             log.debug("origin ledger could not read the result of %s: %s", tool.name, exc)
 
+    def _needs_a_yes_unwatched(
+        self, tool: Tool, args: dict[str, Any], rev: str, approved_by: str | None, hard_limit: bool
+    ) -> bool:
+        """Whether a call nobody watches, of the reversibility ``rev``, waits for the owner."""
+        limit = origin_refs().get(LOOK_ONLY)
+        if limit and not only_looks(tool, args, own_tools=limit == OWN_TOOLS):
+            return True
+        return (
+            rev != "reversible"
+            and approved_by != "whitelist"
+            and (hard_limit or not self._owner_rule_covers(tool, args))
+        )
+
     @staticmethod
     def _owner_rule_covers(tool: Tool, args: dict[str, Any]) -> bool:
         """A standing rule the owner saved covers this call (never a hard limit)."""
+        # A society agent's own "always allow" rules live on the agent (``surface._GatedTool``).
+        saved = getattr(tool, "owner_rule_covers", None)
+        if origin_refs().get(OWNER_MANDATE) or (callable(saved) and saved(args)):
+            return True
         try:
             from dodaios.trust.rules import trust_rules
 
@@ -403,9 +659,9 @@ class ToolExecutor:
             return stop_holds().blocking(
                 **{**refs_from_context(origin_refs()), **refs_from_context(config_snapshot)}
             )
-        except Exception as exc:  # noqa: BLE001 — an unreadable record must not hide a stop below
+        except Exception as exc:  # broad-except: a stop that cannot be checked counts as in force
             log.warning("stop-hold check failed for an unattended call: %s", exc)
-            return None
+            return UNCHECKED
 
     async def _refuse_stopped(
         self, tool: Tool, tid: UUID, hold: StopHold, call_id: str = ""
@@ -499,7 +755,7 @@ class ToolExecutor:
             return "executed"
         if error == VOICE_CONFIRM_SENTINEL:
             return "awaiting_confirmation"
-        if trail.get("blocked"):
+        if trail.get("blocked") or error.startswith(STOPPED_BY_OWNER_PREFIX):
             return "blocked"
         if error.startswith(APPROVAL_TIMEOUT_PREFIX):
             return "timeout"
@@ -620,6 +876,14 @@ class ToolExecutor:
                 decision_by=trail.get("decision_by"),
                 tier=str(trail.get("tier") or ""),
             )
+            if trail.get("asked_about"):
+                by = f"{by}: {trail['asked_about']}"
+            # A step that was judged before this call (a click in the browser) says itself what
+            # Bypass answered there.
+            settled = getattr(tool, "settled_in_bypass", None)
+            if isinstance(settled, tuple):
+                mode, by = "stance", f"chat-bypass: {settled[0]}"
+                args = {"step": settled[1], **args}
             receipt = trail.get("receipt")
             prediction = self._prediction(tool, args, result, trail, config_snapshot, outcome)
             audit_log().record(
@@ -657,27 +921,53 @@ class ToolExecutor:
         trace_id: UUID | None = None,
         rationale: str = "",
         cancel_token: CancelToken | None = None,
+        approved_with_outer: bool = False,
     ) -> ToolResult:
+        """``approved_with_outer`` is :func:`execute_inner`'s: a person approved the call
+        this one is a part of."""
         tid = trace_id or uuid4()
         t_start = time.perf_counter()
-        trail: dict[str, Any] = {"id": uuid4().hex[:16]}
+        trail: dict[str, Any] = {"id": uuid4().hex[:16], "with_outer": approved_with_outer}
         # The model's optional prediction (``expect``) is read here and never
         # reaches the tool: every caller of the gateway gets the same treatment.
         args, expectation = split_expect(tool, args)
         trail["expectation"] = expectation
-        result = await self._execute_gated(
-            tool,
-            args,
-            user_utterance=user_utterance,
-            config_snapshot=config_snapshot,
-            memory_read=memory_read,
-            tid=tid,
-            rationale=rationale,
-            cancel_token=cancel_token,
-            trail=trail,
-        )
-        self._audit(tool, args, tid, config_snapshot, result, trail, t_start)
+        try:
+            with asks_first(declared_asking(config_snapshot)):  # also for what the tool hands on
+                result = await self._execute_gated(
+                    tool,
+                    args,
+                    user_utterance=user_utterance,
+                    config_snapshot=config_snapshot,
+                    memory_read=memory_read,
+                    tid=tid,
+                    rationale=rationale,
+                    cancel_token=cancel_token,
+                    trail=trail,
+                )
+        except BaseException as exc:
+            # A stopped turn ends the call here, perhaps after it had its effect.
+            ended = self._ended_early(exc)
+            self._audit(tool, trail.get("args", args), tid, config_snapshot, ended, trail, t_start)
+            raise
+        self._audit(tool, trail.get("args", args), tid, config_snapshot, result, trail, t_start)
         return result
+
+    @staticmethod
+    def _ended_early(exc: BaseException) -> ToolResult:
+        """What the audit log says of a call that never returned a result."""
+        if isinstance(exc, asyncio.CancelledError):
+            return ToolResult(False, None, "cancelled while it ran")
+        return ToolResult(False, None, str(exc) or type(exc).__name__)
+
+    @staticmethod
+    def _output_preview(tool: Tool, result: ToolResult) -> str:
+        """What the events, and the logs that keep them, may say of a result. A tool
+        that looks at the screen (``private_output``) only says what kind of look it was."""
+        output = result.output
+        if getattr(tool, "private_output", False):
+            output = output.get("description") if isinstance(output, dict) else None
+        return safe_preview(output)
 
     async def _dry_run(
         self,
@@ -723,9 +1013,10 @@ class ToolExecutor:
         return allows_read(tool, args)
 
     async def _evaluate_policy(self, tool: Tool, args: dict[str, Any]) -> Any:
-        # A first app action can build the entire OpenAPI catalog. Preserve
-        # the same decision and exception path without stalling every socket.
-        if getattr(tool, "policy_reads_catalog", False) is True:
+        # A first app action can build the entire OpenAPI catalog, and a script of
+        # thousands of words takes a while to read. Preserve the same decision and
+        # exception path without stalling every socket.
+        if getattr(tool, "policy_reads_catalog", False) is True or is_long(args):
             return await asyncio.to_thread(self._evaluator.evaluate, tool, args)
         return self._evaluator.evaluate(tool, args)
 
@@ -785,7 +1076,8 @@ class ToolExecutor:
         # Where the call's target came from (ADR-0040, record only). Settled
         # here, before an approval ticket exists, so nothing but the publish
         # sits between arming it and ``ActionProposed``.
-        origin = self._target_origin(tool, args, tid, user_utterance)
+        asked_for = _asked_for(user_utterance)
+        origin = self._target_origin(tool, args, tid, asked_for)
         trail["effect"] = origin.effect
 
         # 2. Plausibility check (Phase 4): the result can force confirmation
@@ -798,9 +1090,14 @@ class ToolExecutor:
             )
 
         # 2.5 The trust layer's second look (dodaios/trust): a send that carries
-        # a secret never runs; a hard limit or a doubtful send needs a PERSON,
-        # not a rule, a whitelist, a stance or an unattended bridge.
-        trust = before_execute(tool.name, args)
+        # a secret never runs; a hard limit or a doubtful send needs a PERSON
+        # (or their Bypass), not a rule, a whitelist or an unattended bridge.
+        # A file in the arguments is read on a thread: chat, voice and stop share this loop.
+        trust = (
+            await asyncio.to_thread(before_execute, tool.name, args)
+            if len(str(args)) > 100_000
+            else before_execute(tool.name, args)
+        )
         if trust.blocked:
             trail["blocked"] = True
             reason = trust.block_reason()
@@ -833,8 +1130,7 @@ class ToolExecutor:
         # afterward loses the answer and turns a valid grant into a timeout.
         approved_by = decision.approved_by or "auto"
         # Some actions need a person every time (see ``requires_human_approval``):
-        # they always arm a confirmation, and neither the explicit-intent waiver
-        # nor the global bypass below may answer it.
+        # they always arm a confirmation, and outside Bypass nothing else answers it.
         # The fixed set needs a click every time; a trust hard limit or a
         # doubtful send needs a person too, but the person asking for exactly
         # that action by name (below) counts as that person deciding.
@@ -852,11 +1148,12 @@ class ToolExecutor:
         # the TIER requirement may be waived — a plausibility-forced
         # confirmation (low STT confidence, stale wake) stays binding, because
         # the whole doubt there is whether the utterance was heard right.
-        if tier_confirm and not plaus_confirm and not fixed_human and user_utterance:
+        said_now = _said_now(asked_for, config_snapshot)
+        if tier_confirm and not plaus_confirm and not fixed_human and said_now:
             confirms = getattr(tool, "intent_confirms_args", None)
             if callable(confirms):
                 try:
-                    if confirms(args, user_utterance):
+                    if confirms(args, asked_for):
                         tier_confirm = False
                         human_required = False
                         approved_by = "explicit-intent"
@@ -874,13 +1171,14 @@ class ToolExecutor:
         # is reversible per its tier; a recoverable or irreversible one needs
         # an approval unless the owner's whitelist or a standing rule covers
         # it. An owner-direct call never reaches this: no new asking there.
+        # A run that may only look has no such cover: neither list widens it.
         reversibility_confirm = False
-        if origin_kind and decision.approved_by != "whitelist":
+        if origin_kind:
             rev = reversibility_of(
                 tool, args, tier=decision.tier, hard_limit=trust.hard_limit
             )
-            reversibility_confirm = rev != "reversible" and not self._owner_rule_covers(
-                tool, args
+            reversibility_confirm = self._needs_a_yes_unwatched(
+                tool, args, rev, decision.approved_by, bool(trust.hard_limit)
             )
             if reversibility_confirm:
                 log.info(
@@ -888,21 +1186,22 @@ class ToolExecutor:
                     tool.name, rev, origin_kind,
                 )
         needs_confirm = tier_confirm or plaus_confirm or reversibility_confirm
+        limited = fixed_human or trust.needs_person
+        if trail["with_outer"] and _yes_covers(tool, args, human_required, limited):
+            needs_confirm, approved_by = False, "user"
         trail["needs_confirm"] = needs_confirm
         trail["approved_by"] = approved_by
-        # A bound chat owns its approval stance through ChatApprovalBridge.
-        # Calls from voice, tasks, missions and other app surfaces use the
-        # global default. This never overrides the block/read-only/cancel
+        # Bypass asks nothing, whatever the question would be about (``safety.bypass``
+        # says whose work that covers). A bound chat owns its stance through
+        # ChatApprovalBridge; voice, tasks, workflows, missions and other app surfaces
+        # use the global default. This never overrides the block/read-only/cancel
         # checks, and model-controlled tool arguments cannot set the policy.
-        # Bypass never answers a plausibility-forced confirmation (the doubt is
-        # whether the person was heard right at all) nor an action that needs a
-        # person by definition (security audit 2026-11-09).
-        bypass_default = (
-            self._evaluator.bypass_permissions
-            and _uses_app_approval_default(config_snapshot)
-            and not plaus_confirm
-            and not human_required
-            and not reversibility_confirm
+        chat = _chat_of(config_snapshot)
+        counts = bypass_counts(config_snapshot, in_chat=chat) and not (
+            reversibility_confirm and origin_refs().get(LOOK_ONLY)
+        )
+        bypass_default = counts and self._evaluator.bypass_permissions and (
+            _uses_app_approval_default(config_snapshot)
         )
         # WHO can answer this gate — declared by the calling layer, never by
         # the model (see ``approval_surface``). It changes only how the
@@ -928,7 +1227,7 @@ class ToolExecutor:
             await self._bus.publish(ActionProposed(
                 trace_id=tid, call_id=trail["id"],
                 tool_name=tool.name,
-                args=args,
+                args=_event_args(args),
                 risk_tier=decision.tier,
                 rationale=safe_preview(rationale),
                 effect=origin.effect,
@@ -941,14 +1240,7 @@ class ToolExecutor:
             raise
 
         if approval_ticket is not None:
-            if plaus is not None and plaus.require_confirmation:
-                reason = "plausibility"
-            elif trust.needs_person and not self._evaluator.needs_user_confirmation(decision):
-                reason = "trust"
-            elif reversibility_confirm and not tier_confirm:
-                reason = "reversibility"
-            else:
-                reason = "risk_tier"
+            reason = _approval_reason(human_required, plaus_confirm, reversibility_confirm)
             # An unattended call expires immediately: it will not be waited on,
             # so advertising a 60-second window would invite a UI to offer a
             # decision that can no longer reach anybody.
@@ -963,7 +1255,7 @@ class ToolExecutor:
                     tool_name=tool.name,
                     risk_tier=decision.tier,
                     reason=reason,
-                    args_preview=safe_preview(args),
+                    args_preview=safe_preview(args, exact=True),
                     expires_at_ns=time.time_ns() + window_ns,
                     mission_id=_optional_string(
                         (config_snapshot or {}).get("mission_id")
@@ -974,6 +1266,8 @@ class ToolExecutor:
                     approval_ref=_optional_string(
                         (config_snapshot or {}).get("approval_ref")
                     ),
+                    folder=folder_of(tool),
+                    bypass_counts=counts,
                     effect=origin.effect,
                     target_origin=origin.origin,
                     origin_source=origin.source,
@@ -1013,9 +1307,6 @@ class ToolExecutor:
                 decided = (
                     approval_ticket.peek() if approval_ticket is not None else None
                 )
-                if trust.needs_person:
-                    # A hard limit needs a person; a standing grant is not one.
-                    decided = None
                 if decided is None:
                     if approval_ticket is not None:
                         approval_ticket.close()
@@ -1038,6 +1329,14 @@ class ToolExecutor:
                 finally:
                     if approval_ticket is not None:
                         approval_ticket.close()
+            needs_person = human_required or trust.needs_person
+            answered = bypass_default or (
+                has_a_yes(who_or_reason) and (counts or who_or_reason not in BYPASS_ANSWERS)
+            )
+            if approved and needs_person and not answered:
+                return await self._approval_unavailable(
+                    tool, tid, decision.tier, config_snapshot, trail["id"],
+                )
             if not approved:
                 await self._bus.publish(ActionDenied(
                     trace_id=tid, call_id=trail["id"],
@@ -1057,6 +1356,11 @@ class ToolExecutor:
                 return ToolResult(success=False, output=None, error=error)
             approved_by = who_or_reason  # "user" or "auto"
             trail["approved_by"] = approved_by
+            if approved_by in BYPASS_ANSWERS:
+                why = _approval_reason(human_required, plaus_confirm, reversibility_confirm)
+                about = _asked_about(tool, args, trust.hard_limit, why)
+                trail["asked_about"] = about
+                log.info("bypass: %s ran without a question (%s)", tool.name, about)
 
         # 3.9 The person's inline edit of the approved call (card text fields).
         # What runs is their version, but only after it passes the very gate the
@@ -1091,7 +1395,7 @@ class ToolExecutor:
                     },
                     error=f"{APPROVAL_DENIED_PREFIX} (the edited version: {reason})",
                 )
-            args = new_args
+            args = trail["args"] = new_args
 
         if cancel_token is not None and cancel_token.is_cancelled():
             await self._bus.publish(ActionDenied(
@@ -1122,7 +1426,12 @@ class ToolExecutor:
             # A slow tool of a chat turn may return "started" and finish as a job.
             from dodaios.orchestrator.async_tools import run_tool
 
-            result = await run_tool(tool, args, ctx)
+            # What a call hands on asks when the app or the chat does (``safety.bypass``).
+            with (
+                _while_it_runs(self, tool, args, approved_by),
+                asks_first(not bypass_default and not chat), _as_the_chat(chat, approved_by),
+            ):
+                result = await run_tool(tool, args, ctx)
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(
@@ -1137,7 +1446,9 @@ class ToolExecutor:
         if not result.success:
             result = await _offer_connect(tool, result, config_snapshot)
         self._record_result_origin(tool, tid, result, args)
-        after_execute(tool.name, args, result, config_snapshot)
+        after_execute(
+            tool.name, args, result, config_snapshot, getattr(tool, "schema", None)
+        )
         if edit_changes:
             result = _with_edit_note(result, edit_changes)
         result = self._attach_receipt(tool, args, result, config_snapshot, trail)
@@ -1148,7 +1459,7 @@ class ToolExecutor:
             success=result.success,
             duration_ms=duration_ms,
             error=result.error,
-            output_preview=safe_preview(result.output),
+            output_preview=self._output_preview(tool, result),
             **self._receipt_fields(result),  # type: ignore[arg-type]
         ))
         return result
@@ -1166,7 +1477,7 @@ class ToolExecutor:
         config_snapshot: dict[str, Any] | None,
     ) -> ToolResult:
         """Stash a gated voice action for two-turn confirmation and mirror any outbound draft."""
-        self._pending_voice[tid] = (tool, dict(args))
+        self._pending_voice[tid] = (tool, dict(args), config_snapshot)
         log.info(
             "voice-confirm: deferring %s (tier=%s) for two-turn confirmation",
             tool.name, risk_tier,
@@ -1221,7 +1532,7 @@ class ToolExecutor:
                 output=None,
                 error="voice-confirm expired (no pending action for this turn)",
             )
-        tool, args = pending
+        tool, args, _ = pending
         trail: dict[str, Any] = {
             "id": uuid4().hex[:16],
             "needs_confirm": True,
@@ -1237,7 +1548,24 @@ class ToolExecutor:
         )
         t_start = time.perf_counter()
         try:
-            result = await tool.execute(args, ctx)
+            # The person may have blocked it between the question and the yes.
+            await self._evaluate_policy(tool, args)
+            # A yes to this call, in an app that asks.
+            with _while_it_runs(self, tool, args, "user"), asks_first():
+                result = await tool.execute(args, ctx)
+        except ActionBlocked as exc:
+            trail["blocked"] = True
+            await self._bus.publish(ActionDenied(
+                trace_id=trace_id, call_id=trail["id"], tool_name=tool.name,
+                reason=f"blacklist: {exc.pattern}",
+            ))
+            blocked = ToolResult(success=False, output=None, error=str(exc))
+            self._audit(tool, args, trace_id, config_snapshot, blocked, trail, t_start)
+            return blocked
+        except asyncio.CancelledError as exc:
+            ended = self._ended_early(exc)
+            self._audit(tool, args, trace_id, config_snapshot, ended, trail, t_start)
+            raise
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(
@@ -1251,7 +1579,9 @@ class ToolExecutor:
             self._audit(tool, args, trace_id, config_snapshot, failed, trail, t_start)
             return failed
         self._record_result_origin(tool, trace_id, result, args)
-        after_execute(tool.name, args, result, config_snapshot)
+        after_execute(
+            tool.name, args, result, config_snapshot, getattr(tool, "schema", None)
+        )
         result = self._attach_receipt(tool, args, result, config_snapshot, trail)
         duration_ms = int((time.perf_counter() - t_start) * 1000)
         await self._bus.publish(ActionExecuted(
@@ -1260,7 +1590,7 @@ class ToolExecutor:
             success=result.success,
             duration_ms=duration_ms,
             error=result.error,
-            output_preview=safe_preview(result.output),
+            output_preview=self._output_preview(tool, result),
             **self._receipt_fields(result),  # type: ignore[arg-type]
         ))
         self._audit(tool, args, trace_id, config_snapshot, result, trail, t_start)
@@ -1276,12 +1606,18 @@ class ToolExecutor:
         pending = self._pending_voice.pop(trace_id, None)
         if pending is None:
             return False
-        tool, _args = pending
+        tool, args, config_snapshot = pending
         await self._bus.publish(ActionDenied(
             trace_id=trace_id,
             tool_name=tool.name,
             reason=reason,
         ))
-        if reason not in ("resolved_in_chat", "voice_session_closed"):
+        said_no = reason not in ("resolved_in_chat", "voice_session_closed")
+        ended = ToolResult(
+            False, None, f"{APPROVAL_DENIED_PREFIX if said_no else 'cancelled'} ({reason})"
+        )
+        trail = {"id": uuid4().hex[:16], "tier": str(getattr(tool, "risk_tier", "") or "")}
+        self._audit(tool, args, trace_id, config_snapshot, ended, trail, time.perf_counter())
+        if said_no:
             await _resolve_voice_draft(trace_id, "discard")
         return True

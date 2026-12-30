@@ -37,7 +37,21 @@ __all__ = [
     "note_live_user_caption",
     "reject_native_tool_if_hangup_suppressed",
     "should_preserve_language_for_hangup",
+    "stop_computer_use_on_hangup",
 ]
+
+#: The reasons a session ends with because the person said so.
+_SPOKEN_HANGUPS = frozenset({"voice_pattern", "tool_hangup"})
+
+
+def stop_computer_use_on_hangup(session: Any, reason: str) -> None:
+    """A spoken hang-up at the desk stops Computer Use, like the hotkey and the X do."""
+    if reason not in _SPOKEN_HANGUPS or not session._shares_desktop_voice:
+        return
+    from dodaios.harness.computer_use_context import cancel_active_cu
+
+    if cancel_active_cu("voice_hangup"):
+        log.info("Spoken hang-up: active Computer-Use mission cancelled.")
 
 
 def note_live_user_caption(tools: Any, text: str, segment_id: str, *, is_final: bool) -> None:
@@ -145,7 +159,7 @@ async def emit_live_hangup_teardown(session: Any, reason: str, *, require_connec
     """Emit hang-up and audio-release frames when ending a live session."""
     if require_connection and session._connection is None:
         return
-    if reason in {"voice_pattern", "tool_hangup"}:
+    if reason in _SPOKEN_HANGUPS:
         try:
             await session._send_json({"type": "hangup", "reason": reason})
         except Exception:  # broad-except: surface transport may already be closed

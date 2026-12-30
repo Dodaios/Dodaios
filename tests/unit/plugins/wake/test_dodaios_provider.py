@@ -198,9 +198,11 @@ def test_output_capture_sleeps_between_blocks_unless_behind(monkeypatch):
     from dodaios.plugins.wake.playback_reference import PlaybackReference
 
     reference = PlaybackReference()
-    paces: list[float] = []
-    # Two blocks already waiting (a backlog), then blocks the device still had to fill.
-    delays = iter([0.0, 0.0, 0.005, 0.005])
+    events: list[str | float] = []
+    # A perf_counter that only record() moves, so how long each read took is exact:
+    # two blocks already waiting (a backlog), then blocks the device still had to fill.
+    now = 0.0
+    takes = iter([0.0005, 0.0005, 0.005, 0.005])
 
     class Stream:
         def __enter__(self):
@@ -210,11 +212,13 @@ def test_output_capture_sleeps_between_blocks_unless_behind(monkeypatch):
             return False
 
         def record(self, numframes):
-            delay = next(delays, None)
-            if delay is None:
+            nonlocal now
+            took = next(takes, None)
+            if took is None:
                 reference._stop.set()
-                delay = 0.0
-            time.sleep(delay)
+                took = 0.0
+            now += took
+            events.append("read")
             return np.zeros((numframes, 2), dtype=np.float32)
 
     sizes: list[int] = []
@@ -233,15 +237,22 @@ def test_output_capture_sleeps_between_blocks_unless_behind(monkeypatch):
             all_microphones=lambda include_loopback: [loopback],
         ),
     )
+    monkeypatch.setattr(
+        playback_reference,
+        "time",
+        SimpleNamespace(monotonic=time.monotonic, perf_counter=lambda: now),
+    )
     stop = reference._stop
     monkeypatch.setattr(
-        reference, "_stop", SimpleNamespace(is_set=stop.is_set, set=stop.set, wait=paces.append)
+        reference, "_stop", SimpleNamespace(is_set=stop.is_set, set=stop.set, wait=events.append)
     )
     reference._last_input = time.monotonic() + 60
 
     reference._capture()
 
-    assert paces == [playback_reference._PACE, playback_reference._PACE]
+    pace = playback_reference._PACE
+    # Backlog reads go on at once, each filled read waits one pace, the last finds the stop.
+    assert events == ["read", "read", "read", pace, "read", pace, "read"]
     assert sizes == [playback_reference._BUFFER]
     assert len(reference._blocks) == 4
 
@@ -349,8 +360,28 @@ def test_voicing_prefilter_rejects_low_freq_rumble_and_unvoiced_transients(monke
         assert dodaios_provider._has_voicing(sample) is False, label
         before = detector.unvoiced_windows
         assert detector.score(sample) == 0.0, label
-        if label != "silence":
+        if label not in ("silence", "nan_pcm"):
             assert detector.unvoiced_windows == before + 1, label
+
+
+def test_score_rejects_nonfinite_samples_in_prefix_and_nonfinite_model_output(monkeypatch):
+    target = clip("target").astype(np.float32) / 32768.0
+    n = dodaios_provider.WINDOW
+    base = np.zeros(n, dtype=np.float32)
+    base[-min(n, len(target)) :] = target[: min(n, len(target))]
+    assert dodaios_provider._has_voicing(base) is True
+
+    detector = Detector()
+    for bad_value in (np.nan, np.inf, -np.inf):
+        corrupted = base.copy()
+        # Placed in pcm[:160], outside _has_voicing()'s trailing 15,360-sample slice.
+        corrupted[10] = bad_value
+        score = detector.score(corrupted)
+        assert score == 0.0
+
+    for bad_score in (float("nan"), float("inf"), float("-inf")):
+        monkeypatch.setattr(dodaios_provider, "predict", lambda _x, _p, s=bad_score: s)
+        assert detector.score(base) == 0.0
 
 
 async def test_voicing_prefilter_preserves_quiet_and_rumble_mixed_speech(quiet_output):

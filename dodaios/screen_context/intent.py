@@ -888,6 +888,248 @@ _CAPTURE_UNAVAILABLE_REPLY: dict[str, dict[str, str]] = {
 _FALLBACK_LOCALE = "en"
 
 
+#: Where a statement or a command begins, so no part of a question.
+_STARTS = (
+    r"(?:^|[.?!,;:]|\b(?:and|but|so|then|now|just|please|und|aber|dann|jetzt"  # i18n-allow
+    r"|y|e|pero|mas|luego|ahora|depois|agora))\s*\b"
+)
+#: Behind an article a word of doing is a thing: "the update", "a sign up form".
+_NO_ARTICLE = r"(?<!\bthe )(?<!\ba )(?<!\ban )(?<!\bmy )(?<!\byour )"
+#: Words that ask for something to be DONE, in the form a request has: an infinitive or an
+#: imperative, never "sent" or "the note". Reading (explain, translate, compare) is none of
+#: them. The list decides in one direction only: a sentence without such a word is a look,
+#: however it is phrased, so a new way to ask for one needs no entry here.
+_ACT_WORDS: tuple[str, ...] = (
+    # --- English ---
+    rf"{_NO_ARTICLE}\b(?:send|forward|reply|respond"
+    r"|write|draft|compose|add|put|insert|append|attach|save|store|export|download|upload|share"
+    r"|post|publish|tweet|create|generate|build|launch|start|stop|quit|restart|reboot|run|execute"
+    r"|install|uninstall|update|upgrade|deploy|fix|repair|implement|apply|delete|remove|erase"
+    r"|cancel|undo|revert|change|edit|modify|rename|replace|move|copy|paste|convert|adjust"
+    r"|configure|enable|disable|switch|connect|disconnect|sync|restore|reset|reload|refresh"
+    r"|mute|unmute|lock|unlock|book|buy|purchase|pay|sell|transfer|reserve|subscribe|unsubscribe"
+    r"|remind|remember|memori[sz]e|schedule|invite|notify|inform|commit|push|merge|play|pause"
+    r"|print|record|click|press|scroll|fill|submit|approve|accept|decline|reject|join|dial"
+    r"|proceed|continue|delegate|assign|spawn)\b|\b(?:and|then|to|you|please)\s+e?mail\b",
+    r"\bmake\b(?!\s+(?:sense|of|out)\b)",
+    r"(?<!s )(?<!are )(?<!the )(?<!an )\b(?:open|close)\b",
+    r"\b(?:do|try)\s+(?:it|that|this|so)\b",
+    r"\bfollow\s+(?:it|them|this|that|these|those|the)\b",
+    rf"{_NO_ARTICLE}\b(?:set|turn|sign|log|back|shut|clean|tidy)\s+(?:up|on|off|in|out|down)\b",
+    r"\b(?:set|turn|sign|log|clear|correct|complete|finish|order|report|file|note|type|text"
+    r"|message|handle|use|sort)\s+(?:it|this|that|these|them|him|her|me|the|an?|my|down)\b",
+    r"\banswer\b[^.?!]{0,24}\b(?:e?mail|message|chat|ticket|comment|him|her|them)\b",
+    rf"{_NO_ARTICLE}\bcall\s+(?!this|that|it|these|those|is|was|out)\w+|\bget\s+rid\b|\bgo\s+ahead\b",
+    r"\btake\s+(?:care|over)\b|\blet\s+(?!me\b|us\b)\w+\s+know\b",
+    r"\b(?:tell|ask)\s+(?!(?:me|us|you|for|from|that|this|what\w*|if|whether|how|why|where|which"
+    r"|who|when|apart)\b)\w+",
+    # --- German ---  # i18n-allow: German speech-input matching data
+    r"\b(?:(?:ver|ab|zu|los)?schick(?:e|en|st)?|(?:ver|ab|zu)?send(?:e|en|est)|weiterleit\w*"
+    r"|antworte|(?<!die )(?<!welche )antworten|beantworte\w*"
+    r"|(?:auf|an|hin|rein|ab)?schreib(?:e|en|st)?|(?:ab)?speicher(?:e|n|st)|sichern"  # i18n-allow
+    r"|(?:ein|nach)(?:zu)?trag(?:e|en)|\w*fueg(?:e|en)|(?:an|ab)(?:zu)?leg(?:e|en)"  # i18n-allow
+    r"|erstell(?:e|en|st)?|mach(?:e|st)?|(?:das|es|dies|daraus|davon)\s+(?:bitte\s+)?machen"
+    r"|tue?\s+(?:es|das|dies)|erledig(?:e|en)|kuemmer\w*|uebernimm|uebernehm(?:e|en)"  # i18n-allow
+    r"|ausfuehren|auszufuehren|befolg(?:e|en)|(?:um)?(?:ge)?aender(?:e|n|st)"  # i18n-allow
+    r"|loesch(?:e|en)?|entfern(?:e|en)?|ersetz(?:e|en)?|(?:um)?benenn(?:e|en)?"  # i18n-allow
+    r"|verschieb(?:e|en)?|kopier(?:e|en)?|bearbeite(?:n)?|aktualisier(?:e|en)?"  # i18n-allow
+    r"|korrigier(?:e|en)?|reparier(?:e|en)?|beheb(?:e|en)?|(?:de)?installier(?:e|en)?"
+    r"|starte|starten|stopp(?:e|en)?|beende|beenden|oeffne|oeffnen"  # i18n-allow
+    r"|aufmachen|schliess(?:e|en)?"  # i18n-allow
+    r"|klick(?:e|en)?|drueck(?:e|en)|buche|buchen|bestell(?:e|en)?|kauf(?:e|en)?"  # i18n-allow
+    r"|bezahl(?:e|en)?|ueberweis(?:e|en)?|reservier(?:e|en)?|stornier(?:e|en)?"  # i18n-allow
+    r"|kuendig(?:e|en)|anmelden|abmelden|registrier(?:e|en)?|anrufen|anzurufen"  # i18n-allow
+    r"|erinner(?:e|n)?|merk(?:e|en)?\s+dir|notier(?:e|en)?|(?:ein|hoch|runter|herunter)laden"
+    r"|(?:aus)?druck(?:e|en)|poste|posten|teile\s+(?:es|das|dies|ihm|ihr)|teilen"  # i18n-allow
+    r"|veroeffentlich(?:e|en)|exportier(?:e|en)?|importier(?:e|en)?|generier(?:e|en)?"  # i18n-allow
+    r"|bau(?:e|en)?|programmier(?:e|en)?|implementier(?:e|en)?|setz(?:e|en)?|einstellen"
+    r"|umstellen|(?:ein|aus|um)?schalt(?:e|en)?|(?:de)?aktivier(?:e|en)?"  # i18n-allow
+    r"|konfigurier(?:e|en)?"
+    r"|einrichten|abspielen|aufnehmen|verbind(?:e|en)?|bestaetig(?:e|en)?"  # i18n-allow
+    r"|genehmig(?:e|en)?|eingeben|einzugeben|umwandeln|konvertier(?:e|en)?"  # i18n-allow
+    r"|frag\s+\w+|mail\s+(?:es|das|ihm|ihr|ihnen))\b",  # i18n-allow
+    # Separable verbs: "trag es in den Kalender ein".  # i18n-allow
+    r"\b(?:trag|leg|leit|fueg|fuehr|ruf|lad|melde?|stell|schalt|richte|nimm|kreuz"
+    r"|fuell)e?\b[^.?!]{0,80}"  # i18n-allow
+    r"\b(?:ein|nach|an|ab|auf|aus|um|hoch|runter|weiter|hinzu)\b"  # i18n-allow
+    r"|\bspiel\b[^.?!]{0,80}\bab\b|\bteil\b[^.?!]{0,80}\bmit\b",
+    r"\bsage?\s+(?!(?:mir|uns|mal|bitte|was|ob|wie|warum|wo|wer|welche\w*|einfach|doch|kurz"
+    r"|jetzt|schnell|es|das)\b)\w+",  # i18n-allow
+    # --- Spanish and European Portuguese ---  # i18n-allow: ES and PT speech-input matching data
+    r"\b(?:(?:re)?envi|mand|guard|cambi|borr|elimin|agreg|compr|reserv|anot|apunt|apont|copi"
+    r"|edit|modific|actualiz|instal|ejecut|execut|apag|imprim|descarg|descarreg|carreg|compart"
+    r"|partilh|gener|arregl|arranj|corrig|repar|rellen|preench|confirm|acept|aceit|rechaz|recus"
+    r"|cancel|agend|adicion|acrescent|remov|mud|alter|renombr|mov|muev|abr|cerr|cierr|fech"
+    r"|desinstal|deslig|lig|reencaminh|respond|contest|escrib|escrev|anad|avis|recuerd"
+    r"|lembr|peg|sub|cri|public(?=ar|al))"
+    r"(?:a|e|i)r?(?:me|le|les|se)?(?:l[oa]s?)?\b",
+    r"\bcre(?:a|ar|al[oa]|arl[oa])\b|\btelefon(?:ar?|e\s+ao?)\b"
+    r"|\bpag(?:ue|ar?)(?:me|les?|se)?(?:l[oa]s?)?\b|\b(?:program|complet|registr|marc|inici)ar\w*"
+    r"|\bllamar\w*|\bllama\s+a\b|\bhaz(?:l[oa])?\b|\bhacerl[oa]\b|\bhaz\s+(?:eso|esto)\b"
+    r"|\bpon(?:l[oa]|me|er)?\b|\bpoe\b|\b(?:faz|fazer|faca)[\s-]+(?:o|a|lo|la|isso|isto)\b"
+    r"|\b(?:dile|digale|diles)\b|(?<!\bque )\bdiz\s+(?:a|ao)\b"
+    r"|\b(?:seguir?|sigue|segue)\s+(?:las?|los?|as|os)\b"
+    r"|\bencarg\w*|\bocupate\b|\btrata\s+(?:disso|disto)\b",
+    # --- A wish: "I want this page as a PDF", "this button should be green" ---
+    r"(?<!do )(?<!did )(?<!should )(?<!would )\bi\s*(?:want|need|(?:'|\u2019|woul)d\s+like)"
+    r"\s+(?:it|this|that|these|those|the)\b",
+    rf"{_STARTS}(?:this|that|these|those|the)\s+(?:(?!(?:i|we|you|says?|said|tells?)\b)\w+\s+){{0,5}}"
+    r"(?:should|must|needs?\s+to|ha(?:s|ve)\s+to)\b",
+    rf"{_STARTS}(?:das|die|den|der|dies\w*)\s+"  # i18n-allow
+    r"(?:(?!(?:ich|wir|man|sagt|steht)\b)\w+\s+){0,5}"  # i18n-allow
+    r"(?:soll(?:en|te|ten)?|muss|muessen|brauche|will|moechte)\b"  # i18n-allow
+    r"|\bich\s+(?:brauche|will|moechte)\s+(?:das|die|den|diese\w*)\b"  # i18n-allow
+    r"(?![^.?!]{0,80}\b(?:lesen|sehen|verstehen|wissen)\b)",  # i18n-allow
+    r"\b(?:quiero|necesito|quero|preciso)\s+(?:d?est[aeo]s?|d?es[ts][aeo]s?|d?iss?t?o|el|l[ao]s?"
+    r"|[ao]s?|d[ao]s?)\b(?![^.?!]{0,80}\?)",
+    rf"{_STARTS}(?:est[aeo]s?|es[ts][aeo]s?|el|l[ao]s?|[ao]s?)\s+(?:(?!(?:dice|diz|que)\b)\w+\s+){{0,5}}"
+    r"(?:debe\w*|deve\w*|devia\w*|tiene\s+que|tem\s+(?:de|que))\b(?![^.?!]{0,80}\?)",
+    # --- Going on with what is there: "and do the next step", "carry on" ---
+    rf"{_STARTS}(?:do|take)\s+(?:the|what\w*|as|all|each|every\w*)\b|{_STARTS}(?:carry|go)\s+on\b",
+    r"\bgive\s+(?:it|this|that|them|these|those|the\s+\w+)\s+to\s+(?!me\b|us\b)",
+    rf"{_NO_ARTICLE}\bcheck\s+(?:(?:me|us)\s+)?in\b(?!\s+(?:the|this|that|my|your|an?|on|which|what)\b)",
+    r"\btue?\b[\s,]+was\b"  # i18n-allow
+    rf"|{_STARTS}(?:continua|sigue|segue)\b|\bcontinuar\b",
+)
+_ACTS_RE: re.Pattern[str] = re.compile("|".join(_ACT_WORDS))
+
+
+def _any_of(*words: str) -> str:
+    return "(?:" + "|".join(" ".join(words).split()) + ")"
+
+
+#: Words that look or tell, by their stem. After a look ("... and archive that mail") every other
+#: command asks for something to be done: the verbs of doing have no end, these nearly have one.
+_TELLS: str = _any_of(
+    r"advi[sc] anal[iy][sz] answer argu assess break brief calculat check(?!out|\s+(?:in|out)\b)",
+    r"choos clarif comment(?!\s+out) compar count critique decod defin describ determin elaborat",
+    r"estimat evaluat examin explain figure find focus give\s+(?:an?|it|me|some|the|us|your)\b",
+    r"guess help identif insp interpret judge know let(?!ter) list look name outlin paraphras",
+    r"pick point predict proofread quot rate read reason recap recommend say see\b show simplif",
+    r"solve spell spot suggest summ?ar teach tell think transcrib translat understand verif walk",
+    r"weigh work\s+out",
+    # i18n-allow: German speech-input matching data, also behind a prefix ("vorlesen")
+    r"(?:an|vor|nach|durch|ein|fest|zusammen)?" + _any_of(  # i18n-allow
+        "analysier bedeut begruend bericht beschreib bestimm beurteil bewert deut denk empf[ei]",
+        "entziffer erkenn erklaer erlaeuter erzaehl fass find fehl geb guck heiss helf",
+        r"gib\w*\s+(?:mir|uns|eine?)\b",
+        "hilf interpretier les lies loes nenn pruef rat (?:be)?rechn sag schaetz schau",
+        "schlag seh sieh steh such uebersetz ueberleg untersuch vergleich versteh zaehl zeig",
+    ),
+    # i18n-allow: Spanish and European Portuguese speech-input matching data
+    r"ajud ayud avali busc calcul coment comprueb comprob confer conta(?!c) cuent",
+    r"da(?:-?me|r)\b decir descri detall di(?:me|z|ga)\b encontr encuentr ensen explic fij lea\b",
+    r"lee leia ler le(?:-?me)?\b mira mostr muestr nombr olh opin pens piens procur",
+    r"que(?:ro|res|rer)\b recom sab suger sugier",
+    r"traduc traduz ve[rjo]?\b verific (?:resum|revis)(?!e\s+(?:the|my|it|this)\b)",
+)
+#: Words a question, a statement or a list goes on with.
+_SMALL: str = _any_of(
+    r"a all also am an and any are as at be both but by can could did do does every\w* for from",
+    r"had has have he her here his how i if in is it its just maybe might more most my no not",
+    r"now of on one only or our please she should so some than that the their them then there",
+    r"these they this those to too was we were wh(?!atsapp)\w+ will with without would yes you",
+    r"your \w+ly",
+    r"aber alle[mnrs]? als auch auf aus bei bin bist bitte",  # i18n-allow
+    r"da(?:bei|mit|nach|nn|r\w*|s|ss|von|zu)? dein\w* de[mnrs] die(?:s\w*)? dir",  # i18n-allow
+    r"dich doch du ein(?:e\w?)? er es etwas fuer gleich hab\w* hat hier ich ihm",  # i18n-allow
+    r"ihn\w* ihr\w* im ist jetzt kann(?:st)? kein\w* koennt\w* kurz mal man mehr",  # i18n-allow
+    r"mein\w* mich mir mit nichts? noch nur ob oder schnell schon sein\w* sie sind",  # i18n-allow
+    r"ueber um und uns(?:er\w*)? viele? von vom vor wann war(?:en|um)? was weil",  # i18n-allow
+    r"welche\w? wenn we[mnr] wie wir wo(?:her|hin)? zu[mr]?",  # i18n-allow
+    # i18n-allow: Spanish and European Portuguese speech-input matching data
+    r"agora ahora al algo aos? aqui como con com cual\w* cuando cuanto\w* del? desde d[ao]s? e el",
+    r"ellas? em en entre es es[aeo]s? est(?:[aeo]s?|an|ao|ou) foi fue ha hay iss?o l[aeo]s? lhe",
+    r"luego mais mas me meus? minhas? mis? muito muy n[ao]s? nao ni o onde os para pero podes",
+    r"por(?:que)? pued\w+ qual quais quando quanto\w* que quem quien\w* sao se sem ser? seus? si",
+    r"sin sobre son sus? tambem tambien te teus? todos? tu(?:as?|s)? tudo un[ao]?s? umas? y ya ja",
+)
+_VERB = rf"(?!{_SMALL}\b|{_TELLS})[a-z]{{3,}}"
+_FILLED = (
+    # Each word in one way only ("kindly" is a \w+ly) and few of them, or a long run takes ages.
+    r"(?:(?:also|bitte|just|maybe|now|please|then|auch|dann|mal|jetzt|tambien|ahora|tambem"
+    r"|agora|por favor|\w+ly)\s+){0,8}"
+)
+_GOES_ON_RE: re.Pattern[str] = re.compile(
+    rf"\b(?:and|then|und|dann|y|e|luego|despues|depois)\s+{_FILLED}{_VERB}"
+    r"(?:\s+(?!(?:on|in|at|of|from|for|auf|im|von"  # i18n-allow
+    r"|en|de|del|no|na|em|do|da)\b)[a-z]"
+    r"|(?<=l[oa])\s*(?:$|[.?!,;:]))"  # "y archivala"
+)
+_COMMANDS_RE: re.Pattern[str] = re.compile(
+    # "Archive the mail on my screen": the object says that the first word is a verb.
+    rf"(?:^|[.?!,;:])[^a-z.?!,;:]{{0,8}}{_FILLED}{_VERB}\s+(?:the|this|that|these|those|it|my|all"
+    r"|das|den|die|diese\w*|meine\w*"  # i18n-allow
+    r"|el|la|los|las|est[aeo]s?|es[aeo]s?|mis?|o|a|os|as|iss?o)\b"
+    r"|\b(?:(?:can|could|would|will|want|need)\s+you(?:\s+to)?|puedes|podrias|podes|podias)\s+"
+    rf"{_FILLED}{_VERB}\s+[a-z]"
+    rf"|\b(?:me|se|nos)\s+l[oa]s?\s+(?!{_TELLS})[a-z]{{2,}}[ae]s\b"  # "y me lo guardas"
+    # German puts the verb last: "Kannst du das archivieren?"  # i18n-allow
+    r"|\b(?:kannst|koenntest|wuerdest|bitte|sollst)\b(?:[^.?!]{0,96}\bund\b)?"  # i18n-allow
+    rf"(?:\s+(?!{_TELLS})\w+){{0,12}}\s+{_VERB}(?<=en|rn|ln)\s*(?:$|[.?!,;:])"
+)
+#: "Make a screenshot" and "take a look" are the look itself.
+_ASKS_FOR_PICTURE_RE: re.Pattern[str] = re.compile(
+    r"\b(?:make|take|mach\w*|erstell\w*|haz|hacer?|toma|saca|faz|fazer|cria|crea|tira)\b"
+    r"[^.?!]{0,24}?"
+    r"\b(?:screenshot|appshot|screen\s+capture|bildschirmfoto|bildschirmaufnahme|captura)\w*"
+    r"|\b(?:screenshot|bildschirmfoto)\s+(?:machen|erstellen)\b|\btake\s+a\s+(?:\w+\s+)?look\b"
+)
+_MY_SCREEN = (
+    r"(?=\s+(?:is\s+|ist\s+)?(?:on|auf)\s+(?:my|the|mein\w*|dem)"  # i18n-allow
+    r"\s+(?:screen|monitor|display|bildschirm)\b)"  # i18n-allow
+)
+#: What is on the screen can bear the name of something to do: "this update on my screen",
+#: "the error log on my screen", "la reserva". The word in front stays, "do that" needs it.
+_THING_RE: re.Pattern[str] = re.compile(
+    r"\b((?:this|that|which|what)\s+)(?:(?:sign|log)\s+(?:in|up)\s+)?\w+" + _MY_SCREEN
+    # Not "das korrigieren": that is still to be done.  # i18n-allow
+    + r"|\b((?:das|der|dies\w*|welche\w*)\s+)\w+(?<!n)" + _MY_SCREEN  # i18n-allow
+    + r"|\b(?:log|sign|call)" + _MY_SCREEN
+    + r"|\b((?:the|an|die|der|eine|la|una|mi|esta|que|a|uma|na|da)\s+)"  # i18n-allow
+    r"(?:agenda|compra|copia|descarga|fecha|liga|reserva|stelle)\b"  # i18n-allow
+)
+
+#: "Do it" as an answer to the question whether to look is that look, "look and do it" is more.
+_GO_AHEAD_RE: re.Pattern[str] = re.compile(
+    r"(?<!\band )(?<!\bund )(?<!\by )(?<!\be )"  # i18n-allow
+    r"(?<!\band then )(?<!\bund dann )(?<!\by luego )(?<!\be depois )"  # i18n-allow
+    r"\b(?:do\s+(?:it|that|so)|go\s+ahead"
+    r"|(?:mache?|tu)(?:\s+(?:das|es|mal|ruhig|bitte))*|bitte\s+machen"  # i18n-allow
+    r"|genau\s+das|bestaetige"  # i18n-allow
+    r"|haz(?:lo)?(?:\s+(?:eso|esto))?|(?:faz|fazer)(?:\s+(?:isso|isto|la))?)"
+    r"(?:\s+(?:please|bitte|por\s+favor))?\s*(?=$|[.?!,;:])"
+)
+
+
+def only_looks(text: str) -> bool:
+    """Whether the words ask for a look and for nothing to be done.
+
+    "... and send it to Anna" asks for more, and so does "do it". "What is that?" is a look
+    as well: it comes with a picture when the person said yes to one or had taken one.
+    """
+    looks = (VisualIntent.SCREEN, VisualIntent.WINDOW, VisualIntent.AMBIGUOUS)
+    if classify(text).intent not in looks:
+        return False
+    words = _ASKS_FOR_PICTURE_RE.sub("look at my screen", _normalize(text))
+    words = _THING_RE.sub(r"\1\2\3thing", words)
+    if _ACTS_RE.search(words) or _COMMANDS_RE.search(words):
+        return False
+    # "Compare the chart and table on my screen" is one look: what stands before is none yet.
+    before = [more.start() for more in _GOES_ON_RE.finditer(words)][-1:]
+    return not (before and classify(words[: before[0]]).intent in looks)
+
+
+def agreed_request(asked: str, reply: str) -> str:
+    """The request behind a yes to :func:`clarifying_question`, for :func:`only_looks`.
+
+    That is the sentence the question was about, unless the reply itself goes on to
+    something to do ("yes, and send it to Anna").
+    """
+    rest = _GO_AHEAD_RE.sub("", _normalize(reply))
+    return asked if only_looks(f"look at my screen. {rest}") else reply
+
+
 def clarifying_question(locale: str) -> str:
     """The question Jarvis asks on an ``AMBIGUOUS`` verdict, in ``locale``.
 

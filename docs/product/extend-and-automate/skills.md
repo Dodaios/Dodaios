@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-08-12
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [skills, automation, triggers, safety, extensions]
@@ -50,14 +50,13 @@ Skills can use connected tools or hand mission instructions to a Dodaios-Agent.
 
 ## Find and Install a Skill
 
-1. **Open Skills from the sidebar.** The left side lists built-in and personal
-   skills. A switch shows whether a healthy skill is on; a draft shows an error
-   instead of a switch.
+1. **Open Plugins and select Skills.** The table lists built-in and personal
+   skills. A switch shows whether a skill is on; a broken skill shows **Error**.
 
-2. **Open Skill Finder.** Describe the outcome you want. You can narrow the
-   catalog by trust label, popularity, category, language, and stated risk.
-   Search still works without an AI provider, although its ranking is then
-   based on the catalog text rather than an AI comparison.
+2. **Select Browse to open Skill Finder.** Describe the outcome you want. You
+   can narrow the catalog by trust label, popularity, category, language, and
+   stated risk. Search still works without an AI provider, although its ranking
+   is then based on the catalog text rather than an AI comparison.
 
 3. **Review a promising result.** Read its description, stated risk, and
    categories, then open **Source**. Check what the instructions ask your assistant to
@@ -68,14 +67,13 @@ Skills can use connected tools or hand mission instructions to a Dodaios-Agent.
    installed it; use **Source** to inspect the project and proceed only if you
    understand its separate installation steps.
 
-5. **Check the installed state before using it.** A valid file with no state
-   appears as **Validated** with its switch on; a declared state is kept;
-   invalid YAML or unsupported settings appear as **Draft** with an error.
-   Switch an unfamiliar skill off while you review it.
-
-6. **Select the skill and inspect its detail panel.** The editor shows the
-   complete `SKILL.md`; the **Bundle** panel lists the references, scripts,
+5. **Select the installed skill and review it.** A skill from the catalog or
+   from a link always lands as a **Draft** with its switch off. The detail page
+   shows the complete `SKILL.md`; **Files** lists the references, scripts,
    assets, and agent notes in the skill folder (UTF-8 text previews only).
+
+6. **Turn the switch on when you trust it.** Dodaios checks the instructions for
+   blocked code patterns first and refuses to switch on a skill that fails.
 
 The catalog refuses a second skill with the same name. Review the installed
 copy before deleting it to make room; deletion is permanent.
@@ -98,12 +96,14 @@ dodaios skills import <path-to-skill-folder>
 The command copies the folder's `SKILL.md` and its bundle folders
 (`references/`, `scripts/`, `assets/`, `agents/`) into the Dodaios skills
 directory and reloads the registry. It also accepts an `http(s)` link to a raw
-`SKILL.md` and then behaves like a catalog install.
+`SKILL.md` and then behaves like a catalog install. In the app, use **Add >
+Upload a folder or archive** or **Add > Import from a link**.
 
 Import rules:
 
 - A folder import is treated like a manual install: a valid file with no
-  declared state arrives as **Validated** (on); a declared state is kept.
+  declared state arrives as **Validated** (on); a declared state is kept. A folder
+  your assistant imports arrives as a **Draft**.
 - Instructions containing code with disallowed calls arrive as **Draft**, with
   the findings reported. Review before promotion, as with an AI-written draft.
 - A name that collides with an installed or built-in skill is refused.
@@ -112,9 +112,9 @@ Import rules:
 
 ## Create Your Own Skill
 
-1. **Open the new-skill form from the Skills header.** Describe the outcome in
-   **What should this skill do?** You can ask AI to write a first version or
-   fill in the form yourself.
+1. **Choose Add > Create a new skill in the Skills header.** Describe the
+   outcome in **What should this skill do?** You can select **Write the whole
+   skill with AI** or fill in the form yourself.
 
 2. **Wait for an editable result.** If the active provider answers, the form is
    filled with an AI draft. If no provider is reachable, Dodaios supplies a
@@ -135,14 +135,13 @@ Import rules:
 5. **Choose Create skill.** A skill you wrote entirely yourself can become
    **Validated** and ready to use after this explicit submission. Content
    supplied by AI or by the automatic starter must instead be saved as
-   **Draft**. A draft cannot run and has no on/off switch.
+   **Draft**. A draft cannot run until you switch it on.
 
 6. **Review and activate an AI-created draft separately.** Open the saved
    definition and check its name, description, triggers, instructions, and any
-   requested capabilities. The desktop can display and edit a draft but cannot
-   promote it; after review, a trusted operator activates it with
-   `python -m dodaios.skills.cli --promote <skill-slug>`, which checks the
-   content before changing it to **Active**. Refresh Skills before testing it.
+   requested capabilities. Then turn on its switch, or run
+   `dodaios skills enable <name>`. Dodaios checks the content for blocked code
+   patterns before changing it to **Active**.
 
 The form refuses a skill with no real instructions and a name that collides
 with an installed or built-in skill. Do not copy AI-written text into the manual
@@ -159,7 +158,7 @@ use, even though their labels differ.
 | **Validated** | Yes | The definition could be read and is ready by default |
 | **Active** | Yes | You explicitly switched it on |
 | **Disabled** | No | You switched it off; that choice survives a restart |
-| **Draft** | No | The definition needs a correction or is deliberately waiting for approval; no switch is shown |
+| **Draft** | No | The definition needs a correction and shows **Error**, or it is waiting for you to review it and switch it on |
 
 Select a skill to review or edit its complete definition. **Save** replaces the
 whole file and reads it again. Invalid YAML, unsupported fields, or a trigger
@@ -167,29 +166,21 @@ without its required value move the skill to **Draft** with an error; fix the
 named problem and save again. Saving does not check whether a voice regular
 expression compiles, a cron expression runs, or a named tool is installed, so
 test those parts before relying on them. A deliberate AI-created draft stays
-unable to run until the separate promotion command completes.
+unable to run until you switch it on.
 
 Built-in skills are protected from deletion and editing one requires admin
 access, but you can still switch one off. Personal skills can be deleted
-individually or in a confirmed batch. Dragging rows changes only their display
-order, not which skill Dodaios prefers for a request.
+individually or in a confirmed batch.
 
 ### Use the command line
 
 The `dodaios skills` commands can list and inspect skills, draft and commit an
-AI-assisted skill, search and install from the catalog, switch a non-draft
-skill on or off, and reload the registry. They require a running Dodaios API.
-The curated command group does not edit or delete skills.
+AI-assisted skill, search and install from the catalog, switch a skill on or
+off, and reload the registry. They require a running Dodaios API. The curated
+command group does not edit or delete skills.
 
-`dodaios skills enable <name>` cannot promote a **Draft**. After reviewing a
-draft, use the separate local promotion command:
-
-```bash
-python -m dodaios.skills.cli --promote <skill-slug>
-```
-
-The promotion command checks the body for blocked code patterns, changes the
-file to **Active**, and reloads the user-skill registry.
+`dodaios skills enable <name>` also activates a reviewed **Draft**. It refuses a
+draft with a validation error or a blocked code pattern.
 
 ## When a Skill Runs
 
@@ -214,25 +205,28 @@ defaults to German and English. Add `es` to the trigger's `language` list if it
 must match spoken Spanish. Chat matching uses the current text without that
 spoken-language filter.
 
-Scheduled triggers can exist in an installed skill, but the scheduler starts
-with the voice pipeline, so they do not run in a headless API-only session or
-while Dodaios is stopped. No built-in skill carries a schedule: a skill runs on
-its own only when you gave it a schedule yourself. Earlier versions shipped a
+A skill with a schedule runs as a routine of your assistant and writes its
+result into the assistant's conversation. It does not need the voice pipeline,
+but it does not run while Dodaios is stopped. While a subscription is connected,
+a scheduled run does not use a paid API key; it is skipped until its next
+time instead. No built-in skill carries a schedule: a skill runs on its own
+only when you gave it a schedule yourself. Earlier versions shipped a
 morning-routine skill that ran every morning; an update removes it unless you
-edited it, in which case it stays as your own skill. Hotkey definitions can be stored and displayed, but no
-live skill-hotkey handler is connected to them; do not rely on one to start
-work.
+edited it, in which case it stays as your own skill. Hotkey definitions can be
+stored and displayed, but no live skill-hotkey handler is connected to them; do
+not rely on one to start work.
 
 ### Skills paired with plugins
 
-Most marketplace plugins ship with a built-in paired skill: the connection
+Most built-in plugins ship with a paired skill: the connection
 supplies tools and credentials, the skill supplies the matching words and
 instructions that route a request to them. Enabling a paired skill does not
 connect the plugin, and disabling it does not disconnect the service.
 
 Only **Validated** and **Active** paired skills contribute their matching
 capability after a registry load. After changing a paired skill's switch, use
-**Refresh** in Skills so the registry and capability map are rebuilt together.
+**Reload skills** in Skills so the registry and capability map are rebuilt
+together.
 
 ## Safety During a Run
 
@@ -266,23 +260,23 @@ external capability.
 
 1. Create **Three Point Check** manually. Describe it as turning a topic into
    three bullets, and instruct it to finish with `Check complete.`
-2. Confirm that it appears as **Validated** with its switch on, then ask Chats
-   to use it for a harmless topic. Success is three bullets followed by the
-   requested words.
-3. Switch it off, refresh Skills, and confirm that Chats no longer use it. The
+2. Confirm that it appears with its switch on, then ask Chats to use it for a
+   harmless topic. Success is three bullets followed by the requested words.
+3. Switch it off, reload Skills, and confirm that Chats no longer use it. The
    row should remain **Off** after restarting Dodaios.
-4. Ask AI to draft a second harmless skill and save it. It should appear as
-   **Draft**, without a switch, until you promote it separately.
+4. Ask AI to draft a second harmless skill and save it. Its switch should be
+   off until you turn it on.
 
 ## Troubleshooting
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| A row says **Draft** and has no switch | Its settings, trigger, or file structure could not be accepted, or it was intentionally saved for review | Select it, read any validation error, and fix only the named issue. After reviewing an intentional draft, use the promotion command above. |
+| A row says **Error** instead of a switch | Its settings, trigger, or file structure could not be accepted | Select it, read the validation error, and fix only the named issue. |
+| A newly installed skill does nothing | Installed and AI-written skills start switched off | Review it, then turn on its switch. |
 | The switch is on but Dodaios ignores the skill | The description is vague, the skill fell outside the bounded discovery list, the request does not match it, or the direct trigger is too strict | Name the skill in a clear request, make its description specific, and test a distinctive trigger |
 | A catalog installation fails | The download is unavailable, the network failed, or that name is already installed | Open **Source**, check the connection, and review the existing skill before deciding whether to delete it |
 | The skill starts but cannot finish an action | A required plugin, MCP connection, permission, tool, or approval is missing | Connect the capability in the app, review its permissions, and retry; never put a credential in the skill |
-| An automatic trigger does not run | Spanish is missing from the voice trigger's language list, the schedule is outside the live voice runtime, or the trigger is a skill hotkey | Add the required language, run a schedule with the desktop voice runtime, or use chat or voice instead of a skill hotkey |
+| An automatic trigger does not run | Spanish is missing from the voice trigger's language list, Dodaios was stopped at the scheduled time, a scheduled run was skipped to avoid a paid API key, or the trigger is a skill hotkey | Add the required language, keep Dodaios running, pick a subscription for the assistant, or use chat or voice instead of a skill hotkey |
 
 For repeated app, provider, or connection failures, see the main
 [Troubleshooting](troubleshooting) guide.

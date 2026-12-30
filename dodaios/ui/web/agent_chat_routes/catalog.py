@@ -18,14 +18,14 @@ from fastapi import (
 from dodaios.agent_chat import typeahead
 from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS, claude_code_models, rows_for
 from dodaios.agent_chat.permissions import (
-    default_permission,
+    catalog_modes,
     ladder_key,
-    permission_modes,
     safest_mode,
 )
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
+from dodaios.agentic_ide.default_selection import LOGIN_READY, LOGIN_UNVERIFIED, login_state
 from dodaios.core.swr_cache import SwrCache
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes import health_seed
@@ -97,8 +97,17 @@ def _catalog_sync_bundle(
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
     rows = _catalog_rows_cached(surface, live_models)
     shell = _cached_shell_label()
-    selection_obj = svc.store.chat_selection() if surface == "jarvis" else None
-    selection = selection_obj.to_dict() if selection_obj is not None else None
+    saved = svc.store.chat_selection()
+    if surface == "agent" and saved is not None and saved.model:
+        # A local server names no default model. The one the person chose for
+        # the front page starts a coding thread too, instead of "no model".
+        rows = [
+            {**row, "default_model": saved.model}
+            if row["id"] == saved.provider and row["keyless"] and not row["default_model"]
+            else row
+            for row in rows
+        ]
+    selection = saved.to_dict() if surface == "jarvis" and saved is not None else None
     return rows, shell, selection
 
 
@@ -254,6 +263,17 @@ def _apply_coding_harness(
         )
 
 
+def _login_fact(row: Any, runner: str) -> dict[str, bool]:
+    """``signed_in`` for a row its CLI answers; empty when only the CLI itself can tell.
+
+    Most CLIs have no row in the agents' status, so the picker learns it here.
+    """
+    if not row.agent or runner != row.runner:
+        return {}
+    login = login_state(row.agent)
+    return {} if login == LOGIN_UNVERIFIED else {"signed_in": login == LOGIN_READY}
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -279,11 +299,7 @@ def _catalog_rows(
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
-        if runner == "devin-cli":
-            # It has no row in the agents' status, so its login is told here.
-            from dodaios.devin_auth import login_present
-
-            d["signed_in"] = login_present()
+        d.update(_login_fact(row, runner))
         # A CLI that publishes its own model list (agy, Codex) overrides the
         # curated fallback with what THIS account can actually pick.
         if d["cli_installed"] and runner in live_models:
@@ -309,8 +325,7 @@ def _catalog_rows(
         # composer shows the words the thing that runs actually understands —
         # except on the Jarvis surface, where one ladder serves every seat.
         ladder = ladder_key(surface, runner)
-        d["permission_modes"] = [m.to_dict() for m in permission_modes(ladder)]
-        d["default_permission_mode"] = default_permission(ladder)
+        d |= catalog_modes(ladder)
         # Which characters open the composer's typeahead on this seat —
         # decided here, from the runner, so the box never offers a "/" list
         # to a seat that would read it as plain text.

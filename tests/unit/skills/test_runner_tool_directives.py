@@ -67,7 +67,7 @@ async def test_raw_directives_execute_only_through_the_executor(
     bus.subscribe(ActionExecuted, record_execution)
     bus.subscribe(ActionDenied, record_denial)
     runner = SkillRunner(registry=None, tool_registry={tool.name: tool}, bus=bus)
-    runner._risk_evaluator_cache = RiskTierEvaluator(SafetyConfig())
+    runner._risk_evaluator_override = RiskTierEvaluator(SafetyConfig())
     skill = Skill(
         path=tmp_path / "SKILL.md",
         frontmatter=SkillFrontmatter(

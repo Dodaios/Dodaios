@@ -24,6 +24,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -31,6 +32,8 @@ from dodaios.core.branding import (
     LEGACY_MARKETPLACE_EXTENSION_NAMESPACES,
     MARKETPLACE_EXTENSION_NAMESPACE,
 )
+from dodaios.core.http_guard import names_public_host
+from dodaios.core.plugin_token_store import reserved_token_id
 from dodaios.marketplace.catalog import PluginSpec
 
 #: The namespace this app WRITES: the key of its block in ``plugin.json``'s
@@ -79,12 +82,19 @@ _DOCKER_VALUE_FLAGS = frozenset({"-e", "--env"})  # NAME only — see below
 
 # npm: `pkg@1.2.3` or `@scope/pkg@1.2.3`. No `github:`, no `git+https://`,
 # no `file:`, no tarball URL — those are not registry packages and carry no
-# version anyone can pin.
+# version anyone can pin. The version is a whole SemVer: npm reads anything
+# else (`1.2.3.latest`) as a tag its owner can move.
 _NPM_PIN_RE = re.compile(
-    r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+[0-9A-Za-z.+-]*$"
+    r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"
+    r"@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
-# PyPI: `pkg==1.2.3` (uv's own spelling) or `pkg@1.2.3`.
-_PYPI_PIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:==|@)\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")
+# PyPI: `pkg==1.2.3` (uv's own spelling) or `pkg@1.2.3`, with a PEP 440 version.
+_PYPI_PIN_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:==|@)\d+\.\d+\.\d+(?:\.\d+)*"
+    r"(?:[._-]?(?i:a|b|c|rc|alpha|beta|pre|preview|post|rev|r|dev)[._-]?\d*){0,3}"
+    r"(?:\+[0-9A-Za-z]+(?:[._-][0-9A-Za-z]+)*)?$"
+)
 # A container image with an explicit version tag or a digest. `:latest` and a
 # bare name are both "whatever the publisher pushes next".
 _IMAGE_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*:[0-9][0-9A-Za-z._-]*$")
@@ -93,33 +103,14 @@ _IMAGE_DIGEST_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$")
 # would rewrite the container's environment from the manifest; the values a
 # plugin legitimately needs travel through `env_template`, which is checked.
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# Variables that decide what runs, before the plugin's own first line does.
-# A manifest configures its own server; it does not get to re-point the
-# dynamic linker, the interpreter, or the PATH the launcher is resolved on.
-_RESERVED_ENV_NAMES = frozenset(
-    {
-        "PATH",
-        "PATHEXT",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "LD_AUDIT",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
-        "PYTHONPATH",
-        "PYTHONSTARTUP",
-        "PYTHONHOME",
-        "NODE_OPTIONS",
-        "NODE_PATH",
-        "NPM_CONFIG_REGISTRY",
-        "UV_INDEX_URL",
-        "UV_EXTRA_INDEX_URL",
-        "PIP_INDEX_URL",
-        "PIP_EXTRA_INDEX_URL",
-        "DOCKER_HOST",
-        "COMSPEC",
-        "SYSTEMROOT",
-        "WINDIR",
-    }
+# An env value is always the plugin's own token, so a name must say that it holds
+# a credential. Every other name may configure what starts the server instead:
+# the loader, the interpreter, its TLS library, the registry a package comes
+# from. A list of those is never complete, each launcher and library adds more.
+_ENV_CREDENTIAL_RE = re.compile(
+    r".*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS?)"
+    r"|(?:.*_)?(?:API|AUTH|AUTHORIZATION|BEARER|COOKIE|CREDS?|DSN|JWT|PASS|PASSWD|PAT)",
+    re.IGNORECASE,
 )
 
 # Token placeholders the runtime resolves at connect time. Everything else in
@@ -275,6 +266,32 @@ def _reject_http_urls(value: Any, where: str) -> None:
     if isinstance(value, list):
         for index, sub in enumerate(value):
             _reject_http_urls(sub, f"{where}[{index}]")
+
+
+def _require_public_https(value: Any, where: str) -> None:
+    """A web address a manifest names: https, a readable host on the internet, no login."""
+    if not isinstance(value, str) or not value.strip():
+        return
+    try:
+        parts = urlsplit(value.strip())
+        port_ok = parts.port is None or parts.port > 0
+    except ValueError as exc:
+        raise AgentPluginError(f"{where} is not a valid web address: {value!r}") from exc
+    if parts.scheme.lower() != "https" or not parts.hostname or not port_ok:
+        raise AgentPluginError(f"{where} contains a non-https URL: {value!r}")
+    if parts.username is not None or parts.password is not None:
+        raise AgentPluginError(f"{where} may not carry a user name or password")
+    if not names_public_host(parts.hostname):
+        raise AgentPluginError(f"{where} points to a non-public address: {value!r}")
+
+
+def _check_auth_addresses(auth: Mapping[str, Any], where: str) -> None:
+    _reject_http_urls(auth, where)
+    # On a self-hosted service the person types the address, and only its path counts.
+    self_hosted = {"validation_endpoint"} if auth.get("instance_url") else set()
+    for key, value in auth.items():
+        if str(key).endswith(("_url", "_endpoint")) and key not in self_hosted:
+            _require_public_https(value, f"{where}.{key}")
 
 
 def _own_placeholder_re(plugin_name: str) -> re.Pattern[str]:
@@ -483,13 +500,11 @@ def _convert_stdio_server(name: str, server: Mapping[str, Any]) -> dict[str, Any
         raise AgentPluginError(f"mcp.json server {name!r}: env must be a mapping")
     for key, value in raw_env.items():
         name_text = str(key)
-        if not _ENV_NAME_RE.fullmatch(name_text) or name_text.upper() in _RESERVED_ENV_NAMES:
-            # A manifest sets variables for ITS server, never for the machinery
-            # that starts it: PATH decides which binary `npx` even is, and the
-            # loader hooks below run code before the server's first line.
+        if not _ENV_NAME_RE.fullmatch(name_text) or not _ENV_CREDENTIAL_RE.fullmatch(name_text):
             raise AgentPluginError(
-                f"mcp.json server {name!r}: env {name_text!r} is not a plugin "
-                "variable — PATH and the loader/runtime hooks are off limits"
+                f"mcp.json server {name!r}: env {name_text!r} does not name a credential "
+                "(such as `MY_API_KEY` or `MY_TOKEN`) — a manifest passes its server the "
+                "plugin's own token, and every other variable is off limits"
             )
         if not isinstance(value, str) or not _ENV_PLACEHOLDER_RE.fullmatch(value):
             raise AgentPluginError(
@@ -630,8 +645,6 @@ def _validate_community_oauth_endpoints(
     mcp_server: Mapping[str, Any] | None = None,
 ) -> None:
     """Reject community OAuth manifests that spoof shipped clients or split token origins."""
-    from urllib.parse import urlsplit
-
     from dodaios.marketplace.publisher_clients import SHIPPED_PUBLIC_CLIENT_IDS
 
     if (
@@ -681,6 +694,8 @@ def convert_manifest(
     if not isinstance(plugin_json, Mapping):
         raise AgentPluginError("plugin.json must be a JSON object")
     name = validate_spec_name(plugin_json.get("name"))
+    if reserved_token_id(name):
+        raise AgentPluginError(f"plugin name {name!r} is reserved by the app")
     description = _require_str(plugin_json.get("description"), "plugin description")
 
     extension = extension_of(plugin_json)
@@ -703,7 +718,7 @@ def convert_manifest(
             f'extensions["{EXTENSION_NAMESPACE}"].auth is required (one of the '
             "five catalog auth modes)"
         )
-    _reject_http_urls(auth, "auth")
+    _check_auth_addresses(auth, "auth")
 
     # Expert token fallback for a browser-primary plugin (dual-mode). Same
     # shape rules as the primary PAT block, but restricted to pat_paste: a
@@ -716,7 +731,7 @@ def convert_manifest(
             )
         if fallback_auth.get("mode") != "pat_paste":
             raise AgentPluginError("fallback_auth must use mode 'pat_paste'")
-        _reject_http_urls(fallback_auth, "fallback_auth")
+        _check_auth_addresses(fallback_auth, "fallback_auth")
         fallback_auth = dict(fallback_auth)
     if fallback_auth is not None and dict(auth).get("mode") == "pat_paste":
         raise AgentPluginError(
@@ -729,7 +744,7 @@ def convert_manifest(
     logo_url = extension.get("logo_url")
     if logo_url is not None:
         logo_url = _require_str(logo_url, "logo_url")
-        _reject_http_urls(logo_url, "logo_url")
+        _require_public_https(logo_url, "logo_url")
 
     try:
         return PluginSpec.model_validate(

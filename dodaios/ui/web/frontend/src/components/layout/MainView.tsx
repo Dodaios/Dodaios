@@ -31,9 +31,7 @@ import { TileSectionContext } from "@/components/layout/tiling/tileSection";
 import type { AgenticIdeViewProps } from "@/views/AgenticIdeView";
 // The default section is the one view that must be on screen the moment React
 // mounts, so it stays statically linked into the entry chunk. Every other view
-// is code-split below. `ChatsSurface` picks the mission deck or the classic
-// chat view from the stored preference — both travel in the entry chunk because
-// either one can be the very first thing painted.
+// is code-split below.
 import { ChatsSurface } from "@/views/ChatsSurface";
 
 /**
@@ -80,14 +78,6 @@ const SettingsHubDialog = lazyPropView<{ onClose: () => void }>(SETTINGS_HUB_IDS
 );
 const SettingsHubView = lazy(() =>
   import("@/views/SettingsHubView").then((m) => ({ default: m.SettingsHubView })),
-);
-// The Agents section is the society (MASTERPLAN §4.1): stage + agents rail +
-// model cards. The board it replaced is the society's stage until the island
-// lands, loaded by SocietyView itself.
-const SocietyView = lazyView(["agents"], () =>
-  import("@/views/society/SocietyView").then((m) => ({
-    default: m.SocietyView,
-  })),
 );
 const MemoryView = lazyView(["memory"], () =>
   import("@/views/MemoryView").then((m) => ({ default: m.MemoryView })),
@@ -310,8 +300,8 @@ const isCoding = (section: string) => (CODING_SECTION_IDS as readonly string[]).
  */
 /**
  * Lightweight sections eligible for the bounded LRU Keep-Alive pool in classic
- * (non-tiled) mode. Heavy WebGL/iframe views (`factory`, `agents`,
- * `visualization`) unmount on leave so they never hold GPU contexts or iframes
+ * (non-tiled) mode. Heavy WebGL/iframe views (`factory`, `visualization`)
+ * unmount on leave so they never hold GPU contexts or iframes
  * in the background.
  */
 const LIGHTWEIGHT_KEEP_ALIVE: ReadonlySet<string> = new Set([
@@ -609,8 +599,6 @@ function SwitchOnActiveSection({ active }: { active: string }) {
   switch (active) {
     case "chats":
       return <ChatsSurface />;
-    case "agents":
-      return <SocietyView />;
     // CLIs list + CLI Test Hub are merged behind the "CLIs" entry.
     case "clis":
     case "cli-test-hub":

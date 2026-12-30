@@ -1,5 +1,5 @@
 import { revisionDiff, type FactoryOrder } from "../data/orders";
-import { hashUnit } from "../world/textures";
+import { hashUnit } from "../hash";
 import { canSpawnOnBelt, stepConveyorBelt } from "./beltSolver";
 import {
   stepAgv,

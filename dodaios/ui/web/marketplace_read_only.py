@@ -48,7 +48,9 @@ class PluginReadOnlyBody(BaseModel):
     read_only: bool
 
 
-@router.put("/plugins/{plugin_id}/read-only")
+# Not an app action (``app_actions.catalog``): the mode limits what the assistant may
+# do with the plugin, so only the person switches it.
+@router.put("/plugins/{plugin_id}/read-only", openapi_extra={"x-jarvis-exclude": True})
 def set_plugin_read_only_route(
     plugin_id: str,
     body: PluginReadOnlyBody,

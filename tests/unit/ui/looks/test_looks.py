@@ -93,6 +93,10 @@ def test_not_an_object_is_rejected() -> None:
         ("C:/x.js", False),
         ("", False),
         (".hidden", False),
+        ("CON.js", False),
+        ("assets/nul.txt", False),
+        ("a./x.js", False),
+        ("console.js", True),
     ],
 )
 def test_rel_path_shape(value: str, ok: bool) -> None:

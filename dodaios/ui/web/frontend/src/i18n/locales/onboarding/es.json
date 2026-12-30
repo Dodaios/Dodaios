@@ -8,15 +8,17 @@
       "progress": "Progreso de la configuración",
       "language": "Idioma"
     },
-    "name": {
-      "pill": "Nombre",
-      "title": "Conoce a Dodaios",
-      "lede": "Di «Dodaios» para iniciar una conversación. Puedes activar la detección local en el paso de voz o usar el atajo de llamada."
-    },
     "connect": {
       "pill": "Conectar",
-      "title": "Conecta tu IA",
-      "lede": "Conecta una suscripción o añade una clave de API para chatear con {name}.",
+      "title": "Listo para programar con {name}",
+      "lede": "Tu asistente se llama Dodaios por defecto (puedes cambiarlo en Ajustes). Usa cualquier CLI de programación ya instalada, conecta una suscripción o clave de API, o ejecuta un modelo local gratuito.",
+      "detected_banner": "Detectado en este equipo: {items}",
+      "detected_sub": "Listo para empezar a programar ahora mismo, o conecta más proveedores abajo.",
+      "cli_not_installed": "Aún no instalado",
+      "install_helper": "Comando de instalación",
+      "start_coding": "Empezar a programar",
+      "configure_voice": "Configurar voz y palabra de activación",
+      "take_tour": "Ver recorrido de 30 s",
       "sign_in": "Usar suscripción",
       "api_key": "Añadir clave de API",
       "manage_key": "Gestionar clave de API",
@@ -25,10 +27,13 @@
       "waiting": "Esperando…",
       "signed_in": "Sesión iniciada",
       "signed_in_as": "Sesión iniciada como {account}",
+      "found_login": "Ya tiene la sesión iniciada en este equipo",
+      "add_login": "Añadir",
       "key_saved": "Clave de API guardada",
       "plans_or_key": "{plans} o una clave de API",
       "key_only": "Clave de API",
       "more": "Más proveedores",
+      "more_with_local": "Más proveedores y modelo local (Ollama)",
       "finish_in_browser": "Completa el inicio de sesión en la ventana que se abrió.",
       "install_first": "Instálalo primero: ejecuta esto en una terminal y vuelve a comprobar.",
       "check_again": "Comprobar de nuevo",
@@ -37,10 +42,21 @@
       "key_connected": "Conectado: {provider}.",
       "key_partial": "Algunas partes no cambiaron ({parts}). Puedes arreglarlo más tarde en la página Claves de API.",
       "live_ready": "La voz en vivo está activa: habla y {name} responde al instante.",
-      "live_missing": "Elige un proveedor de llamadas en el paso de voz.",
+      "live_missing": "Elige un proveedor para llamadas en los ajustes opcionales de voz.",
       "key_security": "Las suscripciones tienen un precio mensual fijo. Las claves se guardan en el llavero de tu sistema y solo van al proveedor que elegiste.",
-      "nothing_yet": "Aún no hay nada conectado. Sin suscripción ni clave, el chat y la voz quedan apagados. Puedes conectar algo más tarde en la página Claves de API.",
-      "later": "Saltar por ahora"
+      "nothing_yet": "Aún no hay nada conectado. Conecta una CLI de programación, una clave de API o un modelo local de Ollama, o salta por ahora y configúralo más tarde en Claves de API.",
+      "later": "Saltar por ahora",
+      "title_connect": "Conecta una IA para empezar",
+      "group_installed": "Instalado en este equipo",
+      "sign_in_installed": "Iniciar sesión",
+      "sign_in_browser": "el inicio de sesión se abre en el navegador",
+      "sign_in_terminal": "el inicio de sesión se abre en una ventana de terminal",
+      "sign_in_first": "Ejecuta esto en una terminal para iniciar sesión.",
+      "not_signed_in": "Sesión no iniciada",
+      "cli_unverified": "Instalado. Dodaios no puede comprobar si la sesión está iniciada.",
+      "cli_needs_key": "Instalado. Necesita su propia clave de API.",
+      "use_it": "Usar",
+      "selected": "Seleccionado"
     },
     "voice": {
       "pill": "Voz",
@@ -63,8 +79,9 @@
       "login_title": "Iniciar al encender",
       "login_detail": "Abre {name} cuando arranca tu ordenador, para que esté listo para escucharte.",
       "preview_note": "Esto es una repetición, así que nada se reinicia.",
-      "restart_note": "A continuación, un breve recorrido te enseña la app. Al final la app se reinicia una vez (unos diez segundos) para activarlo todo.",
-      "start": "Enséñame la app"
+      "no_restart_note": "No hace falta reiniciar: entrarás directamente a tu espacio de trabajo.",
+      "restart_note": "La app se reiniciará una vez (unos diez segundos) para aplicar tus cambios de voz o idioma.",
+      "start": "Empezar a programar"
     },
     "tour": {
       "title": "Un recorrido por {name}",
@@ -84,7 +101,7 @@
         "chat": "¡Hola, soy {pet}! Te enseño la app. Este es tu chat con {name}. Escribe aquí lo que quieras: una pregunta, una tarea, un archivo para revisar. Nunca eliges tú una herramienta o un modelo; {name} decide lo que hace falta.",
         "voice": "¿Prefieres hablar? Este es el chat de voz. Haz clic en la barra, di tu palabra de activación o pulsa tu atajo de llamada y habla. La onda muestra quién está hablando.",
         "ide": "La Agentic IDE ejecuta agentes de programación como Claude Code y Codex en terminales reales, sobre tus propios proyectos. Escríbeles directamente o deja que {name} los dirija por voz.",
-        "plugins": "Los plugins conectan {name} con las apps que usas: correo, calendario, notas, hogar inteligente y más. Cada uno se convierte en una herramienta nueva, y todo lo que envía o cambia algo te pregunta antes.",
+        "plugins": "Los plugins conectan {name} con las apps que usas: correo, calendario, notas, hogar inteligente y más. Cada uno se convierte en una herramienta nueva. En Preguntar, todo lo que envía o cambia algo te pregunta antes; en Bypass no se pregunta nada.",
         "wake": "Activa aquí la detección local y di «Dodaios» para iniciar una conversación. También puedes comprobar el modelo y el micrófono.",
         "done": "¡Ese fue el recorrido! Habla con {name} cuando quieras y, si alguna vez te atascas, pregúntale. En Ajustes → App puedes repetir esta guía."
       }
@@ -114,6 +131,7 @@
     "conversation": {
       "label": "Presentación",
       "skip_all": "Omitir presentación",
+      "open_ide": "Abrir Agentic IDE",
       "hello": "Hola, soy {name}. Tres preguntas rápidas para ayudarte desde el primer día. Puedes omitir cualquiera.",
       "assistant_fallback": "tu asistente",
       "ask_name": "Primero: ¿cómo debo llamarte?",
@@ -135,7 +153,7 @@
       },
       "other_label": "Otra cosa",
       "other_placeholder": "Otra cosa…",
-      "ask_accounts": "¿Qué cuentas conecto? Todo lo que envía o cambia algo te pregunta antes.",
+      "ask_accounts": "¿Qué cuentas conecto? En Preguntar, todo lo que envía o cambia algo te pregunta antes; en Bypass no se pregunta nada.",
       "accounts_none": "Ahora mismo no hay cuentas que ofrecer.",
       "accounts_later": "Puedes conectar más en cualquier momento en Plugins.",
       "account_connect": "Conectar",
@@ -151,7 +169,7 @@
   },
   "app_tour": {
     "replay_title": "Repetir la bienvenida",
-    "replay_body": "Vuelve a abrir la ventana de configuración (nombre, conexiones de IA, voz) y después el recorrido por la app. Nada se reinicia.",
+    "replay_body": "Vuelve a abrir la ventana de configuración (conexiones de IA, voz opcional y recorrido opcional). Nada se reinicia.",
     "replay": "Repetir"
   }
 }

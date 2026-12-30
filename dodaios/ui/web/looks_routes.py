@@ -168,6 +168,7 @@ def frame_csp(base: str) -> str:
 async def look_frame_file(look_id: str, file_path: str, request: Request) -> FileResponse:
     """One file of a look, served only for its sandboxed frame."""
     from dodaios.looks import loader
+    from dodaios.ui.web.artifact_view import STAYS_HERE
 
     if normalize_look_id(look_id) != look_id:
         raise HTTPException(status_code=404, detail="No such look.")
@@ -183,6 +184,7 @@ async def look_frame_file(look_id: str, file_path: str, request: Request) -> Fil
         path,
         media_type=media_type,
         headers={
+            **STAYS_HERE,
             "Content-Security-Policy": frame_csp(base),
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",

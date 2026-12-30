@@ -386,25 +386,47 @@ def _derive_auth(auth: dict[str, Any] | None) -> tuple[bool, str]:
     return False, "unknown"
 
 
-def _email_from_id_token(tokens: dict[str, Any] | None) -> str | None:
-    """Best-effort: decode the JWT id-token payload and read its email claim.
+def _id_token_claims(tokens: dict[str, Any] | None) -> dict[str, Any]:
+    """Best-effort: the decoded payload of the JWT id-token.
 
     Never raises and never verifies the signature — this is a display-only
-    convenience. Returns ``None`` on any decode failure.
+    convenience. Returns ``{}`` on any decode failure.
     """
     if not isinstance(tokens, dict):
-        return None
+        return {}
     id_token = tokens.get("id_token")
     if not isinstance(id_token, str) or id_token.count(".") < 2:
-        return None
+        return {}
     payload_b64 = id_token.split(".")[1]
     payload_b64 += "=" * (-len(payload_b64) % 4)  # restore base64 padding
     try:
         payload = json.loads(base64.urlsafe_b64decode(payload_b64))
     except (binascii.Error, ValueError, json.JSONDecodeError):  # Display-only claim is optional.
-        return None
-    email = payload.get("email") if isinstance(payload, dict) else None
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _email_from_id_token(tokens: dict[str, Any] | None) -> str | None:
+    """The email claim of the id-token, for display only; ``None`` without one."""
+    email = _id_token_claims(tokens).get("email")
     return email if isinstance(email, str) and email else None
+
+
+def codex_plan_in(codex_home: Path) -> str | None:
+    """The ChatGPT plan the login in ONE ``CODEX_HOME`` was made with ("ChatGPT Plus").
+
+    Read from the login file like :func:`codex_login_in`; never raises.
+    """
+    try:
+        auth = json.loads((codex_home / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # No readable login: there is no plan to name.
+        return None
+    claims = _id_token_claims(auth.get("tokens") if isinstance(auth, dict) else None)
+    account = claims.get("https://api.openai.com/auth")
+    plan = account.get("chatgpt_plan_type") if isinstance(account, dict) else None
+    if not isinstance(plan, str) or not plan.strip():
+        return None
+    return f"ChatGPT {plan.strip().replace('_', ' ').title()}"
 
 
 def codex_login_in(codex_home: Path) -> tuple[bool, str, str | None]:
@@ -825,7 +847,8 @@ class CodexAuthService:
             _VERSION_CACHE[binary] = None
             return None
         _VERSION_SPAWN_ERRORS.pop(binary, None)
-        out = (proc.stdout or proc.stderr or "").strip()
+        # What a failed run prints is an error text, not a version.
+        out = (proc.stdout or proc.stderr or "").strip() if proc.returncode == 0 else ""
         version = out or None
         _VERSION_CACHE[binary] = version
         return version
@@ -1356,17 +1379,21 @@ class CodexAuthService:
             )
             if proc.returncode == 0:
                 return True, None
-            cli_error = (proc.stderr or proc.stdout or "").strip() or None
+            # Never its words: the CLI quotes a bad config line, secrets included.
+            cli_error = f"exit code {proc.returncode}"
         except (subprocess.TimeoutExpired, OSError) as exc:
             # Preserve failure for the deletion fallback.
-            cli_error = str(exc)
+            cli_error = type(exc).__name__
 
         # Fallback: remove the auth file directly. Log the CLI failure first so a
         # recoverable error is never swallowed silently.
-        log.warning("codex logout via CLI failed (%s); removing auth.json", cli_error)
+        log.warning("codex logout via the CLI failed (%s); removing auth.json", cli_error)
         auth_file = self._auth_home() / "auth.json"
         try:
             auth_file.unlink(missing_ok=True)
             return True, None
         except OSError as exc:  # Return the recoverable logout failure to the caller.
-            return False, cli_error or f"could not remove auth.json: {exc}"
+            return False, (
+                f"codex logout failed ({cli_error}) and auth.json could not be removed "
+                f"({type(exc).__name__})"
+            )

@@ -37,7 +37,7 @@ Everything about that sentence is a constraint:
 | **unambiguous** | A three-valued intent verdict. Ambiguous → Dodaios *asks*, never captures. |
 | **the screen the user is working on** | Monitor under the mouse cursor at trigger time; bar's monitor as fallback. |
 | **filtered** | Redaction runs *before* the context leaves the process. |
-| **then it is gone** | Ephemeral handle with a TTL, single consumption, no disk write without explicit consent. |
+| **then it is gone** | Ephemeral handle with a TTL, single consumption, no disk write by the service. The main chat keeps what it was shown (4.3). |
 
 ### Non-goals
 
@@ -250,6 +250,18 @@ window", "edge case") read as commands. Screen Context reuses that masking
 approach before matching, and adds its own: "see" in "I see" / "you see" /
 "let's see", "look" in "look into it" / "look for", "schauen wir mal", "a ver".
 
+**The main chat's typed messages follow a second rule**
+(`dodaios/agent_chat/screen_reference.py`). A chat turn is not held up by a
+question, so a message that points at something with "this" ("summarize this",
+"reply to this mail") takes the look right away, and so do "what is this?",
+"what is that?" and a message that names the current window, tab, page or dialog or
+the open document ("what's in the current window?"). Any other "that" takes none: it speaks of the conversation, or
+of anything. The exceptions are "translate that", "summarize that" and a page or
+a window ("what does that page say?"). A thing the message brings along (a link,
+a pasted text, a file name) is not looked for on the screen. The words are
+matched, not understood: a sentence nobody thought of can still be read wrongly
+in either direction.
+
 ### 3.1a Looking is not operating — the Computer-Use boundary (BINDING)
 
 Maintainer mandate 2026-08-02, after Computer-Use answered "what is on my
@@ -366,25 +378,45 @@ Five layers, in the order they run:
    explicit-intent path *only*; there is no configuration in which a capture
    happens without a matching utterance.
 2. **App denylist.** If the target window's app or title matches a denylist
-   entry (default entries cover password managers, banking, and private-browsing
-   windows by title pattern), **no capture is taken at all**. Not captured and
-   redacted — not captured. The user is told which rule blocked it.
-3. **Region redaction.** Accessibility nodes marked `is_password`, plus nodes
-   whose text matches a sensitive pattern, have their bounds filled with opaque
-   black in the image before it leaves the process.
+   entry (the list ships empty; `[screen_context].denylist`), **no capture is
+   taken at all**. Not captured and redacted — not captured. The user is told
+   which rule blocked it. A window look is checked again after the shutter, and
+   a popup over it discards the picture. The area picker is the exception: it
+   freezes every monitor at the press, in memory, and refuses the area then
+   ([appshots](appshots.md)).
+3. **Region redaction.** Accessibility nodes of the window in front that are
+   marked `is_password`, plus nodes whose text matches a sensitive pattern, have
+   their bounds filled with opaque black in the image before it leaves the
+   process. All nodes the walk read count, not only the 150 the model's view
+   keeps. When the walk stopped at its depth limit or a password field has no
+   position, the look says so (`redaction_incomplete`). Other windows on a
+   captured monitor are not read.
 4. **Text scrubbing.** The aggregated UI text is run through the same pattern
    set; matches are replaced with a typed placeholder (`[redacted:card]`), never
    silently dropped, so the model knows something was there.
 5. **Egress.** The context is handed to the session with a purpose tag, over the
    transport the brain provider already uses (TLS to the provider, in-process
-   for a local one). Nothing is written to disk.
+   for a local one). The service writes nothing to disk; what the main chat
+   keeps is in 4.3.
 
 Screen pixels, OCR, and accessibility text are untrusted evidence. They are
 wrapped in fixed `SCREEN_EVIDENCE` delimiters with an instruction boundary, and
 the production brain hides the unattended vehicles on a captured turn — the
-spawn tools and every deterministic record write. Text rendered by a webpage or
-document therefore cannot start a background agent or write a contact, calendar
-or wiki entry. It cannot unlock the desktop either: `llm_computer_use_allowed`
+spawn and delegation tools, the app's own actions and every deterministic record
+write. Text rendered by a webpage or document therefore cannot start a background
+agent or write a contact, calendar or wiki entry. Only tools that read are offered at
+all, and a tool that also writes (mail, files) is held to its reads when it runs, as in
+plan mode, unless the person's words ask for something to be done (`intent.only_looks`):
+a word of doing or a wish ("I want this page as a PDF") from a list in all four
+languages, or a command after the look that is none of looking or telling ("... and
+archive that mail"). Such a request keeps the others, the shell included, and what its
+chat brings along, such as the lead's team. After a yes to the clarifying question the
+sentence that led to it is judged (`intent.agreed_request`). A sentence that merely
+mentions a word of doing ("which button do I click?", "make a summary") or goes on with
+a rare word of telling keeps them too, and an unusual request ("..., ping Tom") can be
+taken for a look. A waiting appshot goes with any message, so there only a request the
+classifier knows counts as a look: "what does this mean?" does, "explain this" keeps all
+tools. Text on the screen cannot unlock the desktop either: `llm_computer_use_allowed`
 reads the USER's utterance, never the model's reasoning and never the pixels.
 
 Default patterns ship for card numbers, IBANs, API-key shapes, and
@@ -397,8 +429,12 @@ carries a label that appears in the redaction report.
 - One consumption. `consume()` removes the handle; a second call gets nothing.
 - TTL (default 120 s) owns an active monotonic expiry callback; deletion does
   not depend on a later API call. Conversation turns consume immediately.
-- There is no save endpoint. Screen Context has no code path that writes image
-  bytes or extracted text to disk.
+- There is no save endpoint, and the service writes neither image bytes nor
+  extracted text to disk. **The main chat does keep both:** a look for a typed
+  message saves its picture in the chat's folder (`.jarvis/drops`, on macOS and
+  Linux readable by the person's account only), so that a CLI agent can open it,
+  and the text read from the screen in the chat's history, so that the next
+  message can refer to it. A picture older than seven days goes when the next file is dropped there.
 - Nothing about a capture reaches the flight recorder except metadata: target
   kind, monitor identity, sizes, redaction counts, degradations. Never pixels,
   scrubbed text, app name, or window/document title.
@@ -408,21 +444,15 @@ to `data/flight_recorder/blobs/`. That behaviour is correct for Computer-Use
 replay and wrong for this feature; Screen Context therefore does not use
 `ScreenshotSource` at all, only the stateless `capture_region` primitive.
 
-#### The deck preview (added 2026-08-17)
+#### The picture on the Appshots page
 
-The mission deck shows the picture Dodaios just took, so the person at the
-keyboard sees what was looked at. That is a second copy with its own, narrower
-promise (`dodaios/screen_context/last_frame.py`):
-
-- At most ONE frame, in memory only, replaced by the next capture.
-- Gone after `[screen_context].deck_preview_s` seconds (default 120, the same
-  budget as an unconsumed handle). `0` switches the preview off entirely.
-- Served by `GET /api/deck/frame` with `Cache-Control: no-store`; the label
-  next to it is the same scrubbed one the receipt event carries.
-- The model's single-use handle above is unaffected: consuming it does not
-  touch the preview, and the preview never feeds a turn.
-- Cleared whenever the service is reset (a settings change tightening the
-  rules must not leave the previous picture on the front page).
+The page and the corner card show the picture Dodaios just took, so the person
+at the keyboard sees what was looked at. That copy lives in memory only
+(`dodaios/appshot/store.py`, `[screen_context].deck_preview_s` seconds, 120 by
+default, `0` keeps none). It goes with a settings change and with
+`DELETE /api/screen-context`; the model consuming its single-use handle does not
+touch it. The mission deck that showed it before, and its route
+`GET /api/deck/frame`, are gone.
 
 ---
 
@@ -514,9 +544,10 @@ Everything it used to expose — denylist editor, extra redaction patterns, the
 default-rule and OCR toggles, the retention field, the readiness grid, and the
 Save / Test / Discard buttons — is gone from the UI, not from the product. The
 privacy rules still run at their shipped defaults on every capture (default
-patterns on, monitor-wide denylist check, 120 s TTL, nothing on disk), and every
+patterns on, monitor-wide denylist check, 120 s TTL), and every
 key remains readable and writable through the REST surface and therefore through
-`dodaios api screen-context get-settings|put-settings`. A settings card that asks
+`dodaios api screen-context get-settings|put-settings` in the person's terminal;
+the assistant changes none of them unasked. A settings card that asks
 a non-technical user to write regular expressions before a feature works is a
 card they switch off instead of using; the CLI-first contract is
 what makes hiding it safe rather than lossy.

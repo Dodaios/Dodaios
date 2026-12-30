@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import math
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
@@ -146,9 +147,12 @@ class Detector:
         self._hold_samples = 0
 
     def score(self, pcm: np.ndarray) -> float:
-        if np.max(np.abs(pcm)) < 0.001:
+        peak = float(np.max(np.abs(pcm)))
+        if not math.isfinite(peak) or peak < 0.001:
             return 0.0
         score = predict(features(pcm), self.params)
+        if not math.isfinite(score):
+            return 0.0
         if score < self.threshold:
             return score
         if not _has_voicing(pcm):

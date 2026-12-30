@@ -29,7 +29,8 @@
 #      the base64-subjects produced by `sign`. The generator runs in an
 #      ISOLATED job — its OIDC token is never exposed to user-controlled
 #      steps in the `sign` job — and produces a Sigstore-signed in-toto v1.0
-#      provenance file `personal-jarvis.intoto.jsonl`.
+#      provenance file `personal-jarvis.intoto.jsonl` (which `release` also
+#      publishes with identical bytes as `dodaios.intoto.jsonl`).
 #      It produces a workflow artifact and never changes release visibility.
 #   3. Job `release`:
 #      Downloads the signed bundle and provenance, checks the complete asset
@@ -108,7 +109,10 @@ jobs:
   #
   # Runs `pip-audit -r requirements.txt --strict` BEFORE any signing
   # work happens, so a CVE in a hash-pinned transitive dep blocks the
-  # release at the earliest possible point. `--strict` makes pip-audit
+  # release. release-cut.yml runs the same check before it tags, because a
+  # finding here comes too late to change the version. An advisory without a
+  # fixed release passes only under a dated exception in osv-scanner.toml
+  # (scripts/ci/audit_requirements.py). `--strict` makes pip-audit
   # exit non-zero on advisory lookup failures (network/PyPI outage) in
   # addition to CVE matches — fail-closed posture. The hash-pinned
   # `requirements.txt` is signed on all five trust axes downstream
@@ -159,8 +163,7 @@ jobs:
           # outage) to exit-non-zero. Without it, a transient lookup
           # failure could silently pass the gate. We want the workflow
           # to fail when the audit cannot be completed for any reason.
-          pip-audit -r requirements.txt --strict --progress-spinner=off --disable-pip
-          echo "pip-audit: no known vulnerabilities in requirements.txt"
+          python scripts/ci/audit_requirements.py
 
   # ----------------------------------------------------------------------
   # Job 0: cross-runner-hash (Wave 3 SA-5 wiring)
@@ -827,7 +830,8 @@ jobs:
   #
   # Calls the slsa-framework/slsa-github-generator reusable workflow at a
   # 40-char commit SHA pin. Produces a Sigstore-signed in-toto v1.0
-  # provenance file `personal-jarvis.intoto.jsonl` listing the five
+  # provenance file `personal-jarvis.intoto.jsonl` (copied to the
+  # byte-identical `dodaios.intoto.jsonl` by `release`) listing the five
   # install/* artifacts and their SHA-256s as subjects, with the builder
   # identity bound to this workflow.
   #
@@ -889,8 +893,9 @@ jobs:
       # private. The workflow has halted …") to avoid publishing the repo name
       # to the public Sigstore/Rekor transparency log — which failed the
       # `provenance / final` check (the red X) on every release while the repo
-      # was private. The name `PersonalJarvis/PersonalJarvis` is not secret and
-      # the repo is destined to be public, so recording it in Rekor is accepted.
+      # was private. The name `Dodaios/Dodaios` (formerly
+      # `PersonalJarvis/PersonalJarvis`) is public and not secret, so recording it
+      # in Rekor is accepted.
       private-repository: true
 
   # ----------------------------------------------------------------------
@@ -934,6 +939,11 @@ jobs:
         with:
           name: personal-jarvis.intoto.jsonl
           path: bundle/out
+
+      - name: Stage Dodaios-named provenance copy
+        run: |
+          set -euo pipefail
+          cp bundle/out/personal-jarvis.intoto.jsonl bundle/out/dodaios.intoto.jsonl
 
       - name: Upload signatures and provenance without replacing published files
         env:

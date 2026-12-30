@@ -35,6 +35,10 @@ export interface AgentAccount {
   message: string;
   email: string | null;
   tier: string | null;
+  /** The plan as its vendor names it ("Claude Max"); empty when the login does not say. */
+  plan?: string;
+  /** The folder is the person's own: used as it is, never changed or erased. */
+  external?: boolean;
   /**
    * Set when this account is signed in as the SAME identity as another one —
    * two rows, one plan's usage. Absent on older backends, hence optional.
@@ -56,8 +60,22 @@ export interface AccountPlatformGroup {
   accounts: AgentAccount[];
 }
 
+/** A CLI that holds one subscription, signed in or not. */
+export interface SingleLogin {
+  platform: AccountPlatform;
+  display_name: string;
+  /** In the app, in the CLI's own terminal window, or with a saved key. */
+  sign_in: "guided" | "terminal" | "key";
+  /** `key` only: the credential slot, and where to get the key. */
+  key_slot: string;
+  key_url: string;
+  account: AgentAccount;
+}
+
 export interface AgentAccountsResponse {
   platforms: AccountPlatformGroup[];
+  /** Absent on an older backend, and on the answer to a change. */
+  single_logins?: SingleLogin[];
 }
 
 /**
@@ -162,11 +180,27 @@ export async function fetchAgentAccounts(): Promise<AgentAccountsResponse> {
   return (await res.json()) as AgentAccountsResponse;
 }
 
+/** Subscriptions already signed in on this computer in a folder of their own, not added yet. */
+export async function fetchFoundLogins(): Promise<AgentAccount[]> {
+  const res = await fetch("/api/agent-accounts/found", { cache: "no-store" });
+  if (!res.ok) throw new Error(await detail(res));
+  return ((await res.json()) as { logins?: AgentAccount[] }).logins ?? [];
+}
+
+/** Use a found login where it is, without signing in again. */
+export function addFoundLogin(login: AgentAccount): Promise<AgentAccountsResponse> {
+  return send("/api/agent-accounts/found", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ platform: login.platform, config_dir: login.config_dir }),
+  });
+}
+
 export function createAgentAccount(
   platform: AccountPlatform,
   label: string,
-): Promise<AgentAccountsResponse> {
-  return send<AgentAccountsResponse>("/api/agent-accounts", {
+): Promise<AgentAccountsResponse & { account: AgentAccount }> {
+  return send<AgentAccountsResponse & { account: AgentAccount }>("/api/agent-accounts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ platform, label }),

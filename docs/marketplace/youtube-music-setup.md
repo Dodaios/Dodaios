@@ -1,5 +1,9 @@
 # YouTube Music plugin setup
 
+> **Retired.** Version 7.0.0 removed the YouTube Music plugin from the built-in
+> catalog (`_RETIRED_SEED_PLUGIN_IDS` in `dodaios/marketplace/catalog_data.py`). A
+> fresh install does not offer it; this page is kept as the record of its setup.
+
 The YouTube Music plugin logs in with the **same Google OAuth client** as
 Gmail, Google Drive and Google Calendar. If you already connected one of those,
 this takes two minutes: enable one more API in that Cloud project and press
@@ -31,8 +35,8 @@ runs in a **background player**: a small window of its own that starts
 minimized (a taskbar entry, no browser tab, no focus steal) and simply loads
 the next song when you ask for one. Say "open YouTube Music" to bring it
 forward — that is where you log in once (for your Premium, no ads) and make
-YouTube's one-time cookie choice. Settings → Music can switch playback to the
-system browser instead, and the browser is also the automatic fallback where
+YouTube's one-time cookie choice. `[music] playback = "browser"` in the
+configuration file switches playback to the system browser instead, and the browser is also the automatic fallback where
 the player cannot run (no display, no desktop extras).
 
 ## Part A — the Google Cloud project (once)
@@ -82,13 +86,13 @@ that window directly, on every OS the window can open on. Where it cannot
 (headless, Linux without a GTK/Qt WebKit backend), Dodaios falls back to the
 browser and says why.
 
-**Browser mode** (Settings → Music → Where YouTube Music plays → Browser).
+**Browser mode** (`[music] playback = "browser"`).
 Playing opens a YouTube Music tab; reading "what is playing" and pause/skip
 then use the OS media session:
 
 | OS | Out of the box | If not |
 |---|---|---|
-| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "personal-jarvis[desktop]"` fixes it. |
+| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "dodaios[desktop]"` fixes it. |
 | **Linux** | Needs `playerctl` (`sudo apt install playerctl`). | Without it, the answer names that command; playing and the library actions work regardless. |
 | **macOS** | Needs `nowplaying-cli` (`brew install nowplaying-cli`). Apple ships no public now-playing API. | Without it, control YouTube Music directly; playing and the library actions work regardless. |
 | **Headless / VPS** | No player exists there. | "Play" returns the link so you can open it on a device with YouTube Music. |
@@ -119,8 +123,8 @@ truly gone.
   no such pile-up — it navigates one window.
 - **Spotify and YouTube Music both connected?** A request that names a service
   ("on Spotify", "on YouTube Music") goes there. One that names none goes to
-  the service chosen under **Settings → Music → Preferred service** — or, on
-  *Automatic*, to the only connected one (Spotify if both are).
+  the service named in `[music] preferred_service` — or, on
+  `auto`, to the only connected one (Spotify if both are).
 
 ## When something does not work
 

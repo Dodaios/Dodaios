@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { retryOf } from "@/components/society/chat/AgentChatPanel";
+import { useEventStore } from "@/store/events";
 import { MessengerTurn } from "./MessengerTurn";
 import { EMPTY_TIMELINE, reduceEvents } from "./reduce";
 import type { TextBlock, TimelineItem, TurnItem } from "./reduce";
@@ -57,6 +58,20 @@ describe("a failed turn", () => {
     ] as never);
     const finished = state.items.find((item) => item.type === "turn") as TurnItem;
     expect(finished.error).toBe(REASON);
+  });
+});
+
+describe("a turn whose provider is not connected", () => {
+  it("leads to the API Keys page", () => {
+    useEventStore.getState().setActiveSection("chats");
+    draw(turn("error", "No API key is set for this model. Add one in Settings and send again."));
+    fireEvent.click(screen.getByTestId("turn-connect"));
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+  });
+
+  it("offers that only when connecting something helps", () => {
+    draw(turn("error", REASON));
+    expect(screen.queryByTestId("turn-connect")).toBeNull();
   });
 });
 

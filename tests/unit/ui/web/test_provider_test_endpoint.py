@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from typing import get_args
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from dodaios.brain.provider_test import PROVIDER_TEST_STATUSES, ProviderTestResult
 from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
+from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
+from dodaios.plugins.stt.openrouter_stt import OpenRouterSTT
 from dodaios.ui.web.server import WebServer
 
 
@@ -71,3 +74,38 @@ def test_test_endpoint_unreachable_marks_integration_not_ok(
         body = client.post("/api/providers/gemini/test").json()
         assert body["status"] == "unreachable"
         assert body["integration_ok"] is False
+
+
+@pytest.mark.parametrize("tail", ["\n", " "])
+@pytest.mark.parametrize("stored", [False, True], ids=["environment", "saved"])
+@pytest.mark.parametrize(
+    ("provider", "engine", "env"),
+    [
+        ("openai-api", OpenAIWhisperAPI, "OPENAI_API_KEY"),
+        ("openrouter-stt", OpenRouterSTT, "OPENROUTER_API_KEY"),
+    ],
+)
+def test_the_answer_never_contains_the_key(
+    server: WebServer, monkeypatch: pytest.MonkeyPatch, provider, engine, env, stored, tail
+) -> None:
+    """A key copied with its line break is refused by the HTTP library, which quotes it."""
+    key = "sk-CANARY-0123456789abcdef"
+    monkeypatch.setenv(env, key + tail)
+    build = {"api_key": key + tail} if stored else {}
+    made = engine(**build)
+    monkeypatch.setattr("dodaios.plugins.stt.build_stt_from_config", lambda *_a, **_k: made)
+    sent: list[str] = []
+
+    async def post(_self, url, *, headers, **_kwargs):
+        sent.append(headers["Authorization"])
+        if sent[-1] != sent[-1].strip():
+            raise httpx.LocalProtocolError(f"Illegal header value {sent[-1].encode()!r}")
+        return httpx.Response(401, json={"error": "no"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with TestClient(server.app) as client:
+        res = client.post(f"/api/providers/{provider}/test")
+    assert res.status_code == 200
+    assert sent and key in sent[0]
+    assert (sent[0] == f"Bearer {key}") is not stored
+    assert key not in res.text

@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Final
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.missions.capacity import CHECKPOINT_NAME
 from dodaios.missions.standalone_run import MARKER_NAME
@@ -201,15 +202,17 @@ def _remove_entry(entry: Path, *, repo_root: Path | None) -> bool:
 def _try_git_worktree_remove(workspace: Path, repo_root: Path) -> None:
     """Best-effort ``git worktree remove --force <workspace>``."""
     try:
+        argv, env = passive_git(repo_root, ["worktree", "remove", "--force", str(workspace)])
         subprocess.run(  # noqa: S603
-            ["git", "worktree", "remove", "--force", str(workspace)],
+            argv,
             cwd=str(repo_root),
+            env=env,
             check=False,
             capture_output=True,
             timeout=10.0,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (subprocess.SubprocessError, OSError) as exc:
         logger.debug("git worktree remove failed: %s", exc)
 
 

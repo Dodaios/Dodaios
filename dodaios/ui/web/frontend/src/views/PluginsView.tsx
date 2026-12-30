@@ -10,7 +10,14 @@ import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
-import { openExternalUrl } from "@/lib/openExternal";
+import { warnUnreadableCopy, warnUnreadableStore } from "@/lib/unreadableCopy";
+import { clearPluginPrewarm, prewarmPluginConnect } from "@/hooks/useSignIn";
+import {
+  openExternalTabNow,
+  reserveExternalTab,
+  safeTabHttpUrl,
+  type ReservedExternalTab,
+} from "@/lib/openExternalTab";
 import { DeviceCodeDialog, OAuthRedirectDialog } from "@/views/plugins/OAuthDialogs";
 import { DisconnectConfirmDialog, RemovePluginDialog } from "@/views/plugins/ConfirmDialogs";
 import { InstanceBrowserDialog, PatConnectDialog } from "@/views/plugins/PatConnectDialog";
@@ -142,6 +149,7 @@ export function PluginsView({
         body: JSON.stringify(body),
       });
       if (!res.ok) {
+        if (res.status === 500) void warnUnreadableStore();
         const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         throw new Error(err.detail || `connect failed (HTTP ${res.status})`);
       }
@@ -156,8 +164,10 @@ export function PluginsView({
   const disconnectMutation = useMutation({
     mutationFn: async (pluginId: string) => {
       const res = await fetch(`/api/marketplace/plugins/${pluginId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
+      if (res.status === 500) void warnUnreadableStore();
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail ?? `HTTP ${res.status}`);
+      return warnUnreadableCopy(body);
     },
     onSuccess: (_result, pluginId) => {
       publishPluginStatus(pluginId, "not_connected");
@@ -226,6 +236,9 @@ export function PluginsView({
         kind: "browser_redirect" | "device_flow" | "local";
         open_url: string | null;
         redirect_uri: string | null;
+        user_code?: string | null;
+        verification_uri?: string | null;
+        verification_uri_complete?: string | null;
         expires_at_ms: number | null;
       }>;
     },
@@ -241,7 +254,6 @@ export function PluginsView({
 
   const [pendingBrowserIds, setPendingBrowserIds] = useState<Set<string>>(() => new Set());
   const pollTimersRef = useRef<Map<string, number>>(new Map());
-  const preparedAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const timers = pollTimersRef.current;
@@ -323,22 +335,25 @@ export function PluginsView({
     [pushToast, qc, stopBackgroundOAuthFlow],
   );
 
-  const prepareConnect = useCallback((p: Plugin) => {
-    if (
-      p.authMode !== "hosted_mcp_oauth_dcr" ||
-      p.status === "connected" ||
-      Boolean(p.unavailableReason)
-    ) {
-      return;
-    }
-    const now = Date.now();
-    const last = preparedAtRef.current.get(p.id) ?? 0;
-    if (now - last < 60_000) return;
-    preparedAtRef.current.set(p.id, now);
-    void fetch(`/api/marketplace/plugins/${encodeURIComponent(p.id)}/connect/prepare`, {
-      method: "POST",
-    }).catch(() => undefined);
-  }, []);
+  const canPrewarmConnect = useCallback(
+    (p: Plugin) =>
+      p.status !== "connected" &&
+      !p.unavailableReason &&
+      !p.fromMarketplace &&
+      !p.selfUploaded &&
+      (p.authMode === "hosted_mcp_oauth_dcr" ||
+        (p.authMode === "oauth_device_flow" &&
+          Boolean(p.browserReady ?? p.oauthClientConfigured))),
+    [],
+  );
+
+  const prepareConnect = useCallback(
+    (p: Plugin) => {
+      if (!canPrewarmConnect(p)) return;
+      prewarmPluginConnect(p.id);
+    },
+    [canPrewarmConnect],
+  );
 
   const [deviceSession, setDeviceSession] = useState<{
     flowId: string;
@@ -353,33 +368,35 @@ export function PluginsView({
   // Kick off the real OAuth handshake: /connect/start, open the URL, then the
   // dialog long-polls /connect/poll. Shared by the DCR/device path (called
   // directly) and the PKCE path (called by the pre-connect dialog's Continue).
-  const startOAuthFlow = async (p: Plugin, instanceUrl?: string): Promise<boolean> => {
+  const startOAuthFlow = async (
+    p: Plugin,
+    instanceUrl?: string,
+    reservedTab?: ReservedExternalTab,
+  ): Promise<boolean> => {
     setConnectFailure(null);
+    clearPluginPrewarm(p.id);
+    const expectsBrowser = p.authMode !== "local" && p.authMode !== "hosted_mcp_open";
+    const pendingTab = reservedTab ?? (expectsBrowser ? reserveExternalTab() : null);
+    const openUrl = (url: string) => (pendingTab ? pendingTab.open(url) : openExternalTabNow(url));
     try {
       const r = await oauthStart.mutateAsync({ pluginId: p.id, instanceUrl });
       if (r.kind === "local") {
+        pendingTab?.cancel();
         await qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
         return true;
       }
       if (r.kind === "device_flow") {
-        // GitHub-style: show the user_code in a dedicated dialog,
-        // pre-open the verification URL with code embedded if present.
-        const verifyUrl = (r as unknown as { verification_uri?: string })
-          .verification_uri;
-        const verifyUrlComplete = (r as unknown as {
-          verification_uri_complete?: string;
-        }).verification_uri_complete;
-        const userCode = (r as unknown as { user_code?: string }).user_code;
+        // GitHub-style: open the verification page right away (preferring
+        // verification_uri_complete when supplied, otherwise verification_uri
+        // so providers like GitHub that omit the complete URI still open the
+        // browser) and show the user_code dialog so the user can enter it.
+        const verifyUrl = r.verification_uri || r.open_url || "";
+        const verifyUrlComplete = r.verification_uri_complete || null;
+        const userCode = r.user_code || "";
         if (!verifyUrl || !userCode) {
+          pendingTab?.cancel();
           setConnectFailure(translate("plugins_view.err_session_failed"));
           return false;
-        }
-        // Auto-open the pre-filled verify URL if available; user lands
-        // on the consent page with the code already typed in. Awaited so the
-        // bridge dispatch happens before the dialog paints; when it reports
-        // failure the dialog's manual link + retry button take over.
-        if (verifyUrlComplete) {
-          await openExternalUrl(verifyUrlComplete);
         }
         setDeviceSession({
           flowId: r.flow_id,
@@ -387,12 +404,14 @@ export function PluginsView({
           pluginName: p.name,
           userCode,
           verificationUri: verifyUrl,
-          verificationUriComplete: verifyUrlComplete ?? null,
+          verificationUriComplete: verifyUrlComplete,
           expiresAtMs: r.expires_at_ms,
         });
+        await openUrl(verifyUrlComplete || verifyUrl);
         return true;
       }
       if (!r.open_url) {
+        pendingTab?.cancel();
         setConnectFailure(translate("plugins_view.err_signin_page_unavailable"));
         return false;
       }
@@ -401,7 +420,7 @@ export function PluginsView({
       // Connected as soon as the callback lands. Only show OAuthRedirectDialog
       // when the browser could not be launched (headless host / blocked popup)
       // so the user still gets a copyable link and manual retry button.
-      const opened = await openExternalUrl(r.open_url);
+      const opened = await openUrl(r.open_url);
       if (opened) {
         startBackgroundOAuthFlow({
           flowId: r.flow_id,
@@ -419,6 +438,7 @@ export function PluginsView({
       }
       return true;
     } catch (e) {
+      pendingTab?.cancel();
       const code = e instanceof Error ? e.message : "connect_failed";
       const messages: Record<string, string> = {
         denied: translate("plugins_view.err_denied"),
@@ -432,6 +452,8 @@ export function PluginsView({
       // note) and is shown verbatim instead of a generic fallback.
       setConnectFailure(messages[code] ?? code);
       return false;
+    } finally {
+      pendingTab?.cancel();
     }
   };
 
@@ -463,7 +485,7 @@ export function PluginsView({
     });
   };
 
-  const handleConnect = async (p: Plugin) => {
+  const handleConnect = async (p: Plugin, opts?: { autoOpenPat?: boolean }) => {
     setConnectFailure(null);
     if (p.unavailableReason) return;
     if (p.authMode === "instance_browser") {
@@ -471,6 +493,15 @@ export function PluginsView({
       return;
     }
     if (p.authMode === "pat_paste") {
+      const tokenUrl =
+        typeof p.authConfig.token_creation_url === "string"
+          ? safeTabHttpUrl(p.authConfig.token_creation_url)
+          : null;
+      const autoOpenPat = opts?.autoOpenPat ?? true;
+      const isBuiltIn = !p.fromMarketplace && !p.selfUploaded;
+      if (tokenUrl && autoOpenPat && isBuiltIn) {
+        void openExternalTabNow(tokenUrl);
+      }
       setConnectingPlugin(p);
       return;
     }
@@ -532,7 +563,7 @@ export function PluginsView({
       qc.setQueryData<CatalogResponse>(["marketplace-plugins"], fresh);
       const found = fresh.plugins.map(adapt).find((p) => p.id === pluginId);
       if (found) {
-        await handleConnect(found);
+        await handleConnect(found, { autoOpenPat: false });
         return;
       }
     } catch {
@@ -648,7 +679,7 @@ export function PluginsView({
           plugin={pkceSetupPlugin}
           ownClientOpen={pkceOwnClient}
           onClose={() => setPkceSetupPlugin(null)}
-          onProceed={() => startOAuthFlow(pkceSetupPlugin)}
+          onProceed={(tab) => startOAuthFlow(pkceSetupPlugin, undefined, tab)}
           onUseFallback={
             pkceSetupPlugin.fallbackAuth
               ? () => {

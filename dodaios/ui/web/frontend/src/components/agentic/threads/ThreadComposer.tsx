@@ -26,7 +26,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { defaultHarness, rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
+import { defaultHarness, rememberPick, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
 import { asDraft } from "./sentDraft";
 import { usePromptRecall } from "./usePromptRecall";
 import { mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
@@ -52,6 +52,7 @@ import {
 } from "../sidePanel/browser/browserAnnotations";
 import { QuestionPanel, useOpenQuestion } from "./ThreadQuestionPanel";
 import { ThreadCloudShortcut } from "./ThreadHandoff";
+import { subscribeThreadDraft, threadDrafts as drafts } from "./threadDraftText";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -59,9 +60,6 @@ import { ThreadCloudShortcut } from "./ThreadHandoff";
  * runner, never a provider id: the Claude row is "claude-api" run by "claude-cli".
  */
 const STEERABLE_RUNNERS = new Set(["claude-cli", "glm-cli"]);
-
-/** Draft text per thread, so switching threads never loses a half-written message. */
-const drafts = new Map<string, string>();
 
 /** The other threads named in each draft (dragged in from the sidebar), by thread key. */
 const draftMentions = new Map<string, ThreadMention[]>();
@@ -277,7 +275,7 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
   // Build goes to the mode the permission pill shows now; the card's own mode
   // is what it showed when the plan was finished.
   const buildMode = (draft.permissionMode === "plan" ? planReturnMode(draft, provider) : draft.permissionMode) || turn.plan.buildMode;
-  const mode = provider?.permission_modes?.find((row) => row.id === buildMode);
+  const mode = [...(provider?.permission_modes ?? []), ...(provider?.other_modes ?? [])].find((row) => row.id === buildMode);
   const buildHint = mode ? fill(t("ide_threads.build_switches"), { mode: mode.label }) : t("ide_threads.build_starts");
   const decide = async (decision: PlanDecision) => {
     if (sending) return;
@@ -501,6 +499,7 @@ export function ThreadComposer({
     setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
+    return subscribeThreadDraft((key, text) => { if (key === threadKey) setValueState(text); });
   }, [threadKey]);
 
   // The server owns the pause: a reloaded page shows a queue Stop paused as paused.
@@ -834,7 +833,7 @@ export function ThreadComposer({
   const pick = async (patch: Partial<Pick<ComposerDraft, "provider" | "model" | "effort" | "speed" | "permissionMode">>) => {
     const store = chat.getState();
     await store.setDraft(patch);
-    rememberSeat(chat.getState().draft);
+    rememberPick(chat.getState(), patch);
   };
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
@@ -950,7 +949,7 @@ export function ThreadComposer({
               onOpen={() => chat.getState().refreshCatalog()}
               onPick={(nextProvider, model) => {
                 if (started && activeSessionId && !working && nextProvider !== draft.provider) {
-                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberPick(chat.getState(), {}));
                 } else {
                   void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
                 }

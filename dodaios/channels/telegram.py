@@ -32,12 +32,21 @@ from uuid import UUID, uuid4
 
 from dodaios.channels.base import (
     FIRST_CONTACT_PAIRING_WINDOW_S,
+    ONE_OWNER,
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
+    message_time,
+    pairing_seconds_left,
     sent_in_pairing_window,
 )
-from dodaios.channels.chat_text import readable_text, telegram_html, without_fences
+from dodaios.channels.chat_text import (
+    message_text,
+    readable_text,
+    request_text,
+    telegram_html,
+    without_fences,
+)
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
@@ -78,22 +87,6 @@ class _Held:
     message: ChannelMessage
     album: str
     timer: asyncio.Task[None] | None = None
-
-
-def _sent_at(message: Any) -> float | None:
-    """When Telegram says the message was sent (epoch seconds), or ``None``."""
-    stamp = getattr(message, "date", None)
-    if isinstance(stamp, bool):
-        return None
-    if isinstance(stamp, (int, float)):
-        return float(stamp)
-    to_epoch = getattr(stamp, "timestamp", None)
-    if not callable(to_epoch):
-        return None
-    try:
-        return float(to_epoch())
-    except (OverflowError, OSError, ValueError):  # a date no clock can hold is no date
-        return None
 
 
 def _safe_error(exc: BaseException, token: str | None = None) -> str:
@@ -244,11 +237,6 @@ class TelegramChannel:
                 "Install via: pip install 'python-telegram-bot>=22,<23'"
             ) from exc
 
-        # python-telegram-bot polls through httpx, which logs every request URL
-        # at INFO — and every Bot API URL carries the token.
-        from dodaios.core.redact import redact_logger
-
-        redact_logger("httpx")
         await self._validate_token(token)
 
         failure: str | None = None
@@ -296,6 +284,8 @@ class TelegramChannel:
 
         self._started = True
         log.info("TelegramChannel started (bot=@%s)", self._bot_username)
+        if len(self._cfg.allowed_user_ids) > 1:
+            log.info(ONE_OWNER, "TelegramChannel")
 
     async def stop(self) -> None:
         if not self._started:
@@ -428,7 +418,8 @@ class TelegramChannel:
                 return
 
             told = str(getattr(user, "language_code", "") or "")
-            if told and getattr(getattr(msg_obj, "chat", None), "type", "") == "private":
+            is_owner = self._is_owners_chat(msg_obj.chat, user_id)
+            if told and is_owner:
                 # The owner's Telegram language words their approval requests.
                 self.owner_language = told
             friend = await self._resolve_friend(chat_id, user)
@@ -443,6 +434,9 @@ class TelegramChannel:
                     "telegram_user_id": user_id,
                     "telegram_username": getattr(user, "username", None),
                     "telegram_language": getattr(user, "language_code", None),
+                    # The owner's private chat: only this one may reach the
+                    # owner's own conversation (channels/chat_bridge.py).
+                    "telegram_owner": is_owner,
                     "friend_id": str(friend.id) if friend else None,
                     "friend_display_name": friend.display_name if friend else None,
                 },
@@ -541,6 +535,11 @@ class TelegramChannel:
                 out.append(ChannelMedia(kind=kind, name=name, data=data, mime=mime))  # type: ignore[arg-type]
         return tuple(out)
 
+    @property
+    def telegram_config(self) -> TelegramConfig:
+        """The settings this channel runs with; its allowlist names the owner."""
+        return self._cfg
+
     def _is_allowed(self, update: Any) -> bool:
         msg = update.message
         if msg is None or msg.from_user is None:
@@ -553,12 +552,10 @@ class TelegramChannel:
         if chat_type == "private":
             return user_id in self._cfg.allowed_user_ids
 
-        if self._cfg.group_policy == "disabled":
-            return False
-        if (
-            self._cfg.group_policy == "allowlist"
-            and chat.id not in self._cfg.allowed_chat_ids
-        ):
+        # Only "open" opens the door; a misspelt policy shuts it.
+        policy = self._cfg.group_policy
+        listed = policy == "allowlist" and chat.id in self._cfg.allowed_chat_ids
+        if policy != "open" and not listed:
             return False
 
         if self._cfg.require_mention and self._bot_username:
@@ -567,6 +564,11 @@ class TelegramChannel:
                 return False
 
         return True
+
+    def _is_owners_chat(self, chat: Any, user_id: int | None) -> bool:
+        """The private chat of the one owner: the first allowed user."""
+        private = getattr(chat, "type", "private") == "private"
+        return private and user_id is not None and user_id in self._cfg.allowed_user_ids[:1]
 
     def _unclaimed(self) -> bool:
         """Whether the allowlist is still empty and open to a first-contact claim."""
@@ -602,7 +604,7 @@ class TelegramChannel:
         except (TypeError, ValueError):
             return False
 
-        if time.monotonic() > self._pairing_closes_at:
+        if pairing_seconds_left(self._pairing_closes_at, self._pairing_opened_at) < 0:
             if not self._pairing_closed_logged:
                 self._pairing_closed_logged = True
                 log.warning(
@@ -613,7 +615,8 @@ class TelegramChannel:
                 )
             return False
 
-        if not sent_in_pairing_window(self._pairing_opened_at, _sent_at(msg)):
+        sent_at = message_time(getattr(msg, "date", None))
+        if not sent_in_pairing_window(self._pairing_opened_at, sent_at):
             if not self._pairing_stale_logged:
                 self._pairing_stale_logged = True
                 log.warning(
@@ -622,11 +625,12 @@ class TelegramChannel:
                 )
             return False
 
-        self._cfg.allowed_user_ids.append(user_id)
         try:
             from dodaios.core.config_writer import add_telegram_allowed_user_id
 
-            add_telegram_allowed_user_id(user_id)
+            if add_telegram_allowed_user_id(user_id) is False:
+                log.warning("Telegram first-user pairing refused: the saved bot has an owner")
+                return False
         except Exception as exc:  # noqa: BLE001
             log.warning(
                 "Telegram first-user pairing could not be persisted "
@@ -634,6 +638,7 @@ class TelegramChannel:
                 user_id,
                 exc,
             )
+        self._cfg.allowed_user_ids.append(user_id)
         log.info("Telegram first-user pairing: user_id=%s allowed", user_id)
         return True
 
@@ -715,7 +720,7 @@ class TelegramChannel:
         except (TypeError, ValueError):
             log.warning("Invalid telegram_chat_id: %r — drop", chat_id_raw)
             return
-        await self._send_text(chat_id, msg.content, language="en")
+        await self._send_text(chat_id, msg.content, language="en", metadata=msg.metadata)
 
     async def broadcast_event(self, event: Event) -> None:
         """No-op: Telegram routing goes through InflightMap, not broadcast."""
@@ -737,7 +742,7 @@ class TelegramChannel:
 
         # The whole command or diff, as it will run: read, not spoken, and in
         # a code block, escaped for Telegram's HTML and nothing else.
-        cleaned = readable_text(text)
+        cleaned = request_text(text)
         if not cleaned:
             return None
         keyboard = InlineKeyboardMarkup(
@@ -773,7 +778,10 @@ class TelegramChannel:
             return
         try:
             await self._app.bot.edit_message_text(
-                chat_id=chat_id, message_id=message_id, text=text, reply_markup=None
+                chat_id=chat_id,
+                message_id=message_id,
+                text=readable_text(text),
+                reply_markup=None,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("Telegram edit_message failed: %s", _safe_error(exc))
@@ -820,11 +828,13 @@ class TelegramChannel:
         except Exception as exc:  # noqa: BLE001
             log.debug("Telegram callback edit failed: %s", _safe_error(exc))
 
-    async def _send_text(self, chat_id: int, text: str, *, language: str) -> None:
+    async def _send_text(
+        self, chat_id: int, text: str, *, language: str, metadata: dict[str, Any] | None = None
+    ) -> None:
         if self._app is None:
             log.debug("TelegramChannel send aborted: not started")
             return
-        cleaned = readable_text(text)
+        cleaned = message_text(text, metadata or {})
         if not cleaned:
             log.debug("TelegramChannel send aborted: nothing to send")
             return
@@ -857,7 +867,7 @@ class TelegramChannel:
             if key == "timestamp_ns":
                 continue
             text_lines.append(f"- {key}: {value}")
-        text = "\n".join(text_lines)
+        text = readable_text("\n".join(text_lines))
         try:
             await self._app.bot.send_message(
                 chat_id=chat_id, text=text, parse_mode="Markdown"

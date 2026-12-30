@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 _NO_BACKEND_MSG = (
     "No input backend importable on this host: neither pynput nor pyautogui "
     "is installed. Install the desktop extras "
-    "(pip install 'personal-jarvis[desktop]')."
+    "(pip install 'dodaios[desktop]')."
 )
 
 
@@ -241,15 +241,17 @@ class PosixActuator(Actuator):
             raise RuntimeError(
                 "cursor moved after landing verification; refusing to click",
             )
-        if sys.platform == "darwin":
-            self._quartz_click(current, b, double=double)
-            return
-        if self._mouse is not None:
-            self._mouse.click(self._buttons[b], 2 if double else 1)
-        else:
-            self._pyautogui.click(
-                clicks=2 if double else 1, button=b,
-            )
+        from dodaios.platform.self_input import synthetic_input  # noqa: PLC0415
+
+        with synthetic_input():  # a dictation shortcut can sit on a mouse button
+            if sys.platform == "darwin":
+                self._quartz_click(current, b, double=double)
+            elif self._mouse is not None:
+                self._mouse.click(self._buttons[b], 2 if double else 1)
+            else:
+                self._pyautogui.click(
+                    clicks=2 if double else 1, button=b,
+                )
 
     def drag(
         self, x1: int, y1: int, x2: int, y2: int, *, duration_s: float = 0.4,

@@ -16,20 +16,14 @@ import { useCallback, useContext, useEffect, useSyncExternalStore } from "react"
 import { QueryClientContext, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { MentionPlugin } from "./chat/mentionItems";
 
-import type { AgentApprovalMode, AgentRuntime, BrowserMode, Checkpoint, SocietyAgentRow } from "@/lib/societyApi";
+import type { AgentApprovalMode, BrowserMode, Checkpoint, SocietyAgentRow } from "@/lib/societyApi";
 import type { CompanionAppearance } from "./companion/appearance";
-import type { WaitingReason } from "./roster/rosterPreview";
-import { useCreateAgentDialog } from "./create/createAgentStore";
 
 import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
-import { societyChatGroupsQuery } from "@/lib/societyChatGroups";
 import { useEventStore } from "@/store/events";
 import { translate } from "@/i18n";
 
 import { PALETTE_PRESETS, resolvePalette, type FigureRecipe } from "./figures/figureRecipe";
-import { SAMPLE_ROSTER } from "./mockRoster";
-import { beginRetirement, retirementRunning, retirementStageMounted } from "./world/retireStore";
-import { announceSpawn } from "./world/spawnStore";
 
 /** The create dialog named an agent that already exists. */
 export class AgentNameTaken extends Error {
@@ -39,24 +33,13 @@ export class AgentNameTaken extends Error {
   }
 }
 
-/** Hermes / OpenClaw cannot drive the chosen provider (422
- *  `runtime_provider_unsupported`); the UI shows its own translated sentence. */
-export class RuntimeProviderUnsupported extends Error {
-  constructor(detail: string) {
-    super(detail);
-    this.name = "RuntimeProviderUnsupported";
-  }
-}
-
-/** The error a failed society request stands for: a typed one when the
- *  backend names a reason the UI explains itself, else its detail text. */
+/** The error a failed society request stands for: the backend's detail text. */
 export function requestError(body: { detail?: unknown } | null, fallback: string): Error {
   const reason = body?.detail;
   if (typeof reason === "string") return new Error(reason);
   if (reason && typeof reason === "object") {
-    const typed = reason as { reason?: unknown; detail?: unknown };
-    const text = typeof typed.detail === "string" ? typed.detail : fallback;
-    return typed.reason === "runtime_provider_unsupported" ? new RuntimeProviderUnsupported(text) : new Error(text);
+    const { detail } = reason as { detail?: unknown };
+    return new Error(typeof detail === "string" ? detail : fallback);
   }
   return new Error(fallback);
 }
@@ -146,8 +129,6 @@ export interface SocietyAgent {
   browserMode?: BrowserMode;
   /** Sites its browser may open; empty = no restriction. */
   browserAllowedDomains?: string[];
-  /** The agent loop that runs its turns (docs/agent-runtimes.md); absent = Jarvis. */
-  runtime?: AgentRuntime;
   /** The character: archetype, base, parts, palette. null = the palette tile. */
   figure: FigureRecipe | null;
   palette: AgentPalette;
@@ -185,19 +166,19 @@ export interface SocietyAgent {
 }
 
 /** Why an agent waits on the person (the society payload's `waiting_reason`). */
-export type { WaitingReason };
+/** Why an agent waits on the person (society agent payload `waiting_reason`). */
+export interface WaitingReason {
+  kind: "question" | "approval" | "credential" | "proposal";
+  summary: string;
+  sessionId?: string;
+  refId?: string;
+}
 
 export interface RosterData {
   agents: SocietyAgent[];
   /** True while rows come from the sample roster rather than society.db. */
   sample: boolean;
 }
-
-/**
- * Sample rows retired in this window. The sample roster is a frozen module
- * constant, so a retirement there is remembered here instead of mutating it.
- */
-const RETIRED_SAMPLE = new Set<string>();
 
 // ---------------------------------------------------------------------------
 // row ↔ agent
@@ -279,7 +260,6 @@ export function rowToAgent(row: SocietyAgentRow): SocietyAgent {
     executionEnvironment: row.execution_environment ?? "local",
     browserMode: row.browser_mode ?? "own",
     browserAllowedDomains: row.browser_allowed_domains ?? [],
-    runtime: row.runtime ?? "jarvis",
     effort: row.effort,
     figure,
     palette: paletteFor(figure),
@@ -364,39 +344,6 @@ function patchRoster(
   void client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
 }
 
-/** A list this fresh is not asked for again by `warmSocietyLists`. */
-const WARM_FRESH_MS = 2_000;
-
-/**
- * Load the roster and the teams ahead of the views that show them.
- *
- * The Agents section starts some twenty requests when it mounts and a browser
- * sends six at a time to one host, so the two lists, asked last, waited over a
- * second for answers that take milliseconds: new agents were missing and every
- * team member stood alone until then. Asked here (at app start and on the
- * switch to the section, before it renders) both are there for its first paint.
- */
-export async function warmSocietyLists(client: QueryClient): Promise<void> {
-  // A refetch mid-ceremony would delete the figure being carried to the mine.
-  if (retirementRunning()) return;
-  const rosterQuery = {
-    queryKey: ROSTER_QUERY_KEY,
-    queryFn: () => fetchSocietyRoster(client.getQueryData<RosterData>(ROSTER_QUERY_KEY)),
-    staleTime: WARM_FRESH_MS,
-  };
-  const teams = () => client.prefetchQuery({ ...societyChatGroupsQuery, staleTime: WARM_FRESH_MS });
-  // The sample roster has no teams; a roster known to be real asks for both at once.
-  const known = client.getQueryData<RosterData>(ROSTER_QUERY_KEY);
-  if (known && !known.sample) {
-    await Promise.all([client.prefetchQuery(rosterQuery), teams()]);
-    return;
-  }
-  // A warm-up never waits on a backend that is down: the view's own query retries.
-  await client.prefetchQuery(rosterQuery);
-  const roster = client.getQueryData<RosterData>(ROSTER_QUERY_KEY);
-  if (roster && !roster.sample) await teams();
-}
-
 /** Legacy roster rows keep their stored IDs while the lead uses the public name. */
 export function withLeadName(data: RosterData, assistantName: string): RosterData {
   const resolved = assistantName.trim();
@@ -417,9 +364,7 @@ export function useSocietyRoster(enabled = true) {
     enabled,
     select,
     staleTime: 15_000,
-    // A refetch mid-ceremony would delete the figure being carried to the
-    // mine out from under the animation; the commit invalidates instead.
-    refetchInterval: () => (retirementRunning() ? false : 30_000),
+    refetchInterval: 30_000,
   });
 }
 
@@ -478,23 +423,12 @@ export function useSocietyCapabilities(enabled = true, mentionOpen = false) {
     retryInventory: () => { void refetch(); void plugins.refetch(); } };
 }
 
-/**
- * Every plus in the society: opens the "new agent" dialog (name, runtime,
- * companion) and settles with the created agent. Closing the dialog rejects
- * with `CreateAgentCancelled` (`isCreateCancelled`), which is not an error.
- */
-export function useQuickCreateAgent() {
-  return useCallback(() => useCreateAgentDialog.getState().request(), []);
-}
-
 /** What the create dialog sends; every field may be left out. */
 export interface NewAgentChoice {
   executionEnvironment?: "local" | "sandbox";
   /** Empty = a placeholder name; the agent proposes its own in its first chat. */
   name?: string;
-  /** Fixed for the agent's life (docs/agent-runtimes.md). */
-  runtime?: AgentRuntime;
-  /** Required for Hermes / OpenClaw; empty on Jarvis = the last chat seat. */
+  /** Empty = the last chat seat. */
   provider?: string;
   model?: string;
   /** The subscription login, or a reserved access value on a dual row
@@ -518,7 +452,6 @@ export function useCreateSocietyAgent() {
     const body: Record<string, unknown> = { tier: "specialist" };
     if (choice.executionEnvironment) body.execution_environment = choice.executionEnvironment;
     if (choice.name?.trim()) body.name = choice.name.trim();
-    if (choice.runtime && choice.runtime !== "jarvis") body.runtime = choice.runtime;
     if (choice.provider) {
       body.provider = choice.provider;
       if (choice.model) body.model = choice.model;
@@ -536,8 +469,6 @@ export function useCreateSocietyAgent() {
     }
     const created = (await res.json()) as { agent: SocietyAgentRow; created?: boolean };
     if (created.created === false) throw new AgentNameTaken();
-    // The island owes this row an entrance: it walks out of the foundry.
-    announceSpawn(created.agent.agent_id);
     const agent = rowToAgent(created.agent);
     patchRoster(client, (agents) => [...agents.filter((a) => a.agentId !== agent.agentId), agent]);
     return agent;
@@ -565,70 +496,11 @@ export function useResolveProposal() {
   );
 }
 
-/**
- * Edit an agent's standing instructions (`PATCH /api/society/agents/{id}` with
- * the description only). The route keeps the focus and approval rules the
- * agent earned in its chat.
- */
-export function useUpdateAgentDescription() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, description: string): Promise<void> => {
-      const sample = SAMPLE_ROSTER.includes(agent);
-      if (!sample) {
-        const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ description }),
-        });
-        if (!res.ok) throw new Error(`description ${res.status}`);
-      } else {
-        agent.description = description;
-      }
-      await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
-/** The identity an `identity` proposal replaced, as its outcome card carries it. */
-export interface PreviousIdentity {
-  name: string;
-  title: string;
-  description: string;
-  focus: string[];
-  /** Present when the identity also wrote derived approval rules. */
-  approval_rules?: { require_approval: string[]; always_allow: string[] };
-}
-
-/**
- * Undo an applied `identity` proposal: write the previous name, title,
- * description, focus and approval rules back. The explicit focus keeps the route from
- * re-deriving one from the restored text.
- */
-export function useRestoreIdentity() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agentId: string, previous: PreviousIdentity): Promise<void> => {
-      const res = await fetch(`/api/society/agents/${encodeURIComponent(agentId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(previous),
-      });
-      if (!res.ok) throw new Error(`identity ${res.status}`);
-      await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
 /** Persist the roster choice and re-seat its canonical chat without losing history. */
 export function useUpdateAgentModel() {
   const client = useQueryClient();
   return useCallback(async (agentId: string, choice: {
     provider: string; model: string; effort: string; account_id: string;
-    /** Switch the agent loop with the model; omitted keeps the current one. */
-    runtime?: AgentRuntime;
   }) => {
     const res = await fetch(`/api/society/agents/${encodeURIComponent(agentId)}/model`, {
       method: "POST",
@@ -636,7 +508,7 @@ export function useUpdateAgentModel() {
       body: JSON.stringify(choice),
     });
     if (!res.ok) {
-      // A 422 explains itself; a runtime that cannot drive the provider is typed.
+      // A 422 explains itself.
       throw requestError((await res.json().catch(() => null)) as { detail?: unknown } | null, `HTTP ${res.status}`);
     }
     const body = await res.json() as { agent: SocietyAgentRow };
@@ -647,255 +519,6 @@ export function useUpdateAgentModel() {
     } : previous);
     await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
   }, [client]);
-}
-
-/** The knobs the card lets a person turn after the agent exists. */
-export interface AgentLimits {
-  /** 0 means no cap — the scheduler skips the budget gate entirely. */
-  dailyBudgetUsd: number;
-  permissionCeiling: PermissionCeiling;
-  approvalMode?: AgentApprovalMode | null;
-  maxConcurrentRuns: number;
-}
-
-/**
- * Change what the agent is allowed to spend, decide and run at once.
- *
- * All three are enforced — the budget by `society/scheduler`, the ceiling by
- * `society/approvals.decide`, the concurrency by the scheduler's run count —
- * and all three were settable only at creation, behind the Advanced
- * disclosure, and never afterwards (maintainer, 2026-09-03). `PATCH` has
- * always accepted them; nothing was calling it with them.
- *
- * The description is deliberately NOT sent along: the route re-derives focus
- * whenever a title or description arrives, so a budget edit must not carry
- * prose with it.
- */
-export function useUpdateAgentLimits() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, limits: AgentLimits): Promise<void> => {
-      const sample = SAMPLE_ROSTER.includes(agent);
-      const body = {
-        daily_budget_usd: Math.max(0, limits.dailyBudgetUsd),
-        permission_ceiling: limits.permissionCeiling,
-        ...(limits.approvalMode ? { approval_mode: limits.approvalMode } : {}),
-        max_concurrent_runs: Math.max(1, Math.round(limits.maxConcurrentRuns)),
-      };
-      if (!sample) {
-        const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) throw new Error(`limits ${res.status}`);
-      } else {
-        agent.dailyBudgetUsd = body.daily_budget_usd;
-        agent.permissionCeiling = body.permission_ceiling;
-        if (limits.approvalMode) agent.approvalMode = limits.approvalMode;
-        agent.maxConcurrentRuns = body.max_concurrent_runs;
-      }
-      await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
-/**
- * Any subset of the fields the agent pane edits after creation. Each maps onto
- * one `PATCH /api/society/agents/{id}` field; the roster validators
- * (`society/roster.py::_coerce`) stay the only judge of what is allowed.
- */
-export interface AgentConfigPatch {
-  name?: string;
-  title?: string;
-  description?: string;
-  grantMode?: GrantMode;
-  toolGrants?: string[];
-  focus?: string[];
-  denies?: string[];
-  approvalMode?: AgentApprovalMode;
-  permissionCeiling?: PermissionCeiling;
-  approvalRules?: ApprovalRules;
-  dailyBudgetUsd?: number;
-  maxConcurrentRuns?: number;
-  browserMode?: BrowserMode;
-  browserAllowedDomains?: string[];
-}
-
-/** The wire body for a config patch: only the keys that are set, in snake case. */
-export function agentConfigBody(patch: AgentConfigPatch): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
-  if (patch.name !== undefined) body.name = patch.name;
-  if (patch.title !== undefined) body.title = patch.title;
-  if (patch.description !== undefined) body.description = patch.description;
-  if (patch.grantMode !== undefined) body.grant_mode = patch.grantMode;
-  if (patch.toolGrants !== undefined) body.grants = patch.toolGrants;
-  if (patch.focus !== undefined) body.focus = patch.focus;
-  if (patch.denies !== undefined) body.denies = patch.denies;
-  if (patch.approvalMode !== undefined) body.approval_mode = patch.approvalMode;
-  if (patch.permissionCeiling !== undefined) body.permission_ceiling = patch.permissionCeiling;
-  if (patch.approvalRules !== undefined) {
-    body.approval_rules = {
-      require_approval: patch.approvalRules.requireApproval,
-      always_allow: patch.approvalRules.alwaysAllow,
-    };
-  }
-  if (patch.dailyBudgetUsd !== undefined) body.daily_budget_usd = Math.max(0, patch.dailyBudgetUsd);
-  if (patch.maxConcurrentRuns !== undefined) body.max_concurrent_runs = Math.max(1, Math.round(patch.maxConcurrentRuns));
-  if (patch.browserMode !== undefined) body.browser_mode = patch.browserMode;
-  if (patch.browserAllowedDomains !== undefined) body.browser_allowed_domains = patch.browserAllowedDomains;
-  return body;
-}
-
-/**
- * Save part of an agent's configuration from the agent pane. The updated row
- * goes straight into the roster cache, so the pane never flickers back to
- * the old value while the refetch runs. Sample rows change in place.
- */
-export function useUpdateAgentConfig() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, patch: AgentConfigPatch): Promise<SocietyAgent> => {
-      const body = agentConfigBody(patch);
-      if (Object.keys(body).length === 0) return agent;
-      if (SAMPLE_ROSTER.includes(agent)) {
-        Object.assign(agent, patch);
-        await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-        return agent;
-      }
-      const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        throw requestError((await res.json().catch(() => null)) as { detail?: unknown } | null, `HTTP ${res.status}`);
-      }
-      const updated = rowToAgent(((await res.json()) as { agent: SocietyAgentRow }).agent);
-      const merged = { ...updated, state: agent.state, routines: agent.routines };
-      client.setQueryData<RosterData>(ROSTER_QUERY_KEY, (prev) => prev ? {
-        ...prev,
-        agents: prev.agents.map((row) => (row.agentId === agent.agentId ? { ...merged, name: row.tier === "lead" ? row.name : merged.name } : row)),
-      } : prev);
-      void client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-      return merged;
-    },
-    [client],
-  );
-}
-
-/** Move an agent to another computer (`PATCH computer_id`); "" = this computer. */
-export function useSetAgentComputer() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, computerId: string): Promise<void> => {
-      const sample = SAMPLE_ROSTER.includes(agent);
-      if (sample) {
-        agent.computerId = computerId || null;
-      } else {
-        const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ computer_id: computerId }),
-        });
-        if (!res.ok) {
-          const detail = (await res.json().catch(() => null)) as { detail?: unknown } | null;
-          const inner = detail?.detail as { detail?: unknown } | string | undefined;
-          const message = typeof inner === "string" ? inner : typeof inner?.detail === "string" ? inner.detail : "";
-          throw new Error(message || `computer ${res.status}`);
-        }
-      }
-      await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
-/** Pause or resume an agent (`PATCH /api/society/agents/{id}`); sample rows flip locally. */
-export function useSetAgentPaused() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, paused: boolean): Promise<void> => {
-      const sample = SAMPLE_ROSTER.includes(agent);
-      if (!sample) {
-        const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ state: paused ? "paused" : "active" }),
-        });
-        if (!res.ok) throw new Error(`pause ${res.status}`);
-      } else {
-        agent.state = paused ? "paused" : "idle";
-        agent.lifecycle = paused ? "paused" : "active";
-      }
-      await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
-/**
- * Retire an agent: `DELETE /api/society/agents/{id}` archives the row, and the
- * island plays the execution (`world/retirement.ts`) before the roster is
- * refreshed and the figure leaves.
- *
- * The order matters. The deletion goes FIRST, so a refusal — the lead cannot
- * be archived, the backend is down — is an error the person sees straight
- * away, instead of a twenty-second ceremony ending in a figure that quietly
- * comes back. The roster query is invalidated only when the body is in the
- * mine; the refetch interval is paused for the same reason.
- */
-export function useRetireAgent() {
-  const client = useQueryClient();
-  return useCallback(
-    async (agent: SocietyAgent, executioner: SocietyAgent | null): Promise<void> => {
-      if (agent.tier === "lead") throw new Error("the lead cannot be retired");
-      const sample = SAMPLE_ROSTER.includes(agent);
-      if (sample) {
-        RETIRED_SAMPLE.add(agent.agentId);
-      } else {
-        const res = await fetch(`/api/society/agents/${encodeURIComponent(agent.agentId)}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
-          const detail = (await res.json().catch(() => null)) as { detail?: unknown } | null;
-          const reason =
-            detail && typeof detail.detail === "object" && detail.detail !== null
-              ? String((detail.detail as { reason?: unknown }).reason ?? res.status)
-              : String(detail?.detail ?? res.status);
-          throw new Error(`retire ${reason}`);
-        }
-      }
-      // No island on screen (the Agents ledger, the office): there is no
-      // ceremony to wait for, so the row leaves the rail now.
-      if (sample || !retirementStageMounted()) {
-        patchRoster(client, (agents) => agents.filter((a) => a.agentId !== agent.agentId));
-        if (sample) await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-        return;
-      }
-      const started = beginRetirement({
-        agentId: agent.agentId,
-        name: agent.name,
-        figure: agent.figure,
-        palette: agent.palette,
-        executionerId: executioner?.agentId ?? null,
-        commit: () => {
-          void client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-        },
-      });
-      // Another retirement already has the lead: the row is gone either way,
-      // so the roster is refreshed at once rather than waiting for a ceremony
-      // that will never run for this agent.
-      if (!started) await client.invalidateQueries({ queryKey: ROSTER_QUERY_KEY });
-    },
-    [client],
-  );
-}
-
-/** The one lead of the society (MASTERPLAN §2.5) — the agent who carries out a retirement. */
-export function findLead(agents: readonly SocietyAgent[]): SocietyAgent | null {
-  return agents.find((a) => a.tier === "lead") ?? null;
 }
 
 /**

@@ -80,10 +80,11 @@ def parse_share_message(message: object) -> ShareRequest | None:
 
 def allowed_files(paths: Sequence[str], base: Path) -> list[str]:
     """The existing regular files inside ``base``; everything else is dropped."""
-    try:
-        root = base.resolve()
-    except OSError:  # no staging folder means nothing was staged
+    from dodaios.ui.web.artifact_share import is_private_folder  # noqa: PLC0415
+
+    if not is_private_folder(base):  # nothing was staged, or not by this account
         return []
+    root = base.resolve()
     out: list[str] = []
     for raw in paths:
         try:

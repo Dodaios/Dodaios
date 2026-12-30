@@ -11,8 +11,19 @@ is what it is (``docs/folio-verification.md``, "Margins").
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Final
 
+from dodaios.folio import worth
+from dodaios.folio.decisions import (
+    STOPPED,
+    WINDOW,
+    Decision,
+    DecisionLog,
+    current,
+    rechoose,
+    replay,
+)
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 
 from . import adapters, oracles
@@ -108,6 +119,61 @@ def lot_share(trace: Trace) -> list[str]:
             f"wanted {LOT_SHARE} within {LOT_TOLERANCE}"
         ]
     return []
+
+
+def settled_by_cell(trace: Trace, project: str) -> dict[tuple[str, str, int], list[Run]]:
+    """Per kind of work, every run of it that settled, the newest first."""
+    runs, proposals = facts(trace, project)
+    found: dict[tuple[str, str, int], list[Run]] = {}
+    for run in runs:
+        proposal = proposals.get(run.proposal)
+        if proposal is not None and run.state in oracles.RUN_ENDS:
+            found.setdefault((proposal.source, proposal.kind, proposal.level), []).append(run)
+    for ended in found.values():
+        ended.sort(key=lambda r: r.updated_ms, reverse=True)
+    return found
+
+
+def _outcome(run: Run) -> str:
+    if run.state == "merged":
+        return "clean" if oracles.clean(run) else "corrected"
+    return run.state
+
+
+def _rests(ended: list[Run], moment: int) -> bool:
+    """Did the doc's rule rest this kind of work at ``moment``, from its runs settled before?"""
+    before = [run for run in ended if run.updated_ms < moment]
+    return oracles.cell_resting(
+        [_outcome(run) for run in before], [run.updated_ms for run in before], moment
+    )
+
+
+def resting_cells_never_chosen(trace: Trace) -> list[str]:
+    """A kind of work whose newest runs never merged as built rests, and nothing of it starts
+    by itself while it does: neither by the rule nor by the lot (#2346)."""
+    broken: list[str] = []
+    by_project = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
+    for start in chosen(trace):
+        ended = by_project[start.project].get(start.cell, [])
+        if _rests(ended, trace.moments[start.step]):
+            broken.append(f"step {start.step}: started {start.run} of the resting {start.cell}")
+    return broken
+
+
+def cells_rested(trace: Trace) -> int:
+    """At how many steps a kind of work rested while Folio would have started a proposal of
+    it but for that rest: the case the claim above judges (a rest nothing could start
+    anyway proves nothing)."""
+    by_project = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
+    return sum(
+        1
+        for moment, startable in zip(trace.moments, trace.startable, strict=True)
+        if any(
+            _rests(by_project[key].get(cell, []), moment)
+            for key, cells in startable.items()
+            for cell in cells
+        )
+    )
 
 
 # ------------------------------------------------------------------ rests and levels
@@ -542,3 +608,316 @@ def checks_archived_by_the_rule(trace: Trace) -> list[str]:
 def worktrees_removed(trace: Trace) -> list[str]:
     """Every run removes the worktree it made once it has ended."""
     return [f"the worktree {path} was never removed" for path in trace.leftovers]
+
+
+# ------------------------------------------------------------------ was it worth it (#2363)
+
+
+def asked_about_worth(trace: Trace) -> list[worth.Question]:
+    """Every question about worth Folio asked, the oldest first."""
+    return sorted(worth.questions(store_of(trace)), key=lambda q: (q.asked_ms, q.id))
+
+
+def worth_at_most_weekly(trace: Trace) -> list[str]:
+    """Never more than one question in seven days."""
+    asked = [q.asked_ms for q in asked_about_worth(trace)]
+    return [
+        f"a question was asked {(later - earlier) // 3_600_000} hours after the one before"
+        for earlier, later in zip(asked, asked[1:], strict=False)
+        if later - earlier < oracles.WORTH_WEEK_MS
+    ]
+
+
+def worth_counted_from_answers(trace: Trace) -> list[str]:
+    """What Folio counts per kind of goal and per cell is what the person answered; a
+    question they left unanswered is counted nowhere and ended unanswered."""
+    store = store_of(trace)
+    broken: list[str] = []
+    wanted = oracles.worth_tally(trace.answers)
+    for key in trace.keys.values():
+        counted = worth.counts(store, key, 0)
+        found = {
+            (key, f"goal:{row['kind']}"): (row["worth"], row["not_worth"])
+            for row in counted["goals"]
+            if row["answered"]
+        }
+        found.update(
+            {
+                (key, f"cell:{row['source']}/{row['kind']}/{row['level']}"): (
+                    row["worth"],
+                    row["not_worth"],
+                )
+                for row in counted["cells"]
+            }
+        )
+        mine = {topic: numbers for topic, numbers in wanted.items() if topic[0] == key}
+        if found != mine:
+            broken.append(f"{key}: Folio counted {found}, the person answered {mine}")
+    for _moment, _project, ident, _topic, said in trace.answers:
+        kept = worth.question(store, ident)
+        state = kept.state if kept is not None else "missing"
+        if not said and state != "unanswered":
+            broken.append(f"the question {ident} the person left is {state}, not unanswered")
+        if said and (state != "answered" or kept is None or kept.answer != said):
+            broken.append(f"the question {ident} was answered {said}; Folio kept it {state}")
+    return broken
+
+
+def worth_rests_kept(trace: Trace) -> list[str]:
+    """No goal of a kind the person called not worth it twice in a row opens in its
+    project while that kind rests."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for key in trace.keys.values():
+        for goal in goals(trace, key):
+            for since, until in spans.get((key, goal.kind), []):
+                if since <= goal.opened_ms < until:
+                    broken.append(
+                        f"the {goal.kind} goal {goal.id} opened while its kind rested "
+                        f"({(goal.opened_ms - since) // 3_600_000} hours into the rest)"
+                    )
+    return broken
+
+
+def worth_asks_where_least_known(trace: Trace) -> list[str]:
+    """Each question is about something that finished in the last 14 days and was never
+    asked about, of a topic with the fewest answers so far and, among those, the most
+    evenly split."""
+    broken: list[str] = []
+    asked_before: set[tuple[str, str]] = set()
+    for question in asked_about_worth(trace):
+        at = question.asked_ms
+        known = oracles.worth_tally(trace.answers, before=at)
+        found = {
+            (about, ident): oracles.worth_topic(about, what)
+            for moment, project, about, ident, what in trace.finished
+            if at - oracles.WORTH_PERIOD_MS < moment <= at and (about, ident) not in asked_before
+        }
+        projects = {(about, ident): project for _m, project, about, ident, _w in trace.finished}
+        mine = (question.about, question.ref)
+        if mine not in found:
+            broken.append(f"the question {question.id} is about nothing that could be asked")
+        else:
+            best = min(
+                oracles.worth_rank(known.get((projects[item], topic), (0, 0)))
+                for item, topic in found.items()
+            )
+            rank = oracles.worth_rank(known.get((question.project, found[mine]), (0, 0)))
+            if rank != best:
+                broken.append(
+                    f"the question {question.id} is about a topic answered {rank} "
+                    f"while one answered {best} could have been asked"
+                )
+        asked_before.add(mine)
+    return broken
+
+
+def worth_rests_follow_the_rule(trace: Trace) -> list[str]:
+    """At every step, the kinds of goal Folio held to be resting are the ones the rule
+    rests: two "not worth it" in a row, for 28 days, ended by a "worth it"."""
+    spans = oracles.worth_rests(trace.answers)
+    broken: list[str] = []
+    for step, (moment, rested) in enumerate(zip(trace.moments, trace.worth_resting, strict=True)):
+        for key, kinds in rested.items():
+            wanted = tuple(
+                sorted(
+                    kind
+                    for (project, kind), found in spans.items()
+                    if project == key and any(since <= moment < until for since, until in found)
+                )
+            )
+            if kinds != wanted:
+                broken.append(f"step {step}: Folio rested {kinds} in {key}, the rule {wanted}")
+    return broken
+
+
+# ------------------------------------------------------------------ the decision log (#2347)
+
+
+def log_of(trace: Trace) -> list[Decision]:
+    """Every decision Folio's log holds at the end of the world, the newest first."""
+    return DecisionLog(store_of(trace)).decisions()
+
+
+def decisions_logged(trace: Trace) -> list[str]:
+    """Every run Folio chose by itself left exactly one decision, none the person sealed
+    did; each holds the chosen proposal, its reason with the reason's fields, whether it
+    was drawn by lot (as the run is marked, and only for the reason ``lot``), the moment
+    of the choice, every proposal Folio admitted then in its order and place (each as the
+    store has it, with the record of its kind of work as it stood), the goals open then in
+    their projects (each as it was opened), the seed of the lot (the runs opened before),
+    and how the run ended (a held run as stopped, the run of the world's last step may
+    still be open)."""
+    broken: list[str] = []
+    store = store_of(trace)
+    log = log_of(trace)
+    by_run = {decision.run: decision for decision in log}
+    if len(by_run) != len(log):
+        broken.append(f"{len(log) - len(by_run)} runs have more than one decision")
+    proposals = {p.id: p for p in store.proposals(limit=100_000)}
+    goals = {g.id: g for g in store.goals(limit=100_000)}
+    ended = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
+    last = trace.plan.steps - 1
+    for start in trace.starts:
+        decision = by_run.pop(start.run, None)
+        if start.sealed:
+            if decision is not None:
+                broken.append(f"run {start.run} was sealed by the person and has a decision")
+            continue
+        if decision is None:
+            broken.append(f"run {start.run}, chosen by Folio at step {start.step}, has none")
+            continue
+        held = (decision.proposal, decision.project, decision.reason, decision.lot)
+        want = (start.proposal, start.project, start.reason, start.explored)
+        if held != want:
+            broken.append(f"the decision of run {start.run} holds {held}, the run was {want}")
+        if decision.lot != (decision.reason == "lot"):
+            broken.append(
+                f"the decision of run {start.run} is {decision.reason} and lot={decision.lot}"
+            )
+        broken.extend(_knew_broken(trace, start, decision, proposals, goals))
+        broken.extend(_records_broken(start, decision, ended))
+        end = STOPPED if start.outcome == "held" else start.outcome
+        if decision.outcome != end and not (decision.outcome == "" and start.step == last):
+            broken.append(
+                f"the decision of run {start.run} says it ended {decision.outcome!r}, "
+                f"it ended {end!r}"
+            )
+        run = store.run(start.run)
+        ended_ms = run.updated_ms if run is not None and decision.outcome else 0
+        if decision.ended_ms != ended_ms:
+            broken.append(
+                f"the decision of run {start.run} says it ended at {decision.ended_ms}, "
+                f"it ended at {ended_ms}"
+            )
+    broken.extend(f"run {run} has a decision but the world never started it" for run in by_run)
+    return broken
+
+
+def _knew_broken(
+    trace: Trace,
+    start: Start,
+    decision: Decision,
+    proposals: dict[str, Proposal],
+    goals: dict[str, Goal],
+) -> list[str]:
+    """Where ``decision`` does not hold what Folio knew when it chose ``start``'s run."""
+    knew = trace.knew.get(start.run)
+    if knew is None:
+        return [f"the world never read what Folio chose run {start.run} among"]
+    broken: list[str] = []
+    run = store_of(trace).run(start.run)
+    began = run.started_ms if run is not None else 0
+    if not trace.moments[start.step] < decision.at_ms < began:
+        broken.append(
+            f"the decision of run {start.run} was made at {decision.at_ms}, the step began "
+            f"at {trace.moments[start.step]} and the run opened at {began}"
+        )
+    if decision.fields != knew.fields:
+        broken.append(
+            f"the decision of run {start.run} holds the fields {decision.fields}, "
+            f"the choice gave {knew.fields}"
+        )
+    if decision.seeded != knew.opened:
+        broken.append(
+            f"the decision of run {start.run} says its lot was seeded {decision.seeded}, "
+            f"{knew.opened} runs had opened"
+        )
+    offered = tuple((item.proposal, item.place) for item in decision.offered)
+    if offered != knew.offered:
+        broken.append(
+            f"the decision of run {start.run} offers {offered}, Folio admitted {knew.offered}"
+        )
+    for item in decision.offered:
+        was = proposals.get(item.proposal)
+        stored = (item.project, item.source, item.kind, item.level, item.size, item.created_ms)
+        if was is None or stored != (
+            was.project,
+            was.source,
+            was.kind,
+            was.level,
+            was.size,
+            was.created_ms,
+        ):
+            broken.append(f"the decision of run {start.run} holds proposal {stored}")
+    held = {goal.id for goal in decision.open_goals()}
+    if held != knew.goals:
+        broken.append(
+            f"the decision of run {start.run} holds the goals {sorted(held)}, the open ones "
+            f"were {sorted(knew.goals)}"
+        )
+    for goal in decision.open_goals():
+        was_goal = goals.get(goal.id)
+        asked = (goal.project, goal.kind, goal.subject, goal.metric, goal.target, goal.span)
+        if (
+            goal.state != "open"
+            or was_goal is None
+            or (*asked, goal.unit)
+            != (
+                was_goal.project,
+                was_goal.kind,
+                was_goal.subject,
+                was_goal.metric,
+                was_goal.target,
+                was_goal.span,
+                was_goal.unit,
+            )
+        ):
+            broken.append(f"the decision of run {start.run} holds the goal {asked} {goal.state}")
+    return broken
+
+
+def _records_broken(
+    start: Start, decision: Decision, ended: dict[str, dict[tuple[str, str, int], list[Run]]]
+) -> list[str]:
+    """Where the record ``decision`` holds of a kind of work it offered is not the doc's
+    record at the moment of the choice: the runs of it that had settled by then, counted
+    per outcome, the newest :data:`.decisions.WINDOW` in order, and when the newest ended."""
+    broken: list[str] = []
+    for item in decision.offered:
+        runs = [
+            run
+            for run in ended.get(item.project, {}).get((item.source, item.kind, item.level), [])
+            if run.updated_ms < decision.at_ms
+        ]
+        outcomes = [_outcome(run) for run in runs]
+        want = (
+            {name: outcomes.count(name) for name in set(outcomes)},
+            tuple(outcomes[:WINDOW]),
+            runs[0].updated_ms if runs else 0,
+        )
+        if (item.counts, item.newest, item.last_ms) != want:
+            broken.append(
+                f"the decision of run {start.run} holds the record "
+                f"{(item.counts, item.newest, item.last_ms)} of {item.proposal}, it was {want}"
+            )
+    return broken
+
+
+def replay_reproduces(trace: Trace) -> list[str]:
+    """Folio's own rule, given what each decision stored, makes the same choice every
+    time: the proposal, the reason with its fields, and the lot, given the seed; without
+    the seed, the proposal of every decision it did not draw by lot. The replay counts
+    them so, Folio's part and the lot's apart."""
+    log = log_of(trace)
+    broken: list[str] = []
+    for decision in log:
+        again = rechoose(decision)
+        made = (decision.proposal, decision.reason, decision.fields, decision.lot)
+        if again is None or (again.proposal.id, again.reason, again.fields, again.explored) != made:
+            redone = again and (again.proposal.id, again.reason, again.fields, again.explored)
+            broken.append(f"replayed, decision {decision.n} is {redone}; it was {made}")
+        if not decision.lot and current(replace(decision, seedless=True)) != decision.proposal:
+            broken.append(f"replayed without its seed, decision {decision.n} picks another")
+    counted = replay(current, log)
+    lot = sum(1 for decision in log if decision.lot)
+    rule = len(log) - lot
+    if (counted["rule"]["decisions"], counted["rule"]["same"], counted["rule"]["agree"]) != (
+        rule,
+        rule,
+        rule,
+    ):
+        broken.append(f"the replay counts {counted['rule']} for the rule, wanted all {rule}")
+    if (counted["lot"]["decisions"], counted["lot"]["same"]) != (lot, lot):
+        broken.append(f"the replay counts {counted['lot']} for the lot, wanted all {lot}")
+    return broken

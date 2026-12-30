@@ -16,11 +16,13 @@ from dodaios.agent_chat.archived_speech import mark_archived_speech
 from dodaios.agent_chat.catalog import offers
 from dodaios.agent_chat.effort import normalize_effort
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.permissions import (
     PLAN_MODES,
-    is_permission_mode,
+    allows_more,
     ladder_key,
     normalize_permission,
+    permission_ids,
     permission_modes,
     society_mode_supported,
 )
@@ -28,9 +30,18 @@ from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
+    access_raised,
+    by_the_person,
+    mode_ladder,
+    no_more_than_own,
+    picked_access,
 )
 from dodaios.agent_chat.speed import normalize_speed
 from dodaios.agent_chat.surface_kits import kit_for
+from dodaios.agent_chat.thread_moves import HERE, target_of
+from dodaios.agent_own_mode import OWN_SETTINGS, thread_access
+from dodaios.core.app_call import BY_AGENT
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     ForkSessionBody,
@@ -41,6 +52,51 @@ from dodaios.ui.web.agent_chat_routes.models import (
 )
 
 router = APIRouter()
+
+
+def _picked_access(session: Any, ladder: str, *, in_place: bool = True) -> dict[str, str]:
+    try:
+        return picked_access(session, ladder, in_place=in_place)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+async def _keep_to_own(current: Any, ladder: str, fields: dict[str, Any]) -> None:
+    """A coding thread an agent puts on another coding agent or another computer does no more
+    there than one the agent opens there, whatever mode the change names. From now on when the
+    move still waits for the running turn."""
+    target = fields.get("computer_id") or target_of(fields.get("pending_move") or HERE)
+    source = mode_ladder(current)
+    moves = bool(target) or "provider" in fields and ladder != source
+    if not moves or current.surface != "agent" or by_the_person():
+        return
+    mode, build = fields.get("permission_mode", current.permission_mode), fields.get("build_mode")
+    if mode in PLAN_MODES and not build:
+        # What it goes back to once the plan is approved (``store.update_session``).
+        before = current.build_mode or current.permission_mode
+        build = normalize_permission(ladder, before, source=source)
+    access = {"permission_mode": str(mode), "build_mode": build or ""}
+    place = target or fields.get("computer_id", current.computer_id)
+    try:
+        kept = await asyncio.to_thread(
+            no_more_than_own, current, ladder, access, computer_id=place
+        )
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    if kept != access:
+        fields |= {**kept, "permission_ladder": ladder}
+
+
+async def _check_own_mode(runner: str, *, account_id: str = "", computer_id: str = "") -> None:
+    """Refuse a copy an agent cannot make in its own default mode, before a worktree is made."""
+    if not BY_AGENT.get():
+        return
+    try:
+        await asyncio.to_thread(
+            thread_access, runner, account_id=account_id, computer_id=computer_id
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/sessions/from-terminal", status_code=201)
@@ -66,17 +122,23 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
         vendor = clean_vendor_session(row.runner, handle.id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    session = svc.create_session(
-        provider=row.id,
-        model=term.model or "",
-        effort=term.effort or None,
-        cwd=await asyncio.to_thread(_r._validate_cwd, term.cwd(workspace.folder)),
-        permission_mode=normalize_permission(
-            ladder_key("agent", row.runner), term.permission_mode or ""
-        ),
-        account_id=term.account or "",
-        surface="agent",
-    )
+    mode = "" if term.permission_mode == OWN_SETTINGS else term.permission_mode
+    ladder = ladder_key("agent", row.runner)
+    cwd = await asyncio.to_thread(_r._validate_cwd, term.cwd(workspace.folder))
+    try:
+        session = await asyncio.to_thread(
+            svc.create_session,
+            provider=row.id,
+            model=term.model or "",
+            effort=term.effort or None,
+            cwd=cwd,
+            permission_mode=mode and normalize_permission(ladder, mode, source=ladder),
+            account_id=term.account or "",
+            surface="agent",
+            by_agent=BY_AGENT.get(),
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
     d = session.to_dict()
     d["running"] = False
@@ -111,8 +173,12 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+    await _check_own_mode(
+        mode_ladder(source), account_id=source.account_id, computer_id=source.computer_id
+    )
     cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
     checkpoint_restored = False
+    not_restored: tuple[str, ...] = ()
     worktree_branch = ""
     if body.worktree:
         await _check_fork_root(cwd)
@@ -134,12 +200,14 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
                 name,
                 start_point=checkpoint_head,
                 checkpoint_ref=checkpoint_ref,
+                run_setup=ASSISTANT_CALL_HEADER not in request.headers,
             )
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
         worktree_branch = created.branch
         checkpoint_restored = bool(checkpoint_ref)
+        not_restored = created.not_restored
     try:
         copy = await asyncio.to_thread(
             make_fork,
@@ -148,6 +216,7 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             cwd=cwd,
             title=body.title.strip() or source.title,
             up_to_turn_id=up_to_turn,
+            by_agent=BY_AGENT.get(),
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -156,6 +225,7 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     if worktree_branch:
         d["worktree_branch"] = worktree_branch
         d["checkpoint_restored"] = checkpoint_restored
+        d["not_restored"] = list(not_restored)
     await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
 
@@ -168,7 +238,7 @@ async def _check_fork_root(cwd: str) -> None:
         await asyncio.to_thread(_r._validate_cwd, str(root))
 
 
-async def _handover_worktree_cwd(cwd: str, title: str, name: str) -> str:
+async def _handover_worktree_cwd(cwd: str, title: str, name: str, *, run_setup: bool) -> str:
     from dodaios.agentic_ide import fork as worktree_fork
 
     await _check_fork_root(cwd)
@@ -176,7 +246,9 @@ async def _handover_worktree_cwd(cwd: str, title: str, name: str) -> str:
         worktree_fork.suggest_name, cwd, title or "thread"
     )
     try:
-        created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, chosen)
+        created = await asyncio.to_thread(
+            worktree_fork.create_worktree, cwd, chosen, run_setup=run_setup
+        )
     except worktree_fork.ForkError as exc:
         raise HTTPException(409, str(exc)) from exc
     return str(created.folder)
@@ -190,8 +262,7 @@ async def _apply_in_place_handover(
     model: str,
     effort: str,
     speed: str,
-    permission: str,
-    build: str,
+    access: dict[str, str],
     computer_id: str,
     cwd: str,
 ) -> Any:
@@ -200,8 +271,8 @@ async def _apply_in_place_handover(
         "model": model,
         "effort": effort,
         "speed": speed,
-        "permission_mode": permission,
-        "build_mode": build,
+        "permission_mode": access["permission_mode"],
+        "build_mode": access["build_mode"],
         "vendor_session": "",
     }
     if computer_id != source.computer_id:
@@ -211,7 +282,7 @@ async def _apply_in_place_handover(
     if provider != source.provider:
         fields["account_id"] = ""
         await svc.controls._clear_saved_native(source.session_id)
-    updated = svc.store.update_session(source.session_id, **fields)
+    updated = svc.store.update_session(source.session_id, **{**access, **fields})
     assert updated is not None
     changed = {key: getattr(updated, key) for key in fields}
     changed["vendor_session"] = ""
@@ -248,16 +319,10 @@ async def handover_session(
         source.provider, surface=source.surface, account_id=source.account_id
     )
     target_runner = _r.resolve_runner(picked, surface="agent")
-    before_ladder = ladder_key("agent", source_runner)
-    target_ladder = ladder_key("agent", target_runner)
-    permission = normalize_permission(target_ladder, source.permission_mode, source=before_ladder)
-    build = (
-        normalize_permission(target_ladder, source.build_mode, source=before_ladder)
-        if source.build_mode and permission in PLAN_MODES
-        else ""
+    access = await asyncio.to_thread(
+        _picked_access,
+        source, ladder_key("agent", target_runner), in_place=body.mode != "new_thread",
     )
-    if build in PLAN_MODES:
-        build = ""
     effort = normalize_effort(picked, body.effort) if body.effort is not None else ""
     speed = normalize_speed(body.speed)
     model = body.model.strip()
@@ -270,8 +335,14 @@ async def handover_session(
             _r.chat_working_folder, svc, source.surface, base_cwd
         )
     if body.mode == "new_thread":
+        await _check_own_mode(target_runner, computer_id=computer_id)
         cwd = (
-            await _handover_worktree_cwd(base_cwd, source.title, body.name)
+            await _handover_worktree_cwd(
+                base_cwd,
+                source.title,
+                body.name,
+                run_setup=ASSISTANT_CALL_HEADER not in request.headers,
+            )
             if body.worktree and not is_cloud_target(computer_id)
             else base_cwd
         )
@@ -283,11 +354,13 @@ async def handover_session(
             model=model,
             effort=effort,
             speed=speed,
-            permission_mode=permission,
-            build_mode=build,
+            permission_mode=access["permission_mode"],
+            build_mode=access["build_mode"],
+            permission_picked=access["permission_picked"],
             cwd=cwd,
             title=body.title.strip() or source.title,
             computer_id=computer_id,
+            by_agent=BY_AGENT.get(),
         )
     else:
         target = await _apply_in_place_handover(
@@ -297,11 +370,12 @@ async def handover_session(
             model=model,
             effort=effort,
             speed=speed,
-            permission=permission,
-            build=build,
+            access=access,
             computer_id=computer_id,
             cwd=base_cwd,
         )
+    if raised := access_raised(source, target):
+        await svc._emit(target.session_id, raised)  # noqa: SLF001 — same package boundary
 
     turn_id = ""
     if body.send_now:
@@ -331,7 +405,8 @@ async def preload_session(session_id: str, request: Request) -> dict[str, Any] |
     if session is None or session.surface != "agent":
         return None
     events = await asyncio.to_thread(svc.store.preload_events, session_id)
-    if not events:
+    # A sidebar hover must not import files. Defer legacy images to the snapshot.
+    if not events or any(has_preview_image(event) for event in events):
         return None
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
@@ -365,6 +440,8 @@ async def get_session(
     d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(request.app.state, "session_store", None)
@@ -403,7 +480,7 @@ async def list_subagents(
     session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
+    runner = _r.resolve_runner(session.provider, surface=session.surface)
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
@@ -489,7 +566,7 @@ async def get_context_window(
     session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
+    runner = _r.resolve_runner(session.provider, surface=session.surface)
     cap = context_window.capability_for_runner(runner)
     if not cap["supported"] or session.computer_id:
         return {
@@ -620,22 +697,14 @@ def _apply_provider_patch(
 
 
 def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, Any]:
-    changed = {key: getattr(session, key) for key in fields if key != "vendor_session"}
+    internal = ("vendor_session", "permission_ladder", "permission_picked")
+    changed = {key: getattr(session, key) for key in fields if key not in internal}
     if "vendor_session" in fields:
         changed["vendor_session"] = session.vendor_session or ""
     if "permission_mode" in changed:
         # Entering Plan records the mode to return to, leaving it drops that.
         changed["build_mode"] = session.build_mode
     return changed
-
-
-def _reset_acp_vendor_on_model_change(runner: str, current: Any, fields: dict[str, Any]) -> None:
-    """Clear vendor_session when an ACP runtime's model changes mid-thread."""
-    if "model" in fields and fields["model"] != current.model:
-        from dodaios.agent_chat.runner_acp import supports_runner as supports_acp_runner
-
-        if supports_acp_runner(runner):
-            fields["vendor_session"] = ""
 
 
 async def _announce_move(
@@ -666,7 +735,21 @@ def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
         raise HTTPException(status_code=409, detail="Agent chat is working")
 
 
-@router.patch("/sessions/{session_id}")
+def _only_the_person_raises(current: Any, ladder: str, *modes: str | None) -> None:
+    """An agent does not pick the mode of a coding agent, so it gives no thread more access."""
+    if current.surface != "agent" or not BY_AGENT.get():
+        return
+    before = mode_ladder(current), current.build_mode or current.permission_mode
+    # In the words the thread gets it in: "ask" is another mode of each coding agent.
+    given = [normalize_permission(ladder, mode, source=ladder) for mode in modes if mode]
+    if any(allows_more(ladder, mode, *before) for mode in given):
+        raise HTTPException(403, "Only the person gives a coding thread more access.")
+
+
+@router.patch(
+    "/sessions/{session_id}",
+    summary="Switch a chat's model, reasoning effort, speed, folder or access mode",
+)
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
 ) -> dict[str, Any]:
@@ -700,14 +783,14 @@ async def patch_session(
         fields.get("provider") or current.provider,
         surface=current.surface,
         account_id=effective_account,
-        runtime=str(getattr(current, "runtime", "") or ""),
     )
-    _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
     _patch_speed(current, body, fields)
     ladder = ladder_key(current.surface, runner)
+    _only_the_person_raises(current, ladder, body.permission_mode, body.build_mode)
     if body.permission_mode is not None:
-        if not is_permission_mode(ladder, body.permission_mode):
+        # Plan switched off: the thread goes back to its own mode, in the menu or not.
+        if body.permission_mode not in {*permission_ids(ladder), current.build_mode} - {""}:
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -723,29 +806,27 @@ async def patch_session(
                 detail=f"{runner} cannot provide an actionable approval for {body.permission_mode}",
             )
         fields["permission_mode"] = body.permission_mode
+        if (
+            body.permission_mode == current.permission_mode
+            and body.permission_mode not in PLAN_MODES
+            and "provider" not in fields
+            and by_the_person()
+        ):
+            fields["permission_picked"] = ""  # the person picks what a change of agent gave it
+        if body.build_mode or body.permission_mode not in PLAN_MODES:
+            fields["permission_ladder"] = ladder
     elif "provider" in fields:
         # A provider change folds the old mode onto the new runner's ladder
         # (a no-op on the Jarvis surface, whose ladder is the same for all),
         # read in the old ladder's words: Claude Code's "auto" is not
         # OpenCode's "auto" (full access).
-        before = ladder_key(
-            current.surface,
-            _r.resolve_runner(
-                current.provider,
-                surface=current.surface,
-                runtime=str(getattr(current, "runtime", "") or ""),
-            ),
-        )
-        fields["permission_mode"] = normalize_permission(
-            ladder, current.permission_mode, source=before
-        )
-        if current.build_mode and not body.build_mode:
-            fields["build_mode"] = normalize_permission(ladder, current.build_mode, source=before)
+        fields |= await asyncio.to_thread(_picked_access, current, ladder)
     if body.build_mode and fields.get("permission_mode", current.permission_mode) in PLAN_MODES:
         # The pill while Plan is on: where an approved plan goes on.
-        build = normalize_permission(ladder, body.build_mode)
+        build = normalize_permission(ladder, body.build_mode, source=ladder)
         if build not in PLAN_MODES:
-            fields["build_mode"] = build
+            fields |= {"build_mode": build, "permission_ladder": ladder}
+    await _keep_to_own(current, ladder, fields)
     if any(key in fields for key in ("provider", "model", "permission_mode", "account_id")):
         if fields.get("permission_mode") == "plan" and current.permission_mode not in (
             "plan",
@@ -786,6 +867,8 @@ async def patch_session(
     changed = _session_updated_payload(session, fields)
     if changed:
         await svc._emit(session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
+    if raised := access_raised(current, session):
+        await svc._emit(session_id, raised)  # noqa: SLF001 — same package boundary
     await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
@@ -795,7 +878,7 @@ async def patch_session(
     return d
 
 
-@router.delete("/sessions/{session_id}")
+@router.delete("/sessions/{session_id}", summary="Delete a chat for good")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
     if svc.store.handoffs.get(session_id):
@@ -844,7 +927,7 @@ def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
     return kwargs
 
 
-@router.post("/sessions/{session_id}/messages", status_code=202)
+@router.post("/sessions/{session_id}/messages", summary="Send a message to a chat", status_code=202)
 async def post_message(session_id: str, body: MessageBody, request: Request) -> dict[str, Any]:
     from dodaios.tasks.calendar import calendar_zone
     from dodaios.tasks.context import client_timezone
@@ -859,13 +942,19 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
     svc = await _r._async_service(request)
     if body.attachments:
         await asyncio.to_thread(_bring_files_along, svc, session_id, body.attachments)
+    author: dict[str, str] | None = None
+    if ASSISTANT_CALL_HEADER in request.headers:
+        # Not the person's words: they answer nothing that waits for the person's own.
+        from dodaios.society.roster import LEAD_AGENT_ID
+
+        author = {"agent_id": LEAD_AGENT_ID, "name": svc._assistant_name()}
     token = client_timezone.set(body.timezone)
     try:
         # A ritual's phrase typed into the assistant's conversation starts the
         # sequence the person wrote beforehand; its card is the answer, no turn.
         from dodaios.rituals import said as ritual_said
 
-        ritual_id = await ritual_said.typed(
+        ritual_id = author is None and await ritual_said.typed(
             svc, session_id, body.text, has_attachments=bool(body.attachments)
         )
         if ritual_id:
@@ -885,6 +974,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             body.text,
             body.attachments,
             overtake=body.delivery == "now",
+            author=author,
             **dispatch_kwargs,
         ):
             return {"turn_id": "", "session_id": session_id, "steered": True}
@@ -893,7 +983,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # The lead's conversation answers a message beside a turn that is
         # still working, in a side thread. A turn that only waits hands its
         # seat over instead, and the message is answered in the main thread.
-        if body.delivery != "after":
+        if body.delivery != "after" and author is None:
             side_id = await side_threads.start(
                 svc, session_id, body.text, body.attachments, check_running=True, **dispatch_kwargs
             )
@@ -902,7 +992,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(
-            svc, session_id, body.text, body.attachments, **dispatch_kwargs
+            svc, session_id, body.text, body.attachments, author=author, **dispatch_kwargs
         )
     except NoSuchSession as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc

@@ -325,6 +325,12 @@ components:
     textColor: "{colors.dark-ink-strong}"
 ---
 
+> **Superseded in part.** This is the 3.1 specification. The app's current colours,
+> type steps and fonts are in `dodaios/ui/web/frontend/src/index.css`,
+> `dodaios/ui/web/frontend/tailwind.config.ts` and [BRAND.md](../BRAND.md); where they
+> differ from this page, they win. Space Grotesk is no longer bundled, and the gates
+> listed under "Enforcement" do not exist in `scripts/ci/`.
+
 ## Overview
 
 This document specifies the **Dodaios desktop application** through
@@ -439,6 +445,17 @@ documented exception to the neutral rule), otherwise a round avatar whose hue
 is derived deterministically from the name. Never a grey placeholder, never a
 monogram on a neutral disc. Identity hues sit outside the status palette and
 are never read as state.
+
+### Composer menus
+
+Use the shared `ComposerMenu` for `/`, `@` and `$` suggestions. The Add picker
+shares its surface, headings and `MenuLine` rows. Keep the 20 px icon column
+aligned. Use the bundled mark for a known plugin, the explorer icon for a file,
+the roster portrait for a teammate and an action-specific line icon for a command.
+Follow the name with one muted, inline description. Group adjacent results under
+quiet section headings without changing keyboard order. The selected row uses a
+neutral rounded highlight across its width. Keep the full path or invocation
+available when the label is shortened.
 
 ### Selection
 

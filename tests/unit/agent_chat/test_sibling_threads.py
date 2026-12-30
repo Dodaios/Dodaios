@@ -17,11 +17,13 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat import service
 from dodaios.agent_chat.catalog import API_KEY_ACCOUNT
+from dodaios.agent_chat.mid_thread_switch import switch_session_runner
 from dodaios.agent_chat.permissions import ladder_key, mode_after_plan, permission_modes
 from dodaios.agent_chat.service import AgentChatService, resolve_runner
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agentic_ide import drops, thread_folders
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web import agentic_ide_git_routes as git_routes
 from dodaios.ui.web.agent_chat_routes import router
 
@@ -182,8 +184,21 @@ def test_a_sibling_gets_the_closest_access_and_the_person_hears_when_it_is_more(
     assert told == {
         "label": " · ".join(mode.label for mode in modes),
         "description": "\n".join(mode.description for mode in modes),
+        "modes": [mode.to_dict() for mode in modes],
         "more": said,
     }
+
+
+def test_a_sibling_that_got_more_says_so_and_keeps_the_pick(chat: Chat, repo: Path) -> None:
+    """Grok calls its mode "ask" too, but runs every tool in a chat."""
+    first = chat.first(permission_mode="default")
+    for provider, more in (("grok-build", True), ("kimi", True), ("openai-codex", False)):
+        sid = chat.ask(first, repo, provider).json()["session_id"]
+        events = chat.service.store.list_events(sid)
+        assert any(ev["payload"].get("kind") == "access_raised" for ev in events) is more, provider
+        switch_session_runner(chat.service, sid, runner="claude-api")
+        back = chat.service.store.get_session(sid)
+        assert back is not None and back.permission_mode == "default", provider
 
 
 def test_the_subscription_goes_along_only_within_one_provider(chat: Chat, repo: Path) -> None:
@@ -315,6 +330,20 @@ def test_nothing_comes_from_a_folder_of_another_project(
     assert not (Path(row.json()["cwd"]) / "secret.txt").exists()
 
 
+def test_the_apps_own_key_is_not_brought_along(
+    chat: Chat, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's data folder can lie in the project: its key files stay where they are."""
+    monkeypatch.setattr("dodaios.core.paths.user_data_dir", lambda: repo / "data")
+    key = repo / "data" / "mobile" / "vapid.json"
+    key.parent.mkdir(parents=True)
+    key.write_text("made up", encoding="utf-8")
+    item = {"reference": "@data/mobile/vapid.json", "folder": str(repo)}
+    answer = chat.ask(chat.first(), repo, "openai-codex", attachments=[item])
+    assert answer.status_code == 409 and "secret of the app" in answer.json()["detail"]
+    assert chat.sent == []
+
+
 def test_no_link_leads_a_copy_in_or_out(chat: Chat, repo: Path, secret: Path) -> None:
     first = chat.first()
     (repo / "out.txt").symlink_to(secret / "secret.txt")
@@ -372,6 +401,10 @@ def test_every_worktree_gets_the_projects_setup(chat: Chat, repo: Path) -> None:
     sibling = chat.ask(chat.first(), repo, "openai-codex").json()["cwd"]
     for folder in (switched, sibling):
         assert git(Path(folder), "config", "--worktree", "setup.ran") == "yes"
+    # Only the person starts a repository's own scripts.
+    chat.http.headers[ASSISTANT_CALL_HEADER] = "1"
+    asked = chat.ask(chat.first(), repo, "openai-codex").json()["cwd"]
+    assert "setup.ran" not in git(Path(asked), "config", "--list")
 
 
 def test_a_thread_on_another_computer_gets_no_local_file(chat: Chat, repo: Path) -> None:

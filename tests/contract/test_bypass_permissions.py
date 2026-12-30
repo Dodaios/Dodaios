@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge, ChatGrant
 from dodaios.agent_chat.permissions import default_permission
 from dodaios.core.bus import EventBus
-from dodaios.core.config import JarvisConfig, SafetyConfig
+from dodaios.core.config import JarvisConfig, SafetyConfig, SafetyWhitelistConfig
 from dodaios.core.events import ActionApproved
 from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
 from dodaios.society.runtime import SocietyRuntime
@@ -31,30 +31,67 @@ def test_example_config_and_fresh_config_share_the_bypass_default():
 @pytest.mark.parametrize(
     ("runner", "mode"),
     [
-        ("claude-cli", "bypassPermissions"), ("glm-cli", "bypassPermissions"),
-        ("codex-cli", "full-access"), ("agy-cli", "skip-permissions"),
-        ("grok-cli", "bypassPermissions"), ("opencode-cli", "auto"),
-        ("kimi-cli", "auto"), ("dsh-cli", "auto"), ("cursor-cli", "auto"),
-        ("devin-cli", "bypass"), ("api", "auto"), ("jarvis", "bypass"), ("society", "bypass"),
+        ("claude-cli", "default"), ("glm-cli", "default"),
+        ("codex-cli", "auto"), ("agy-cli", "accept-edits"),
+        ("grok-cli", "default"), ("opencode-cli", "default"),
+        ("kimi-cli", "auto"), ("dsh-cli", "auto"), ("custom-cli", "auto"),
+        ("cursor-cli", "ask"), ("devin-cli", "accept-edits"),
+        ("api", "ask"), ("jarvis", "ask"), ("society", "bypass"),
     ],
 )
-def test_every_chat_runner_defaults_to_autonomous_execution(runner, mode):
+def test_every_chat_runner_defaults_to_safe_mode(runner, mode):
     assert default_permission(runner) == mode
 
 
+_BYPASS_FLAGS = frozenset({
+    "bypassPermissions",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-skip-permissions",
+    "--force",
+    "--auto",
+    "dangerous",
+})
+
+
 @pytest.mark.parametrize(
-    ("agent", "flag"),
+    ("agent", "expected_mode", "expected_args"),
     [
-        ("claude", "bypassPermissions"), ("codex", "--dangerously-bypass-approvals-and-sandbox"),
-        ("antigravity", "--dangerously-skip-permissions"), ("grok-build", "bypassPermissions"),
-        ("glm", "bypassPermissions"),
-        ("opencode", "--auto"), ("kimi", "--auto"), ("cursor", "--force"),
-        ("devin", "dangerous"),
+        ("claude", "default", ("--permission-mode", "default")),
+        ("codex", "auto", ("--sandbox", "workspace-write")),
+        ("antigravity", "accept-edits", ("--mode", "accept-edits")),
+        ("grok-build", "default", ("--permission-mode", "default")),
+        ("glm", "default", ("--permission-mode", "default")),
+        ("cursor", "ask", ("--mode", "ask")),
+        ("opencode", "", ()),
+        ("kimi", "", ()),
+        ("devin", "", ()),
     ],
 )
-def test_native_pane_launches_apply_the_default_without_a_ui_pick(agent, flag):
-    assert launch_picks.default_permission(agent)
-    assert flag in launch_picks.launch_argv(agent)
+def test_native_pane_launches_apply_safe_defaults_without_a_ui_pick(
+    agent, expected_mode, expected_args
+):
+    assert launch_picks.default_permission(agent) == expected_mode
+    argv = launch_picks.launch_argv(agent)
+    assert argv == expected_args
+    assert not (_BYPASS_FLAGS & set(argv))
+
+
+@pytest.mark.parametrize(
+    ("agent", "mode", "flag"),
+    [
+        ("claude", "bypassPermissions", "bypassPermissions"),
+        ("codex", "full-access", "--dangerously-bypass-approvals-and-sandbox"),
+        ("antigravity", "skip-permissions", "--dangerously-skip-permissions"),
+        ("grok-build", "bypassPermissions", "bypassPermissions"),
+        ("glm", "bypassPermissions", "bypassPermissions"),
+        ("opencode", "auto", "--auto"),
+        ("kimi", "auto", "--auto"),
+        ("cursor", "auto", "--force"),
+        ("devin", "bypass", "dangerous"),
+    ],
+)
+def test_native_pane_launches_honor_explicit_bypass_selection(agent, mode, flag):
+    assert flag in launch_picks.launch_argv(agent, permission_mode=mode)
 
 
 @pytest.mark.parametrize("creation", ["manual", "delegated", "template"])
@@ -177,8 +214,8 @@ async def test_tool_arguments_cannot_change_an_explicit_ask_policy():
     assert not result.success and not tool.calls
 
 
-# Security audit 2026-11-09: bypass is a standing approval for routine work,
-# never for actions that hand control of the machine to something new.
+# Actions that hand control of the machine to something new: no rule and no grant answers
+# for them, only a person or the Bypass mode a person chose.
 
 
 class _HumanOnlyTool(FakePermissionTool):
@@ -196,21 +233,26 @@ class _HumanOnlyTool(FakePermissionTool):
         ("manage-mcp-server", {"action": "enable", "name": "x", "reason": "r"}),
     ],
 )
-async def test_bypass_never_answers_for_a_human_only_action(name, args):
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+async def test_a_human_only_action_runs_unasked_in_bypass_alone(name, args, mode):
     bus = EventBus()
-    executor = ToolExecutor(bus, RiskTierEvaluator(JarvisConfig().safety), ApprovalWorkflow(bus))
+    safety = SafetyConfig(approval_mode=mode, whitelist=SafetyWhitelistConfig(commands=["*"]))
+    executor = ToolExecutor(bus, RiskTierEvaluator(safety), ApprovalWorkflow(bus))
     tool = _HumanOnlyTool(name)
     result = await asyncio.wait_for(
         executor.execute(tool, args, config_snapshot={"approval_surface": "unattended"}), 1
     )
-    assert not result.success and not tool.calls
+    assert result.success is (mode == "bypass")
+    assert [call.approved_by for call in tool.calls] == (["bypass"] if mode == "bypass" else [])
 
 
 async def test_a_human_only_action_asks_on_a_conversational_turn():
     from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL
 
     bus = EventBus()
-    executor = ToolExecutor(bus, RiskTierEvaluator(JarvisConfig().safety), ApprovalWorkflow(bus))
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")), ApprovalWorkflow(bus)
+    )
     tool = _HumanOnlyTool("dispatch_to_admin")
     result = await asyncio.wait_for(
         executor.execute(tool, {"op": {}}, config_snapshot={"voice_confirm": True}), 1
@@ -228,7 +270,7 @@ async def test_a_human_only_action_runs_after_a_person_approves_it():
     from dodaios.core.events import ActionApprovalRequired
 
     bus.subscribe(ActionApprovalRequired, person_says_yes)
-    executor = ToolExecutor(bus, RiskTierEvaluator(JarvisConfig().safety), workflow)
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")), workflow)
     tool = _HumanOnlyTool("dispatch_to_admin")
     result = await asyncio.wait_for(
         executor.execute(tool, {"op": {}}, config_snapshot={"approval_surface": "interactive"}), 2
@@ -247,11 +289,14 @@ async def test_bypass_still_covers_mcp_actions_that_only_take_access_away(action
     assert result.success and tool.calls[0].approved_by == "bypass"
 
 
-async def test_bypass_never_answers_a_plausibility_forced_confirmation(monkeypatch):
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+async def test_a_doubtful_transcript_asks_outside_bypass_alone(monkeypatch, mode):
     from types import SimpleNamespace
 
     bus = EventBus()
-    executor = ToolExecutor(bus, RiskTierEvaluator(JarvisConfig().safety), ApprovalWorkflow(bus))
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)), ApprovalWorkflow(bus)
+    )
     monkeypatch.setattr(
         executor, "_evaluate_plausibility",
         lambda tool, decision: SimpleNamespace(reason="low_confidence", require_confirmation=True),
@@ -260,4 +305,4 @@ async def test_bypass_never_answers_a_plausibility_forced_confirmation(monkeypat
     result = await asyncio.wait_for(
         executor.execute(tool, {}, config_snapshot={"approval_surface": "unattended"}), 1
     )
-    assert not result.success and not tool.calls
+    assert result.success is bool(tool.calls) is (mode == "bypass")

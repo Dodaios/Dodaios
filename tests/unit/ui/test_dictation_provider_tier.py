@@ -241,6 +241,7 @@ def test_active_polish_translates_a_family_id_into_a_card_id(monkeypatch) -> Non
     monkeypatch.setattr(
         polish_client, "family_has_key", lambda family: family.id == "openai"
     )
+    monkeypatch.setattr(polish_client, "recognition_stays_here", lambda: False)
     request = _request(dictation=_dictation())
 
     assert pr._active_polish(request) == dictation_spec_id("openai")

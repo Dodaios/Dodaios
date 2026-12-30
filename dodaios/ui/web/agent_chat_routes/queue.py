@@ -181,7 +181,11 @@ async def thread_loop(session_id: str, request: Request) -> dict[str, Any]:
     }}
 
 
-@router.post("/sessions/{session_id}/loop", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/sessions/{session_id}/loop",
+    summary="Repeat a prompt in a chat every few minutes, or stop that",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def change_loop(session_id: str, body: LoopChange, request: Request) -> dict[str, Any]:
     from sqlite3 import IntegrityError
 
@@ -189,6 +193,7 @@ async def change_loop(session_id: str, body: LoopChange, request: Request) -> di
     from dodaios.safety.stop_hold import stop_holds
     from dodaios.tasks.scheduler import TaskNotFound, TaskStateConflict
     from dodaios.tasks.schema import TERMINAL_STATES
+    from dodaios.ui.web.tasks_routes import may_lift_pause, pause_reason
 
     store, scheduler, key = await _loop_context(session_id, request)
     row = await store.schedule_summary(key)
@@ -200,16 +205,21 @@ async def change_loop(session_id: str, body: LoopChange, request: Request) -> di
             if row:
                 await scheduler.update_task(key, spec)
             else:
+                # A pause of an earlier loop here does not hold the owner's new one.
+                if may_lift_pause(request, key):
+                    stop_holds().release("routine", key)
                 await scheduler.schedule(spec)
         elif body.operation == "pause":
-            await scheduler.pause(key, owner_reason="thread-loop")
+            await scheduler.pause(key, owner_reason=pause_reason(request, key, "thread-loop"))
         elif body.operation == "resume":
-            await scheduler.resume(key, owner=True)
+            await scheduler.resume(key, owner=may_lift_pause(request, key))
         elif row:
             if row["state"] not in TERMINAL_STATES:
                 await scheduler.pause(key)
+            lift = may_lift_pause(request, key)
             await store.delete(key)
-            stop_holds().release("routine", key)
+            if lift:
+                stop_holds().release("routine", key)
     except (IntegrityError, TaskNotFound, TaskStateConflict) as exc:
         raise HTTPException(409, "Schedule changed or running") from exc
     return await thread_loop(session_id, request)

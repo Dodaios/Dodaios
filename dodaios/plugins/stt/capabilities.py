@@ -253,6 +253,12 @@ def error_text(response: Any) -> str:
     return str(text)[:2000]
 
 
+def request_failure_text(exc: Exception) -> str:
+    """Why a request got no answer. A request the HTTP library itself refused is
+    named by its type only: the library quotes the header, which is the key."""
+    return type(exc).__name__ if type(exc).__name__ == "LocalProtocolError" else str(exc)
+
+
 def log_model_fallback(
     vendor: str, requested: str, fallback: str, detail: str = ""
 ) -> None:
@@ -283,6 +289,7 @@ __all__ = [
     "RequestShape",
     "declared_shape",
     "error_text",
+    "request_failure_text",
     "is_model_rejection",
     "log_model_fallback",
     "remember_shape",

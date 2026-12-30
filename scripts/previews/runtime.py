@@ -16,17 +16,13 @@ from pathlib import Path
 
 import psutil
 
+from dodaios.core.preview_screens import preview_cache_root as cache_root
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from scripts import dev_preview
 from scripts.previews.repository import Repository, command
 
 BUILD_LOCK = threading.Lock()
 HOST = "127.0.0.1"
-
-
-def cache_root(repo: Path) -> Path:
-    key = hashlib.sha256(os.fsencode(repo.resolve())).hexdigest()[:12]
-    return Path.home() / ".cache" / "dodaios" / key
 
 
 def environment(profile: Path, slot: int) -> dict[str, str]:
@@ -65,6 +61,8 @@ def environment(profile: Path, slot: int) -> dict[str, str]:
         JARVIS_CONFIG=str(profile / "preview.toml"),
         JARVIS_BIND_HOST=HOST,
         PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
+        # The GitHub CLI finds the person's keyring without HOME; a token variable wins.
+        GH_TOKEN="preview",  # noqa: S106 - a stand-in, so `gh` never opens the keyring
         DODAIOS_PREVIEW_SLOT=str(slot),
         PYTHONUTF8="1",
     )

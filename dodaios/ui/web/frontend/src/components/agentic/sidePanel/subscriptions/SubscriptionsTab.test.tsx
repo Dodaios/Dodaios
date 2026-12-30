@@ -170,6 +170,21 @@ describe("SubscriptionsTab", () => {
     }
   });
 
+  it("lists a signed-in single login next to the others", async () => {
+    const login = (platform: string, connected: boolean) => ({
+      platform, display_name: platform.toUpperCase(), sign_in: "guided" as const, key_slot: "", key_url: "",
+      account: account(`${platform}:default`, platform, { connected, email: null }),
+    });
+    vi.mocked(fetchAgentAccounts).mockResolvedValue({
+      ...ACCOUNTS, single_logins: [login("codex", true), login("devin", false), login("kimi", true)],
+    });
+    render(<SubscriptionsTab />);
+    const groups = await screen.findAllByTestId("subscription-group");
+    expect(groups.map((group) => group.dataset.platform)).toEqual(["claude", "codex", "kimi"]);
+    fireEvent.click(within(groups[2]).getByRole("button"));
+    expect(within(groups[2]).getByTestId("subscription-usage-status").textContent).toBe("This tool does not report plan usage.");
+  });
+
   it("says so when a tool reports no usage", async () => {
     render(<SubscriptionsTab />);
     const groups = await screen.findAllByTestId("subscription-group");

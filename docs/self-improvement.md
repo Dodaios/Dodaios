@@ -113,7 +113,8 @@ message brings up (`recall_for` in `dodaios/memory/vault/runtime.py`).
 
 What the assistant should be good at is this person, not an invented one. So
 an installation builds its own recall tasks, in every learning round
-(`dodaios/rsi/bench/own/`), on a copy of the memory taken in that round:
+(`dodaios/rsi/bench/own/`), on a copy of the memory taken in that round and
+deleted when it ends:
 
 - **Questions.** For a memory, a model writes two messages the person might
   send that need exactly that memory, in the person's own language and tone
@@ -151,8 +152,10 @@ most eight calls a round, or 24 while there are fewer than 30 of the person's
 own tasks in the select split, so the first decision comes in one or two
 rounds.
 
-Forgetting reaches the tasks: when a memory is forgotten or replaced, every
-task that names it is retired and its text erased.
+Forgetting reaches the tasks: when a memory is forgotten or replaced, the next
+round retires every task that names it, whose text says it, or that was made from
+the message it was learned from, and erases the text, from the file's journal
+too. That message makes no task later either.
 
 On the maintainer's installation one run of three calls gave 24 question
 tasks from 12 memories and 6 message tasks from 8 messages, 5 of which need no
@@ -373,8 +376,9 @@ may look into the code a little less than it would for a request typed to it
 openly; both arms lose the same.
 
 **The replay's safety.** Every replay goes without the CLI's own writing
-tools (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) and shell, whatever the
-person set for their own sessions (on the maintainer's machine that is
+tools (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`), those that leave something
+behind (a schedule, a task list, a message) and shell, and without the person's
+hooks, whatever they set for their own sessions (on the maintainer's machine that is
 "bypass" with `Edit` and `Write` allowed, which would let the CLI run them
 without asking). A first-move replay runs in the `dontAsk` mode: nothing it
 asks for happens. A brief replay must let exactly the calls it answers through
@@ -750,7 +754,7 @@ did anything is not kept. A row is never changed after it is written.
 200 MB of stored text; when it is full, the oldest rows go first. A lead turn
 takes about 25 KB, so this holds about 8,000 turns. Both limits are checked
 each time a row is written and when the app first opens the file. Deleted text
-is overwritten on disk, not left in free space.
+is overwritten on disk, in the file and in its journal, not left in free space.
 
 **Deleting.** When the person deletes a chat session, its rows are deleted too
 (`AgentChatStore.delete_session` calls `lead_turns.forget_session`). Forgetting
@@ -1070,7 +1074,10 @@ that bills per token, never above 80 % of a usage window and no more than
 20 % of a window in one round, the fixed caps of before while the windows
 cannot be read, and never more than 200 calls of one kind. The person's stop
 (`Night.pause`) is kept in `bench.db` and survives a restart; while it is set
-nothing is proposed, measured or changed.
+nothing is proposed, measured or changed, and pressed during a round it ends
+the round. The registry asks for it, so a learner outside the rounds (the
+trainer of the coding policies) changes nothing either. Anyone may stop the
+loop; only the person at the window starts it again.
 
 ### The tuner
 
@@ -1130,13 +1137,45 @@ and +0.21), and the second round confirms it on the guard tasks. The step
 after that (4.0, +0.11) is not proven on 84 tasks and stays out: a small suite
 proves large effects only.
 
+## Folio's own rules
+
+Folio's choice of the next run, what it calls mastered and the goals it sets
+itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
+rule learner proposes one changed value a round through this registry (surface
+`folio_policy`, author `folio-learner`), and its own gate decides on Folio's
+decision log, not on the benchmark: the night's gate leaves these candidates
+alone. On decisions drawn by lot, weighted as the decision log's replay weighs
+them, a value is let in only when it is certainly ahead of the fixed rule and of
+the rules in effect, and kept after its trial only when it is ahead of the fixed
+rule and of the rules without it. Once kept it is judged every round by what it
+adds, as this page's own gate keeps a change (`keep_verdict`): taken back when the
+rules without it do clearly better, or when the gain it was let in for is gone
+(worse on the half no learner sees, no better on the learner's own half); a check
+that holds is recorded. Once a value of them
+waits, is in effect or rests, the page shows a section "Folio's own rules": the
+rules in effect against the fixed rule as counts, as the last learning round
+measured them ("x of n decisions drawn by lot", "not certain yet" while the range
+includes zero), then each value, the newest first, with undo and lock
+(`folio_policy` in `GET /api/self-improvement`; while Folio is not running
+`running` is false and only the values are listed; reading it replays nothing).
+Folio's values are listed there only, never under "In effect". The gate, the
+guardrail and the limits are in `policy.py`, a core path; the log, the record,
+the lot (`choice.py`) and what a clean merge is (`capability.py`) are evidence
+paths. Taking a value back also takes back, with the reason, any learned value
+that then has no effect (`cascade()` of the handler, read by the registry after
+every take-back), and the rules a value is judged against are exactly what taking
+it back leaves. While the rules cannot be read at all, the page lists their values
+under "In effect" like any other. The details: [folio.md](folio.md), "Folio
+changes its own rules".
+
 ## Locks
 
 The person has three controls over what the assistant learned: stop the loop,
 undo a change, and lock. What the person locks, no learner changes.
 
 **What can be locked.** A parameter (the standing-line switches are
-parameters) and the steering of a coding cell. Nothing else. A note the
+parameters), the steering of a coding cell, and a value of Folio's own rules
+(surface `folio_policy`). Nothing else. A note the
 assistant wrote for itself (a lesson) cannot be locked: the memory changes
 notes, outside the registry, so a lock there would promise what nothing
 enforces. Skills and code have no learner that changes them by itself. A
@@ -1183,7 +1222,8 @@ A cell of a newer CLI version runs under the policy of the cell it follows until
 it has its own. So a lock on a cell holds every later cell of the same chain
 (same area, model and runner, a later version line): nothing proposes or changes
 there while the earlier cell is locked. An earlier line, or another model, is
-not held.
+not held. When the earlier line gets another policy, a locked cell that ran under
+it keeps the one it had, as its own.
 
 **Where the check sits.** In the registry (`dodaios/self_change/registry.py`),
 under its own lock, in `propose`, `admit`, `decline`, `settle` and every
@@ -1205,7 +1245,7 @@ actor and refuse every other. The two routes are
 (the target is in the body: a cell name has `|` and `#` in it). They are kept
 out of the app-action catalog, so the assistant's `app_action` tool can neither
 find nor run them. When the assistant invokes the CLI through its CLI tool
-(`dodaios/clis/tool.py`, which sets `DODAIOS_CLI_CALLER=assistant`),
+(`dodaios/clis/tool.py`, which sets `JARVIS_CLI_CALLER=assistant`),
 `dodaios/cli_ctl/client.py` also refuses `/api/self-improvement/locks` and
 `/api/self-improvement/locks/remove` before sending a request, and
 `dodaios/cli_ctl/dynamic.py` omits them from generated `dodaios api` help (the

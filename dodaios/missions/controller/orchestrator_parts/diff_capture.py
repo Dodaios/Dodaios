@@ -25,8 +25,8 @@ class _DiffCaptureMixin(_HostBase):
         the worker's freshly created files (e.g. a new hello.py), which is
         exactly the most common task shape. We stage everything with
         `git add -A .` (real, full-content blobs) so new files appear as
-        empty→content adds in `git diff HEAD`. The staging is confined to
-        the throwaway per-task worktree (no commit, reset at cleanup).
+        empty→content adds in `git diff HEAD`. The staging goes into a
+        private index (``worktree_diff``), never the worker's own.
 
         BUG-DIFF-EMPTY (2026-05-24): the previous `git add -N .`
         (intent-to-add) was a soft marker that registered new files with an
@@ -54,78 +54,26 @@ class _DiffCaptureMixin(_HostBase):
         changes alike. Falls back to ``HEAD`` when no base was recorded (older /
         externally-created worktrees), so this is purely additive.
 
-        All git calls are best-effort with a 10s cap; failure returns ""
+        All git calls are best-effort with a time cap; failure returns ""
         and logs at WARNING so the upstream Critic still gets a
         (truthful) empty diff rather than a stale one.
         """
+        if _o.is_replaced_by_link(worktree):
+            _o.logger.warning("workspace %s was replaced by a link, no diff is read", worktree)
+            return ""
         diff_base = _o.read_worktree_base_sha(worktree) or "HEAD"
         try:
-            _o.subprocess.run(  # noqa: S603
-                ["git", "add", "-A", "."],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
-            r_diff = _o.subprocess.run(  # noqa: S603
-                # `git add -A` stages full-content blobs, then `git diff
-                # --cached HEAD` (index vs HEAD) renders newly-created files
-                # reliably — including on Windows git, where plain `git diff
-                # HEAD` (working-tree vs HEAD) intermittently returned EMPTY
-                # for freshly-staged new files (live repro 2026-05-24). Verified
-                # green: mission_019e5a52 captured a 2728-byte diff for a
-                # worker-created file via this exact sequence.
-                # `-c core.quotepath=false` keeps non-ASCII paths raw UTF-8
-                # instead of octal-escaping them (HIGH finding 2026-05-27).
-                # `diff_base` is the worktree's fork-point (or HEAD when none was
-                # recorded) so a worker's own commits are still captured.
-                ["git", "-c", "core.quotepath=false", "diff", "--cached", diff_base],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
-            r_unt = _o.subprocess.run(  # noqa: S603
-                ["git", "-c", "core.quotepath=false",
-                 "ls-files", "--others", "--exclude-standard"],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
-            diff = r_diff.stdout or ""
-            untracked_lines = [
-                ln.strip()
-                for ln in (r_unt.stdout or "").splitlines()
-                if ln.strip()
-            ]
+            diff = _o.worktree_diff(worktree, diff_base)
+            r_unt = _o.worktree_git(worktree, "ls-files", "--others", "--exclude-standard")
+            untracked_lines = [ln for ln in (r_unt.stdout or "").splitlines() if ln.strip()]
             # Only flag untracked entries that don't already appear in the
             # diff so we don't double-report a file `add -N` already
-            # surfaced as an empty→content add.
+            # surfaced as an empty→content add. Where git quotes a name, the
+            # quote comes before the "b/". A nested repository ends in "/" here only.
+            named = [(p, _o.re.sub('/("?)$', "\\1\n", p)) for p in untracked_lines]
             missed = [
-                p for p in untracked_lines
-                if f"b/{p}" not in diff and f"a/{p}" not in diff
+                p for p, n in named
+                if (f'"b/{n[1:]}' if n[0] == '"' else f"b/{n}") not in diff
             ]
             if missed:
                 trailer = "\n# untracked-not-in-diff:\n" + "\n".join(
@@ -136,7 +84,7 @@ class _DiffCaptureMixin(_HostBase):
             # `git add -A` stages them despite .git/info/exclude, and they must
             # not reach the Critic (BUG-LIVE-05 false-APPROVE vector).
             return _o._strip_managed_persona_hunks(diff)
-        except (_o.subprocess.TimeoutExpired, OSError) as exc:
+        except (_o.subprocess.SubprocessError, OSError) as exc:
             _o.logger.warning("git diff failed in %s: %s", worktree, exc)
             return ""
 

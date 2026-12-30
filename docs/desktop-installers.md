@@ -20,7 +20,9 @@ contract - the website's download button and the in-app updater both resolve
 | `Dodaios-macOS-arm64.dmg`              | Apple Silicon                             |
 | `Dodaios-macOS-x64.dmg`                | Intel Mac                                 |
 | `Dodaios-Linux-x86_64.AppImage`        | Linux x86_64                              |
+| `dodaios_<version>_amd64.deb`          | Debian package, same tree as the AppImage |
 | `installers-SHA256SUMS.txt`            | what the updater verifies every download against |
+| `installers-update-manifest.json`, `installers-update-manifest.json.sig` | the release key's signature over the version and that checksum file ([section 5](#5-releasing)) |
 
 Every installer is published a second time, with identical bytes, under its
 earlier name (`PersonalJarvis-Setup-x64.exe`, `PersonalJarvis-macOS-arm64.dmg`,
@@ -75,12 +77,17 @@ Layout:
 
 ### Where a frozen install keeps user data
 
-`packaging/pyinstaller_rthook_frozen.py` runs before anything imports `jarvis`
+`packaging/pyinstaller_rthook_frozen.py` runs before anything imports `dodaios`
 and points the two documented overrides at the per-user application directory:
 
-- `DODAIOS_CONFIG` -> `%LOCALAPPDATA%\Jarvis\jarvis.toml` (`~/.jarvis/jarvis.toml`
-  off Windows), seeded once from the copy inside the bundle
+- `DODAIOS_CONFIG` -> `%LOCALAPPDATA%\Dodaios\dodaios.toml`
+  (`~/.dodaios-data/dodaios.toml` off Windows), seeded once from the copy inside
+  the bundle
 - `DODAIOS_DATA_DIR` -> `<that directory>/data`
+
+An install from before the rename keeps its `jarvis.toml`, and its directory
+stays in use under the earlier name (`%LOCALAPPDATA%\Jarvis`, `~/.jarvis`) until
+the desktop app moves it to the current one and leaves a link behind.
 
 Without it, `dodaios.core.config` would anchor both to the bundle's own
 directory, where an in-place upgrade overwrites the user's settings and an
@@ -339,8 +346,10 @@ For a frozen install (`dodaios/core/installer_update.py`):
    manifest all delete the download and refuse. Apply is fail-closed.
 5. **Hand over to the platform.**
    - Windows: runs the new `Setup.exe` detached with
-     `/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /NORESTART`. Restart
-     Manager closes the app, the files are replaced, the app comes back.
+     `/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /RELAUNCH=1
+     /WAITPID=<pid> /LOG=<logs>\update-installer.log`. Setup waits for the old
+     app to exit, Restart Manager closes anything else holding a file, the files
+     are replaced, and Setup's own `/RELAUNCH` step starts the app again.
    - macOS: `hdiutil attach` the DMG, swap the running `.app` with two renames
      on one filesystem (the old bundle is put back if the second rename fails),
      `hdiutil detach`, relaunch with `open`. The swap is in place whenever the
@@ -443,11 +452,12 @@ The Windows uninstaller removes the **program directory only**
 for an install upgraded from before the rename) and its PATH entry, Start Menu
 shortcut and uninstall registry key.
 
-It deliberately keeps **`%LOCALAPPDATA%\Jarvis`** - `jarvis.toml`, memory,
-skills, logs, the chat database. Uninstalling and reinstalling therefore returns
-the user to their own configured app, not to a blank one. The uninstall
-confirmation says so. To remove that too, delete the directory by hand or run
-`dodaios --uninstall` before uninstalling.
+It deliberately keeps **`%LOCALAPPDATA%\Dodaios`** (`%LOCALAPPDATA%\Jarvis`
+while data from before the rename has not moved yet) - the configuration file,
+memory, skills, logs, the chat database. Uninstalling and reinstalling therefore
+returns the user to their own configured app, not to a blank one. The uninstall
+confirmation says so. To remove that too, delete the directory by hand:
+`dodaios --uninstall` only removes a source install and refuses in a native one.
 
 API keys are not in that directory: they live in the OS credential store
 (Windows Credential Manager / Keychain / Secret Service) and survive both.

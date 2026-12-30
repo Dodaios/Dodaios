@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from fastapi import (
     APIRouter,
@@ -22,6 +24,7 @@ from fastapi import (
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat.archived_speech import mark_archived_speech
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.service import (
     SUBSCRIBER_DROPPED,
 )
@@ -136,6 +139,7 @@ async def attach_files(
         found = await chat_attachments.ingest(
             folder,
             paths=checked,
+            checked=True,
             uploads=uploads,
             provider=provider,
             always_copy=bool(voice_session_id),
@@ -170,6 +174,7 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     included — and never SVG, which can carry script.
     """
     from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
 
     from dodaios.agent_chat.media import MEDIA_TYPES
     from dodaios.agentic_ide import drops
@@ -179,20 +184,31 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     if not folder or not relative:
         raise HTTPException(status_code=404, detail="attachment not found")
 
-    def _resolve() -> Path | None:
+    def _open() -> tuple[Path, BinaryIO] | None:
         inside = drops.within_workspace(str(Path(folder) / relative), folder)
         if inside is None:
             return None
-        target = Path(folder) / inside
-        return target if target.is_file() else None
+        target = Path(folder).resolve() / inside
+        mime = MEDIA_TYPES.get(target.suffix.lower(), "")
+        if not mime.startswith(("image/", "video/")) or mime == "image/svg+xml":
+            return None
+        try:
+            return (target, drops._open_resolved(target)) if target.is_file() else None
+        except OSError as exc:
+            _r.log.info("attachment: %s was replaced while it was opened (%s)", inside, exc)
+            return None
 
-    target = await asyncio.to_thread(_resolve)
-    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target else ""
-    if target is None or not mime.startswith(("image/", "video/")) or mime == "image/svg+xml":
+    opened = await asyncio.to_thread(_open)
+    if opened is None:
         raise HTTPException(status_code=404, detail="attachment not found")
+    target, handle = opened
     return FileResponse(
-        target,
-        media_type=mime,
+        # What is open is sent, whatever lies at the path by now. Windows keeps an open
+        # file from being replaced, and has no name for it.
+        target if sys.platform == "win32" else f"/dev/fd/{handle.fileno()}",
+        stat_result=os.fstat(handle.fileno()),
+        background=BackgroundTask(handle.close),
+        media_type=MEDIA_TYPES[target.suffix.lower()],
         content_disposition_type="inline",
         headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
     )
@@ -248,7 +264,7 @@ async def _name_model(svc: Any, session_id: str) -> None:
 
 def _recent_frame(store: Any, session_id: str) -> str:
     """Only show complete, top-level message pairs from the current conversation."""
-    recent = []
+    recent: list[dict[str, Any]] = []
     for event in store.recent_chat_events(session_id):
         payload = event["payload"]
         if not isinstance(payload, dict) or payload.get("voice_transcript"):
@@ -265,7 +281,8 @@ def _recent_frame(store: Any, session_id: str) -> str:
         ):
             continue
         recent.append(event)
-    if not recent:
+    # Let the full snapshot restore legacy review images before painting them.
+    if not recent or any(has_preview_image(event) for event in recent):
         return ""
     return json.dumps({"type": "recent", "events": recent}, ensure_ascii=False)
 
@@ -275,6 +292,12 @@ async def _send_recent(ws: WebSocket, store: Any, session_id: str) -> None:
         frame = await asyncio.to_thread(_recent_frame, store, session_id)
         if frame:
             await ws.send_text(frame)
+
+
+def _restore_preview_frame(session: Any, frame: str) -> str:
+    data = json.loads(frame)
+    restore_preview_images(session, data["events"])
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 async def _snapshot_events(
@@ -294,9 +317,13 @@ async def _snapshot_events(
                 # A clear or deletion invalidated our upper bound. Never let a
                 # partial conversation become a resumable snapshot.
                 return None
+            if ".cache" in frame and "screens" in frame:
+                frame = await asyncio.to_thread(_restore_preview_frame, session, frame)
             await ws.send_text(frame)
         return [], after
     events = await asyncio.to_thread(svc.store.list_events, sid, after_seq=after)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(ws.app.state, "session_store", None)

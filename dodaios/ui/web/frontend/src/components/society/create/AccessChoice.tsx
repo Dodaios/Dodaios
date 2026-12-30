@@ -1,14 +1,11 @@
 /**
  * "How it pays" in the New-agent dialog: subscription, API key or local, as
  * one radio group. Arrow keys move the choice (one tab stop, the WAI-ARIA
- * radio pattern); an access the provider refuses right now (`blocked`) is
- * shown disabled with its reason, so the person learns why before the first
- * message would fail.
+ * radio pattern).
  */
 import { useId, useRef, type KeyboardEvent } from "react";
 import { useT } from "@/i18n";
-import { cn } from "@/lib/utils";
-import { blockedReasonKey, type AccessOption } from "./seatChoice";
+import type { AccessOption } from "./seatChoice";
 import "../calmSheet.css";
 
 export function AccessChoice({ options, value, hint, warn = false, disabled, onChange }: {
@@ -25,15 +22,14 @@ export function AccessChoice({ options, value, hint, warn = false, disabled, onC
   const t = useT();
   const id = useId();
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const open = options.filter((option) => !option.blocked);
-  const focusKind = open.some((option) => option.kind === value) ? value : open[0]?.kind ?? "";
+  const focusKind = options.some((option) => option.kind === value) ? value : options[0]?.kind ?? "";
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, kind: string) {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (!step || open.length < 2) return;
+    if (!step || options.length < 2) return;
     event.preventDefault();
-    const index = open.findIndex((option) => option.kind === kind);
-    const next = open[(index + step + open.length) % open.length];
+    const index = options.findIndex((option) => option.kind === kind);
+    const next = options[(index + step + options.length) % options.length];
     onChange(next.kind);
     buttons.current[options.indexOf(next)]?.focus();
   }
@@ -50,7 +46,7 @@ export function AccessChoice({ options, value, hint, warn = false, disabled, onC
         data-testid="create-agent-access"
       >
         {options.map((entry, index) => {
-          const checked = entry.kind === value && !entry.blocked;
+          const checked = entry.kind === value;
           return (
             <button
               key={entry.kind}
@@ -58,12 +54,11 @@ export function AccessChoice({ options, value, hint, warn = false, disabled, onC
               type="button"
               role="radio"
               aria-checked={checked}
-              aria-describedby={entry.blocked ? `${id}-blocked-${entry.kind}` : undefined}
-              tabIndex={entry.kind === focusKind && !entry.blocked ? 0 : -1}
-              disabled={disabled || Boolean(entry.blocked)}
+              tabIndex={entry.kind === focusKind ? 0 : -1}
+              disabled={disabled}
               onClick={() => onChange(entry.kind)}
               onKeyDown={(event) => onKeyDown(event, entry.kind)}
-              className={cn("cs-tab", entry.blocked && "line-through")}
+              className="cs-tab"
             >
               {t(`society.create.kind_${entry.kind}`)}
             </button>
@@ -76,12 +71,6 @@ export function AccessChoice({ options, value, hint, warn = false, disabled, onC
           {hint}
         </p>
       ) : null}
-      {options.filter((entry) => entry.blocked).map((entry) => (
-        <p key={entry.kind} id={`${id}-blocked-${entry.kind}`} role="note" className="cs-hint" data-tone="warn"
-          data-testid={`create-agent-access-blocked-${entry.kind}`}>
-          {t(blockedReasonKey(entry.blocked ?? ""))}
-        </p>
-      ))}
     </div>
   );
 }

@@ -70,8 +70,9 @@ class _FakeProc:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("safe_mode", [False, True])
 async def test_claude_critic_disallows_write_and_shell_tools(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, safe_mode: bool,
 ) -> None:
     monkeypatch.setattr(
         "dodaios.missions.workers.claude_direct_worker._resolve_claude_argv_prefix",
@@ -79,7 +80,7 @@ async def test_claude_critic_disallows_write_and_shell_tools(
     )
     monkeypatch.setattr(
         "dodaios.claude_auth.claude_cli_supports_safe_mode",
-        lambda _prefix: False,
+        lambda _prefix: safe_mode,
     )
     captured: dict[str, Any] = {}
 
@@ -97,7 +98,15 @@ async def test_claude_critic_disallows_write_and_shell_tools(
     assert verdict is not None and verdict.verdict == "approve"
     argv = captured["argv"]
     disallowed = argv[argv.index("--disallowedTools") + 1]
-    assert disallowed == "Write,Edit,MultiEdit,NotebookEdit,Bash"
+    assert set("Write Edit MultiEdit NotebookEdit Bash PowerShell EnterWorktree".split()) <= set(
+        disallowed.split(",")
+    )
+    # A CLI with safe mode also knows --tools: it gets the read tools and nothing else.
+    assert ("--safe-mode" in argv) is safe_mode
+    assert ("--tools" in argv) is safe_mode
+    if safe_mode:
+        assert argv[argv.index("--tools") + 1] == "Read,Glob,Grep"
+    assert "--strict-mcp-config" in argv
     # Read/Glob/Grep must NOT be disallowed — the critic verifies ground
     # truth against the worktree via read tools.
     for read_tool in ("Read", "Glob", "Grep"):

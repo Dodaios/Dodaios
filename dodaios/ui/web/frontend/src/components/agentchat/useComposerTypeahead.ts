@@ -5,7 +5,7 @@ import { fetchTypeahead, type AgentChatSurface } from "@/lib/agentChatApi";
 import { searchTools, type ToolChoice } from "@/components/agentchat/toolChoices";
 import { nodeChipLabel } from "@/components/nodes/NodeRequestChip";
 import { NODE_TYPES, type NodeType } from "@/components/nodes/nodeModel";
-import { loadDeferredLocalePartition, loadLocaleChunk, translate } from "@/i18n";
+import { loadDeferredLocalePartition, loadLocaleChunk, translate, useT } from "@/i18n";
 import {
   activeToken,
   applyPick,
@@ -224,6 +224,7 @@ export function useComposerTypeahead(
   /** A catalog tool was picked in a plain text box, which cannot hold its chip. */
   onChoice?: (choice: ToolChoice) => void,
 ): ComposerTypeahead {
+  const t = useT();
   const [token, setToken] = useState<ActiveToken | null>(null);
   const [fetched, setFetched] = useState<{ key: string; items: TypeaheadItem[] } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -322,10 +323,13 @@ export function useComposerTypeahead(
       const cached = staticCache.get(`${trigger}|${seatKey}`);
       if (cached && now - cached.at < STATIC_STALE_TTL_MS) {
         return {
-          items: filterItems(cached.items, query),
+          items: filterItems(cached.items, query, t),
           complete: true,
           fresh: now - cached.at < STATIC_FRESH_TTL_MS,
         };
+      }
+      if (fetched?.key === requestKey) {
+        return { items: filterItems(fetched.items, query, t), complete: true, fresh: false };
       }
       return null;
     }
@@ -353,7 +357,7 @@ export function useComposerTypeahead(
       }
     }
     return null;
-  }, [trigger, query, seatKey, seat.surface, cacheVersion]);
+  }, [trigger, query, seatKey, seat.surface, cacheVersion, fetched, requestKey, t]);
 
   useEffect(() => {
     if (!trigger || localMenu) {
@@ -501,7 +505,6 @@ export function useComposerTypeahead(
         : immediate.items;
     }
     if (fetched && fetched.key === requestKey) {
-      if (isStaticTrigger(trigger)) return filterItems(fetched.items, query);
       return trigger === "@" && fetched.items.length > MENTION_DISPLAY_LIMIT
         ? fetched.items.slice(0, MENTION_DISPLAY_LIMIT)
         : fetched.items;

@@ -26,7 +26,7 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 | --- | --- | --- | --- |
 | `pr` | pull request including drafts (`opened`, `synchronize`, `reopened`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Drafts use the same checks. Marking ready does not repeat the run. | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
-| `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
+| `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, and all three macOS desktop rows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
 
 A queue group and the push that lands it are one commit, so the push run
@@ -38,12 +38,6 @@ to the `queue` tier. A nightly run never accepts an earlier proof.
 at once on five macOS slots. The
 first queue runs of this design carried six to eight macOS legs each: three
 groups and one manual full run waited more than half an hour on macOS alone.
-And the Hermes install on Windows (13 minutes of upstream installer before
-the first turn, 14 to 23 minutes a job) was the last job of three in four
-merge groups. The Hermes install on Windows therefore runs nightly and on
-release tags; a regression that only shows there is found by the next
-nightly run, which opens the issue "Nightly CI is red", and at the latest by
-the release run, which blocks publication.
 
 macOS has five runner slots for everything: every pull request, every merge
 group and every rebuild of a group after an entry ahead of it failed. Three
@@ -73,8 +67,7 @@ So a test that a change breaks on macOS stops it in the queue, and a broken
 macOS bundle does too. The whole Python suite on macOS runs after the merge
 (see "macOS after the merge" below). What neither proves runs nightly and on
 release tags: the lanes themselves on macOS (realtime contract, updater,
-agent-runtime unit suite on the portable base install, native crypto on
-Intel), both real runtimes and the real browser. A macOS failure there is
+native crypto on Intel) and the real browser. A macOS failure there is
 found by the next nightly run, which opens the issue "Nightly CI is red",
 and at the latest by the release run, which blocks publication. A branch can ask for all of it at any time with
 `gh workflow run ci.yml --ref <branch> -f full=false -f include_macos=true`.
@@ -98,18 +91,19 @@ request, merge queue, and again on the push of the same commit).
 
 | Stage | What it does | Script |
 | --- | --- | --- |
-| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
-| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, bash 3.2; on a pull request also no new German and unrelated history, and the Folio mutation check `folio-mutants` when Folio or its harness changed, about 3 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
+| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on; the Folio lane follows the mutation check's `WATCHED` list alone, so a pipeline change turns it on only when that list names the file. A pull request is compared with the base-branch commit its test merge was built on, not with the event's base SHA, which can be older and would count other merged pull requests as its change; the static gates use the same commit. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
+| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, git calls, bash 3.2; on a pull request also no new German, documentation that follows the code and unrelated history, about 3 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. The Folio mutation check runs in a job of its own (next row); `run_gates.py` without `--skip folio-mutants` still runs it, as locally. | `scripts/ci/run_gates.py` |
+| `folio-mutants (1..4)` | The Folio mutation check (`docs/folio-verification.md`) when the Folio lane is on: a change to a file its `WATCHED` list names, the nightly or a full manual run. Every mutant is planted in exactly one of four shards, split by name (`--shard I/4`); each shard first proves the harness deterministic and its own guarding tests green on the unmutated copy, then fails on any mutant it does not kill. In `static gates` the check took 600 to 776 s of the job's 20 minutes with about 180 mutants; here each shard has 20 minutes of its own, more than one mutant's limit in the check (15 minutes). The CI gate requires the job whenever the lane is on: a red or cancelled shard fails it, and so does the job skipped. | `scripts/ci/folio_mutation_check.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
 | `tests linux 1..6` | The whole suite in six shards. Batches of files run in fresh processes with a wall-clock budget; a failed batch is re-run file by file, a failed file once more (a pass there is reported as flaky). A file that runs out of its budget alone gets one more attempt with twice that budget, capped at the file ceiling: a file without history starts on the generic floor, and a pass there is reported as flaky and enters the history with its real duration. | `scripts/ci/run_tests_parallel.py` |
-| `tests windows 1..6` | Merge queue, main and nightly: the whole suite in six shards. Pull request: the tests the change can reach, selected once in `detect`, on one runner (two for more than 450 files); a change that reaches everything runs the six shards, one that reaches no test runs the smoke tests. Six shards on every push held a third of the 60-job pool on 2026-11-09, while 21 of 30 merged changes reached fewer than 900 of 2809 test files. The price: a Windows-only failure in a test the change does not reach shows up in the merge queue, not on the pull request. | `scripts/ci/select_tests.py`, `scripts/ci/run_tests_parallel.py` |
+| `tests windows 1..8` | The merge queue, main and nightly run the whole suite in eight shards. On pull requests, `detect` selects the tests the change can reach. A change that reaches everything runs all eight shards. A smaller selection runs on one runner, or two above 450 files. A change that reaches no test runs the smoke tests. The merge queue catches Windows-only failures outside the selection. | `scripts/ci/select_tests.py`, `scripts/ci/plan_run.py`, `scripts/ci/run_tests_parallel.py` |
 | `tests macos 1..3` | The whole suite on macOS: nightly, release and manual runs with macOS only. | — |
 | `tests macos impact` | Merge queue: the macOS tests the change can reach, before it lands, on one runner. A change that reaches everything (the pipeline, conftest, the lockfile) runs the macOS-focused set instead: the tests of the code that asks for or acts on a macOS facility, about 200 files. Either selection is filled up to about five minutes with the tests that name macOS or belong to the macOS lane. Selected once, in `detect`. | `scripts/ci/select_tests.py --one-runner` |
 | `test report + floor` | Proves the six Linux shards cover every discovered file exactly once, enforces the min-passed floor. Detection freezes one shared duration snapshot for all shards, including partial reruns. | `scripts/ci/ratchet_tests.py` |
 | `duration cache` | Runs on main only (nightly, a manual run, a push that bypassed the queue) and only after every Linux and Windows shard succeeded: merges the shard timings into one history per OS, on top of the history the run started from, so a file that was flaky in one run keeps its timing. Windows shards by its own history; until one exists it uses the Linux one. | `scripts/ci/ratchet_tests.py durations` |
-| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `agent runtimes` (+ slim container + the real Hermes and OpenClaw at their pinned version; see [agent-runtimes.md](agent-runtimes.md#ci-and-release-gates)), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
+| Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
 | `release qualification` | Tag CI requires a full run with macOS and the browser-auth E2E evidence gate: a plugin labeled verified needs a completed journey, every completed journey ships as verified, and every other plugin ships labeled preview. The step summary counts both. Ordinary branch/PR/nightly CI skips this release-only job. | `scripts/ci/check_plugin_auth_contract.py --require-e2e-pass` |
 | `CI gate` | Aggregates every job. **The only required check**, on the pull request and again on its merge-queue group. A missing or skipped selected lane fails. Unselected lanes may skip; nightly is strict except event-specific jobs. | `scripts/ci/required_results.py` |
 
@@ -126,6 +120,36 @@ Their fake credentials and transports also prove that a selected subscription
 cannot fall through to a retained API-key provider when its account is absent
 or unavailable. They make no paid inference calls. Real-account voice tests
 remain separate acceptance evidence.
+
+### Real Git tests on Windows
+
+The default runner schedules files. A new file has four seconds of estimated work
+until main records a duration. A large file can therefore exhaust a batch
+and then its own five-minute budget before passing on retry. In queue run
+[52741046072](https://github.com/Dodaios/Dodaios/actions/runs/52741046072)
+the final attempt of `test_git_safe.py` alone took 381 seconds.
+
+Windows uses `--shard-batches` to group neighboring files in the same
+directory before assigning work to runners. This avoids starting
+a separate pytest process on each runner for the same small directory.
+Each runner starts its longest estimated batches first. With a duration
+snapshot, a new file gets one batch to itself for scheduling. Without a
+snapshot, the runner groups files at the usual four-second estimate.
+The original history still sets the timeout and retry budgets.
+
+Even after splitting the Git tests, [a full run on six shards](https://github.com/Dodaios/Dodaios/actions/runs/52756925210)
+exceeded twelve minutes on Windows. The full matrix now has eight shards.
+With that run's 3,182 files and duration snapshot, grouping before sharding
+reduces the number of initial pytest processes from 764 to 473.
+
+The command matrix, partial-clone callers and mission worktree tests now
+have separate files so the Windows shards can run them independently.
+`tests/fakes/canary_repository.py` builds the unarmed Git histories once per
+pytest process under its temporary root. Each case gets a full copy with
+private objects, index, config and marks. Submodule paths are relative and
+Git creates the linked worktree in the copy because its pointers are absolute.
+Only the installed Git version is memoized. Every command, filter, hook and
+positive control still runs against real Git.
 
 ### macOS after the merge: `.github/workflows/macos-main-sweep.yml`
 
@@ -212,6 +236,12 @@ scan). `duplicates` finds copy-pasted blocks of 12+ identical normalized lines a
 lists the biggest pairs. The frontend keeps `strict` on; `noUncheckedIndexedAccess`
 is off because it reports about 4,200 errors.
 
+`ui-state` (`check_ui_state.py`) keeps what a person can set in the window within an
+agent's reach. It finds every localStorage key, coding-view key action, palette action
+and side-panel tab, and fails on one that `scripts/ci/ui-state.json` does not explain:
+the route that does it, the field of `POST /api/ui/open` or `/api/ui/layout`, the tool,
+or in one line why an agent has no use for it.
+
 `package-interfaces` (`check_package_interfaces.py`, about 4 s) follows the same rules for
 imports that cross a top-level package of `dodaios/` and reach a private module (a path
 segment starting with one underscore) or a private name. Module-level and function-level
@@ -235,13 +265,19 @@ lowers the baseline by hand, because `ratchet-baselines.yml` does not run this g
 package from core. To fix a violation, move the shared name down into the lower
 layer, or let the lower layer publish an event that the higher one subscribes to.
 
+`git-calls` (`check_git_calls.py`) keeps the programs that a folder's own git config names
+from starting. Product code runs git through `passive_git` in `dodaios/core/git_safe.py`;
+every other start of git needs its function in `ALLOWED` in the script, with the reason.
+There is no baseline and no `--update`, and an entry whose function starts no git any more
+fails too.
+
 ### Code split out of a file
 
-Lanes, the agent-runtime suite and the test selection find code by file name. A
+Lanes and the test selection find code by file name. A
 module that was split out of `a.py` is therefore judged as `a.py` too: it turns on
 every lane and selects every test of the file it came from
-(`scripts/ci/_split_origins.py`, read by `classify_changes.py`,
-`agent_runtime_suite.py` and `select_tests.py`). A route package
+(`scripts/ci/_split_origins.py`, read by `classify_changes.py` and
+`select_tests.py`). A route package
 `dodaios/ui/web/<area>_routes/` is recognised by its name. Every other split gets a
 line in `ORIGINS` in that file, in the commit that makes the split.
 `tests/unit/ci/test_split_origins.py` fails when a listed path or its origin no
@@ -296,6 +332,32 @@ Static gates include repository workflow policy (immutable action pins, the
 complete aggregate dependency graph, tag-only PyPI publication and draft-only
 asset producers). CI additionally runs pinned Actionlint for workflow syntax,
 expressions and action inputs.
+
+### Documentation follows the code
+
+`public-docs` checks the form of the user guide. `docs-follow-code` checks that a
+pull request takes the documentation along. It fails in two cases:
+
+- A file changed that a page of `docs/product/` describes, and the page did not. The
+  files of each page are its `authoritative_sources` in
+  `docs/authoring/public-docs-manifest.yaml`.
+- A commit is a `feat`, and no hand-written page under `docs/` changed. Decision records,
+  README translations and the two generated references do not count.
+
+Fix it by editing the page: add what is new, correct what changed, delete what is gone.
+A new feature a person can see gets its place in `docs/product/`. When the documentation
+stays true, add one line to a commit message on the branch. It covers the whole pull
+request and stays readable in the history:
+
+```text
+Docs-Unaffected: the retry is internal, the page describes the same steps
+```
+
+Name in `authoritative_sources` the files that decide what the page says. A file that
+nearly every change touches (`pyproject.toml`, the locale catalogs) makes the gate fire
+without a reason. In December 2026, before the gate existed, it would have stopped 152 of
+447 commits on main, and 234 with those files listed. Logic and tests:
+`scripts/ci/check_docs_follow_code.py`, `tests/unit/ci/test_check_docs_follow_code.py`.
 
 ### Dispatch-only evidence runs
 
@@ -633,10 +695,21 @@ A release happens **only** when the maintainer asks for one.
   lost write access fails here, before a version is computed; the first cut
   of v4.2.0 failed on exactly that), main's `CI gate`, and the version and
   notes the cut would write, shown in the run summary.
+  The `audit` job beside it runs the dependency audit (next entry).
   `gh workflow run release-cut.yml -f bump=minor -f dry_run=true` runs only
-  the preflight. It does not check the signing keys, which no run on main may
+  these two. The preflight does not check the signing keys, which no run on main may
   read (see **Release environments**); the signing jobs check them on the tag,
   and a publisher that stops leaves the release a draft.
+* **Dependency audit.** `scripts/ci/audit_requirements.py` runs
+  `pip-audit --strict` over `requirements.txt` and blocks on every known
+  vulnerability. The signing workflow runs it on the tag; the cut runs it
+  first, because a finding on the tag strands the version (v7.4.0 stopped on
+  Pillow and pypdf advisories published after the last green release). An
+  advisory without a fixed release passes only under an entry in
+  `osv-scanner.toml` beside the lock, with a reason and an `ignoreUntil` date.
+  The entry stops counting on that date, as soon as the advisory lists a fixed
+  release, or when the product starts to use the code it was accepted as not
+  using (`MUST_STAY_UNUSED` in the script).
 * **`release-gate.yml`** is the first job of `release.yml` (PyPI),
   `desktop-installers.yml` and `sign-installer.yml`. It admits a tag only
   when tag, versions and CHANGELOG agree, the commit is on main, and
@@ -882,7 +955,8 @@ CodeQL's default setup, and none is part of the required `CI gate`:
   weekly. It reports and never blocks. Every tracked hash-pinned lock is on
   its list (`tests/unit/ci/test_security_scan_scope.py`), the browser helper's
   two included; exceptions sit beside the lock they belong to, in an
-  `osv-scanner.toml` that gives each one its reason and an end date.
+  `osv-scanner.toml` that gives each one its reason and an end date. The one
+  for `requirements.txt` also counts in the release audit (section 3).
 * **OpenSSF Scorecard** publishes a weekly repository security score.
 
 ### Frontend bundle

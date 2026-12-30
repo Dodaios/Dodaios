@@ -28,7 +28,7 @@ interface Props {
 /** Git letters → a short, readable tag for the change list. */
 function changeTag(index: string, worktree: string): string {
   const letter = index === "?" ? "?" : index !== "." ? index : worktree;
-  const key = ({ M: "modified", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "new" } as Record<string, string>)[letter];
+  const key = ({ M: "modified", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "new", "!": "unchecked" } as Record<string, string>)[letter];
   return key ? translate(`ide_git.tag_${key}`) : letter;
 }
 

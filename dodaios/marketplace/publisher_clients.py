@@ -44,6 +44,8 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
+from dodaios.core.redact import public_slot
+
 log = logging.getLogger(__name__)
 
 ClientSource = Literal["publisher", "own", "catalog", "missing"]
@@ -60,7 +62,7 @@ ClientSource = Literal["publisher", "own", "catalog", "missing"]
 # Microsoft is one Entra public client named "Personal Jarvis": personal and
 # work/school accounts, loopback PKCE on http://127.0.0.1:43891/oauth/callback,
 # no client secret. One id serves every plugin in the family.
-# GitHub is the "Personal Jarvis" OAuth App owned by the PersonalJarvis
+# GitHub is the "Personal Jarvis" OAuth App owned by the Dodaios
 # organisation: Device Flow enabled, non-expiring user tokens, no client secret
 # (the device flow never sends one).
 # GitLab is the shared non-confidential PKCE application on gitlab.com:
@@ -155,7 +157,10 @@ def broker_family_for_client(client_id: str | None) -> str | None:
 
 def publisher_secret_names(family: str) -> tuple[str, str]:
     """Secret-store key + env fallback for a family's publisher client id."""
-    return f"publisher_{family}_oauth_client_id", f"PUBLISHER_{family.upper()}_OAUTH_CLIENT_ID"
+    return (
+        public_slot(f"publisher_{family}_oauth_client_id"),
+        f"PUBLISHER_{family.upper()}_OAUTH_CLIENT_ID",
+    )
 
 
 def publisher_secret_names_secret(family: str) -> tuple[str, str]:
@@ -212,7 +217,9 @@ def resolve_client(
     # 1. Expert override (bring-your-own-client). Kept first so an explicit
     # user choice always wins over anything provisioned. Talks to the
     # provider directly with the expert's own secret.
-    own_id = get_secret(f"{family}_oauth_client_id", f"{family.upper()}_OAUTH_CLIENT_ID")
+    own_id = get_secret(
+        public_slot(f"{family}_oauth_client_id"), f"{family.upper()}_OAUTH_CLIENT_ID"
+    )
     own_secret = get_secret(
         f"{family}_oauth_client_secret", f"{family.upper()}_OAUTH_CLIENT_SECRET"
     )

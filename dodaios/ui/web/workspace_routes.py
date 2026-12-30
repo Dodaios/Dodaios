@@ -124,7 +124,7 @@ async def recheck(name: str) -> AgentRecheckResponse:
     )
 
 
-@router.post("/launch")
+@router.post("/launch", summary="Work out a terminal grid's layout; opens nothing")
 async def launch(req: LaunchRequest) -> dict:
     try:
         validate_split(req.layout, req.split)

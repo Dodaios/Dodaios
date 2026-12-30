@@ -35,11 +35,14 @@ Three things hold everywhere:
   provider's own command-line tool, paste an API key, or run a local model.
   Chat, voice, computer use and agents can each use a different provider.
 - **You set how much it does alone.** Each chat has a permission mode. A new
-  chat starts at Bypass permissions: nothing asks, and only a blocked call is
-  refused. In the asking modes, moving money, passwords and keys, deleting
-  something for good and a first message in your name to someone new always
-  wait for your yes. A routine that runs without you may only do what can be
-  taken back, unless a rule you saved allows more.
+  chat starts at Ask before acting: edits, commands and anything consequential
+  wait for your yes. In the asking modes, moving money, passwords and keys,
+  deleting something for good and a first message in your name to someone new
+  wait every time, whatever rule you saved. Bypass permissions is a mode you pick
+  for a chat, and there nothing asks: it also pays, deletes for good and writes to
+  new people. Only a blocked call is refused. Outside Bypass a routine that runs
+  without you may only do what can be taken back, unless a rule you saved allows
+  more.
 - **Your files, on your computer.** Chats, memory, nodes, settings and results
   are files on the computer that runs Dodaios. There is no Dodaios account and
   no paid tier. A model or a connected service receives what it needs for its
@@ -101,8 +104,8 @@ All of it runs while Dodaios is running.
   logins of a browser you already use.
 - **Computer use.** It reads the screen and uses the mouse and keyboard in
   desktop apps.
-- **Plugins.** 48 plugins are in the catalog, among them GitHub, Slack,
-  Notion, Linear, Gmail, Google Calendar, Home Assistant and Spotify.
+- **Plugins.** 17 plugins are built in, among them GitHub, Slack, Notion,
+  Linear, Figma and AWS. You can add your own or one from the community.
 - **MCP servers and skills.** Add any Model Context Protocol server, or let
   another MCP client hand work to Dodaios. A skill is a written procedure the
   assistant follows; you can write one or ask for one.
@@ -160,7 +163,7 @@ it. Passwords and keys are never stored.
   </tr>
   <tr>
     <td valign="top"><b>Pets.</b> A pixel companion that the app draws for the assistant, and that an agent can wear. Twenty are built in, and you can make your own. <a href="pets.md">Pets</a></td>
-    <td valign="top"><b>Side by side.</b> Put up to four sections next to each other, for example a project and your command-line tools. The interface comes in English, German, Spanish, Chinese and Portuguese.</td>
+    <td valign="top"><b>Side by side.</b> Put up to six sections next to each other, for example a project and your command-line tools. The interface comes in English, German, Spanish, Chinese and Portuguese.</td>
   </tr>
 </table>
 
@@ -187,25 +190,33 @@ your computer or an account:
 
 How much runs without a question is set per chat, by its permission mode:
 
-- **Bypass permissions**, where a new chat starts: nothing asks. Every call
-  runs; only a block is refused, and so is an email that seems to carry a
-  secret.
-- **Ask before acting, Auto-accept edits, Always ask:** a consequential call
+- **Bypass permissions**, a mode you pick for a chat (up to 7.4.0 a new chat
+  started in it): nothing asks. Paying, a phone call, deleting for good, stored
+  passwords, an administrator action, installing a plugin and a first message to
+  someone new run without a card too. A block is refused, and so is an email that
+  seems to carry a secret.
+- **Ask before acting**, where a new chat starts, **Auto-accept edits** and **Always ask:** a consequential call
   shows a card with the app, the action and exactly what will be sent, and
   waits for Allow once, Always allow or Deny. Moving money, passwords and
   keys, deleting something for good and a first message in your name to
   someone new always ask here.
 
-A routine or an event that runs without you may only do what can be taken
-back. A send, a post, a payment or a delete without a trash waits for your
-yes, unless a rule you saved covers it.
+A coding agent that Dodaios starts for you does not take over the chat's mode. It runs in
+the mode you set as the default in that coding agent's own settings.
+
+A routine follows the same modes. In Bypass it runs without a question. In the
+asking modes it may only do what can be taken back: a send, a post, a payment or
+a delete without a trash waits for your yes, unless a rule you saved covers it.
+What an event from outside starts, such as a stranger's mail or a webhook, never
+runs in Bypass, and neither does a routine behind work that asks. An event of the app
+itself, such as a finished mission of yours, starts your own work.
 
 One approval covers one call, not the rest of the job. The gate is not a
 sandbox and not an undo: it covers the tool calls Dodaios makes, and your
 operating system's permissions still apply.
 [Safety and approvals](product/privacy-safety-and-support/safety-and-approvals.md) ·
 [Privacy and local data](product/privacy-safety-and-support/privacy-and-local-data.md) ·
-[Security policy](../SECURITY.md)
+[Security policy](../.github/SECURITY.md)
 
 ## What runs where
 

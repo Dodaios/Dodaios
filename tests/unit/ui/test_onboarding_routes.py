@@ -29,7 +29,7 @@ def test_state_starts_incomplete(client):
     assert body["terms"]["current_version"] == CURRENT_TERMS_VERSION
     assert body["terms"]["accepted"] is False
     assert body["terms"]["accepted_version"] is None
-    assert body["steps"][0] == "name"
+    assert body["steps"][0] == "connect"
     assert len(body["legal_references"]) >= 3
     assert body["wake_word_acknowledged"] is False
     assert body["tour_completed"] is False
@@ -61,6 +61,17 @@ def test_accept_then_complete(client):
     assert body["wake_word_acknowledged"] is True
     assert body["skipped_steps"] == ["mic-test"]
     assert body["current_step"] == "finish"
+
+
+@pytest.mark.parametrize("route", ["accept-terms", "acknowledge-wake-word"])
+def test_consent_is_a_click_not_a_control_key(client, route):
+    refused = client.post(
+        f"/api/onboarding/{route}", headers={"Authorization": "Bearer jctl_made_up"}
+    )
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "interactive_consent_required"
+    state = client.get("/api/onboarding/state").json()
+    assert not state["terms"]["accepted"] and not state["wake_word_acknowledged"]
 
 
 def test_legacy_install_is_migrated(client, state_dir):
@@ -182,12 +193,11 @@ def test_schedule_shutdown_headless_falls_back_to_hard_exit(monkeypatch):
     assert len(started) == 1  # armed exactly one delayed exit, nothing immediate
 
 
-# ---------------------------------------------------------------- complete → fresh restart
-# Maintainer request 2026-07-15: the first launch happens straight out of the
-# installer, so the process that hosted onboarding predates every configured
-# provider (language, wake word, API keys). Completing onboarding therefore
-# restarts the app fresh via the relauncher; hosts without a window (headless)
-# simply complete in place, and a restart failure never fails the request.
+# ---------------------------------------------------------------- complete → conditional restart
+# Completing onboarding does NOT restart the desktop app by default so users
+# reach their workspace with zero ~10s restart delay. Only when the client
+# passes restart_required=True (e.g. wake-word activation or UI language
+# changed during setup) does the route schedule a fresh relauncher restart.
 
 
 def _client_with_desktop(desktop):
@@ -197,7 +207,35 @@ def _client_with_desktop(desktop):
     return TestClient(app, headers={"Origin": "http://testserver"})
 
 
-def test_complete_restarts_fresh_on_desktop(state_dir):
+def test_complete_defaults_to_no_restart_on_desktop(state_dir):
+    from types import SimpleNamespace
+
+    calls: list[int] = []
+    c = _client_with_desktop(
+        SimpleNamespace(request_restart=lambda: calls.append(1) or True)
+    )
+    r = c.post("/api/onboarding/complete")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "restarting": False}
+    assert calls == []
+    assert c.get("/api/onboarding/state").json()["completed"] is True
+
+
+def test_complete_explicit_false_does_not_restart_on_desktop(state_dir):
+    from types import SimpleNamespace
+
+    calls: list[int] = []
+    c = _client_with_desktop(
+        SimpleNamespace(request_restart=lambda: calls.append(1) or True)
+    )
+    r = c.post("/api/onboarding/complete", json={"restart_required": False})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "restarting": False}
+    assert calls == []
+    assert c.get("/api/onboarding/state").json()["completed"] is True
+
+
+def test_complete_restarts_fresh_on_desktop_when_requested(state_dir):
     from types import SimpleNamespace
 
     completed_when_restart_fired: list[bool] = []
@@ -211,7 +249,7 @@ def test_complete_restarts_fresh_on_desktop(state_dir):
         return True
 
     c = _client_with_desktop(SimpleNamespace(request_restart=restart))
-    r = c.post("/api/onboarding/complete")
+    r = c.post("/api/onboarding/complete", json={"restart_required": True})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "restarting": True}
     assert completed_when_restart_fired == [True]
@@ -253,7 +291,7 @@ def test_complete_rejects_originless_shell_client(state_dir):
 
 
 def test_complete_without_desktop_completes_in_place(client):
-    r = client.post("/api/onboarding/complete")
+    r = client.post("/api/onboarding/complete", json={"restart_required": True})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "restarting": False}
     assert client.get("/api/onboarding/state").json()["completed"] is True
@@ -263,7 +301,7 @@ def test_complete_when_restart_reports_no_window(state_dir):
     from types import SimpleNamespace
 
     c = _client_with_desktop(SimpleNamespace(request_restart=lambda: False))
-    r = c.post("/api/onboarding/complete")
+    r = c.post("/api/onboarding/complete", json={"restart_required": True})
     assert r.json() == {"ok": True, "restarting": False}
     assert c.get("/api/onboarding/state").json()["completed"] is True
 
@@ -275,7 +313,7 @@ def test_complete_survives_restart_failure(state_dir):
         raise RuntimeError("relauncher spawn failed")
 
     c = _client_with_desktop(SimpleNamespace(request_restart=boom))
-    r = c.post("/api/onboarding/complete")
+    r = c.post("/api/onboarding/complete", json={"restart_required": True})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "restarting": False}
     assert c.get("/api/onboarding/state").json()["completed"] is True

@@ -136,7 +136,9 @@ canvas sits above the chats.
   for what is already in the thread.
 - **Stop** ends the thread.
 - Each member runs with the access mode a new thread of its coding agent gets,
-  and its approval cards and safety rules are the same as in any thread. A
+  in a team Dodaios starts with that coding agent's
+  [own default mode](agentic-ide-threads.md#the-access-mode-of-an-agent-that-dodaios-starts).
+  Its approval cards and safety rules are the same as in any thread. A
   member whose turn waits for the person is marked in the header.
 
 ## Bounds
@@ -250,7 +252,8 @@ are reachable through the CLI's `api` group like every other route.
 
 - Members build one after another, never at the same time: the work is not
   split across parallel builders.
-- A team thread is started from the IDE, not by voice or from the Dodaios chat.
+- A team thread is started from the IDE or by the assistant in its chat (its
+  `team_thread` tool, which asks first), not during a voice call.
 - A finished thread takes no follow-up task; start a new one.
 - A member runs on its provider's active account; a second subscription account
   of one provider cannot be picked per member.

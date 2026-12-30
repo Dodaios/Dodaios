@@ -8,7 +8,7 @@ order: 6
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [speech-recognition, dictionary, voice, realtime]
@@ -16,9 +16,8 @@ related: [voice-conversations, audio-and-wake-word, languages-and-voices]
 ---
 
 Use the **Dictionary** for names, brands, abbreviations, and specialist terms
-that speech recognition repeatedly spells the wrong way. It is a **Research
-Preview**, but its local corrections now reach voice-call transcripts and
-Dictation.
+that speech recognition repeatedly spells the wrong way. Its local corrections
+reach voice-call transcripts and Dictation.
 
 The Dictionary changes recognized text. It does not train a provider, improve
 microphone audio, detect the wake phrase, or change reply pronunciation.

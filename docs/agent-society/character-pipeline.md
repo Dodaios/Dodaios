@@ -1,5 +1,9 @@
 # Character Pipeline — the 3D figure standard
 
+> **The built figures no longer ship (2026-12-29).** Nothing in the app drew them after the 3D
+> island left. The build in `scripts/figures/` and its gate stay for new 3D work; the runtime
+> modules this document names under `src/components/society/figures/` are gone.
+
 > Art-production workflow amendment (2026-09-08): follow
 > [Game-art production standard](game-art-pipeline.md) for future asset/design work.
 > It governs reference-scene approval and rollout; this document's current runtime
@@ -8,9 +12,8 @@
 Status: **binding since 2026-09-02 — the maintainer took the three §12 decisions as recommended,
 and the first figure (`biped-medium.glb`, KayKit Rogue base) ships through the gate.** Amended
 the same day with what the build taught (§4.3 bone set, §4.4 budgets, §4.6 cells, §5 rules).
-Subordinate to [`MASTERPLAN.md`](MASTERPLAN.md)
-(§4.2 figure decisions, §4.3 world branding, §8 M3). Where the two disagree, the master plan
-wins — but every figure-related rule that the master plan only names lives HERE in full.
+Every figure-related rule lives here in full. The master plan it cites as `MASTERPLAN` was the
+design of the named agents and is only in the [history](https://github.com/Dodaios/Dodaios/blob/b3e7a2b0df99508c0e18bc7ea5cd485e9e7c9ab0/docs/agent-society/MASTERPLAN.md).
 
 The problem this document solves: the society will need dozens of different characters — humans,
 hobbits and dwarves, animals, fantasy folk (mages, knights, rangers, orcs), stylised likenesses of
@@ -416,7 +419,7 @@ because the only mesh involved passed the gate months ago.
    T-pose-shaped reference image generated first via route D's image route) → `stylize`
    (`voxel` or low-poly) → `convert` with a face limit ≤ 1 200 → `rig` v1.0 (biped, Mixamo-style
    bone names) → `retarget` for `idle`, `walk`, `run` presets → GLB download. All async, all
-   polled; a `scripts/figures/tripo_fetch.py` helper wraps it with the key from keyring (never a
+   polled; a `scripts/figures/tripo_fetch.py` helper (planned in §13, F7; not in the tree) wraps it with the key from keyring (never a
    `.env`, AP-12).
 3. `build_figures.py --custom <file>`: the same normalization as step 2–6 of §7 (Mixamo bone map
    → §4.3 names, root motion stripped, origin to feet, height from the recipe, sheet baked down to

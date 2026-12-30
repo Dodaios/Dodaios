@@ -42,29 +42,39 @@ adapts to each operating system's zero-permission capabilities:
 - **macOS:** macOS provides no zero-prompt render loopback or render peak
   meter (`AudioHardwareCreateProcessTap` and ScreenCaptureKit trigger a
   System Audio Recording TCC prompt). Instead,
-  `dodaios/plugins/wake/macos_output.py` lazily loads `CoreAudio` (and
-  optional `AudioToolbox`) via `ctypes` on the detector worker thread and
-  queries read-only HAL metadata with zero privacy prompts: default
-  output and input IDs (`dOut`, `dIn `), alive state (`livn`), output
-  streams (`stm#`), global-scope running state (`gone` /
-  `kAudioDevicePropertyDeviceIsRunningSomewhere`), output mute (`mute`),
-  output volume (`vmvc` via AudioToolbox with CoreAudio `volm` fallback),
-  transport (`tran`), built-in data source (`ssrc`), jack sense (`jack`),
-  and stream terminal type (`term`). Output is treated as likely audible
-  only when the device is alive, has output streams, is running, is not
-  duplex with the default input (`dOut == dIn`, preventing self-trigger on
-  duplex USB headsets, AirPods HFP or loopback drivers), is not muted,
-  has volume `None` (fixed-level HDMI/DisplayPort) or above `0.001`, is
-  not virtual (`virt`), and is not headphones (stream terminal `hdph`,
-  built-in data source `hdpn` with explicit speaker source `ispk` taking
-  precedence over `jack`, or Bluetooth `blue`/`blea` unless terminal
-  `spkr`). With `compare_output=True`, `Detector.guard_unmonitored_output`
-  applies the same playback hold (`playback_windows`, 970 ms) to loud
-  candidates while speakers are likely audible; headphones, muted
-  speakers, zero volume, duplex devices and idle speakers wake normally.
-  Turning off `audio.echo_cancellation` (`compare_output=False`) keeps
-  only the faint-copy guard so loud speech still wakes over active
-  speakers.
+  `dodaios/plugins/wake/macos_output.py` lazily loads the SIP-protected
+  canonical system frameworks directly via `ctypes.CDLL`
+  (`/System/Library/Frameworks/CoreAudio.framework/CoreAudio` and optional
+  `/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox`, without
+  `ctypes.util.find_library`) on the detector worker thread and queries
+  read-only HAL metadata with zero privacy prompts: default output and input
+  IDs (`dOut`, `dIn `), alive state (`livn`), output and input streams
+  (`stm#` on `outp`/`inpt`), global-scope running state (`gone` /
+  `kAudioDevicePropertyDeviceIsRunningSomewhere`) and process-local running
+  state (`goin` / `kAudioDevicePropertyDeviceIsRunning`), output mute
+  (`mute`), preferred stereo channels (`dch2`), output volume (`vmvc` via
+  CoreAudio directly with AudioToolbox `AudioHardwareService*` and CoreAudio
+  `volm` fallbacks), transport (`tran`), built-in data source (`ssrc`), jack
+  sense (`jack`), and stream terminal type (`term`, capped at 64 streams).
+  Output is treated as likely audible only when the device is alive, has
+  output streams, is running, is not duplex with input (`dOut == dIn`, or
+  the device has input streams on `inpt` and this process is running IO on
+  it via `goin`, preventing self-lockout on duplex USB headsets, AirPods HFP,
+  or speakerphones even when Dodaios's mic differs from macOS `dIn `), is
+  not muted (element 0 or preferred stereo channels from `dch2`), has volume
+  `None` (fixed-level HDMI/DisplayPort) or above `0.001`, is not virtual
+  (`virt`), and is not headphones (raw `UInt32` headphone terminals
+  `hdph`/`rspk`/USB `0x0302`/`0x0401`/`0x0402` with no speaker terminal
+  `spkr`/`lfes`/`hdmi`/`dprt`/USB `0x0301`–`0x0405` so Multi-Output
+  speaker+headphone groups remain guarded, built-in data source `hdpn` with
+  explicit speaker source `ispk` taking precedence over `jack`, or Bluetooth
+  `blue`/`blea` without a speaker terminal). With `compare_output=True`,
+  `Detector.guard_unmonitored_output` applies the same playback hold
+  (`playback_windows`, 970 ms) to loud candidates while speakers are likely
+  audible; headphones, muted speakers, zero volume, duplex devices and idle
+  speakers wake normally. Turning off `audio.echo_cancellation`
+  (`compare_output=False`) keeps only the faint-copy guard so loud speech
+  still wakes over active speakers.
 
 **Platform limitations:** on Windows and Linux, the loopback monitor
 cannot identify a separate physical device playing the word, output
@@ -78,6 +88,20 @@ open-IOProc windows on built-in speakers, wake can be temporarily
 suppressed until playback closes, headphones are used or echo
 cancellation is disabled. On every OS, tracked app playback masking and
 the model and voicing checks remain active.
+
+## Moving on from the configurable detectors
+
+Earlier versions let people pick a wake phrase and an engine (a speech-to-text match,
+a grammar recognizer or their own model). That chain is retired. The app reads the
+earlier activation switch unchanged and normalizes every earlier phrase and engine to
+Dodaios. The next toggle removes the obsolete wake options in the same locked config
+write. Existing files in the user's storage stay untouched, and no custom file is
+opened, run or uploaded.
+
+Only the read route and the activation, self-test and mic-level routes remain, so an old
+client cannot install a model or change the phrase. The self-test verifies the packaged
+checksum and the input level. Recognition is tested separately, with the
+[offline wheel test](#held-out-evaluation).
 
 ## Model and data
 

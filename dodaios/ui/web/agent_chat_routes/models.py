@@ -45,7 +45,8 @@ class CreateSessionBody(BaseModel):
     #: The coding CLI's speed tier ("" = standard; dodaios/agent_chat/speed.py).
     speed: str = Field(default="", max_length=32)
     cwd: str | None = None
-    #: "" = the runner's default mode (dodaios/agent_chat/permissions.py).
+    #: "" = the runner's default mode (dodaios/agent_chat/permissions.py). A coding thread that an
+    #: agent opens has the CLI's own default (dodaios/agent_own_mode.py); only its "plan" counts.
     permission_mode: str = ""
     #: With ``permission_mode`` "plan": the mode the permission pill shows,
     #: which the session goes back to once its plan is approved.
@@ -64,6 +65,8 @@ class CreateSessionBody(BaseModel):
     cloud_repo: str = Field(default="", max_length=200)
     #: Remote branch name targeted in provider cloud mode.
     cloud_branch: str = Field(default="", max_length=200)
+    #: The sidebar group a coding thread starts in; "" = none.
+    group_id: str = Field(default="", max_length=64)
 
 
 class ForkSessionBody(BaseModel):
@@ -279,6 +282,14 @@ class ProviderHealthResponse(BaseModel):
     providers: list[ProviderHealthRow]
     checked_at: float = 0.0
     cached: bool = False
+
+
+class LeadFirstSeatBody(BaseModel):
+    """What the person connected in setup; empty = the first provider that works here."""
+
+    #: A catalog provider id or a coding CLI's registry name.
+    provider: str = Field(default="", max_length=128)
+    model: str = Field(default="", max_length=256)
 
 
 class LeadBriefBody(BaseModel):

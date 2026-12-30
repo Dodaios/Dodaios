@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, ArrowLeftRight, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
+import { Archive, ArrowLeftRight, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Share2, SquarePlus, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -16,12 +16,14 @@ import { THREAD_ENTRY, useThreadGitHub } from "../useSessionGitHub";
 import { PaneChangesDialog } from "../PaneChangesDialog";
 import { sidePanelTab } from "../sidePanel/sidePanelTabs";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
+import { ThreadOpenInApp } from "./ThreadOpenInApp";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 import { forkCodingThread } from "./forkThread";
 import { ThreadTitleText } from "./ThreadTitleText";
 import { threadTitle, useThreadChatStore } from "./threadModel";
 
 const ContextHandoverDialog = lazy(() => import("./ContextHandoverDialog").then((m) => ({ default: m.ContextHandoverDialog })));
+const ShareRunDialog = lazy(() => import("./ShareRunDialog").then((m) => ({ default: m.ShareRunDialog })));
 
 const ACTION = cn(
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors",
@@ -79,12 +81,17 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
   const [renaming, setRenaming] = useState<string | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const title = threadTitle(listed ?? session);
   // What the person gives Dodaios to name this agent ("look at #3f9a2c").
   const code = shownThreadCode(listed ?? session);
   const provider = useMemo(() => catalog?.providers.find((row) => row.id === session.provider) ?? null, [catalog, session.provider]);
+  const providerLabels = useMemo(
+    () => Object.fromEntries((catalog?.providers ?? []).map((row) => [row.id, row.label])),
+    [catalog],
+  );
   const mark = useMemo(() => (provider?.agent ? { agent: provider.agent, label: provider.label } : null), [provider]);
   // Archiving a thread mid-turn or mid-approval would hide work that needs the person.
   const busy = Boolean((listed ?? session).running) || Boolean((listed ?? session).pending_approvals?.length);
@@ -168,6 +175,9 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
         <Action label={t("ide_threads.header.show_in_git")} onClick={showInGit} testId="thread-header-show-in-git">
           <FolderGit2 className="h-[15px] w-[15px]" />
         </Action>
+        <Action label={t("ide_threads.share_run.action")} onClick={() => setShareOpen(true)} testId="thread-header-share-run">
+          <Share2 aria-hidden className="h-[15px] w-[15px]" />
+        </Action>
         <Action label={t("ide_threads.export.markdown")} onClick={() => void exportMarkdown()} busy={exporting} testId="thread-header-export-markdown">
           {exporting ? <Loader2 aria-hidden className="h-[15px] w-[15px] animate-spin motion-reduce:animate-none" /> : <FileDown aria-hidden className="h-[15px] w-[15px]" />}
         </Action>
@@ -204,6 +214,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
           onSelect={() => { setMenuOpen(false); void fork(false); }} />
         <ThreadMenuItem icon={<GitBranch className="h-3.5 w-3.5" />} label={t("ide_threads.fork_worktree")} disabled={busy || !folder}
           onSelect={() => { setMenuOpen(false); void fork(true); }} />
+        {session && <ThreadOpenInApp session={session} disabled={busy} onDone={() => setMenuOpen(false)} />}
         {code && <ThreadMenuItem icon={<Hash className="h-3.5 w-3.5" />} label={t("ide_threads.code.copy")} hint={<span className="font-mono">{code}</span>}
           onSelect={() => { setMenuOpen(false); void copyThreadCode(code); }} />}
         <ThreadMenuSeparator />
@@ -211,6 +222,8 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
           onSelect={() => { setMenuOpen(false); void loadLocaleChunk("pane_review"); setChangesOpen(true); }} />
         <ThreadMenuItem icon={<FolderGit2 className="h-3.5 w-3.5" />} label={t("ide_threads.header.show_in_git")}
           onSelect={() => { setMenuOpen(false); showInGit(); }} />
+        <ThreadMenuItem icon={<Share2 className="h-3.5 w-3.5" />} label={t("ide_threads.share_run.action")}
+          onSelect={() => { setMenuOpen(false); setShareOpen(true); }} />
         <ThreadMenuItem icon={<FileDown className="h-3.5 w-3.5" />} label={t("ide_threads.export.markdown")} disabled={exporting}
           onSelect={() => { setMenuOpen(false); void exportMarkdown(); }} />
         <ThreadMenuSeparator />
@@ -222,6 +235,20 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
       folder={folder} title={title} />}
     {handoverOpen && <Suspense fallback={null}>
       <ContextHandoverDialog open={handoverOpen} onOpenChange={setHandoverOpen} session={session} projectId={projectId} title={title} folder={folder} />
+    </Suspense>}
+    {shareOpen && <Suspense fallback={null}>
+      <ShareRunDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        target={{
+          kind: "thread",
+          session: listed ?? session,
+          title,
+          folder,
+          agentLabel: provider?.label ?? "",
+          providerLabels,
+        }}
+      />
     </Suspense>}
   </>;
 }

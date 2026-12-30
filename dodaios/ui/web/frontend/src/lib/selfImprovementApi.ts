@@ -5,7 +5,7 @@
  * tests/unit/ui/web/test_self_improvement_routes.py; the backend stays the
  * authority. The person has exactly three controls here: stop (and resume),
  * take one learned change back, and lock one so the assistant leaves it alone
- * (only a setting and the way coding agents are steered can be locked). Errors arrive as `{detail: "..."}` and are
+ * (only a setting, the way coding agents are steered and a value of Folio's rules can be locked). Errors arrive as `{detail: "..."}` and are
  * rethrown with the HTTP status, so the page can tell "the loop is not
  * running" (503) from "this change is no longer in effect" (409).
  */
@@ -38,6 +38,133 @@ export interface Measurement {
   n_reference?: number;
   /** Each half's plain means per request. */
   arms?: { candidate: ArmMeans; reference: ArmMeans } | null;
+  /**
+   * A value of Folio's rules only (dodaios/folio/policy.py): the replay of its decision
+   * log in counts, "x of n". Then `n` counts decisions drawn by lot, and the page shows
+   * these counts instead of points.
+   */
+  counts?: FolioCounts;
+}
+
+/** The rules Folio picks its next work by, as one policy (dodaios/folio/policy.py). */
+export const FOLIO_POLICY_SURFACE = "folio_policy";
+
+/**
+ * A rule replayed against the fixed rule on Folio's decisions drawn by lot (`Tally.public`
+ * in dodaios/folio/policy.py). Per decision with a known end, a rule counts when it would
+ * have started the run the lot started and that run merged as built; a run drawn among k
+ * proposals stands for k decisions, as the decision log's own replay counts the lot.
+ */
+export interface FolioCounts {
+  /** Decisions drawn by lot whose run has a known end. */
+  decisions: number;
+  /**
+   * What `fixed` counts: the fixed rule (`fixed`, also when absent) or the rules in effect
+   * without the value judged (`without`: a kept value's check, judged by what it adds).
+   */
+  against?: "fixed" | "without" | string;
+  /**
+   * `agree`: how often the rule would have started the run the lot started; `clean`: of
+   * the `decisions`, how many its own picks would have merged as built (each run weighted).
+   */
+  learned: { agree: number; clean: number };
+  fixed: { agree: number; clean: number };
+  /** How often each rule would have started work the fixed rule counts as mastered, of `of` decisions. */
+  mastered: { learned: number; fixed: number; of: number };
+  /** Decisions the decision on these counts asked for (the gate's 20); 0 when it asked for none. */
+  need: number;
+  /** The decision was "too few to tell": fewer than `need` had ended. */
+  too_few: boolean;
+}
+
+/**
+ * Why a value of Folio's rules has no effect in this version (`Entry` in
+ * dodaios/folio/policy.py), for the page to word in its own language: `unknown` (no such
+ * setting), `unreadable`, `number` (not a number), `whole` (not a whole number), `outside`
+ * (outside `low` to `high`), `step` (within them, off its `step`), `order` (other names),
+ * or `beside` (it cannot stand beside the settings in `together`, each with its value).
+ */
+export interface FolioRest {
+  code: "unknown" | "unreadable" | "number" | "whole" | "outside" | "step" | "order" | "beside" | string;
+  fields: {
+    low?: number;
+    high?: number;
+    step?: number;
+    together?: { name: string; value: unknown }[];
+  };
+}
+
+/** One value of Folio's rules as the page reads it (`overview` in dodaios/folio/policy.py). */
+export interface FolioSetting {
+  /** e.g. `cell.mastered_span`; an order (`choice.standings`, `choice.sources`) is a list of names. */
+  name: string;
+  value: unknown;
+  default: unknown;
+  /** `order`, `runs`, `proposals`, `orders`, `days` or `weight`. */
+  unit: string;
+  /** True when the value in effect is not the fixed one. */
+  learned: boolean;
+  /** True when the decision log can measure it: only these are ever proposed. */
+  replayed: boolean;
+  low: number | null;
+  high: number | null;
+}
+
+/** One change of Folio's rules in the registry: waiting, on trial or kept. */
+export interface FolioRuleChange {
+  id: string;
+  target: string;
+  state: ChangeState | string;
+  before: unknown;
+  after: unknown;
+  default: unknown;
+  since_ms: number;
+  locked: boolean;
+  /** Why its value has no effect in this version; null while it has one. */
+  rests?: FolioRest | null;
+}
+
+/** A stored value of Folio's rules that has no effect in this version (`Entry.public`). */
+export interface FolioRestingValue extends FolioRest {
+  name: string;
+  value: unknown;
+  status: "dormant" | string;
+  /** The kernel's own words for the same, never shown: the page words `code`. */
+  why: string;
+}
+
+/** The rules in effect against the fixed rule, as the last learning round measured them. */
+export type FolioMeasure = FolioCounts & {
+  low: number;
+  high: number;
+  /** False while the range includes zero: "not certain yet". */
+  certain: boolean;
+  /** False while the fixed rule is in effect: then both sides are the same rule. */
+  learned_differs: boolean;
+};
+
+/** Folio's own rules on the Self-improvement page (`folio_policy` of the overview). */
+export interface FolioRules {
+  /** Folio runs: while it does not, nothing is measured and only the values are listed. */
+  running?: boolean;
+  settings: FolioSetting[];
+  /** Every value that waits, is on trial or is kept, the newest first. */
+  changes: FolioRuleChange[];
+  /** A learned value is in effect: the rules differ from the fixed rule. */
+  learned_differs: boolean;
+  /**
+   * The rules in effect against the fixed rule, on the gate's half of the decisions drawn by
+   * lot, as the last learning round measured them; null while no round measured these rules
+   * (none ran yet, or the person took a value back since).
+   */
+  measure: FolioMeasure | null;
+  /** The decision log when the last round read it. */
+  log: { decisions: number; lot: number };
+  /** Stored values with no effect in this version. */
+  resting?: FolioRestingValue[];
+  /** When the learner last looked; 0 before its first round. */
+  last_round_ms: number;
+  round_ms: number;
 }
 
 /** One half of a coding policy's trial: plain means per request. */
@@ -140,14 +267,14 @@ export interface LearnedChange {
    * changes. Then `before` and `after` are {@link PolicyValue}s.
    */
   policy?: PolicyFacts;
-  /** The person can lock it: true for a setting and a coding policy, false for a note (absent on an older backend). */
+  /** The person can lock it: true for a setting, a coding policy and a value of Folio's rules, false for a note (absent on an older backend). */
   lockable?: boolean;
   /** The person locked it: the assistant neither changes it nor takes it back by itself. */
   locked?: boolean;
 }
 
-/** What a lock is kept for: a setting, or a coding policy by its cell (`LOCKABLE` in dodaios/self_change/surfaces.py). */
-export type LockSurface = "parameter" | "coding_policy";
+/** What a lock is kept for: a setting, a coding policy by its cell, or a value of Folio's rules (`LOCKABLE` in dodaios/self_change/surfaces.py). */
+export type LockSurface = "parameter" | "coding_policy" | "folio_policy";
 
 /** One lock of the person (`_locks` in overview.py), also one whose change was undone. */
 export interface LockEntry {
@@ -364,6 +491,8 @@ export interface SelfImprovementOverview {
   daily_use?: DailyUse | null;
   /** Every lock of the person, oldest first (absent on an older backend). */
   locks?: LockEntry[];
+  /** Folio's own rules against the fixed rule (absent on an older backend). */
+  folio_policy?: FolioRules | null;
   now_ms: number;
 }
 

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from dodaios.core.config_writer import _WRITE_LOCK, _atomic_write_text
 from dodaios.core.env_prefix import accepted_names
 
 log = logging.getLogger(__name__)
+
+#: The name a ``.env`` line assigns, also as ``export NAME=...`` or in quotes.
+_ASSIGNED_NAME = re.compile(r"""\s*(?:export\s+)?["']?([^"'=\s]+)["']?\s*=""")
 
 
 def delete_secret_environment(key: str, path: Path, env_fallback: str | None) -> bool:
@@ -37,8 +41,8 @@ def _remove_dotenv_credentials(path: Path, names: set[str]) -> None:
         bom = "\ufeff" if original.startswith("\ufeff") else ""
         kept = []
         for line in original.removeprefix(bom).splitlines(keepends=True):
-            name, equals, _ = line.lstrip().partition("=")
-            if not (equals and name.strip() in names):
+            assigned = _ASSIGNED_NAME.match(line)
+            if not (assigned and assigned[1] in names):
                 kept.append(line)
         updated = bom + "".join(kept)
         if updated != original:

@@ -55,6 +55,13 @@ from dodaios.brain.tool_shortlist import (
     plan_surface,
     tool_tokens,
 )
+from dodaios.brain.turn_origin import (
+    RELAYED_LAYERS,
+    ChannelChats,
+    add_exchange,
+    from_channel,
+    is_owners_words,
+)
 from dodaios.brain.turn_override import TurnOverride
 from dodaios.core.bus import EventBus
 from dodaios.core.config import (
@@ -77,6 +84,7 @@ from dodaios.core.protocols import (
 )
 from dodaios.core.redact import safe_preview
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_RESPONSE_STYLE, LINK_GUIDANCE
+from dodaios.core.trigger_context import from_outside
 from dodaios.core.turn_language import (
     DEFAULT_LOCALE,
     TURN_LANGUAGE,
@@ -93,6 +101,7 @@ from dodaios.i18n.locales import (
 )
 from dodaios.memory import CoreMemory, PersonStore, RecallStore, Soul, UserProfile
 from dodaios.memory.curator import Curator
+from dodaios.safety.bypass import asks_first
 from dodaios.safety.tool_executor import ToolExecutor
 from dodaios.voice.action_phrases import (
     action_phrase,
@@ -178,11 +187,14 @@ class _BrainTurnState:
         "evidence_directive",
         "memory_context_suffix",
         "owner",
+        "owners_words",
         "values",
     )
 
-    def __init__(self, owner: Any) -> None:
+    def __init__(self, owner: Any, *, owners_words: bool = True) -> None:
         self.owner = owner
+        #: The message is what the app's owner said or typed (``is_owners_words``).
+        self.owners_words = owners_words
         #: Values of the ``_TurnField`` attributes (gate state, voice signals).
         self.values: dict[str, Any] = {}
         self.evidence_directive = ""
@@ -636,9 +648,7 @@ _NEVER_MATCH_RE: re.Pattern[str] = re.compile(r"(?!.*)", re.IGNORECASE)
 # and ``dodaios.brain.drop_context.DROP_SOURCE_LAYER`` (parity tests in
 # tests/unit/brain/test_routing.py). ``ui.drop`` = a dragged-and-dropped file /
 # image / text: reacted to inline, never auto-dispatched as a worker.
-_NON_SPAWN_SOURCE_LAYERS: frozenset[str] = frozenset(
-    {"ui.web.ws.mission_inject", "ui.drop"}
-)
+_NON_SPAWN_SOURCE_LAYERS: frozenset[str] = RELAYED_LAYERS
 
 
 # Two-turn voice/chat confirmation for a consequential ``ask``-tier tool. Turn N
@@ -664,11 +674,12 @@ class _PendingVoiceConfirm:
 class _PendingScreenConfirm:
     """A short-lived, conversation-scoped proposal to inspect the screen."""
 
-    __slots__ = ("expires_at", "lang")
+    __slots__ = ("asked", "expires_at", "lang")
 
-    def __init__(self, lang: str, expires_at: float) -> None:
+    def __init__(self, lang: str, expires_at: float, asked: str) -> None:
         self.lang = lang
         self.expires_at = expires_at
+        self.asked = asked  # what the person said, a yes alone names no request
 
 
 # Option A (2026-06-15): a heavy-research request whose deliverable is an ANSWER
@@ -1030,7 +1041,10 @@ _DETERMINISTIC_WRITE_TOOL_NAMES: frozenset[str] = frozenset({
 # a look request is refused there even inside a live desktop episode, and text
 # rendered on screen can never unlock it. See ``_image_turn_tool_override``.
 _SCREEN_TURN_HIDDEN_TOOL_NAMES: frozenset[str] = (
-    _SPAWN_TOOL_NAMES | _DETERMINISTIC_WRITE_TOOL_NAMES
+    _SPAWN_TOOL_NAMES
+    | _DETERMINISTIC_WRITE_TOOL_NAMES
+    # The same vehicles by other names: an agent's work, and any route of the app.
+    | {"delegate_to_agent", "run-app-action"}
 )
 
 # The user literally names a skill ("nutz den Skill cloud-debug", "run the
@@ -2340,25 +2354,6 @@ def _provider_down_phrase(lang: str, idx: int, cause: str | None = None) -> str:
 _MID_ANSWER_ERROR_PHRASES: dict[str, str] = i18n_catalog.table("brain.mid_answer_error")
 
 
-#: Source layers that run without a person waiting on the reply. An appshot
-#: parked for "the next message" belongs to the user's next message, never to
-#: a scheduled task or a background worker that happens to run first.
-_AUTOMATED_LAYER_PREFIXES = (
-    "tasks",
-    "workflows",
-    "skills",
-    "missions",
-    "society",
-    "supervisor",
-    "tool.",
-)
-
-
-def _takes_pending_appshot(source_layer: str | None) -> bool:
-    layer = (source_layer or "").strip().lower()
-    return not layer.startswith(_AUTOMATED_LAYER_PREFIXES)
-
-
 def _current_turn_language(owner: object) -> str:
     """This turn's language: the context's own, else the last one set."""
     return TURN_LANGUAGE.get() or getattr(owner, "_turn_detected_lang", "")
@@ -2629,6 +2624,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                 "1" if getattr(perf, "gemini_context_cache", False) else "0"
             )
         self._history: list[BrainMessage] = []
+        self._channel_chats = ChannelChats()
         self._lock = asyncio.Lock()
         # Sticky override: "denk gründlich" sets _force_level="deep"
         # until the user says "denk schnell".
@@ -4983,6 +4979,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         ``user_text`` is not the person's own words (an internal "continue"
         prompt): ``""`` keeps the conversation's language unchanged.
         """
+        chat = None
+        if use_history and history_override is None and from_channel(source_layer):
+            chat = self._channel_chats.of(conversation_id or str(source_layer))
+            history_override, use_history = tuple(chat), False
         token = _PUBLISH_RESPONSE_EVENT.set(bool(publish_response))
         history_token = _TURN_HISTORY_OVERRIDE.set(
             tuple(history_override) if history_override is not None else None
@@ -4998,26 +4998,32 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         )
         skill_state = _SkillTurnState(self)
         skill_token = _SKILL_TURN_STATE.set(skill_state)
-        brain_state = _BrainTurnState(self)
+        brain_state = _BrainTurnState(
+            self, owners_words=is_owners_words(user_text, source_layer)
+        )
         brain_state_token = _BRAIN_TURN_STATE.set(brain_state)
         try:
-            return await self._generate(
-                user_text,
-                use_history=use_history,
-                trace_id=trace_id,
-                text_consumer=text_consumer,
-                on_progress=on_progress,
-                source_layer=source_layer,
-                conversation_id=conversation_id,
-                allow_voice_confirm=allow_voice_confirm,
-                prefer_tool_model=prefer_tool_model,
-                emit_tool_ack=emit_tool_ack,
-                force_output_language=force_output_language,
-                consume_pending_voice_attachments=(
-                    consume_pending_voice_attachments
-                ),
-                language_text=language_text,
-            )
+            # Somebody else wrote this: the owner's Bypass is no yes to it (safety.bypass).
+            with from_outside(from_channel(source_layer)), asks_first(from_channel(source_layer)):
+                reply = await self._generate(
+                    user_text,
+                    use_history=use_history,
+                    trace_id=trace_id,
+                    text_consumer=text_consumer,
+                    on_progress=on_progress,
+                    source_layer=source_layer,
+                    conversation_id=conversation_id,
+                    allow_voice_confirm=allow_voice_confirm,
+                    prefer_tool_model=prefer_tool_model,
+                    emit_tool_ack=emit_tool_ack,
+                    force_output_language=force_output_language,
+                    consume_pending_voice_attachments=(
+                        consume_pending_voice_attachments
+                    ),
+                    language_text=language_text,
+                )
+            add_exchange(chat, user_text, reply)
+            return reply
         finally:
             # Keep the last completed turn inspectable for diagnostics/tests,
             # while active concurrent turns continue reading their own
@@ -5943,8 +5949,13 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         model_tier: str = "auto",
         trace_id: UUID | None = None,
         prefer_api: bool = False,
+        own_words: str | None = None,
     ) -> str:
-        """Keep the selected agent and billing account for the entire scheduled turn."""
+        """Keep the selected agent and billing account for the entire scheduled turn.
+
+        ``own_words`` is what the author wrote when ``prompt`` holds more than that
+        (a mail, a diff, an event): only their words can ask for the artifact builder.
+        """
         from dodaios.core.model_selection import (
             operation_model,
             use_operation_model,
@@ -5959,6 +5970,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                 model_tier=model_tier,
                 trace_id=trace_id,
                 prefer_api=prefer_api,
+                own_words=own_words,
             )
 
     async def _run_task_with_selection(
@@ -5969,6 +5981,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         model_tier: str = "auto",
         trace_id: UUID | None = None,
         prefer_api: bool = False,
+        own_words: str | None = None,
     ) -> str:
         """Run one isolated agentic turn for a scheduled task.
 
@@ -6003,7 +6016,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         # without the person knowing the tool has a grant of its own.
         from dodaios.brain.artifact_gate import wants_artifact  # noqa: PLC0415
 
-        if wants_artifact(prompt) and _ARTIFACT_TOOL_NAME not in allowed_tools:
+        asked = prompt if own_words is None else own_words
+        if wants_artifact(asked) and _ARTIFACT_TOOL_NAME not in allowed_tools:
             allowed_tools = (*allowed_tools, _ARTIFACT_TOOL_NAME)
         tools = self._select_task_tools(allowed_tools)
         from dodaios.brain.task_seats import dual_seat_subscription, subscription_seat_off_loop
@@ -6324,7 +6338,8 @@ def _is_missing_key_exc(msg: str) -> bool:
         # paid 7-10 s for the same miss before a working provider was tried.
         "default credentials were not found", "defaultcredentialserror",
         "application default credentials were not found",
-    ))
+        # What the key-based brain plugins raise: "No Anthropic API key found."
+    )) or re.search(r"\bno \w+ api key found\b", m) is not None
 
 
 def _is_account_blocked_exc(msg: str) -> bool:

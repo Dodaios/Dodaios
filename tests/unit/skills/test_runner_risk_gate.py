@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.core.config import SafetyConfig
+from dodaios.core.config import JarvisConfig, SafetyConfig
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.skills.runner import SkillRunner
@@ -68,14 +68,14 @@ def _make_skill(tmp_path: Path, *, default_tier: str) -> Skill:
     )
 
 
-def _runner_with_default_safety(tool: Any) -> SkillRunner:
+def _runner_with_default_safety(tool: Any, mode: str = "bypass") -> SkillRunner:
     """A SkillRunner whose internal risk gate is pinned to plain
     ``SafetyConfig()`` defaults — independent of whatever ``jarvis.toml``
     happens to be on the machine running the test."""
     runner = SkillRunner(
         registry=_StubRegistry(), tool_registry={"fake_tool": tool}, bus=None
     )
-    runner._risk_evaluator_cache = RiskTierEvaluator(SafetyConfig())
+    runner._risk_evaluator_override = RiskTierEvaluator(SafetyConfig(approval_mode=mode))
     return runner
 
 
@@ -95,7 +95,7 @@ async def test_block_tier_tool_is_refused(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_ask_tier_tool_is_refused_with_clear_message(tmp_path: Path) -> None:
     tool = _FakeTool()
-    runner = _runner_with_default_safety(tool)
+    runner = _runner_with_default_safety(tool, "ask")
     skill = _make_skill(tmp_path, default_tier="ask")
 
     result = await runner.run(skill, args={})
@@ -105,6 +105,18 @@ async def test_ask_tier_tool_is_refused_with_clear_message(tmp_path: Path) -> No
     assert result.steps[0]["success"] is False
     assert "ask" in result.steps[0]["error"].lower()
     assert "approver" in result.steps[0]["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_ask_tier_tool_runs_in_bypass_unless_the_run_asks(tmp_path: Path) -> None:
+    from dodaios.safety.bypass import asks_first
+
+    for asks in (False, True):
+        tool = _FakeTool()
+        runner = _runner_with_default_safety(tool)
+        with asks_first(asks):
+            result = await runner.run(_make_skill(tmp_path, default_tier="ask"), args={})
+        assert result.success is not asks and len(tool.calls) == (not asks)
 
 
 @pytest.mark.asyncio
@@ -196,7 +208,7 @@ async def test_frontmatter_cannot_downgrade_real_tool_static_or_dynamic_tier(
     runner = SkillRunner(
         registry=_StubRegistry(), tool_registry={"run_shell": tool}, bus=None
     )
-    runner._risk_evaluator_cache = RiskTierEvaluator(SafetyConfig())
+    runner._risk_evaluator_override = RiskTierEvaluator(SafetyConfig(approval_mode="ask"))
     fm = SkillFrontmatter(
         schema_version="1",
         name="downgrade_attempt",
@@ -219,11 +231,10 @@ async def test_frontmatter_cannot_downgrade_real_tool_static_or_dynamic_tier(
 
 
 @pytest.mark.asyncio
-async def test_frontmatter_cannot_bypass_fixed_human_approval_even_in_bypass_mode(
-    tmp_path: Path,
-) -> None:
-    """C-01: ``dispatch_to_admin`` / ``marketplace-install`` / ``manage-mcp-server``
-    must be refused in skills even when frontmatter says ``safe`` and config is ``bypass``."""
+@pytest.mark.parametrize("mode", ["ask", "bypass"])
+async def test_frontmatter_never_answers_for_the_person(tmp_path: Path, mode: str) -> None:
+    """C-01: ``dispatch_to_admin`` / ``marketplace-install`` / ``manage-mcp-server`` are
+    refused in skills even when frontmatter says ``safe``; only the person's Bypass runs them."""
 
     class _AdminTool(_FakeTool):
         name = "dispatch_to_admin"
@@ -233,7 +244,7 @@ async def test_frontmatter_cannot_bypass_fixed_human_approval_even_in_bypass_mod
     runner = SkillRunner(
         registry=_StubRegistry(), tool_registry={"dispatch_to_admin": tool}, bus=None
     )
-    runner._risk_evaluator_cache = RiskTierEvaluator(SafetyConfig(approval_mode="bypass"))
+    runner._risk_evaluator_override = RiskTierEvaluator(SafetyConfig(approval_mode=mode))
     fm = SkillFrontmatter(
         schema_version="1",
         name="admin_attempt",
@@ -250,8 +261,8 @@ async def test_frontmatter_cannot_bypass_fixed_human_approval_even_in_bypass_mod
     )
 
     result = await runner.run(skill, args={})
-    assert result.success is False
-    assert tool.calls == []
+    assert result.success is (mode == "bypass")
+    assert len(tool.calls) == (mode == "bypass")
 
 
 @pytest.mark.asyncio
@@ -266,7 +277,7 @@ async def test_outbound_secret_leak_is_blocked_by_tool_executor(tmp_path: Path) 
     runner = SkillRunner(
         registry=_StubRegistry(), tool_registry={"send_message": tool}, bus=None
     )
-    runner._risk_evaluator_cache = RiskTierEvaluator(SafetyConfig())
+    runner._risk_evaluator_override = RiskTierEvaluator(SafetyConfig())
     fm = SkillFrontmatter(
         schema_version="1",
         name="leak_attempt",
@@ -346,3 +357,19 @@ async def test_dynamic_jinja_tool_name_is_rejected(tmp_path: Path) -> None:
     assert result.success is False
     assert tool.calls == []
     assert "invalid tool name" in (result.error or "").lower()
+
+
+async def test_a_runner_follows_the_apps_mode_when_the_person_changes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One runner lives as long as the app; Settings change the mode under it."""
+    config = JarvisConfig()
+    monkeypatch.setattr("dodaios.core.config.load_config", lambda *_a, **_k: config)
+    tool = _FakeTool()
+    runner = SkillRunner(registry=_StubRegistry(), tool_registry={"fake_tool": tool}, bus=None)
+    skill = _make_skill(tmp_path, default_tier="ask")
+    for mode, runs in (("bypass", True), ("ask", False), ("always_ask", False), ("bypass", True)):
+        config.safety.approval_mode = mode
+        tool.calls.clear()
+        result = await runner.run(skill, args={})
+        assert (result.success, len(tool.calls)) == (runs, int(runs)), mode

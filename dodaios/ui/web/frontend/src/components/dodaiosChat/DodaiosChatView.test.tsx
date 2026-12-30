@@ -1294,3 +1294,28 @@ describe("DodaiosChatView opening layout", () => {
     }
   });
 });
+
+describe("a turn without an answer on the front page", () => {
+  const turn = (over: Partial<TurnItem>): TurnItem => ({
+    type: "turn", id: "t", provider: "claude-api", model: "", effort: "", runner: "brain", status: "error", blocks: [],
+    startedMs: 1, durationMs: 2, usage: null, liveUsage: null, costUsd: null,
+    error: "No API key is set for this model. Add one in Settings and send again.", ...over,
+  });
+  const text = { kind: "text" as const, id: "a", text: "On it." };
+
+  it("says why, and offers to send the message again and to connect a provider", () => {
+    const onRetry = vi.fn();
+    render(<DodaiosMessageRow item={turn({})} onDecide={vi.fn()} onRetry={onRetry} />);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("turn-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("turn-connect")).toBeTruthy();
+  });
+
+  it("does not call a turn failed that still runs or that answered", () => {
+    const view = render(<DodaiosMessageRow item={turn({ status: "running", blocks: [text] })} onDecide={vi.fn()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    view.rerender(<DodaiosMessageRow item={turn({ status: "done", blocks: [text] })} onDecide={vi.fn()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

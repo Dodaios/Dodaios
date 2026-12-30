@@ -11,11 +11,17 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from dodaios.core.trigger_context import from_outside
+from dodaios.safety.bypass import asks_kind
 from dodaios.tasks.hook_inbox import MAX_PAYLOAD_BYTES, encode_payload
 from dodaios.tasks.schema import TriggerEventHook
 from dodaios.tasks.webhook_auth import connection_token, verify_signature, verify_token
 
-from .control_auth import require_control_key_or_session
+from .control_auth import (
+    assistant_in_bypass,
+    person_at_window,
+    require_control_key_or_session,
+)
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
@@ -45,6 +51,8 @@ class InvokeBody(BaseModel):
     openapi_extra={"x-jarvis-dangerous": True},
 )
 async def invoke_source(task_id: UUID, body: InvokeBody, request: Request) -> dict[str, Any]:
+    """What a program with the app's key hands in is its own text: the run asks, as after a call
+    over MCP."""
     store, scheduler = _services(request)
     spec = await store.get_spec(str(task_id))
     if (
@@ -55,9 +63,12 @@ async def invoke_source(task_id: UUID, body: InvokeBody, request: Request) -> di
         raise HTTPException(409, "Use the entry point configured for this routine")
     try:
         encode_payload(body.payload)
-        result = await scheduler.invoke_source(
-            str(task_id), body.payload, _delivery_id(request), mode=spec.trigger.source.kind
-        )
+        # Work of an agent that asks says so itself (``control_auth.keep_from_assistant``).
+        known = person_at_window(request) or assistant_in_bypass(request) or bool(asks_kind())
+        with from_outside(not known):
+            result = await scheduler.invoke_source(
+                str(task_id), body.payload, _delivery_id(request), mode=spec.trigger.source.kind
+            )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if result not in {"queued", "duplicate", "filtered"}:
@@ -251,6 +262,16 @@ def _delivery_id(request: Request) -> str:
     return value
 
 
+def _provider_delivery(provider: str, payload: dict[str, Any], raw: bytes) -> str:
+    """What tells one signed delivery from another."""
+    producer_id = payload.get("event_id") or payload.get("id") or payload.get("message_id")
+    # GitHub's signature is the generic one, so its deliveries are told apart the same
+    # way: after a switch between the two no old request runs again.
+    if producer_id and provider != "github":
+        return str(producer_id)
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
 @router.post(
     "/hooks/{task_id}",
     status_code=202,
@@ -284,8 +305,7 @@ async def receive_webhook(task_id: UUID, request: Request, response: Response) -
             payload = normalize_provider(provider, payload)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        producer_id = payload.get("event_id") or payload.get("id") or payload.get("message_id")
-        delivery = str(producer_id) if producer_id else "sha256:" + hashlib.sha256(raw).hexdigest()
+        delivery = _provider_delivery(provider, payload, raw)
     else:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         signature = request.headers.get("X-Hub-Signature-256", "")
@@ -293,9 +313,10 @@ async def receive_webhook(task_id: UUID, request: Request, response: Response) -
         if not bearer and (not signature.startswith("sha256=") or len(signature) != 71):
             raise HTTPException(401, "A routine webhook token or SHA256 signature is required")
         if bearer:
+            # The body first: a request held open must not outlive a rotated token.
+            raw = await _read_body(request)
             if not await asyncio.to_thread(verify_token, row, token):
                 raise HTTPException(401, "Invalid routine webhook token")
-            raw = await _read_body(request)
             delivery = _delivery_id(request)
         else:
             raw = await _read_body(request)

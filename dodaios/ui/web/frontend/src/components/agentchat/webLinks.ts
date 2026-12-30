@@ -100,7 +100,7 @@ const MULTI_PART_TLDS = new Set<string>(
 
 /** Local and RFC 2606 / RFC 6761 reserved TLDs that never resolve to a public site. */
 const NON_PUBLIC_TLDS = new Set<string>(
-  "arpa example home internal invalid lan local localdomain localhost test".split(" "),
+  "alt arpa corp example home internal intranet invalid lan local localdomain localhost onion private test".split(" "),
 );
 
 /** Whether the list names this host itself (an own entry, not something every object has). */

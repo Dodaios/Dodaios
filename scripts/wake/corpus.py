@@ -6,8 +6,10 @@ import argparse
 import ctypes as c
 import os
 import tempfile
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import espeakng_loader
 import numpy as np
@@ -301,69 +303,118 @@ TEST_OTHER = (
 )
 
 
-def _espeak_data_dir(raw_path: str):
+_MAX_ESPEAK_DATA_PATH_BYTES = 100
+_SYNTH_CALLBACK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_int, c.c_void_p)
+_NULL_SYNTH_CALLBACK = _SYNTH_CALLBACK()
+
+
+@contextmanager
+def _espeak_data_dir(raw_path: str) -> Iterator[str]:
     """Keep the path passed to espeak_Initialize under eSpeak NG's 160-byte buffer."""
-    if os.name != "posix" or len(raw_path.encode("utf-8")) < 100:
-        return nullcontext(raw_path)
+    raw_len = len(raw_path.encode("utf-8"))
+    if raw_len < _MAX_ESPEAK_DATA_PATH_BYTES:
+        yield raw_path
+        return
+    if os.name != "posix":
+        raise RuntimeError(
+            f"eSpeak NG data path exceeds {_MAX_ESPEAK_DATA_PATH_BYTES} UTF-8 bytes "
+            f"({raw_len} B) and symlink shortening requires POSIX"
+        )
+    with tempfile.TemporaryDirectory(prefix="esp_") as default_tmp:
+        link = Path(default_tmp) / "espeak-ng-data"
+        if len(str(link).encode("utf-8")) < _MAX_ESPEAK_DATA_PATH_BYTES:
+            os.symlink(raw_path, link)
+            yield str(link)
+            return
+    with tempfile.TemporaryDirectory(prefix="esp_", dir="/tmp") as short_tmp:  # noqa: S108
+        link = Path(short_tmp) / "espeak-ng-data"
+        short_len = len(str(link).encode("utf-8"))
+        if short_len >= _MAX_ESPEAK_DATA_PATH_BYTES:
+            raise RuntimeError(
+                f"Shortened eSpeak NG data path still exceeds {_MAX_ESPEAK_DATA_PATH_BYTES} "
+                f"UTF-8 bytes ({short_len} B)"
+            )
+        os.symlink(raw_path, link)
+        yield str(link)
 
-    class _ShortLink:
-        def __init__(self) -> None:
-            self._tmp = tempfile.TemporaryDirectory(prefix="esp_")
-            self._link = Path(self._tmp.name) / "espeak-ng-data"
 
-        def __enter__(self) -> str:
-            os.symlink(raw_path, self._link)
-            return str(self._link)
-
-        def __exit__(self, *_: object) -> None:
-            self._tmp.cleanup()
-
-    return _ShortLink()
+def _configure_espeak_api(synth: Any) -> None:
+    """Declare explicit ctypes signatures for every eSpeak NG symbol used here."""
+    synth.espeak_Initialize.argtypes = [c.c_int, c.c_int, c.c_char_p, c.c_int]
+    synth.espeak_Initialize.restype = c.c_int
+    synth.espeak_ng_SetRandSeed.argtypes = [c.c_long]
+    synth.espeak_ng_SetRandSeed.restype = None
+    synth.espeak_SetSynthCallback.argtypes = [_SYNTH_CALLBACK]
+    synth.espeak_SetSynthCallback.restype = None
+    synth.espeak_SetVoiceByName.argtypes = [c.c_char_p]
+    synth.espeak_SetVoiceByName.restype = c.c_int
+    synth.espeak_SetParameter.argtypes = [c.c_int, c.c_int, c.c_int]
+    synth.espeak_SetParameter.restype = c.c_int
+    synth.espeak_Synth.argtypes = [
+        c.c_char_p,
+        c.c_size_t,
+        c.c_uint,
+        c.c_int,
+        c.c_uint,
+        c.c_uint,
+        c.c_void_p,
+        c.c_void_p,
+    ]
+    synth.espeak_Synth.restype = c.c_int
+    synth.espeak_Terminate.argtypes = []
+    synth.espeak_Terminate.restype = c.c_int
 
 
 def render(out: Path, split: str) -> None:
     synth = espeakng_loader.load_library()
+    _configure_espeak_api(synth)
     with _espeak_data_dir(espeakng_loader.get_data_path()) as data_path:
         rate = synth.espeak_Initialize(2, 0, data_path.encode("utf-8"), 0)
         if rate != 22050:
             raise RuntimeError(f"Unexpected synthesizer rate {rate}")
-        synth.espeak_ng_SetRandSeed(20261212)
-        chunks: list[bytes] = []
+        try:
+            synth.espeak_ng_SetRandSeed(20261212)
+            chunks: list[bytes] = []
 
-        @c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_int, c.c_void_p)
-        def capture(ptr: int, length: int, _events: int) -> int:
-            if length:
-                chunks.append(c.string_at(ptr, 2 * length))
-            return 0
+            @_SYNTH_CALLBACK
+            def capture(ptr: int | None, length: int, _events: int | None) -> int:
+                if ptr and length > 0:
+                    chunks.append(c.string_at(ptr, 2 * length))
+                return 0
 
-        synth.espeak_SetSynthCallback(capture)
-        variants = {"train": TRAIN, "dev": DEV, "test": TEST}[split]
-        prompts = (
-            (TARGETS, TEST_CLOSE, TEST_OTHER) if split == "test" else (TARGETS, CLOSE, OTHER)
-        )
-        target_repeats = 12 if split == "train" else 8
-        rng = np.random.default_rng(132)
-        clips = {}
-        for variant in variants:
-            for language in ("de", "en-us", "es", "it"):
-                voice = f"{language}+{variant}"
-                if synth.espeak_SetVoiceByName(voice.encode()):
-                    raise ValueError(voice)
-                for label, words in zip(("target", "close", "other"), prompts, strict=True):
-                    repeats = target_repeats if label == "target" else 1
-                    for i, word in enumerate(words):
-                        for j in range(repeats):
-                            chunks.clear()
-                            synth.espeak_SetParameter(1, int(rng.integers(126, 201)), 0)
-                            synth.espeak_SetParameter(3, int(rng.integers(32, 70)), 0)
-                            text = word.encode("utf-8")
-                            if synth.espeak_Synth(text, len(text) + 1, 0, 1, 0, 1, None, None):
-                                raise RuntimeError(f"Synthesis failed for {voice}")
-                            audio = np.frombuffer(b"".join(chunks), "<i2").astype(np.float32)
-                            audio = resample_poly(audio, 320, 441)
-                            audio /= np.max(np.abs(audio))
-                            active = np.flatnonzero(np.abs(audio) > 0.015)
-                            clips[f"{label}_{voice}_{i}_{j}"] = audio[active[0] : active[-1] + 1]
+            synth.espeak_SetSynthCallback(capture)
+            variants = {"train": TRAIN, "dev": DEV, "test": TEST}[split]
+            prompts = (
+                (TARGETS, TEST_CLOSE, TEST_OTHER) if split == "test" else (TARGETS, CLOSE, OTHER)
+            )
+            target_repeats = 12 if split == "train" else 8
+            rng = np.random.default_rng(132)
+            clips = {}
+            for variant in variants:
+                for language in ("de", "en-us", "es", "it"):
+                    voice = f"{language}+{variant}"
+                    if synth.espeak_SetVoiceByName(voice.encode()):
+                        raise ValueError(voice)
+                    for label, words in zip(("target", "close", "other"), prompts, strict=True):
+                        repeats = target_repeats if label == "target" else 1
+                        for i, word in enumerate(words):
+                            for j in range(repeats):
+                                chunks.clear()
+                                synth.espeak_SetParameter(1, int(rng.integers(126, 201)), 0)
+                                synth.espeak_SetParameter(3, int(rng.integers(32, 70)), 0)
+                                text = word.encode("utf-8")
+                                if synth.espeak_Synth(text, len(text) + 1, 0, 1, 0, 1, None, None):
+                                    raise RuntimeError(f"Synthesis failed for {voice}")
+                                audio = np.frombuffer(b"".join(chunks), "<i2").astype(np.float32)
+                                audio = resample_poly(audio, 320, 441)
+                                audio /= np.max(np.abs(audio))
+                                active = np.flatnonzero(np.abs(audio) > 0.015)
+                                clips[f"{label}_{voice}_{i}_{j}"] = audio[
+                                    active[0] : active[-1] + 1
+                                ]
+        finally:
+            synth.espeak_SetSynthCallback(_NULL_SYNTH_CALLBACK)
+            synth.espeak_Terminate()
     np.savez(out, **clips)
     print(split, len(clips), "clips", variants)
 

@@ -17,6 +17,7 @@ routes the Team Threads view uses.
 from __future__ import annotations
 
 from typing import Any, Final
+from urllib.parse import quote
 
 from dodaios.brain.lead_api import bounded, call_app_api, failure
 from dodaios.core.protocols import ExecutionContext, ToolResult
@@ -43,7 +44,7 @@ class TeamThreadTool:
         "task together. Use when the person asks for several models, a cross-model second "
         "opinion or plan-build-review; for one agent's work use delegate. actions: seats "
         "(which are ready), list, start (task + cwd; optional seats[], mode "
-        "peers|planner_builder, title; asks the person first; returns team_id and a job_id "
+        "peers|planner_builder, title; asks first where the chat asks; returns team_id, job_id "
         "to check with job_status or await_jobs, never claim it done yourself), status "
         "(team_id; state, who works, open issues, newest entries; after=<seq> for later), "
         "answer (team_id + text: the person's answer or a steer), pause, resume, accept "
@@ -156,12 +157,13 @@ class TeamThreadTool:
                 output=None,
                 error=f"{action} needs team_id (see action list).",
             )
+        thread = f"/api/team-threads/{quote(team_id, safe='')}"
         if action == "status":
             tail = min(max(int(args.get("tail") or _DEFAULT_TAIL), 1), _MAX_TAIL)
             after = max(int(args.get("after") or 0), 0)
             return await self._get(
                 "The team thread",
-                f"/api/team-threads/{team_id}",
+                thread,
                 {"after": after} if after else None,
                 lambda data: self._status(data, tail=tail, paged=bool(after)),
             )
@@ -169,11 +171,9 @@ class TeamThreadTool:
             text = str(args.get("text") or "").strip()
             if not text:
                 return ToolResult(success=False, output=None, error="answer needs text.")
-            status, data = await call_app_api(
-                "POST", f"/api/team-threads/{team_id}/message", body={"text": text}
-            )
+            status, data = await call_app_api("POST", f"{thread}/message", body={"text": text})
         else:
-            status, data = await call_app_api("POST", f"/api/team-threads/{team_id}/{action}")
+            status, data = await call_app_api("POST", f"{thread}/{action}")
         if status is None or status >= 400:
             return failure(f"Team thread {action}", status, data)
         return ToolResult(

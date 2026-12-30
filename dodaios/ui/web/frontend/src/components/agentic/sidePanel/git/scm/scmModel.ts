@@ -35,6 +35,7 @@ export const FILE_STATES = [
   "intent_to_add",
   "intent_to_rename",
   "untracked",
+  "unchecked",
   "both_deleted",
   "added_by_us",
   "deleted_by_them",

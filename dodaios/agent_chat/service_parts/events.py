@@ -10,6 +10,7 @@ from dodaios.agent_chat import service as _s
 from dodaios.agent_chat.credential_requests import (
     CredentialSpec,
 )
+from dodaios.agent_chat.events import is_transient
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service import Subscriber
@@ -90,6 +91,31 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def record_outside_turns(self, session_id: str, events: list[dict[str, Any]]) -> None:
+        """Add turns the CLI ran on this conversation outside the chat.
+
+        History, not live work: each event keeps the time it happened, and
+        nothing that follows a turn ending here (seat health, usage, a file
+        report) runs for it. A turn may come in parts while the CLI is at it.
+        """
+        async with self._publish_lock(session_id):
+            for event in events:
+                if is_transient(event):
+                    continue  # Never stored, so it would keep a number that is not this log's.
+                if event["kind"] == "turn_started":
+                    self._outside_turns.add(session_id)
+                elif event["kind"] == "turn_finished":
+                    self._outside_turns.discard(session_id)
+                stored = await asyncio.to_thread(self.store.append_event, session_id, event)
+                self._deliver_event(session_id, stored)
+
+    async def show_voice_call(self, session_id: str, call: dict[str, Any] | None) -> None:
+        """Tell the open thread what its voice call does now; ``None``: it is over."""
+        if call is None:
+            # With its terminal gone nothing works there, whatever its record still says.
+            self._outside_turns.discard(session_id)
+        self._deliver_event(session_id, _s.make_event("voice_call", call or {}))
+
     async def _event_vault_owner(self, session_id: str) -> str | None:
         """Only a cold, non-society chat needs to look up its session on disk."""
         if session_id.startswith("society:"):
@@ -158,7 +184,8 @@ class EventsMixin(_HostBase):
             _s.log.warning("chat: earlier pictures not re-registered", exc_info=True)
 
     def _restore_field_save(self, session_id: str, spec: CredentialSpec) -> Callable | None:
-        return self._restore_credential_save(session_id, spec, self._vault_owner(session_id))
+        owner = spec.agent or self._vault_owner(session_id)
+        return self._restore_credential_save(session_id, spec, owner)
 
     @staticmethod
     def _media_key(session_id: str, payload: dict[str, Any]) -> tuple[str, ...]:
@@ -194,11 +221,7 @@ class EventsMixin(_HostBase):
         owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
-        try:
-            session = self.store.get_session(session_id)
-        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
-            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
-            return None
+        session = self.store.get_session(session_id)
         if session is None:
             return None
         owner: str | None = None
@@ -267,11 +290,17 @@ class EventsMixin(_HostBase):
         await self._deliver(session_id, event)
         if suggestion is not None:
             await self._deliver(session_id, suggestion)
+        if event.get("kind") == "session_updated" and "permission_mode" in event["payload"]:
+            self._settle_in_bypass(session_id)
 
     async def _deliver(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = await self._event_vault_owner(session_id)
+        try:
+            owner = await self._event_vault_owner(session_id)
+        except Exception:  # noqa: BLE001 — fails closed: whose secrets to mask is not known
+            _s.log.warning("agent chat: no session for vault lookup", exc_info=True)
+            owner, event = None, _s._withheld_event(event)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
         selected = self._image_event(session_id, event)
@@ -323,6 +352,7 @@ class EventsMixin(_HostBase):
                             if (session.surface == "agent" or is_call_msg)
                             else ()
                         ),
+                        preview_images=session.surface == "agent",
                         prose_images=session.surface != "agent" and not is_call_msg,
                     )
                 except (OSError, ValueError):
@@ -492,10 +522,9 @@ class EventsMixin(_HostBase):
         if not isinstance(raw, str) or not raw.strip():
             return event
         session = self.store.get_session(session_id)
-        runtime = session.runtime if session is not None else ""
         provider = session.provider if session is not None else ""
-        runner = _s.EXTERNAL_RUNTIME_RUNNERS.get(runtime, "")
-        if not runner and provider:
+        runner = ""
+        if provider:
             row = _s.provider_row(provider)
             runner = row.runner if row is not None else ""
         reason, details = _s.turn_errors.readable_turn_error(raw, runner=runner, provider=provider)

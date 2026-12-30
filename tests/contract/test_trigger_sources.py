@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import logging
+import sqlite3
 from datetime import datetime
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 
 from dodaios.core.bus import EventBus
 from dodaios.core.events import WorkflowActivationChanged
 from dodaios.core.protocols import RoutineDeferred, current_trigger_path
+from dodaios.tasks import source_credentials
 from dodaios.tasks.cron_schedule import next_cron_ns
 from dodaios.tasks.hook_inbox import encode_payload
 from dodaios.tasks.runner import TaskRunner
@@ -21,7 +27,7 @@ from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerCron, TriggerSour
 from dodaios.tasks.source_catalog import catalog
 from dodaios.tasks.source_drivers import SourcePacket, listen_file, listen_sse
 from dodaios.tasks.source_runtime import SourceSupervisor
-from dodaios.tasks.source_schema import SourceSettings
+from dodaios.tasks.source_schema import SOURCE_KINDS, SourceSettings
 from dodaios.tasks.store import TaskStore
 from dodaios.ui.web.control_auth import require_control_key_or_session
 from dodaios.ui.web.routine_hooks_routes import router
@@ -65,6 +71,68 @@ async def finish(scheduler):
     await scheduler._drain_hooks()
     async with asyncio.timeout(5):
         await asyncio.gather(*tuple(scheduler._runner_tasks))
+
+
+@pytest.mark.parametrize("url", ["{s}://user:canary@h.example/", "{s}://h.example/?token=canary",
+                                 "{s}://h.example/#canary"])
+@pytest.mark.parametrize("kind", SOURCE_KINDS)
+def test_no_kind_keeps_an_endpoint_with_credentials(kind, url):
+    schemes = {"kafka": "kafka", "rabbitmq": "amqp", "mqtt": "mqtt", "redis": "redis"}
+    extra = {
+        "file": {"path": "/watched"}, "workflow": {"upstream_id": str(uuid4())},
+    }.get(kind, {"topic": "t"} if kind in schemes else {})
+    try:
+        kept = SourceSettings(
+            kind=kind, endpoint=url.format(s=schemes.get(kind, "https")), **extra
+        )
+    except ValidationError:
+        return  # a network listener refuses it, as docs/trigger-sources.md promises
+    assert "canary" not in kept.model_dump_json()
+
+
+async def test_a_routine_saved_with_a_stray_endpoint_still_fires(stack):
+    store, scheduler, brain = stack
+    tid = await task(scheduler, source("mcp"))
+    spec = json.loads((await store.get(tid))["spec_json"])
+    spec["trigger"]["source"]["endpoint"] = "https://h.example/?token=canary"
+    await store._require_conn().execute(
+        "UPDATE tasks SET spec_json = ? WHERE id = ?", (json.dumps(spec), tid)
+    )
+    assert await scheduler.receive_hook(tid, {}, "d1", source="source") == "queued"
+
+
+async def test_a_failed_status_write_keeps_the_listener_and_its_error_private(
+    stack, monkeypatch, caplog
+):
+    store, scheduler, _ = stack
+    secret = "canary-bearer-9f3"  # noqa: S105 - made up
+    broken, attempts, twice = [True], [], asyncio.Event()
+
+    async def driver(*_args):
+        attempts.append(1)
+        if len(attempts) > 1:
+            twice.set()
+            await asyncio.Event().wait()
+        raise ConnectionError(f"cannot reach amqp://user:{secret}@host/")
+        yield
+
+    write = store.sources.status
+
+    async def status(task_id, state, detail=""):
+        if broken[0] and state in {"retrying", "error"}:
+            broken[0] = False
+            raise sqlite3.OperationalError("database is locked")
+        await write(task_id, state, detail)
+
+    monkeypatch.setattr(store.sources, "status", status)
+    monkeypatch.setattr(source_credentials, "read", lambda row: {})
+    scheduler.sources = SourceSupervisor(store, scheduler.receive_hook, drivers={"sse": driver})
+    with caplog.at_level(logging.INFO):
+        tid = await task(scheduler, source("sse", endpoint="http://h.example/events"))
+        await asyncio.wait_for(twice.wait(), 10)
+        gc.collect()  # asyncio reports an unread exception when the task is collected
+        assert tid in scheduler.sources.tasks
+    assert "ConnectionError" in caplog.text and secret not in caplog.text
 
 
 def test_form_large_integer_does_not_overflow_float_validation():
@@ -334,6 +402,18 @@ async def test_workflow_chain_carries_output_and_refuses_cycles(stack):
             a, old.model_copy(update={"trigger": source("workflow", upstream_id=b)})
         )
     assert (await store.get(a))["state"] == "scheduled"
+
+
+@pytest.mark.parametrize("ancestry", [("task:{tid}",), tuple(f"task:t{n}" for n in range(16))])
+async def test_a_running_chain_never_returns_or_grows_past_sixteen(stack, ancestry):
+    """The check at run time, for a chain no configuration check could see."""
+    store, scheduler, brain = stack
+    tid = await task(scheduler, source("manual"))
+    lineage = tuple(entry.format(tid=tid) for entry in ancestry)
+    assert await scheduler.receive_hook(tid, {}, "d", source="source", lineage=lineage) == "cycle"
+    assert await scheduler.receive_hook(
+        tid, {}, "d", source="source", lineage=("task:other",)
+    ) == "queued"
 
 
 async def test_busy_agent_delivery_is_deferred_without_failure_or_second_admission(stack):

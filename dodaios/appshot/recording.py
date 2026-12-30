@@ -70,9 +70,10 @@ def capability() -> dict[str, Any]:
         if permission:
             detail = "Allow Screen Recording for Dodaios in macOS System Settings."
     from dodaios.appshot.recording_audio import capability as audio_capability
+    from dodaios.appshot.recording_microphone import capability as microphone_capability
 
     return {"available": not detail, "detail": detail, "permission_required": permission,
-            "system_audio": audio_capability()}
+            "system_audio": audio_capability(), "microphone": microphone_capability()}
 
 
 def _warm_checks() -> dict[str, Any]:
@@ -81,7 +82,7 @@ def _warm_checks() -> dict[str, Any]:
     return capability()
 
 
-def _start_checks() -> tuple[Path, str, dict[str, Any]]:
+def _start_checks() -> tuple[Path, str, dict[str, Any], dict[str, Any] | None]:
     """One blocking job per press, always reading live settings and capabilities."""
     from dodaios.appshot.recording_options import RecordingOptions
     from dodaios.core.config import load_config
@@ -102,9 +103,18 @@ def _start_checks() -> tuple[Path, str, dict[str, Any]]:
     options = RecordingOptions.from_config(getattr(config, "appshot", None))
     if options.system_audio and not ready["system_audio"]["available"]:
         raise ValueError(ready["system_audio"]["detail"])
+    microphone = None
+    if options.microphone:
+        from dodaios.appshot.recording_microphone import ask_access, source_from_config
+
+        microphone = source_from_config(config)
+        if microphone is None:
+            options = options.model_copy(update={"microphone": False})
+        elif sys.platform == "darwin":
+            ask_access()  # A refusal does not stop the video; the recorder shows it.
     folder = recording_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    return folder, str(getattr(config.ui, "language", "en")), options.model_dump()
+    return folder, str(getattr(config.ui, "language", "en")), options.model_dump(), microphone
 
 
 class RecordingService:
@@ -179,7 +189,9 @@ class RecordingService:
                 # A terminal event may precede the worker teardown by one Qt tick.
                 await self._await_finalization(self._process, timeout_s=2)
             self._pressed = pressed
-            folder, language, options = await loop.run_in_executor(self._checks, _start_checks)
+            folder, language, options, microphone = await loop.run_in_executor(
+                self._checks, _start_checks
+            )
             recording_id = uuid.uuid4().hex
             self._started = None
             self._state = {"phase": "selecting", "id": recording_id, "message": ""}
@@ -188,6 +200,7 @@ class RecordingService:
             try:
                 self._process = await self._runtime.take(
                     folder / f"{recording_id}.mp4", language, options=options,
+                    microphone=microphone,
                 )
             except asyncio.CancelledError:
                 self._state["phase"] = "cancelled"
@@ -227,8 +240,8 @@ class RecordingService:
             {
                 key: event[key]
                 for key in ("phase", "message", "width", "height", "duration_s", "fps",
-                            "bitrate_mbps", "system_audio", "display_name", "refresh_hz",
-                            "dropped_frames")
+                            "bitrate_mbps", "system_audio", "microphone", "display_name",
+                            "refresh_hz", "dropped_frames")
                 if key in event
             }
         )

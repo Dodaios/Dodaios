@@ -8,7 +8,7 @@ order: 5
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [architecture, desktop, web, api, providers, jarvis-agents, data]
@@ -23,16 +23,14 @@ each surface can use only the capabilities available to its client and host.
 A direct API request already names the operation to run. For a natural-language
 request, the core decides whether to answer through a Brain provider, use a
 protected tool, or start a background mission. A Brain provider is the service
-and model that generate or route a response. An open window proves that the
-local server is reachable, but not that speech, providers, tools, or
-Dodaios-Agents are ready.
+and model that generate or route a response.
 
 ## The System in One View
 
 The shortest useful model is:
 
-**request surface -> local Dodaios core -> direct operation, provider, tool, or
-mission -> live events and saved results -> request surface**
+**request surface -> local Dodaios core -> direct operation, provider, tool,
+coding agent, or mission -> live events and saved results -> request surface**
 
 | Part | What it does | Important boundary |
 |---|---|---|
@@ -43,7 +41,7 @@ mission -> live events and saved results -> request surface**
 | **Dodaios-Agents** | Run substantial work as saved missions in isolated working copies, followed by review | Missions have their own worker selection, lifecycle, and output; they are not long chat replies |
 | **Data and output** | Keep conversations, memory, mission events, settings, and generated files in purpose-specific stores | Live events and durable history are different; reconnecting surfaces reload saved state |
 
-## Four Ways a Request Can Run
+## Five Ways a Request Can Run
 
 Dodaios chooses an execution path based on the request and the capabilities that
 are ready. These paths can be combined, but they remain separate enough to fail
@@ -51,22 +49,22 @@ and recover independently.
 
 | Path | Typical request | What happens |
 |---|---|---|
-| **Direct local operation** | Open a view, read settings, list documentation, inspect status, or perform a supported app command | The local API or a deterministic handler returns the result. A Brain provider is not required unless that operation explicitly asks one to interpret or generate content. |
+| **Direct local operation** | Open a page, read settings, list documentation, inspect status, or perform a supported app command | The local API or a deterministic handler returns the result. A Brain provider is not required unless that operation explicitly asks one to interpret or generate content. |
 | **Brain answer** | Explain something, continue a conversation, summarize available context, or decide which tool fits | The shared Brain manager selects a suitable model, streams the response when supported, and records the turn. Saved text and voice records remain distinct sources shown together in Chats. |
 | **Protected tool call** | Search, control an app, use a connected service, or change something through a Dodaios tool | A tool-capable model can propose the call. Dodaios evaluates the exact tool and arguments, requests approval when required, then runs the call through the supervised executor. A button or direct API operation can have a separate route-specific confirmation path. |
+| **Coding chat** | Fix a bug or review code in one of your projects | The coding agent you chose works directly in the project's folder, under its own permission mode. See [Agentic IDE](agentic-ide). |
 | **Background mission** | Build a deliverable, change a project, or complete substantial multi-step work | Dodaios saves a mission, plans bounded steps, runs each step in an isolated workspace, reviews the result, and keeps the mission record plus any archived output. |
 
-Every voice call uses one live-audio session with a realtime provider. In its
-normal delegated mode, requests about your data or actions return to the shared
-router through one `jarvis_action` bridge, so tool safety and mission dispatch
-still apply.
+Every voice call uses one live-audio session with a realtime provider. Its model
+calls Dodaios's tools through a gateway in the core, so tool safety and mission
+dispatch still apply.
 
-The reply language is separate from the interface language. One resolver chooses
-English, German, or Spanish for each turn. An explicit reply-language choice
-wins; otherwise a short interjection keeps the established conversation
-language, a substantive turn follows detected input, and an unclear turn falls
-back to English. The Brain prompt, status phrases, action readbacks, and
-spoken voice are expected to use that same decision.
+The reply language is separate from the interface language. One resolver decides
+it for each turn. An explicit reply-language choice wins; otherwise a short
+interjection keeps the established conversation language, a substantive turn
+follows detected input, and an unclear turn falls back to English. Fixed status
+phrases and action readbacks exist in English, German, Spanish, and Portuguese;
+in any other language they stay English while the answer follows yours.
 
 ## Eight Layers and Replaceable Edges
 
@@ -77,7 +75,7 @@ separate processes.
 |---|---|---|
 | **L7: Interfaces** | Accept requests and show results | Desktop and browser UI, CLI, channels, notifications |
 | **L6: Supervisor** | Coordinates a turn or mission | State, routing, Brain manager, mission manager |
-| **L5: Harness adapters** | Connect supervised work to an execution environment | Computer Use and Python-script harnesses |
+| **L5: Harness adapters** | Connect supervised work to an execution environment | The Computer Use harness |
 | **L4: Brain** | Generates, routes, or reviews model-backed work | Brain providers and the short acknowledgement tier |
 | **L3: Intent and risk** | Classifies a request and applies action policy | Intent choice, risk tier, approval, rate-limit tracking |
 | **L2: Speech** | Converts between audio, text, and turn boundaries | Wake detection, voice activity, transcription, speech synthesis |
@@ -91,11 +89,9 @@ architecture sideways.
 
 Replaceable integrations are registered as plugins for wake detection,
 speech-to-text, text-to-speech, Brain, Realtime voice, harnesses, tools, and
-channels. A turn-detection plugin slot also exists, but no entry-point provider
-currently ships in that group. Mission worker backends are selected by the
-mission runtime; they are not ordinary provider plugins. A capability is a
-usable feature such as calling tools, understanding an image, transcribing
-speech, or producing audio.
+channels. Mission worker backends are selected by the mission runtime; they are not
+ordinary provider plugins. A capability is a usable feature such as calling tools,
+understanding an image, transcribing speech, or producing audio.
 
 The shared live event stream is called the EventBus internally. Its events are
 immutable records with a trace identifier and a timestamp. The UI bridge,
@@ -141,13 +137,15 @@ Model-proposed tools run through one supervised executor. It evaluates the
 specific tool and arguments before execution:
 
 - `safe` actions normally run without confirmation.
-- `monitor` actions run with an audit trail, unless a plausibility check asks
-  for confirmation.
-- `ask` actions wait for the user's decision.
+- `monitor` actions run with an audit trail.
+- `ask` actions wait for the user's decision, unless the permission mode in use
+  lets them run.
 - `block` actions do not run.
 
 A matching blacklist wins. A matching whitelist can downgrade an otherwise
-confirming action to `safe`; otherwise the tool's declared tier applies. An
+confirming action to `safe`; otherwise the tool's declared tier applies. Money,
+credentials, permanent deletion, and a first message to a new recipient are
+never downgraded by a whitelist. An
 operating-system permission, connected-service scope, route confirmation, and
 mission grant remain separate boundaries. Passing one never grants the others.
 
@@ -173,13 +171,14 @@ are cleaned up.
 
 Review is a quality gate, not a guarantee that an output is correct. A worker,
 Critic, budget, safety check, or provider can fail. The mission records that
-failure, and Outputs can mark retained partial work as needing review. A task
+failure, and Nodes can mark retained partial work as needing review. A task
 that needs the Dodaios source tree also needs Git and a real source
 checkout; a packaged installation without Git history cannot run that kind of
 source-editing mission.
 
-The Dodaios-Agents view shows live agent activity. Mission history and archived
-Outputs are the durable sources to use after a reconnect or restart.
+The Nodes page lists running and finished missions with their files. Mission
+history and the archived files are the durable sources to use after a reconnect
+or restart.
 
 ## Readiness and Platform Limits
 
@@ -208,7 +207,7 @@ Dodaios separates live state from durable records.
 
 | Data or boundary | Where it belongs | What can leave the local device |
 |---|---|---|
-| **Chats and memory** | Local conversation, profile, Wiki, and workspace stores | A provider receives only the request and context Dodaios selects for that turn |
+| **Chats and memory** | Local conversation, profile, memory, and workspace stores | A provider receives only the request and context Dodaios selects for that turn |
 | **Missions and Outputs** | A durable event store plus archived workspace snapshots | Worker and reviewer providers receive the instructions and content needed for their work |
 | **Product Docs** | Local Markdown indexed and served through the Docs API | Reading bundled documentation needs no Brain provider |
 | **Settings and credentials** | Atomic local configuration plus the protected credential layer | Integrations receive the settings and secret needed to authenticate; the UI normally receives status, not the saved secret |
@@ -231,12 +230,11 @@ Every surface enters one core, which selects a safe path and returns the result.
 
 Use one harmless chat turn to check the main shared path:
 
-1. Open **Chats**, create a conversation, and ask a short, non-sensitive
-   question.
+1. Open your assistant's conversation and ask a short, non-sensitive question.
 2. Confirm that your message appears, Dodaios enters a working state, and a real
    answer returns through the Brain provider stack.
-3. Open another view, return to **Chats**, and reopen the conversation. Confirm
-   that both messages are still present.
+3. Open another page, then select your assistant's row in the sidebar to return to
+   the conversation. Confirm that both messages are still present.
 
 This checks the UI, local server, live event flow, Brain routing, provider
 selection, and text history together. A provider setup or unavailable message
@@ -249,10 +247,10 @@ Tools, voice, and Dodaios-Agents each need their own feature check.
 |---|---|---|
 | The window opens, but a view says **getting ready** or returns `503` | The server has painted the interface while that subsystem is still warming | Wait briefly and retry the view once. If it persists, check the feature's status rather than restarting every component blindly. |
 | Health is online, but chat, voice, or missions are unavailable | Health proves the web server, not every provider or runtime | Test the relevant category in **API Keys & Providers** and check the dedicated feature page. |
-| A chat message is saved, but no normal answer appears | The Brain failed to build or no connected provider could serve the turn | Open **API Keys & Providers > Brain**, test the active card, and try a ready provider from another compatible family. |
+| A chat message is saved, but no normal answer appears | The Brain failed to build or no connected provider could serve the turn | Open **Settings > API Keys > Agents**, test the provider in use, and try a ready provider from another compatible family. |
 | An action waits, is denied, or has no effect | A safety decision, operating-system permission, service scope, or route-specific confirmation blocked it | Review the exact request and permission. Do not bypass a block; use [Safety and Approvals](safety-and-approvals) to find the missing boundary. |
-| Browser voice is absent on a headless host | The browser lacks microphone permission, the connection is not secure, or no realtime voice provider is ready | Keep using text, then check the browser permission, HTTPS, and the realtime provider under **API Keys & Providers > Live calls**. |
-| A mission is missing, stays active, or finishes without the expected file | The request was not delegated, the worker or Critic is unavailable, review is still running, or only partial work was archived | Open **Dodaios-Agents** for live state and **Outputs** for the durable record, then follow [Dodaios-Agents](jarvis-agents). |
+| Browser voice is absent on a headless host | The browser lacks microphone permission, the connection is not secure, or no realtime voice provider is ready | Keep using text, then check the browser permission, HTTPS, and the realtime provider under **Settings > API Keys > Live calls**. |
+| A mission is missing, stays active, or finishes without the expected file | The request was not delegated, the worker or Critic is unavailable, review is still running, or only partial work was archived | Open **Nodes** for the state and the files, then follow [Dodaios-Agents](jarvis-agents). |
 
 ## Next Steps
 

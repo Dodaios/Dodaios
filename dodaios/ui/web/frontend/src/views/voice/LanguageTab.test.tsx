@@ -501,6 +501,16 @@ describe("LanguageTab model", () => {
     expect(screen.getByTestId("voice-language-key-field-input")).toBeTruthy();
   });
 
+  it("asks for a choice, not for a key, while text stays here although a model has one", () => {
+    show({ polish: true }, { ...GROQ_NO_KEY, family: "", label: "", secret_key: "", stays_here: true });
+
+    expect(screen.getByTestId("voice-language-no-model").textContent).toContain(
+      "Your text stays on this computer",
+    );
+    expect(screen.getByTestId("voice-language-model")).toBeTruthy();
+    expect(screen.queryByTestId("voice-language-key")).toBeNull();
+  });
+
   it("asks for no key while a model answers or while nothing uses the model", () => {
     show({ polish: true }, GROQ_READY);
     expect(screen.queryByTestId("voice-language-no-model")).toBeNull();

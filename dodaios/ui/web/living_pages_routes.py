@@ -75,7 +75,7 @@ async def living_page(page_id: str) -> dict[str, Any]:
     return await _page_or_404(await asyncio.to_thread(get_store().get, page_id))
 
 
-@router.post("/{page_id}/stop")
+@router.post("/{page_id}/stop", summary="Stop keeping a living page up to date")
 async def stop_living_page(page_id: str) -> dict[str, Any]:
     try:
         page = await living_refresh.stop_refresh(get_store(), page_id)
@@ -84,7 +84,7 @@ async def stop_living_page(page_id: str) -> dict[str, Any]:
     return await living_refresh.page_state(get_store(), page)
 
 
-@router.post("/{page_id}/resume")
+@router.post("/{page_id}/resume", summary="Keep a living page up to date again")
 async def resume_living_page(page_id: str, body: ResumeBody | None = None) -> dict[str, Any]:
     store = get_store()
     try:
