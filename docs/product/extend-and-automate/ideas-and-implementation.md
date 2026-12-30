@@ -139,8 +139,9 @@ answer, nothing moves and you can try again). A prototype merged on GitHub anywa
 ends its bet; take the change back in the repository.
 
 A feature bet that needs a service waits until its project's charter allows that
-service plainly: a line that names it and says no word that could mean "no". A
-limit, or a line of what the project is not, that names the service stops the bet.
+service plainly: a line that names it and says no word that could mean "no", and
+no other line that names it with such a word. A limit, or a line of what the
+project is not, that names the service stops the bet.
 
 **History** keeps finished and abandoned work. **Learned** shows what your
 assistant counted about its own work: which kinds go well, which it has mastered

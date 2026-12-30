@@ -83,7 +83,10 @@ async def _see_end(deps: Deps, run: Run) -> None:
         if number:
             pull = await asyncio.to_thread(host.get, str(data.get("repo") or ""), number)
             if pull.state == "OPEN":
-                pull = await review._dequeue_prototype(deps, run, host, pull)
+                if pull.queued:  # never merged: out of the merge queue, then closed
+                    pull = await asyncio.to_thread(host.dequeue, pull)
+                    dequeued = deps.say("journal.pull_dequeued")
+                    await asyncio.to_thread(store.write, run.id, "review", dequeued)
                 await asyncio.to_thread(host.close, pull)
                 return
             merged = pull.state == "MERGED"

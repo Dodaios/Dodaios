@@ -1141,7 +1141,9 @@ a letter; trials of 7 to 60 days, a measure of 1 to 1000, a `references` name
 of 3 to 80 characters on one line; 1000 uses kept; 2 tries of a removal; git
 asked once an hour and a fetch of 30 seconds at most; 3 earlier prototypes
 told, with 900 characters of what each established; a 7-day share window and
-5 starts to judge it.
+5 starts to judge it; a case drafted in 1,600 tokens at most; a prototype and a
+trial counted at level 3 (large work), a removal and a restore at level 2
+(small).
 
 ## Who may do what
 

@@ -924,6 +924,7 @@ async def test_a_case_drafted_from_an_opportunity_passes_the_same_checks(
 
     async def ask(system: str, prompt: str, max_tokens: int) -> str:
         prompts.append(prompt)
+        assert max_tokens == 1_600, "a case is drafted in 1,600 tokens at most"
         return json.dumps(answer)
 
     monkeypatch.setattr(brain, "_override", ask)
@@ -942,6 +943,43 @@ async def test_a_case_drafted_from_an_opportunity_passes_the_same_checks(
 
 
 # ------------------------------------------------------------------ the rules, one by one
+
+
+@pytest.mark.parametrize(
+    ("switch", "taken"),
+    [
+        ("ab", True),
+        ("a", False),
+        ("a" + "b" * 62, True),
+        ("a" + "b" * 63, False),
+        ("1ab", False),
+        ("week.export-v2_x", True),
+    ],
+)
+def test_a_switch_is_one_name_of_two_to_sixty_three_characters(
+    store: FolioStore, switch: str, taken: bool
+) -> None:
+    if taken:
+        assert opened(store, switch=switch).case["switch"] == switch
+    else:
+        with pytest.raises(bets.Refused, match="bet_case_switch"):
+            opened(store, switch=switch)
+
+
+def test_each_piece_of_a_bets_work_has_its_kind_level_and_size(store: FolioStore) -> None:
+    """A prototype and a trial count at level 3 and are large, a removal and a restore at
+    level 2 and are small (``capability.py`` counts each at its level)."""
+    bet = removed(store, opened(store))
+    bets.restore(store, bet.id, say=say)
+    held = bets.get(store, bet.id) or bet
+    pieces = {step: work_of(store, held, step) for step in ("prototype", "trial", "removal")}
+    pieces["restore"] = work_of(store, held, "restore")
+    assert {step: (p.kind, p.level, p.size) for step, p in pieces.items()} == {
+        "prototype": ("prototype", 3, "large"),
+        "trial": ("feature", 3, "large"),
+        "removal": ("chore", 2, "small"),
+        "restore": ("chore", 2, "small"),
+    }
 
 
 def stopped_by_person(store: FolioStore, proposal: Proposal) -> Run:
@@ -2452,7 +2490,19 @@ async def test_the_bets_routes_never_touch_folio_db_on_the_event_loop(
     first = bets.open_case(store, key, "First", case(title="First"))
     dropped = bets.open_case(store, key, "Dropped", case(title="Dropped"))
     bets.go_prototype(store, first.id, say=say, in_force=None)
-    end_work(store, work_of(store, first, "prototype"), "review", branch="dodaios/p")
+    pull = world.host.create(
+        "me/proj", head="dodaios/p", base="main", title="t", body="b", draft=False
+    )
+    world.host.set(pull.number, queued=True)  # its close takes it out of the queue first
+    end_work(
+        store,
+        work_of(store, first, "prototype"),
+        "review",
+        host="github",
+        repo="me/proj",
+        branch="dodaios/p",
+        pr={"number": pull.number},
+    )
     on_loop: list[str] = []
     spying = [False]
     for name in (
@@ -2512,6 +2562,9 @@ async def test_the_bets_routes_never_touch_folio_db_on_the_event_loop(
     shelved = call("POST", f"/api/folio/bets/{third['id']}/shelve", one + "/{step}")
     assert shelved["stage"] == "shelved"
     assert on_loop == [], "every read and write of folio.db runs off the event loop"
+    assert (
+        world.host.pulls[pull.number].state == "CLOSED" and not world.host.pulls[pull.number].queued
+    )
     routes = {
         (method, path)
         for route in router.routes
@@ -2984,6 +3037,8 @@ async def test_a_close_that_failed_is_tried_again_until_the_end_is_seen(
     await world.folio.tick()
     assert (host.pulls[pull.number].state, host.pulls[pull.number].queued) == ("CLOSED", False)
     assert (("dequeue", pull.number) in host.calls) is queued
+    noted = [entry["text"] for entry in store.journal(run.id)]
+    assert any("out of the merge queue" in text for text in noted) is queued
     assert ("merge", pull.number) not in host.calls and watching(store, run)
     await world.folio.tick()
     assert not watching(store, run), "seen closed: its end is seen"
