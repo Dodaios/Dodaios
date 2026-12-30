@@ -780,8 +780,12 @@ class Folio:
             await self.scout(min(due, key=lambda p: p.scouted_ms))
         if self._busy():
             return {"note": "a run is working", "key": ""}
-        # It reads the projects' runs and proposals (the shares of each among them): off the
-        # loop. What it chose is started only if nothing started and nothing moved meanwhile.
+        return await self._start_next()
+
+    async def _start_next(self) -> dict[str, Any]:
+        """Choose the next run off the event loop (it reads the projects' runs and proposals,
+        the shares of each among them), and start it only if no run began and the chosen
+        work did not move meanwhile."""
         chosen = await asyncio.to_thread(self._next)
         if self._busy():
             return {"note": "a run is working", "key": ""}
@@ -790,7 +794,7 @@ class Folio:
         if chosen is None:
             self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}
-        why = deps.say(f"choice.{chosen.reason}", **chosen.fields)
+        why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
         run = self._begin(chosen.proposal, chosen.project, why)
         return {"note": f"started {run.id}", "key": ""}
 

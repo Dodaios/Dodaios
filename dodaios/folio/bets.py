@@ -508,7 +508,7 @@ def _bet(row: Sequence[Any]) -> Bet:
         damaged.append("stage")
     try:
         check_case(str(row[3]), {**cells["case"], "measure": cells["measure"]})
-    except Refused:
+    except Refused:  # no longer a case Folio can act on: named, and the bet is left alone
         damaged += [name for name in ("case", "measure") if name not in damaged]
     return Bet(
         id=str(row[0]),
