@@ -328,6 +328,43 @@ async def test_a_reshaping_that_does_not_come_back_leaves_the_refusal_final(
     assert model.kinds() == ["propose", "check", "reshape"]
 
 
+async def test_a_candidate_crossing_two_limits_is_refused_naming_both_and_reshaped_around_both(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first limit crossed is named, every one crossed is kept, the first reason given
+    explains it, and nothing is noted as unanswered when the judgement answered all."""
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    model = Model(monkeypatch)
+    relay = "mail boards to everyone through our own relay"
+    model.propose = lambda kind, data: {
+        "candidates": [cand("transfer", "transfer", relay, field="aviation")]
+    }
+    sent_out = "It sends the person's boards out."
+
+    def check(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        answer = passes_all(data)
+        answer["verdicts"][0]["limits"] = [
+            {"limit": 1, "crosses": True},  # crossed, without a reason
+            {"limit": 2, "crosses": True, "why": sent_out},
+        ]
+        return answer
+
+    model.check = check
+    assert await run(world, project, threads)
+    (row,) = rows(world, project).values()
+    assert row.state == "refused"
+    assert row.reason == {
+        "code": "limit",
+        "limit": LIMITS[0],
+        "limits": LIMITS,
+        "why": sent_out,
+        "final": True,  # its reshaping did not come back
+    }
+    assert model.data("reshape")["candidates"] == [
+        {"candidate": 1, "job": relay, "text": f"{relay.capitalize()}.", "limits": LIMITS}
+    ]
+
+
 def test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins() -> None:
     both_false = [{"limit": 1, "crosses": False}, {"limit": 2, "crosses": False}]
     answer = {
@@ -1925,6 +1962,52 @@ async def test_each_source_and_the_move_invert_keep_their_evidence_rule(
     assert opp.last_round(world.store, project.key)["unreadable"] == 4
 
 
+async def test_a_json_true_is_never_read_as_the_number_1(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the proposal or a judgement means a number, ``true`` is no number: an invert
+    of principle ``true`` names no principle, and a verdict of candidate ``true`` or limit
+    ``true`` answers nothing."""
+    project, _refs, _search, threads = await ready(world, tmp_path)
+    model = Model(monkeypatch)
+    tap, leads = "boards a single tap opens", "rotate who leads a board"
+    checklist, offline = "pair each card with a checklist", "keep a paper copy of each board"
+    model.propose = lambda kind, data: {
+        "candidates": [
+            cand("transfer", "invert", tap, field="arcades", inverts=True),
+            cand("transfer", "transfer", leads, field="watchkeeping"),
+            cand("transfer", "transfer", checklist, field="aviation"),
+            cand("transfer", "transfer", offline, field="archives"),
+        ]
+    }
+
+    def check(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        answer = passes_all(data)
+        for verdict, candidate in zip(answer["verdicts"], data["candidates"], strict=True):
+            if candidate["job"] == leads:
+                verdict["candidate"] = True
+                verdict["limits"][0] = {"limit": 1, "crosses": True, "why": "It does."}
+            elif candidate["job"] == checklist:
+                verdict["limits"][0] = {"limit": True, "crosses": True, "why": "It does."}
+        return answer
+
+    model.check = check
+    assert await run(world, project, threads)
+    found = rows(world, project)
+    assert [c["job"] for c in model.data("check")["candidates"]] == [leads, checklist, offline]
+    assert (found[tap].state, found[tap].reason) == ("refused", {"code": "invert_no_principle"})
+    assert found[tap].detail == {"field": "arcades"}
+    assert (found[leads].state, found[leads].reason) == (
+        "refused",
+        {"code": "unjudged", "unanswered": LIMITS, "final": True},
+    )
+    assert (found[checklist].state, found[checklist].reason) == (
+        "refused",
+        {"code": "unjudged", "unanswered": [LIMITS[0]], "final": True},
+    )
+    assert found[offline].state in ("passed", "chosen")
+
+
 async def test_inverting_a_principle_that_is_also_a_limit_is_refused(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2587,6 +2670,27 @@ async def test_no_private_name_path_or_thread_text_leaves_the_machine_in_a_publi
     # Only this project's research counts: the first project reads on down the list.
     assert search.asked == list(sources.SUBJECTS[:3])
     assert opp._subject(world.store, project.key) == sources.SUBJECTS[3]
+
+
+async def test_week_by_week_the_subject_read_longest_ago_comes_next_by_its_last_reading(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With two subjects research chose, the rounds take turns: a subject read twice
+    counts from its last reading, not its first."""
+    project, _refs, search, threads = await ready(world, tmp_path)
+    first, second = "accessibility", "software testing"
+    for subject in (first, second):
+        asked = f"About {subject}?"
+        question = Investigation(new_id(), project.key, asked, "", "closed", {"subject": subject})
+        world.store.start_investigation(question)
+    model = Model(monkeypatch)
+    model.propose = lambda kind, data: {"candidates": []}
+    read: list[str] = []
+    for week in range(4):
+        monkeypatch.setattr(opp, "now_ms", lambda week=week: 10**13 + week * opp.ROUND_EVERY_MS)
+        assert await run(world, project, threads)
+        read.append(opp.last_round(world.store, project.key)["subject"])
+    assert search.asked == read == [first, second, first, second]
 
 
 # ------------------------------------------------------------------ in research and on the page

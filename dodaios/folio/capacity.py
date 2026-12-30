@@ -44,8 +44,10 @@ def occupied(chat: Any) -> set[str]:
 def seconds_for(system: str, prompt: str, max_tokens: int) -> float:
     """How long one call may run before its seat is given up: the self-build loop's
     own limit (:data:`brain.TIMEOUT_S`), and the time the slowest seat needs to read
-    ``system`` and ``prompt`` and write all of ``max_tokens``. A faster seat answers
-    sooner; only one that stopped is waited for this long."""
+    ``system`` and ``prompt`` and write all of ``max_tokens``. The time reaches the seat
+    itself (``ask_seat`` sends it as ``BrainRequest.timeout_s``): a local server may stay
+    silent that long, a subscription CLI may run that long. A faster seat answers sooner;
+    only one that stopped is waited for this long."""
     read = (len(system) + len(prompt)) / PROMPT_CHARS_PER_TOKEN / SLOW_READ_TOKENS_PER_S
     return brain.TIMEOUT_S + read + max_tokens / SLOW_WRITE_TOKENS_PER_S
 

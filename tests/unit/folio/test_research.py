@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from dodaios.core.protocols import BrainDelta, BrainRequest
 from dodaios.core.trigger_context import CapacityDeferred
 from dodaios.folio import capacity, sources
 from dodaios.folio import investigate as inv
 from dodaios.folio.research import Research
 from dodaios.folio.store import FolioStore, Investigation, Proposal
 from dodaios.self_build import brain
+from tests.fakes.slow_model_server import SlowModelServer
 from tests.unit.self_build.code_sandbox import git, sandbox
 
 from .world import FakeThread, make_world
@@ -228,6 +231,41 @@ async def test_a_free_seat_that_gives_nothing_fails_even_while_another_is_the_pe
     with pytest.raises(capacity.ForegroundActive):
         await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
     assert occupied == {"second"}
+
+
+async def test_the_time_a_call_may_take_travels_with_it_to_the_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not only research's own wait: the request carries the time (``BrainRequest.
+    timeout_s``), so the seat's connection or CLI waits as long instead of its default."""
+    sent: list[BrainRequest] = []
+
+    class Seat:
+        async def complete(self, request: BrainRequest) -> AsyncIterator[BrainDelta]:
+            sent.append(request)
+            yield BrainDelta(content="answer")
+
+    monkeypatch.setattr(brain, "seats", lambda config: [brain.Seat("local", None, "local")])
+    monkeypatch.setattr(brain, "_instantiate", lambda seat: Seat())
+    prompt = "p" * 3_000
+    assert await capacity.complete(None, "s", prompt, occupied_seats=set, max_tokens=50) == "answer"
+    assert [request.timeout_s for request in sent] == [capacity.seconds_for("s", prompt, 50)]
+
+
+@pytest.mark.parametrize("provider", ["local-openai", "ollama"])
+async def test_a_slow_local_seat_gets_its_whole_time_on_its_own_connection(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """A model on a CPU alone sends nothing while it reads the prompt. The time a call
+    may take (``capacity.seconds_for``) reaches the real provider's own connection, so
+    the seat is not given up when the provider's read limit (120 s, here 0.3 s) passes
+    in silence."""
+    monkeypatch.setattr(brain, "seats", lambda config: [brain.Seat(provider, "m", "local")])
+    with SlowModelServer(silence_s=1.0) as server:
+        server.install(monkeypatch, read_s=0.3)
+        reply = await capacity.complete(None, "s", "p", occupied_seats=set, max_tokens=50)
+        assert server.chats == 1
+    assert reply == "answer"
 
 
 def test_workflow_scenario_measures_actions_on_both_revisions(tmp_path: Path) -> None:

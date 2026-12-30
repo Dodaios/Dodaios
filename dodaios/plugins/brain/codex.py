@@ -508,11 +508,12 @@ class CodexBrain:
             emitted = ""
             authoritative = ""
             finished = False
+            limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
             started_at = time.monotonic()
             try:
                 turn_result = await client.turn_start(thread_id, prompt)
                 turn_id = _app_server_id(turn_result, "turnId")
-                deadline = started_at + self._cli_timeout_s
+                deadline = started_at + limit
                 while not finished:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -573,7 +574,7 @@ class CodexBrain:
                         await asyncio.shield(client.turn_interrupt(thread_id, turn_id))
                 raise RuntimeError(
                     "Codex App Server did not finish the subscription turn within "
-                    f"{self._cli_timeout_s:.0f}s."
+                    f"{limit:.0f}s."
                 ) from exc
             finally:
                 subscription.close()
@@ -637,6 +638,7 @@ class CodexBrain:
             len(prompt),
         )
 
+        limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
         t0 = time.monotonic()
         # POSIX: give the CLI its own process group so a timeout can reap the
         # WHOLE tree. The npm launcher execs a real `codex` child; killing only
@@ -672,7 +674,7 @@ class CodexBrain:
             pass
 
         comm_task = asyncio.create_task(proc.communicate())
-        deadline = t0 + self._cli_timeout_s
+        deadline = t0 + limit
         stdout_bytes = b""
         stderr_bytes = b""
 
@@ -725,10 +727,10 @@ class CodexBrain:
             await _kill_cli_process()
             log.warning(
                 "CodexBrain CLI: no answer within %.0fs (killed)",
-                self._cli_timeout_s,
+                limit,
             )
             raise RuntimeError(
-                f"Codex (ChatGPT login) did not answer within {self._cli_timeout_s:.0f}s."
+                f"Codex (ChatGPT login) did not answer within {limit:.0f}s."
             ) from exc
         finally:
             with suppress(OSError):

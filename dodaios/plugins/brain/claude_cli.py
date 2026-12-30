@@ -415,7 +415,8 @@ class ClaudeCliBrain:
             pass
 
         comm_task = asyncio.create_task(proc.communicate())
-        deadline = t0 + self.cli_timeout_s
+        limit = getattr(req, "timeout_s", None) or self.cli_timeout_s
+        deadline = t0 + limit
         stdout_bytes = b""
         stderr_bytes = b""
 
@@ -463,9 +464,9 @@ class ClaudeCliBrain:
             raise
         except TimeoutError as exc:
             await _kill()
-            log.warning("claude-cli: no answer within %.0fs (killed)", self.cli_timeout_s)
+            log.warning("claude-cli: no answer within %.0fs (killed)", limit)
             raise RuntimeError(
-                f"Claude CLI did not answer within {self.cli_timeout_s:.0f}s."
+                f"Claude CLI did not answer within {limit:.0f}s."
             ) from exc
         finally:
             shutil.rmtree(workdir, ignore_errors=True)

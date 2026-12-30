@@ -175,7 +175,15 @@ reason and nothing is touched.
   slowest seat it waits for needs, a local model on a CPU alone: the self-build
   loop's two minutes, and the time to read its prompt at 20 tokens a second (3
   characters a token) and to write its whole budget at 5 (`capacity.seconds_for`).
-  A faster seat answers sooner; one that stopped is given up after that time.
+  That time travels with the call (`BrainRequest.timeout_s`, set by
+  `self_build.brain.ask_seat`) to every seat `brain.seats` can pick, so no seat
+  gives up earlier at its own default: a local server (Ollama, or any
+  OpenAI-compatible one) may stay silent that long while its model reads, in
+  place of its 120 s read limit, while connecting to it still fails within 2 s;
+  a subscription CLI's turn may run that long in place of its own 90 to 120 s
+  cap. A faster seat answers sooner; one that stopped is given up after that
+  time. Every other caller of a model names no time and keeps each provider's
+  own limits.
   An empty round waits for new evidence and periodically checks for outside
   developments. The separate daily limit for starting automatic builds still
   applies.
@@ -901,8 +909,10 @@ answer in the asked form that Python reads (600 tokens for its frame, and per
 entry at about 3 characters a token: 340 for a candidate, 140 for a verdict
 with a reason of 240 characters, 200 for a reshaped candidate), so no such
 answer is cut off, and the time a local model on a CPU alone needs to write it
-(the proposal's 8,760 tokens at 5 a second; see "Investigations" above), so a
-round finishes on a headless server with no subscription.
+(the proposal's 8,760 tokens at 5 a second; see "Investigations" above), and
+that time reaches the local server itself, so a round finishes on a headless
+server with no subscription whose model reads at least 20 tokens a second and
+writes at least 5.
 
 1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
    a job in at most 12 words and one or two sentences. It is shown the
