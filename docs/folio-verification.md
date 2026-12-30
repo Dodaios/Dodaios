@@ -34,7 +34,8 @@ byte for byte.
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
 python scripts/ci/folio_mutation_check.py --always               # 2 jobs here, every core on CI
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
-python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
+python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
+python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
 ```
 
 The scenario, baseline and property tests run in the normal test tier on every
@@ -46,6 +47,17 @@ mutants of the decision log that no world reaches), `tests/unit/folio/test_bets.
 and `tests/unit/folio/test_folio_github.py` (they judge the mutants of the
 feature bets) or the check itself changed since
 the merge base (`origin/main` without `--base`), and skips otherwise.
+
+In CI the check runs in the `folio-mutants` job, not in the static gates:
+`detect` turns its lane on from the same `WATCHED` list (and for the nightly
+and a full manual run), and four runners each take a quarter of the mutants,
+every fourth in the order of their names (`--shard I/4`), so each mutant is
+judged in exactly one shard whatever order `MUTANTS` lists them in. Each shard
+proves the harness deterministic and the guarding tests of its own mutants
+green on the unmutated copy before it plants anything, and fails on any mutant
+it does not kill; the CI gate needs every shard. An empty shard fails too. On
+main's 134 mutants the whole check took 289 s on four cores with four jobs,
+79 s of it the baseline.
 
 ## The world
 
@@ -285,18 +297,16 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   `test_folio_github.py`, Folio's pull requests and the merge queue, which
   alone judges `bet-merge-queue-unread`, `bet-merge-queue-unasked`,
   `bet-dequeue-not-sent` and `bet-dequeue-misnamed`).
-  The gate runs in the static gates' light
+  The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
-  `gates` job of `ci.yml` installs: no coding run that reaches the coding
+  `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
   threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests
   among them that way). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
-  the run another way, fails the gate. The gate runs in CI with the light tool
-  set of the `gates` job only (no optional extras such as `aiosqlite`), so a
-  test a mutant is judged by imports nothing beyond it: the coding agent's
-  event readers that Folio's supervisor uses (`society/coding_threads.py`)
-  load without the society store for that reason.
+  the run another way, fails the gate. The coding agent's event readers that
+  Folio's supervisor uses (`society/coding_threads.py`) load without the
+  society store, and so without `aiosqlite`, for that reason.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a

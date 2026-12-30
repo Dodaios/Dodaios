@@ -33,10 +33,12 @@ Usage::
     python scripts/ci/folio_mutation_check.py                  # when Folio or the harness changed
     python scripts/ci/folio_mutation_check.py --base origin/main
     python scripts/ci/folio_mutation_check.py --always --only met-strictly
+    python scripts/ci/folio_mutation_check.py --always --shard 2/4      # as one CI shard
     python scripts/ci/folio_mutation_check.py --list
 
 Exit 0 when every mutant was killed (or nothing the check guards changed), 1
-otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``.
+otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``; CI runs
+it in the ``folio-mutants`` job instead, one ``--shard`` per runner.
 """
 
 from __future__ import annotations
@@ -4539,6 +4541,13 @@ def watched(paths: Sequence[str]) -> list[str]:
     return [p for p in paths if p.replace("\\", "/").startswith(WATCHED)]
 
 
+def shard(mutants: Sequence[Mutant], index: int, count: int) -> list[Mutant]:
+    """Part ``index`` of ``count`` (from 1): every ``count``-th mutant in the order of their
+    names. Each mutant is in exactly one part, parts differ by one mutant at most, and the
+    split follows the names alone, not the order of :data:`MUTANTS`."""
+    return sorted(mutants, key=lambda mutant: mutant.name)[index - 1 :: count]
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -4565,6 +4574,13 @@ def _report(outcomes: list[Outcome], mutants: Sequence[Mutant]) -> bool:
     return ok
 
 
+def _shard_arg(text: str) -> tuple[int, int]:
+    found = re.fullmatch(r"([0-9]+)/([0-9]+)", text)
+    if not found or not 1 <= int(found[1]) <= int(found[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not I/N with 1 <= I <= N")
+    return int(found[1]), int(found[2])
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--worker" in argv:
@@ -4580,6 +4596,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="Comma-separated mutant names.")
     parser.add_argument("--jobs", type=int, default=default_jobs(), help="Mutants at once.")
     parser.add_argument("--list", action="store_true", help="List the mutants and exit.")
+    parser.add_argument(
+        "--shard", type=_shard_arg, metavar="I/N", help="Only part I of N, split by name."
+    )
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -4600,6 +4619,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no such mutant: {', '.join(sorted(unknown))}")
         return 1
     chosen = [m for m in MUTANTS if not only or m.name in only]
+    if args.shard:
+        part = shard(chosen, *args.shard)
+        print(f"shard {args.shard[0]}/{args.shard[1]}: {len(part)} of {len(chosen)} mutants")
+        if not part:
+            print("an empty shard proves nothing: run fewer shards")
+            return 1
+        chosen = part
 
     same, detail = fingerprints_agree()
     if not same:

@@ -42,6 +42,7 @@ LANE_JOBS = {
     "browser": {"browser"},
     "installer": {"installer"},
     "updater": {"updater"},
+    "folio": {"folio-mutants"},
 }
 
 
