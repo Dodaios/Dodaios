@@ -164,3 +164,51 @@ def test_the_policy_its_gate_and_its_yardstick_are_kernel_paths() -> None:
     ):
         assert kernel.core_reasons(Surface.CODE, "x", None, (path,)), path
     assert Surface.FOLIO_POLICY in kernel.LOCKABLE
+
+
+def test_the_registry_blocks_a_value_the_gate_check_refuses(registry: SelfChangeRegistry) -> None:
+    """A value the decision log cannot measure, outside its limits, or carrying more than a
+    value is blocked by the gate's check before it costs a measurement."""
+    unmeasurable = propose(registry, "rest.after", 4)
+    assert unmeasurable.state is State.BLOCKED and "nothing can measure" in unmeasurable.note
+    outside = registry.propose(
+        Draft(
+            Surface.FOLIO_POLICY,
+            "cell.mastered_span",
+            '{"base":5,"value":9}',
+            author=policy.LEARNER,
+        )
+    )
+    assert outside.state is State.BLOCKED
+    more = registry.propose(
+        Draft(
+            Surface.FOLIO_POLICY,
+            "cell.mastered_span",
+            '{"base":5,"value":4,"outcome":"clean"}',
+            author=policy.LEARNER,
+        )
+    )
+    assert more.state is State.BLOCKED
+    assert policy.current() == policy.FIXED
+
+
+def test_the_nights_gate_leaves_folios_candidates_to_their_own_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.unit.rsi import fakeworld
+    from tests.unit.rsi.fakeworld import BLIND, SCORE
+
+    box = fakeworld.sandbox(tmp_path / "night", monkeypatch, plant={SCORE: BLIND})
+    store = policy.install(tmp_path / "night-rules")
+    assert store is not None
+    try:
+        box.registry.register_handler(Surface.FOLIO_POLICY, store)
+        change = propose(box.registry, "choice.sources", SCOUT_FIRST["choice.sources"])
+        report = box.night.run()
+        assert report.decided, "the night measured its own candidates"
+        assert all(row["change_id"] != change.id for row in report.decided)
+        found = box.registry.store.get(change.id)
+        assert found is not None and (found.state, found.waits) == (State.PROPOSED, "measurement")
+    finally:
+        box.close()
+        policy.release(store)
