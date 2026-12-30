@@ -386,25 +386,47 @@ def _derive_auth(auth: dict[str, Any] | None) -> tuple[bool, str]:
     return False, "unknown"
 
 
-def _email_from_id_token(tokens: dict[str, Any] | None) -> str | None:
-    """Best-effort: decode the JWT id-token payload and read its email claim.
+def _id_token_claims(tokens: dict[str, Any] | None) -> dict[str, Any]:
+    """Best-effort: the decoded payload of the JWT id-token.
 
     Never raises and never verifies the signature — this is a display-only
-    convenience. Returns ``None`` on any decode failure.
+    convenience. Returns ``{}`` on any decode failure.
     """
     if not isinstance(tokens, dict):
-        return None
+        return {}
     id_token = tokens.get("id_token")
     if not isinstance(id_token, str) or id_token.count(".") < 2:
-        return None
+        return {}
     payload_b64 = id_token.split(".")[1]
     payload_b64 += "=" * (-len(payload_b64) % 4)  # restore base64 padding
     try:
         payload = json.loads(base64.urlsafe_b64decode(payload_b64))
     except (binascii.Error, ValueError, json.JSONDecodeError):  # Display-only claim is optional.
-        return None
-    email = payload.get("email") if isinstance(payload, dict) else None
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _email_from_id_token(tokens: dict[str, Any] | None) -> str | None:
+    """The email claim of the id-token, for display only; ``None`` without one."""
+    email = _id_token_claims(tokens).get("email")
     return email if isinstance(email, str) and email else None
+
+
+def codex_plan_in(codex_home: Path) -> str | None:
+    """The ChatGPT plan the login in ONE ``CODEX_HOME`` was made with ("ChatGPT Plus").
+
+    Read from the login file like :func:`codex_login_in`; never raises.
+    """
+    try:
+        auth = json.loads((codex_home / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # No readable login: there is no plan to name.
+        return None
+    claims = _id_token_claims(auth.get("tokens") if isinstance(auth, dict) else None)
+    account = claims.get("https://api.openai.com/auth")
+    plan = account.get("chatgpt_plan_type") if isinstance(account, dict) else None
+    if not isinstance(plan, str) or not plan.strip():
+        return None
+    return f"ChatGPT {plan.strip().replace('_', ' ').title()}"
 
 
 def codex_login_in(codex_home: Path) -> tuple[bool, str, str | None]:

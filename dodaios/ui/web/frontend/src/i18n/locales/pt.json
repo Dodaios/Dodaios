@@ -6595,6 +6595,11 @@
     "settings_updated": "Atualizadas: Definições",
     "note_saved": "Anotado"
   },
+  "first_task": {
+    "title": "Experimente sua primeira tarefa de programação",
+    "body": "Um projeto de exemplo com um teste que falha. A tarefa já está escrita, basta clicar em Enviar.",
+    "open": "Abrir o exemplo"
+  },
   "provider_errors": {
     "missing_key": "Não há nenhuma chave de API para este modelo. Conecte um provedor ou escolha outro modelo.",
     "bad_key": "O provedor recusou a chave de API deste modelo. Verifique a chave ou escolha outro modelo.",
@@ -7627,7 +7632,9 @@
         "done": "{account} está ligada.",
         "duplicate": "{account} já estava ligada, por isso este início de sessão não traz mais orçamento. Para adicionar outra conta, abre a ligação numa janela privada.",
         "other_account": "Usar outra conta",
-        "keep": "Manter mesmo assim"
+        "keep": "Manter mesmo assim",
+        "connected": "Ligado",
+        "key_hint": "Este plano usa uma chave API em vez de um início de sessão no navegador."
       },
       "error": "Não foi possível carregar as subscrições ({error}).",
       "active": "Ativa",
@@ -9527,7 +9534,8 @@
       "worktree_branch": "Corre na sua própria worktree git no ramo {branch}",
       "drag_hint": "Arrasta para reordenar, ou foca este título e prime Alt com uma tecla de seta.",
       "add_beside": "Adicionar agente ao lado de {pane}",
-      "show_in_git": "Mostrar alterações no Git"
+      "show_in_git": "Mostrar alterações no Git",
+      "voice": "Iniciar a voz em {pane}"
     },
     "request_failed": "O pedido falhou ({status}).",
     "seam": {
@@ -10422,6 +10430,41 @@
       "access_unknown": "Acesso desconhecido",
       "starting": "Também iniciando: {models}",
       "failed": "{model} não iniciou: {reason}"
+    },
+    "voice": {
+      "start": "Iniciar o modo de voz de {agent}",
+      "start_conversation": "Falar com {agent} (o seu próprio modo de voz)",
+      "start_dictation": "Ditar a {agent} (o seu próprio ditado)",
+      "call": {
+        "starting": "Conectando…",
+        "listening": "Ouvindo…",
+        "speaking": "{agent} está a falar…",
+        "working": "{agent} está a trabalhar…",
+        "muted": "O teu microfone está silenciado.",
+        "asking": "{agent} precisa da tua aprovação no terminal.",
+        "off": "Pressione o microfone para continuar falando ou digite.",
+        "terminal": "Mostrar terminal",
+        "mute": "Silenciar o microfone",
+        "unmute": "Ativar o microfone",
+        "send": "Enviar o que disseste",
+        "talk": "Voltar a falar",
+        "end": "Desligar",
+        "back": "Voltar ao chat, a chamada continua",
+        "cancel": "Cancelar",
+        "more": "você pode pedir mais",
+        "spoken": "Dito em voz alta"
+      },
+      "end": "Terminar a voz e voltar ao chat",
+      "busy": "O agente está a trabalhar. Inicia a voz quando ele terminar.",
+      "remote": "Este chat é executado noutro computador, onde o teu microfone não está.",
+      "signed_out": "O modo de voz do agente precisa da subscrição, não de uma chave de API. Escolhe uma conta de subscrição para este chat.",
+      "no_conversation": "O agente ainda não tem uma conversa para continuar. Envia primeiro uma mensagem.",
+      "failed": "A voz não foi iniciada: {reason}",
+      "not_found": "A conversa do agente não foi encontrada neste computador. O modo de voz dele continua a funcionar num terminal."
+    },
+    "open_in_app": {
+      "action": "Abrir na aplicação {app}",
+      "opened": "Aberto na aplicação de computador. Escreve apenas numa das duas de cada vez."
     },
     "groups": {
       "new": "Novo grupo de chats",

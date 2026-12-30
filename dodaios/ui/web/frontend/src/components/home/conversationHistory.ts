@@ -40,6 +40,12 @@ export function failedAnswer(items: readonly TimelineItem[]): { turn: TurnItem; 
 export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
   const visible: TimelineItem[] = [];
   const failed = failedAnswer(items)?.turn;
+  // The line of an answer that waits for the network right now. Without it the
+  // person sees only the pet at work, for as long as they are offline.
+  const offline = new Set(items.flatMap((item) => {
+    const last = item.type === "turn" && item.status === "running" ? item.networkNotices?.at(-1) : undefined;
+    return last?.kind === "network_waiting" && !last.pausedEarlier ? [last] : [];
+  }));
   for (const item of items) {
     if (item.type === "user") {
       if (!item.origin && (item.text.trim() || item.attachments.length)) visible.push(item);
@@ -94,6 +100,9 @@ export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
         break;
       case "approval_request":
         if (!item.resolved) visible.push(item);
+        break;
+      case "network_waiting":
+        if (offline.has(item)) visible.push(item);
         break;
     }
   }

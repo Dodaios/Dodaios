@@ -997,3 +997,27 @@ describe("failed queued prompt rendering", () => {
     expect(screen.getByRole("alert").textContent).toBe("Failed");
   });
 });
+
+describe("a turn spoken in a voice call", () => {
+  const spoken = (id: string, blocks: TurnBlock[], status: TurnStatus = "running") => ({ ...turn(blocks, status), id });
+
+  it("names the step under way with its glyph and clock, and folds into the summary", () => {
+    const steps = [tool("c1", "npm run build"), tool("c2", "npm test", { output: null, durationMs: null })];
+    const { container, rerender } = show(spoken("call-1", steps));
+    expect(screen.getByRole("button", { name: /steps so far/ }).textContent).toMatch(/^Ran tests\d+s/);
+    expect(container.querySelector(".call-glyph-slot")?.hasAttribute("data-live")).toBe(true);
+    expect(screen.queryByTestId("thread-working")).toBeNull();
+    rerender(<ThreadTimeline items={[spoken("call-1", [steps[0], tool("c2", "npm test"), { kind: "text", id: "n1", text: "Done." }])]} sessionId="s1" bottomInset={0} />);
+    expect(container.querySelector(".call-label")?.textContent).toBe("Ran 2 commands");
+    expect(container.querySelector(".call-glyph-slot")?.hasAttribute("data-live")).toBe(false);
+    expect(screen.getByTestId("thread-call-thinking")).toBeTruthy();
+  });
+
+  it("marks what the agent said aloud, not what it wrote", () => {
+    const said: TurnBlock[] = [{ kind: "text", id: "n1", text: "All green." }];
+    const { rerender } = show(spoken("call-1", said, "done"));
+    expect(screen.getAllByTestId("thread-spoken")).toHaveLength(1);
+    rerender(<ThreadTimeline items={[spoken("voice-1", said, "done")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.queryByTestId("thread-spoken")).toBeNull();
+  });
+});

@@ -292,6 +292,32 @@ def test_success_stamps_the_onboarding_marker_into_the_account_config(
     assert doc["hasCompletedOnboarding"] is True
 
 
+def test_a_command_that_shows_its_own_code_is_left_to_finish(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """It names a code for the browser instead of asking for one, and still
+    writes its settings after the login file: neither may cut it short."""
+    handle = FakeHandle(
+        [
+            "Opening browser for device login: https://example.com/device?user_code=AB12-CD34\r\n"
+            "If the browser did not open, paste the URL above and enter code: AB12-CD34\r\n"
+        ]
+    )
+    monkeypatch.setattr("dodaios.terminal.backend.make_pty_backend", lambda: FakeBackend(handle))
+    monkeypatch.setattr(agent_login_flow, "_connected", lambda account: True)
+    account = AgentAccount(
+        id="kimi:default", platform="kimi", label="Kimi", config_dir=tmp_path, builtin=True
+    )
+    flow_id = agent_login_flow.start_flow(account)["flow_id"]
+    _wait_for(lambda: _state(flow_id)["url"] is not None)
+    time.sleep(0.1)
+    state = _state(flow_id)
+    assert state["code_expected"] is False
+    assert state["finished"] is False and not handle.terminated
+    handle.alive = False
+    _wait_for(lambda: _state(flow_id)["status"] == "success")
+
+
 def test_a_code_the_cli_repeats_reaches_neither_the_flow_state_nor_the_log(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

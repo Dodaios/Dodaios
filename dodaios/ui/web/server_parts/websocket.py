@@ -63,8 +63,13 @@ def _voice_input_streaming_active() -> bool:
     When no speech pipeline is registered (headless or unit tests), return True
     so direct ``mic_level`` publishers still flow. While the pipeline is idle
     waiting for a wake word, suppress ambient room noise from waking the event
-    loop and flooding connected browsers 31.25 times/sec.
+    loop and flooding connected browsers 31.25 times/sec. A voice call with a
+    coding agent shows the level too (``mic_level.watch``).
     """
+    from dodaios.audio import mic_level  # noqa: PLC0415
+
+    if mic_level.watched():
+        return True
     global _get_speech_pipeline_cached
     getter = _get_speech_pipeline_cached
     if getter is None:

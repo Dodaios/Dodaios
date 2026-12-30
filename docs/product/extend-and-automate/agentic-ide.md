@@ -113,6 +113,42 @@ summary and files that you review first.
 - **Find:** **Ctrl+F** (**Cmd+F** on a Mac) searches the open chat. **Search** in the
   sidebar searches all chats and their messages.
 
+### Talk to the Agent
+
+Some coding CLIs have a voice mode of their own. For those, the sound-wave button beside
+the microphone starts a call in the chat. The CLI itself listens, on your own
+subscription; an API key is not enough.
+
+1. Select the sound-wave button. The edge of the message box lights up for whoever
+   speaks: blue is you, orange is the agent.
+2. Talk, or type into the box at the same time. What you said and the answers appear as
+   messages in the chat; a small sound wave marks what the agent said aloud. While it works
+   you see its current step, and the square button stops it.
+3. Select **End call** when you are done. Call again at any time: the same conversation
+   goes on, and you can type in between.
+
+| Agent | What it can do |
+|---|---|
+| **Codex**, **Antigravity** | A spoken conversation. The agent answers aloud, and you can mute your microphone |
+| **Claude Code** | A spoken call if Anthropic has switched it on for your account. Otherwise it writes down what you say, you send it with the button, and you read the answer |
+| **Grok Build** | Writes down what you say; you send it with the button and read the answer |
+
+Other agents have no voice mode, so the button is missing. The microphone beside it is the
+app's own dictation and works with every agent.
+
+Approvals are answered in the agent's own window: a blue button above the message box opens
+it when one waits, and the terminal button in the box opens it at any time. Claude Code
+listens in the language set in its own settings; change it there with `/config`.
+
+### Find the Chat in the Agent's Own App
+
+- **Codex:** a new coding chat also appears in the ChatGPT desktop app, under the same
+  folder.
+- **Kimi Code:** the chat appears in its desktop app after the first answer.
+- **Claude Code:** choose **Open in the Claude app** in the chat's menu.
+
+Write in one of the two apps at a time.
+
 ### Branch Off, Go Back, or Hand Over
 
 | Goal | Where | What happens |
@@ -178,6 +214,18 @@ there decide what happens at a limit:
 Without the last switch, a stopped answer offers **Continue at** the reset time when the
 provider names one.
 
+### Add a Subscription
+
+Select **Add subscription** at the end of that tab and pick the tool. A tool that is not
+installed is installed first. How you sign in depends on the tool:
+
+| Tool | Sign-in | Several accounts |
+|---|---|---|
+| Claude Code, Codex, Grok Build | In the app, through your browser | Yes |
+| Kimi Code | In the app, through your browser | No |
+| Antigravity, Devin | In the tool's own terminal window, so the computer needs a screen | No |
+| GLM Coding Plan | With its API key | No |
+
 ## How It Fits Together
 
 1. You, your assistant, or another agent starts a coding chat.
@@ -203,6 +251,7 @@ provider names one.
 | The chat shows **Needs answer**, **Needs approval**, or **Plan ready** | The agent waits for you | Open the chat and answer the card above the message box |
 | **Queue paused after the agent stopped.** | You stopped the agent while messages were waiting | Select **Send next**, or remove the messages |
 | **This turn failed** with a usage limit | The model or subscription is used up | Pick another model, or use **Continue at** the reset time |
+| **Voice did not start** with a reason | The agent's CLI refused, for example because it is not signed in with a subscription | Follow the reason, then select the sound-wave button again |
 | A chat's working folder no longer exists | The folder or worktree was moved or deleted | Start a new chat in an existing folder |
 
 ## Next Steps
