@@ -13,6 +13,8 @@ How it works (a per-file runner):
    the same packing, so no coordination is needed.
 3. **Batch**: consecutive files of one directory run in one pytest process
    (the ~1.5 s interpreter + conftest start-up is paid once per batch).
+   With ``--shard-batches``, form batches before sharding and start the
+   longest ones first on each runner.
 4. **Isolate on failure**: a failed or timed-out batch is re-run file by file
    in fresh processes, and a failed file gets one more fresh attempt. A pass
    on that attempt is reported as FLAKY, not as a failure.
@@ -177,6 +179,21 @@ def make_batches(files: list[str], durations: dict[str, float]) -> list[list[str
     if current:
         batches.append(current)
     return batches
+
+
+def shard_batches(
+    files: list[str], index: int, total: int, durations: dict[str, float]
+) -> list[list[str]]:
+    """Pack whole batches across runners and start the longest ones first."""
+    # A new file may take minutes. Give it a batch of its own until it has
+    # history. With no snapshot, keep batching to amortize pytest startup.
+    # This estimate affects placement only. Timeouts use the original history.
+    costs = dict.fromkeys(files, BATCH_TARGET_SECONDS) | durations if durations else {}
+    batches = make_batches(files, costs)
+    # The first path uniquely identifies a batch in the existing LPT packer.
+    weights = {b[0]: sum(estimate(f, costs) for f in b) for b in batches}
+    mine = set(shard(list(weights), index, total, weights))
+    return sorted((b for b in batches if b[0] in mine), key=lambda b: -weights[b[0]])
 
 
 def file_timeout(file: str, durations: dict[str, float]) -> float:
@@ -663,6 +680,9 @@ def main(argv: list[str] | None = None) -> int:
         default=default_workers(),
         help="Processes at once. Default: the processor threads in CI, half of them locally.",
     )
+    parser.add_argument(
+        "--shard-batches", action="store_true", help="Pack whole batches and start longest first."
+    )
     parser.add_argument("--markers", default=DEFAULT_MARKERS)
     parser.add_argument("--pytest-args", default="", help="Extra args for every pytest run.")
     parser.add_argument("--durations", type=Path, default=REPO_ROOT / "test_durations.json")
@@ -691,7 +711,12 @@ def main(argv: list[str] | None = None) -> int:
         files = sorted({f for f in wanted if f and (REPO_ROOT / f).is_file()})
     else:
         files = discover(args.roots)
-    mine = shard(files, index, total, durations)
+    if args.shard_batches:
+        batches = shard_batches(files, index, total, durations)
+        mine = sorted(f for batch in batches for f in batch)
+    else:
+        mine = shard(files, index, total, durations)
+        batches = make_batches(mine, durations)
     if args.list:
         print("\n".join(mine))
         return 0
@@ -701,7 +726,6 @@ def main(argv: list[str] | None = None) -> int:
         f"{args.workers} workers, markers={args.markers!r}",
         flush=True,
     )
-    batches = make_batches(mine, durations)
     started = time.monotonic()
     workdir = Path(tempfile.mkdtemp(prefix="jarvis-tests-"))
     args.report = args.report or workdir / "test-report.json"

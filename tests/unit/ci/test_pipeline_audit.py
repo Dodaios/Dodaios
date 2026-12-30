@@ -331,7 +331,7 @@ def test_every_tier_runs_the_whole_linux_suite_and_only_a_pr_selects_on_windows(
     for tier in plan_run.TIERS:
         sized = plan_run.matrices(tier, macos=False)
         assert sized["linux_shards"] == [1, 2, 3, 4, 5, 6]
-        assert sized["windows_shards"] == [1, 2, 3, 4, 5, 6]
+        assert sized["windows_shards"] == [1, 2, 3, 4, 5, 6, 7, 8]
     # Only a pull request runs the Windows tests its change can reach; the
     # merge queue, main and the nightly run the whole Windows suite.
     assert plan_run.plan("pull_request")["win_impact"] is True
@@ -944,9 +944,11 @@ def test_windows_shards_by_its_own_history_and_falls_back_to_the_linux_one():
     ]
     windows = next(s for s in ci["tests-windows"]["steps"] if s.get("name") == "Run shard")["run"]
     assert "--durations test_durations_windows.json" in windows
+    assert "--shard-batches" in windows
     assert '--durations-out "out/durations-windows-$SHARD.json"' in windows
     linux = next(s for s in ci["tests-linux"]["steps"] if s.get("name") == "Run shard")["run"]
     assert "test_durations_windows" not in linux
+    assert "--shard-batches" not in linux
 
 
 @pytest.mark.parametrize("payload", [{}, {"failed_ids": [], "counts": {}, "files": 0}])

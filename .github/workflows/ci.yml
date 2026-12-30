@@ -690,6 +690,7 @@ jobs:
           if [ "$WIN_SELECTED" = "true" ]; then selection=(--files-from win_tests.txt); fi
           python scripts/ci/run_tests_parallel.py tests "${selection[@]}" \
             --shard "$SHARD/$total" \
+            --shard-batches \
             --durations test_durations_windows.json \
             --report "out/test-report-windows-$SHARD.json" \
             --junit-out "out/junit-windows-$SHARD.xml" \
