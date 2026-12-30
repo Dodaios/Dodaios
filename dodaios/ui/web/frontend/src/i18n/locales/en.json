@@ -1161,7 +1161,25 @@
     "cu_run_status_finished": "Done",
     "cu_run_status_cancelled": "Stopped",
     "cu_run_status_error": "Failed",
-    "cu_run_status_timeout": "Timed out"
+    "cu_run_status_timeout": "Timed out",
+    "filters": {
+      "button_aria": "Filter threads",
+      "button_active_aria": "Filter threads ({count} active)",
+      "popover_aria": "Filter threads",
+      "active_region_aria": "Active thread filters",
+      "status_heading": "Status",
+      "flags_heading": "Flags",
+      "state_in_progress": "In progress",
+      "state_waiting_on_you": "Waiting on you",
+      "state_attention": "Needs attention",
+      "state_recent": "Recently active (24h)",
+      "flag_any": "Any flag",
+      "remove_chip": "Remove filter: {label}",
+      "shown_count": "{shown} of {total} shown",
+      "clear": "Clear filters",
+      "clear_short": "Clear",
+      "empty": "No threads match these filters."
+    }
   },
   "provider_billing": {
     "api": "API, usage-based billing",

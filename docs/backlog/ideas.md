@@ -118,8 +118,8 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-007 · Sidebar thread filters
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: sidebar-thread-filters
 - Added: 2026-12-29
 - Updated: 2026-12-29
 - PR: none
@@ -132,6 +132,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
   `dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx`,
   `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadFlags.tsx`, and
   the thread running/waiting state in `dodaios/agentic_ide/chat_threads.py`.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, S), data-model (no schema change; client-side localStorage only), api (no API change; reuses existing session and flag state)
 - Log:
   - 2026-12-29: added from the owner's sidebar screenshot and request.
+  - 2026-12-29: SDD artifacts (`spec.md`, `ux-flows.md`, `sad.md` with §6 sequences, `screens.md`, `tasks.json`, `tasks/`), sidebar filter store/model/UI, 5-locale translations, and unit/component tests implemented for review.

@@ -1161,7 +1161,25 @@
     "cu_run_status_finished": "已完成",
     "cu_run_status_cancelled": "已停止",
     "cu_run_status_error": "失败",
-    "cu_run_status_timeout": "超时"
+    "cu_run_status_timeout": "超时",
+    "filters": {
+      "button_aria": "筛选对话",
+      "button_active_aria": "筛选对话（已启用 {count} 项）",
+      "popover_aria": "筛选对话",
+      "active_region_aria": "已启用的对话筛选",
+      "status_heading": "状态",
+      "flags_heading": "旗标",
+      "state_in_progress": "进行中",
+      "state_waiting_on_you": "等待你处理",
+      "state_attention": "需要关注",
+      "state_recent": "最近活跃（24小时）",
+      "flag_any": "任意旗标",
+      "remove_chip": "移除筛选：{label}",
+      "shown_count": "显示 {shown} / {total}",
+      "clear": "清除筛选",
+      "clear_short": "清除",
+      "empty": "没有符合这些筛选条件的对话。"
+    }
   },
   "provider_billing": {
     "api": "API，按用量计费",

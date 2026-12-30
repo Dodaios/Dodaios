@@ -27,8 +27,11 @@ import { useThreadMarks } from "./threadMarks";
 import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
+import { hasActiveSidebarFilters, useSidebarFiltersStore } from "@/store/sidebarFilters";
+import { SidebarActiveFilterBar, SidebarFilteredEmpty } from "./SidebarFilterControl";
+import { matchesSidebarFilter, matchesTeamSidebarFilter } from "./sidebarFilterModel";
 import { ThreadSearch } from "./ThreadSearch";
-import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
+import { EnvironmentStrip } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useComputerChoices } from "@/hooks/useComputers";
 import { useThreadSearchStore } from "@/store/threadSearch";
@@ -162,6 +165,12 @@ export function ThreadTree() {
     useIdeProjectsStore.getState().connectProject();
   };
   const teams = useTeamThreads().data;
+  const filterStates = useSidebarFiltersStore((state) => state.states);
+  const filterFlags = useSidebarFiltersStore((state) => state.flags);
+  const threadFlags = useThreadFlagsStore((state) => state.flags);
+  const activeFilter = useMemo(() => ({ states: filterStates, flags: filterFlags }), [filterStates, filterFlags]);
+  const filterActive = hasActiveSidebarFilters(activeFilter);
+  const filterNowMs = useMemo(() => Date.now(), [sessions, teams, filterStates, filterFlags, threadFlags, seen]);
   const forgetThread = useIdeThreadsStore((state) => state.forgetThread);
   const archived = useIdeThreadsStore((state) => state.archived);
   const pinned = useIdeThreadsStore((state) => state.pinned);
@@ -170,6 +179,7 @@ export function ThreadTree() {
   const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const [expansion, setExpansion] = useState(readExpansion);
+  const [filteredExpansion, setFilteredExpansion] = useState<Record<string, boolean>>({});
   const [foldStage, setFoldStage] = useState<Record<string, number>>({});
   // A thread row is over "Pinned": dropped there, it is pinned.
   const [pinDrop, setPinDrop] = useState(false);
@@ -196,7 +206,9 @@ export function ThreadTree() {
   const projectMenuAnchor = useRef<HTMLElement | null>(null);
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null);
   const [projectBusy, setProjectBusy] = useState<string | null>(null);
-  const [envFilter, setEnvFilter] = useState<EnvironmentFilter>("all");
+  const envFilter = useSidebarFiltersStore((state) => state.environment);
+  const setEnvFilter = useSidebarFiltersStore((state) => state.setEnvironment);
+  useEffect(() => { if (!filterActive) setFilteredExpansion({}); }, [filterActive]);
   const [paired, setPaired] = useState(false);
   useEffect(() => {
     if (!projectsLoaded) return;
@@ -235,11 +247,15 @@ export function ThreadTree() {
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
+    const visibleTeams: TeamThreadRow[] = [];
     for (const team of teams ?? []) {
       const projectId = projectIdFor({ session_id: team.team_id, cwd: team.cwd }, visible, projectOf);
-      if (projectId) map.set(projectId, [...(map.get(projectId) ?? []), team]);
+      if (projectId) {
+        visibleTeams.push(team);
+        map.set(projectId, [...(map.get(projectId) ?? []), team]);
+      }
     }
-    return map;
+    return { map, visibleTeams };
   }, [teams, visible, projectOf]);
   const agentOf = useThreadMarks();
   const cloudOf = useMemo(() => {
@@ -269,6 +285,18 @@ export function ThreadTree() {
     () => sessions.filter((session) => projectOfRow.has(session.session_id) && !(session.session_id in archived)),
     [sessions, projectOfRow, archived],
   );
+  const matchesThread = (session: AgentChatSession) =>
+    !filterActive || matchesSidebarFilter(session, activeFilter, threadFlags, seen, openSessionId, filterNowMs);
+  const matchesTeam = (team: TeamThreadRow) =>
+    !filterActive || matchesTeamSidebarFilter(team, activeFilter, filterNowMs);
+  const totalFilterable = listed.length + teamsOf.visibleTeams.length;
+  const matchedFilterable = useMemo(
+    () => filterActive
+      ? listed.filter((s) => matchesSidebarFilter(s, activeFilter, threadFlags, seen, openSessionId, filterNowMs)).length
+        + teamsOf.visibleTeams.filter((tm) => matchesTeamSidebarFilter(tm, activeFilter, filterNowMs)).length
+      : totalFilterable,
+    [filterActive, listed, teamsOf.visibleTeams, activeFilter, threadFlags, seen, openSessionId, filterNowMs, totalFilterable],
+  );
   // Keep the existing batched fallback for missed finish events while work is
   // visible in an unfocused window. Idle and hidden windows need no extra reads.
   const showProgress = useMemo(
@@ -282,8 +310,10 @@ export function ThreadTree() {
     return () => window.clearInterval(timer);
   }, [onCoding, showProgress]);
   const pinnedRows = useMemo(
-    () => listed.filter((session) => session.session_id in pinned).sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
-    [listed, pinned],
+    () => listed
+      .filter((session) => session.session_id in pinned && (!filterActive || matchesSidebarFilter(session, activeFilter, threadFlags, seen, openSessionId, filterNowMs)))
+      .sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
+    [listed, pinned, filterActive, activeFilter, threadFlags, seen, openSessionId, filterNowMs],
   );
 
   const review = useSidebarReview();
@@ -292,11 +322,14 @@ export function ThreadTree() {
   const reviewedProject = reviewedId && !(reviewedId in pinned) && !review.folded
     ? projectOfRow.get(reviewedId)?.id : undefined;
 
-  const setProjectOpen = (id: string, open: boolean) => setExpansion((previous) => {
-    const next = { ...previous, [id]: open };
-    saveExpansion(next);
-    return next;
-  });
+  const setProjectOpen = (id: string, open: boolean) => {
+    if (filterActive) setFilteredExpansion((current) => ({ ...current, [id]: open }));
+    setExpansion((previous) => {
+      const next = { ...previous, [id]: open };
+      saveExpansion(next);
+      return next;
+    });
+  };
 
   // A new thread moved to another folder (the composer's folder menu) shows
   // under it, also when that project was folded shut before.
@@ -659,22 +692,23 @@ export function ThreadTree() {
 
   const projectRow = (project: IdeProject) => {
     const all = grouped.get(project.id) ?? [];
-    const threads = all.filter((thread) => !(thread.session_id in archived));
+    const threads = all.filter((thread) => !(thread.session_id in archived) && matchesThread(thread));
     const manualOrder = Boolean(threadOrder[project.id]?.length && (threadOrderAt[project.id] ?? 0) > 0);
     const stored = all.filter((thread) => thread.session_id in archived)
       .sort((a, b) => (archived[b.session_id] ?? 0) - (archived[a.session_id] ?? 0));
     const reviewingHere = project.id === reviewedProject;
     const archiveShown = Boolean(archiveOpen[project.id] || (reviewingHere && reviewedId && reviewedId in archived));
-    const teamRows = teamsOf.get(project.id) ?? [];
+    const teamRows = (teamsOf.map.get(project.id) ?? []).filter(matchesTeam);
     const draftHere = staged !== null && staged.sessionId === null && !staged.team && staged.projectId === project.id;
     const teamDraftHere = staged?.team === TEAM_DRAFT && staged.projectId === project.id;
-    const open = reviewingHere || (expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere));
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
+    if (filterActive && inFolder.length === 0 && teamRows.length === 0 && !draftHere && !teamDraftHere) return null;
+    const open = filterActive ? (filteredExpansion[project.id] ?? true) : reviewingHere || (expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere));
     const stateOf = (thread: AgentChatSession) => threadRowState(thread, seen, openSessionId);
     const asks = (thread: AgentChatSession) => asksPerson(stateOf(thread));
     const stage = foldStage[project.id] ?? 0;
-    const foldLimit = stage >= FOLD_STAGES.length ? inFolder.length : FOLD_STAGES[stage];
+    const foldLimit = filterActive || stage >= FOLD_STAGES.length ? inFolder.length : FOLD_STAGES[stage];
     // Keep requests visible even beyond the fold limit, without polling every older thread.
     const shown = inFolder.filter((thread, index) =>
       index < foldLimit || (reviewingHere && thread.session_id === reviewedId) || asks(thread));
@@ -745,7 +779,7 @@ export function ThreadTree() {
             className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
         </form> : <>
         <button type="button" aria-expanded={open} aria-label={fill(t(open ? "ide_projects.collapse_named" : "ide_projects.expand_named"), { target: project.name })}
-          onClick={() => { if (reviewingHere && open) review.hide(); setProjectOpen(project.id, !open); }}
+          onClick={() => { if (filterActive) setFilteredExpansion((current) => ({ ...current, [project.id]: !open })); else { if (reviewingHere && open) review.hide(); setProjectOpen(project.id, !open); } }}
           onKeyDown={(event) => {
             // Alt with an arrow moves the folder one place, for those who do not drag.
             if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -807,12 +841,12 @@ export function ThreadTree() {
         {shown.map((session, index) => threadRow(session, project, "project",
           manualOrder ? null : threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale),
           shown[index - 1], shown[index + 1]))}
-        {inFolder.length > FOLD_STAGES[0] && (hidden > 0 || stage > 0) && <button type="button"
+        {!filterActive && inFolder.length > FOLD_STAGES[0] && (hidden > 0 || stage > 0) && <button type="button"
           onClick={() => setFoldStage((current) => ({ ...current, [project.id]: hidden > 0 ? Math.min((current[project.id] ?? 0) + 1, FOLD_STAGES.length) : 0 }))}
           className={cn("flex min-h-[30px] items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
           {hidden > 0 ? fill(t("ide_threads.show_more"), { count: hidden }) : t("ide_threads.show_less")}
         </button>}
-        {threads.length === 0 && !draftHere && !teamDraftHere && <button type="button" onClick={() => newThread(project.id)}
+        {!filterActive && threads.length === 0 && !draftHere && !teamDraftHere && <button type="button" onClick={() => newThread(project.id)}
           className={cn("flex min-h-[30px] items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
           <Plus aria-hidden className="h-3.5 w-3.5" />{t("ide_threads.start_thread")}
         </button>}
@@ -881,6 +915,8 @@ export function ThreadTree() {
     {/* Both Chat threads and Grid workspaces stay mounted so switching between
         Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
     <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn("sidebar-chat-list", (isGrid || paired) && "hidden")}>
+    <SidebarActiveFilterBar matchedCount={matchedFilterable} totalCount={totalFilterable} />
+    {filterActive && matchedFilterable === 0 && (projectsLoaded || visible.length > 0) && <SidebarFilteredEmpty />}
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
@@ -918,7 +954,7 @@ export function ThreadTree() {
       <div data-testid="thread-tree-projects" data-tour="nav-agentic-ide">
         {folders.map(projectRow)}
         {/* Not read yet is not "none": a window that just started says it is loading. */}
-        {visible.length === 0 && <p role={projectsLoaded ? undefined : "status"} className="px-2 py-2 text-sm text-muted-foreground">
+        {visible.length === 0 && (!projectsLoaded || !filterActive) && <p role={projectsLoaded ? undefined : "status"} className="px-2 py-2 text-sm text-muted-foreground">
           {t(projectsLoaded ? "ide_projects.empty" : "common.loading")}
         </p>}
       </div>

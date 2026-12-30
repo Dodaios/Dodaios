@@ -1161,7 +1161,25 @@
     "cu_run_status_finished": "Concluído",
     "cu_run_status_cancelled": "Parado",
     "cu_run_status_error": "Falhou",
-    "cu_run_status_timeout": "Tempo esgotado"
+    "cu_run_status_timeout": "Tempo esgotado",
+    "filters": {
+      "button_aria": "Filtrar threads",
+      "button_active_aria": "Filtrar threads ({count} ativo(s))",
+      "popover_aria": "Filtrar threads",
+      "active_region_aria": "Filtros ativos de threads",
+      "status_heading": "Status",
+      "flags_heading": "Bandeiras",
+      "state_in_progress": "Em andamento",
+      "state_waiting_on_you": "Aguardando você",
+      "state_attention": "Precisa de atenção",
+      "state_recent": "Recentes (24h)",
+      "flag_any": "Qualquer bandeira",
+      "remove_chip": "Remover filtro: {label}",
+      "shown_count": "{shown} de {total} exibidas",
+      "clear": "Limpar filtros",
+      "clear_short": "Limpar",
+      "empty": "Nenhuma thread corresponde a estes filtros."
+    }
   },
   "provider_billing": {
     "api": "API, faturação por utilização",

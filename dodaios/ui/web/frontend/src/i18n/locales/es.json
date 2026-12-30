@@ -1161,7 +1161,25 @@
     "cu_run_status_finished": "Listo",
     "cu_run_status_cancelled": "Detenido",
     "cu_run_status_error": "Error",
-    "cu_run_status_timeout": "Tiempo agotado"
+    "cu_run_status_timeout": "Tiempo agotado",
+    "filters": {
+      "button_aria": "Filtrar hilos",
+      "button_active_aria": "Filtrar hilos ({count} activo(s))",
+      "popover_aria": "Filtrar hilos",
+      "active_region_aria": "Filtros de hilos activos",
+      "status_heading": "Estado",
+      "flags_heading": "Banderas",
+      "state_in_progress": "En curso",
+      "state_waiting_on_you": "Esperándote",
+      "state_attention": "Requiere atención",
+      "state_recent": "Activos recientemente (24h)",
+      "flag_any": "Cualquier bandera",
+      "remove_chip": "Quitar filtro: {label}",
+      "shown_count": "{shown} de {total} mostrados",
+      "clear": "Limpiar filtros",
+      "clear_short": "Limpiar",
+      "empty": "Ningún hilo coincide con estos filtros."
+    }
   },
   "provider_billing": {
     "api": "API, facturación por uso",
