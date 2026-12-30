@@ -706,7 +706,7 @@ export function worthOverview(now = Date.now()): FolioOverview {
       about: "run",
       ref: "r-dates",
       topic: "cell:scout/fix/1",
-      facts: { kind: "fix", subject: "", target: 0, span: 0, unit: "", state: "", title: "Sort notes by the day they were written", source: "scout", level: 1 },
+      facts: { kind: "fix", subject: "", target: 0, span: 0, state: "", title: "Sort notes by the day they were written" },
       finished_ms: now - 2 * DAY,
       asked_ms: now - 3 * HOUR,
       until_ms: now + 2 * DAY + 21 * HOUR,

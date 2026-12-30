@@ -11,8 +11,9 @@ asked.
   asked also keeps it from being shown, and the other way round.
 * **What can be asked about** (:func:`candidates`): a goal of a project Folio looks
   after that ended ``met`` or ``met_at_a_cost``, and a run that was merged, in the last
-  :data:`PERIOD_MS`. Each is asked about once and never again. The pass reads only what
-  finished in that period, so its cost follows what changed, never the history.
+  :data:`PERIOD_MS`. Each is asked about once and never again. The pass reads runs and
+  goals only from that period, and the questions asked so far (at most one a week), so
+  its cost follows what changed, never the history.
 * **Which one** (:func:`choose`): every candidate belongs to a *topic* in its project:
   its kind of goal (``goal:level``) or its cell (``cell:scout/fix/1``). The topic with
   the fewest answers so far comes first; among those, the one whose answers are most
@@ -146,7 +147,7 @@ class Candidate:
     #: What the answers are counted under: ``goal:<kind>`` or ``cell:<source>/<kind>/<level>``.
     topic: str
     #: What the page names it by: the goal's kind, subject, numbers and end, or the run's
-    #: title and cell.
+    #: title and kind of work (its cell is the topic).
     facts: dict[str, Any]
     #: When the goal ended or the run was merged.
     finished_ms: int
@@ -245,12 +246,15 @@ def asking(store: FolioStore) -> bool:
 def set_asking(store: FolioStore, on: bool, now: int) -> bool:
     """The person's switch. Off ends an open question unanswered; nothing else changes.
 
-    True when an open question ended.
+    True when an open question ended. Both happen under the store's lock, as the pass's
+    last look at the switch and its question do (:func:`_ask`).
     """
-    store.set_meta(META_ASKING, "1" if on else "0")
-    if on:
-        return False
-    return _close_open(store, now, only_due=False)
+    _conn, lock = _db(store)
+    with lock:
+        store.set_meta(META_ASKING, "1" if on else "0")
+        if on:
+            return False
+        return _close_open(store, now, only_due=False)
 
 
 def _close_open(store: FolioStore, now: int, *, only_due: bool) -> bool:
@@ -311,7 +315,6 @@ def candidates(
             "subject": goal.subject,
             "target": goal.target,
             "span": goal.span,
-            "unit": goal.unit,
             "state": goal.state,
         }
         found.append(
@@ -324,12 +327,7 @@ def candidates(
             continue
         if ("run", run.id) in asked:
             continue
-        facts = {
-            "title": proposal.title,
-            "source": proposal.source,
-            "kind": proposal.kind,
-            "level": proposal.level,
-        }
+        facts = {"title": proposal.title, "kind": proposal.kind}
         found.append(Candidate(project, "run", run.id, cell_topic(proposal), facts, run.updated_ms))
     return found
 
@@ -387,7 +385,11 @@ def due(store: FolioStore, now: int) -> bool:
     return not (row and int(row[0]))
 
 
-def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question:
+def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question | None:
+    """Write the question about ``chosen``; ``None`` when the switch went off since the pass
+    read it. The person's switch runs in a thread of its own and can land while the pass
+    reads the period, so it is read again under the store's lock, which writing it takes
+    too: either the question is written first and the switch ends it, or nothing is asked."""
     asked = Question(
         id=f"{chosen.about}-{chosen.ref}",
         project=chosen.project,
@@ -401,6 +403,8 @@ def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question:
     )
     conn, lock = _db(store)
     with lock:
+        if not asking(store):
+            return None
         conn.execute(
             f"INSERT INTO worth ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
             (
@@ -449,8 +453,7 @@ def step(
     chosen = choose(found, tally(store))
     if chosen is None:
         return changed
-    _ask(store, chosen, now)
-    return True
+    return _ask(store, chosen, now) is not None or changed
 
 
 def answer(store: FolioStore, question_id: str, said: str, note: str, now: int) -> Question:

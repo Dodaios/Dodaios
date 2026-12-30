@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -278,7 +279,6 @@ def test_a_question_about_a_goal_carries_what_the_goal_was_and_when_it_ended(
         "subject": "2",
         "target": 3,
         "span": 5,
-        "unit": "runs",
         "state": "met_at_a_cost",
     }
     (found,) = worth.candidates(plain, KEY, [], [], now)
@@ -319,19 +319,20 @@ def test_of_two_goals_the_one_that_ended_last_is_asked_about_not_the_one_opened_
 
 
 def test_a_run_at_level_three_is_asked_and_counted_under_its_own_level(plain: FolioStore) -> None:
-    """A run's topic is its cell, level included: a fix of the scouts at level 3 is asked
-    about as ``cell:scout/fix/3``, and its answer is counted for that cell at level 3."""
+    """A run's topic is its cell, level included: a test from an issue at level 3 is asked
+    about as ``cell:issue/test/3``, and its answer is counted for that cell at level 3. The
+    question carries what the page names it by, its title and kind of work, and no more."""
     now = 60 * DAY
     work = Proposal(
-        id="p-l3", project=KEY, source="scout", kind="fix", title="t", prompt="x", level=3
+        id="p-l3", project=KEY, source="issue", kind="test", title="t", prompt="x", level=3
     )
     merged = Run(id="r-l3", proposal=work.id, project=KEY, state="merged", updated_ms=now - HOUR)
     assert worth.step(plain, _here(), _facts([merged], [work]), now)
     (asked,) = worth.questions(plain)
-    assert (asked.topic, asked.facts["level"]) == ("cell:scout/fix/3", 3)
+    assert (asked.topic, asked.facts) == ("cell:issue/test/3", {"title": "t", "kind": "test"})
     worth.answer(plain, asked.id, "worth", "", now + 1)
     (cell,) = worth.counts(plain, KEY, now + 2)["cells"]
-    assert (cell["source"], cell["kind"], cell["level"], cell["worth"]) == ("scout", "fix", 3, 1)
+    assert (cell["source"], cell["kind"], cell["level"], cell["worth"]) == ("issue", "test", 3, 1)
 
 
 def test_what_finished_in_the_last_fourteen_days_can_be_asked_about_and_nothing_older(
@@ -1174,6 +1175,105 @@ def test_the_switch_turns_the_question_off_and_changes_nothing_else(plain: Folio
     assert worth.step(plain, _here(), _facts([], []), at + 2 * worth.WEEK_MS)
 
 
+def test_stop_asking_while_the_pass_reads_the_period_asks_nothing(plain: FolioStore) -> None:
+    """The person presses "Stop asking" (the route's own thread) after Folio's pass read the
+    switch, while it reads the period: the pass asks nothing. No question stands open with
+    the switch off, the week is not used up, and after "Ask again" the next pass asks."""
+    now = 2 * DAY
+    _met(plain, "g1", "level", now - HOUR)
+
+    def switched_off_meanwhile(key: str, since: int) -> tuple[list[Run], list[Proposal]]:
+        assert worth.set_asking(plain, False, now) is False  # nothing open to end yet
+        return [], []
+
+    assert worth.step(plain, _here(), switched_off_meanwhile, now) is False
+    assert worth.asking(plain) is False
+    assert worth.questions(plain) == []
+    assert worth.due(plain, now + DAY)
+    assert worth.set_asking(plain, True, now + HOUR) is False
+    assert worth.step(plain, _here(), _facts([], []), now + HOUR)
+    (asked,) = worth.questions(plain, states=("open",))
+    assert (asked.ref, asked.asked_ms) == ("g1", now + HOUR)
+
+
+def test_stop_asking_pressed_as_the_pass_writes_the_question_ends_it(
+    plain: FolioStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person presses "Stop asking" the moment the pass reads the switch again to
+    write its question: the switch waits until the question is written, then ends it, so
+    none stands open with the switch off."""
+    now = 2 * DAY
+    _met(plain, "g1", "level", now - HOUR)
+    _conn, lock = plain.database()
+    read, reads = worth.asking, []
+    went_on = threading.Event()
+
+    def press() -> None:
+        if lock.acquire(blocking=False):  # the pass holds no lock: the switch goes first
+            lock.release()
+            worth.set_asking(plain, False, now)
+            went_on.set()
+        else:  # the pass is writing: the switch waits for it
+            went_on.set()
+            worth.set_asking(plain, False, now)
+
+    presser = threading.Thread(target=press)
+
+    def last_look(store: FolioStore) -> bool:
+        on = read(store)
+        reads.append(on)
+        if len(reads) == 2:  # the pass's own look, then the one right before it writes
+            presser.start()
+            assert went_on.wait(10), "the switch never came"
+        return on
+
+    monkeypatch.setattr(worth, "asking", last_look)
+    assert worth.step(plain, _here(), _facts([], []), now)
+    assert reads == [True, True]
+    presser.join(10)
+    assert read(plain) is False
+    assert [(q.ref, q.state) for q in worth.questions(plain)] == [("g1", "unanswered")]
+
+
+def test_stop_asking_pressed_while_folio_s_pass_asks(
+    tmp_path: Path, clock: SimClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same through Folio itself, the pass and the switch each in a thread of its own as
+    in the app: the pass has read the switch and reads the period when "Stop asking"
+    arrives, and it goes on only once the switch is written."""
+    store = _store(tmp_path)
+    _project(store)
+    folio = _folio(store)
+    _merge(store, 1)
+    clock.advance(HOUR)
+    reader = folio._merged_since
+    reading, switched = threading.Event(), threading.Event()
+
+    def held(key: str, since: int) -> tuple[list[Run], list[Proposal]]:
+        found = reader(key, since)
+        reading.set()
+        assert switched.wait(10), "the switch never came"
+        return found
+
+    monkeypatch.setattr(folio, "_merged_since", held)
+
+    async def both() -> dict[str, Any]:
+        passing = asyncio.ensure_future(asyncio.to_thread(folio.learn))
+        assert await asyncio.to_thread(reading.wait, 10), "the pass never read the period"
+        page = await folio.ask_worth(False)
+        switched.set()
+        await passing
+        return page
+
+    try:
+        assert asyncio.run(both()) == {"asking": False, "question": None}
+        assert worth.asking(store) is False
+        assert worth.questions(store) == []
+        assert worth.due(store, clock())
+    finally:
+        store.close()
+
+
 async def test_an_answer_and_the_switch_each_tell_the_window(
     tmp_path: Path, clock: SimClock
 ) -> None:
@@ -1247,7 +1347,7 @@ def test_the_page_carries_the_question_and_the_counts(
     assert page["worth"]["asking"] is True
     assert question["project"] == known["project"] == run.project
     assert (question["about"], question["ref"]) == ("run", run.id)
-    assert question["facts"] == {"title": "Work 1", "source": "scout", "kind": "fix", "level": 1}
+    assert question["facts"] == {"title": "Work 1", "kind": "fix"}
     assert question["until_ms"] - question["asked_ms"] == worth.OPEN_MS
     assert sorted(question) == sorted(
         (

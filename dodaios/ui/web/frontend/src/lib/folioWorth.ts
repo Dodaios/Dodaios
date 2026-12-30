@@ -63,11 +63,8 @@ export interface FolioWorthQuestion {
     subject: string;
     target: number;
     span: number;
-    unit: string;
     state: string;
     title: string;
-    source: string;
-    level: number;
   };
   finished_ms: number;
   asked_ms: number;
@@ -122,11 +119,8 @@ function normalizeWorthQuestion(raw: unknown): FolioWorthQuestion | null {
       subject: text(facts.subject),
       target: count(facts.target),
       span: count(facts.span),
-      unit: text(facts.unit),
       state: text(facts.state),
       title: text(facts.title),
-      source: text(facts.source),
-      level: count(facts.level),
     },
     finished_ms: count(data.finished_ms),
     asked_ms: count(data.asked_ms),

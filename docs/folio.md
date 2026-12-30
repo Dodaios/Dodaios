@@ -566,10 +566,11 @@ finished piece of work. It is all counting; no model is asked.
 
 - **What can be asked about**: a goal of a project Folio looks after that
   ended `met` or `met_at_a_cost`, and a merged run, from the last 14 days. Each
-  is asked about once and never again. Folio's pass reads only what finished in
-  those 14 days, through an index on the runs and one on the goals, so while a
-  question is due and nothing qualifies, a pass costs the same however long the
-  history.
+  is asked about once and never again. Folio's pass reads runs and goals only
+  from those 14 days, through an index on the runs and one on the goals, so
+  while a question is due and nothing qualifies, a pass costs the same however
+  long the history of runs and goals. It also reads the questions asked so far,
+  which grow by at most one a week.
 - **Which one**: each candidate belongs to a *topic* in its project, its kind
   of goal (`goal:level`) or its cell (`cell:scout/fix/1`). The topic with the
   fewest answers comes first; among those, the one whose answers are most
@@ -605,8 +606,10 @@ finished piece of work. It is all counting; no model is asked.
   detail says until when. A "worth it" on that kind ends the rest at once.
 - **The switch**: "Stop asking" in the question's detail turns the question
   off; "Ask again" in a goal's or a kind of work's detail turns it back on. Off,
-  nothing is asked and an open question ends unanswered. Nothing else changes:
-  answers, counts and rests stay as they were.
+  nothing is asked and an open question ends unanswered, also when it is
+  pressed while Folio's pass is choosing one: the pass reads the switch again
+  as it writes the question. Nothing else changes: answers, counts and rests
+  stay as they were.
 
 An answer only counts. What a goal or a cell is measured with is not touched by
 it, and nothing the answers say can change how they are counted.

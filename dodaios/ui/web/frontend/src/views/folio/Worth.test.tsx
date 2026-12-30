@@ -185,7 +185,7 @@ function goalQuestion(): FolioWorthQuestion {
     about: "goal",
     ref: "g-level",
     topic: "goal:level",
-    facts: { ...run.facts, kind: "level", subject: "2", target: 3, span: 5, unit: "runs", state: "met_at_a_cost", title: "", source: "", level: 0 },
+    facts: { ...run.facts, kind: "level", subject: "2", target: 3, span: 5, state: "met_at_a_cost", title: "" },
   };
 }
 
@@ -755,7 +755,7 @@ describe("the contract", () => {
     expect(read.worth?.question?.facts.subject).toBe("2");
     expect(read.record[0].worth.goals[0]).toEqual({ kind: "level", worth: 2, not_worth: 1, answered: 3, too_few: false, needed: 3, rest_until_ms: 5 });
     // Every field of the question and of a count, as the backend sends it.
-    const facts = { kind: "level", subject: "2", target: 3, span: 5, unit: "runs", state: "met", title: "", source: "", level: 0 };
+    const facts = { kind: "level", subject: "2", target: 3, span: 5, state: "met", title: "" };
     const question = { id: "goal-g1", project: "k", about: "goal", ref: "g1", topic: "goal:level", facts, finished_ms: 10, asked_ms: 20, until_ms: 30, note_chars: 900 };
     const cell = { source: "scout", kind: "fix", level: 3, worth: 1, not_worth: 2, answered: 3, too_few: false, needed: 4 };
     const whole = normalizeOverview({ worth: { asking: true, question }, record: [{ project: "k", worth: { cells: [cell] } }] });

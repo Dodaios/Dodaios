@@ -144,8 +144,10 @@ and the lessons it gives the next coding agent.
 
 At most once a week, **Needs you** asks about one finished piece of work: a
 change that was merged, or a goal your assistant reached, in the last 14 days.
-The row reads **A question for you: Was "..." worth it?** It never shows while
-work waits for your review. Nothing is spoken and no notification is sent.
+The row reads **Was "..." worth it?**, and the line under it says the kind of
+work, or how the goal ended, and when it was asked, such as "Fix · Merged ·
+asked 3 hours ago". It never shows while work waits for your review. Nothing is
+spoken and no notification is sent.
 
 1. Open the row and select **Worth it** or **Not worth it**.
 2. Add a sentence if you like, up to 1,000 characters. It is kept word for word.
