@@ -392,11 +392,17 @@ the genuinely consequential:
   program that was started without the marker and whose own parent has ended, because nothing
   leads from it to the shell any more, and for a file handed to `at` or `cron`. It goes for a
   program that hides on Linux while one of the person's hides under the same account in the
-  same control group, and on macOS for one under another account (`sudo`). After a restart the
+  same control group, and on macOS for one under another account (`sudo`). Those two processes
+  refuse such a program, any other that the system does not name for the connection, and one
+  they cannot read to the end while they look, unless what they cannot read belongs to another
+  account or to the system; only on a system that lists no connections at all, as they find
+  when they start, do they look at nobody. After a restart the
   app still knows what runs in its terminals and coding threads. Of any other program that is
   left from before it sees what that program and those above it show: nothing for a shell
   without the marker, and nothing for the system's own programs on macOS (`/bin/sh`). A
-  program that has closed its connection before the app looks is refused, except on macOS. A
+  program that has closed its connection before the app looks is refused, except on macOS;
+  those two processes refuse it on every system, and one that ends or lets go of the
+  connection while they look as well. A
   terminal process that an earlier version of the app started looks at nobody; it goes on until
   its last terminal is closed. An app that an agent started on the person's settings gets no
   terminals from a process that was already there; a restart in the app gives them back. A
