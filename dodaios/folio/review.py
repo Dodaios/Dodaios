@@ -317,17 +317,30 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     return ""
 
 
+def _readable(folder: str) -> None:
+    """Blocking: :class:`BuildError` when git cannot read the repository in ``folder`` now
+    (the folder moved, a drive is not mounted, git fails): what it says of a branch there
+    is then no answer, and nothing is concluded from it."""
+    if not gitcmd.git(["rev-parse", "--git-dir"], folder).ok:
+        raise BuildError("git cannot read the project's folder now")
+
+
 def _local(run: Run) -> tuple[str, str]:
     """Blocking: what git says of a local run's branch now, ``(state, tip)``: ``gone``
-    (deleted), ``merged`` (on the default branch) or ``open``; ``("", "")`` unknown."""
+    (deleted), ``merged`` (on the default branch) or ``open``; ``("", "")`` unknown. Raises
+    when git cannot read the project (:func:`_readable`): a branch it cannot see is not
+    gone, and one it cannot compare is not open."""
     folder = str(run.data.get("folder") or "")
     branch, base = str(run.data.get("branch") or ""), str(run.data.get("base") or "")
     if not folder or not branch:
         return "", ""
     tip = gitcmd.out(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], folder)
     if not tip:
+        _readable(folder)
         return "gone", ""
     merged = gitcmd.git(["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder)
+    if not merged.ok:
+        _readable(folder)
     if merged.ok and tip != str(run.data.get("base_sha") or ""):
         return "merged", tip
     return "open", tip

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from loguru import logger
 
+from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.self_build.code import gitcmd
 
 from . import charter, review
@@ -49,13 +50,19 @@ from .store import Project, Run, now_ms
 if TYPE_CHECKING:
     from .loop import Folio
 
+#: A stopped prototype's pull request that GitHub does not know (its repository deleted or
+#: renamed, the access to it lost) is asked about for this long from the first such answer
+#: in a row, then no longer watched: its bet stays as it ended.
+UNSEEN_MS: Final[int] = 86_400_000
+
 # ------------------------------------------------------------------ a prototype that ends
 
 
 def _merged_locally(run: Run) -> bool | None:
     """Blocking: has git merged a prototype's branch into its base on this computer? ``None``
     while the branch is there and not merged (it is looked at again); once the branch is
-    gone, whether the head it had is on the base branch."""
+    gone, whether the head it had is on the base branch. Raises when git cannot read the
+    project now (``review._local``): a branch it cannot see is not gone."""
     state, _tip = review._local(run)
     if state in ("merged", "open"):
         return state == "merged" or None
@@ -100,15 +107,47 @@ async def _see_end(deps: Deps, run: Run) -> None:
     await asyncio.to_thread(store.save_run_in, run, ("stopped",), watched=False)
 
 
+def _unwatch(store: Any, run: Run, why: str) -> None:
+    """Blocking: ``run`` is no longer watched, logged once; its bet stays as it ended."""
+    if store.save_run_in(run, ("stopped",), watched=False):
+        logger.info("folio: stopped prototype {} no longer watched: {}", run.id, why)
+
+
+def _unseen(store: Any, run: Run, stamp: int) -> None:
+    """Blocking: GitHub does not know a stopped prototype's pull request. The first such
+    answer is noted on the run (``unseen_ms``, cleared by a look that reads it); once it
+    has lasted :data:`UNSEEN_MS`, the run is no longer watched."""
+    since = int(run.data.get("unseen_ms") or 0)
+    if not since:
+        store.save_run_in(run, ("stopped",), unseen_ms=stamp)
+    elif stamp - since >= UNSEEN_MS:
+        _unwatch(store, run, "GitHub has not known its pull request for a day")
+
+
 async def watch(deps: Deps) -> None:
     """Each pass: one look at every prototype's run a step stopped whose end is not seen yet
     (:func:`_see_end`), and none once it was. One that cannot be looked at now waits for
-    the next pass; the others go on."""
-    for run in await asyncio.to_thread(watched, deps.store):
+    the next pass; the others go on. One whose project left Folio is no longer watched, nor
+    one whose pull request GitHub has not known for :data:`UNSEEN_MS` (:func:`_unseen`)."""
+    store, stamp = deps.store, now_ms()
+    for run in await asyncio.to_thread(watched, store):
+        project = await asyncio.to_thread(store.project, run.project)
+        if not project or project.gone:
+            await asyncio.to_thread(_unwatch, store, run, "its project left Folio")
+            continue
         try:
             await _see_end(deps, run)
-        except Exception:  # noqa: BLE001  # broad-except: GitHub or git not answering: the next pass looks again
+        except GitHubError as exc:
+            if exc.code == "not_found":
+                await asyncio.to_thread(_unseen, store, run, stamp)
+            else:  # GitHub not answering: the next pass looks again
+                logger.opt(exception=True).info("folio: stopped prototype {} not seen", run.id)
+            continue
+        except Exception:  # noqa: BLE001  # broad-except: git or GitHub not answering: the next pass looks again
             logger.opt(exception=True).info("folio: stopped prototype {} not seen now", run.id)
+            continue
+        if run.data.get("unseen_ms"):
+            await asyncio.to_thread(store.save_run_in, run, ("stopped",), unseen_ms=0)
 
 
 async def close_prototype(deps: Deps, run: Run | None) -> None:

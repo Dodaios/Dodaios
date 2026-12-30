@@ -3364,6 +3364,142 @@ async def test_a_local_prototype_is_watched_until_its_branch_is_gone(
     assert held.result["code"] == ("prototype_merged" if merged else "shelved")
 
 
+async def test_a_local_prototype_is_watched_while_git_cannot_read_its_folder(
+    world: World, tmp_path: Path
+) -> None:
+    """A pass on which git cannot read the project (its folder moved, a drive not mounted)
+    says nothing of the branch: the watch goes on, and a merge made later is seen."""
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store = world.store
+    bet, run, folder = local_prototype(world, key)
+    await bet_steps.decide(world.folio, bet.id, "shelve")
+    away = folder.with_name(folder.name + "-away")
+    folder.rename(away)
+    await world.folio.tick()
+    assert watching(store, run), "a branch git cannot see is not gone"
+    away.rename(folder)
+    git(folder, "merge", "--ff-only", "dodaios/proto-week")
+    git(folder, "branch", "-D", "dodaios/proto-week")
+    await world.folio.tick()
+    held = bets.get(store, bet.id)
+    assert held is not None and held.result["code"] == "prototype_merged"
+    assert not watching(store, run)
+
+
+async def test_a_step_waits_while_git_cannot_read_the_project(world: World, tmp_path: Path) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    store = world.store
+    bet, run, folder = local_prototype(world, key)
+    away = folder.with_name(folder.name + "-away")
+    folder.rename(away)
+    with pytest.raises(bets.Refused, match="bet_pull_unread"):
+        await bet_steps.decide(world.folio, bet.id, "trial")
+    held = bets.get(store, bet.id)
+    assert held is not None and held.stage == "prototype" and "trial" not in held.data
+    assert (store.run(run.id) or run).state == "review", "nothing moved: not settled closed"
+    away.rename(folder)
+    assert (await bet_steps.decide(world.folio, bet.id, "trial"))["stage"] == "trial"
+
+
+async def test_a_stopped_prototype_github_does_not_know_is_watched_for_a_day(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its repository deleted or renamed, or the access lost: GitHub answers ``not_found``.
+    From the first such answer on it is asked about for a day, then no longer: its bet stays
+    as it ended. A look that reads it in between starts the day again."""
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    bets.shelve(store, bet.id, say=say)  # the step's close never ran: the app stopped
+    asked: list[int] = []
+    known = host.get
+
+    def unknown(repo: str, number: int) -> Any:
+        asked.append(number)
+        raise GitHubError("GitHub does not know this pull request.", code="not_found")
+
+    clock = [10 * DAY]
+    monkeypatch.setattr(bet_steps, "now_ms", lambda: clock[0])
+    monkeypatch.setattr(host, "get", unknown)
+    await world.folio.tick()
+    assert watching(store, run) and (store.run(run.id) or run).data["unseen_ms"] == 10 * DAY
+    clock[0] += DAY - 1
+    await world.folio.tick()
+    assert watching(store, run), "a day is not over"
+    monkeypatch.setattr(host, "get", known)
+    await world.folio.tick()  # read again: it is open, and closed again
+    assert (store.run(run.id) or run).data["unseen_ms"] == 0 and watching(store, run)
+    monkeypatch.setattr(host, "get", unknown)
+    clock[0] += 1
+    await world.folio.tick()
+    clock[0] += DAY - 1
+    await world.folio.tick()
+    assert watching(store, run), "the day started again with the next unknown answer"
+    clock[0] += 1
+    await world.folio.tick()
+    assert not watching(store, run)
+    seen = len(asked)
+    await world.folio.tick()
+    assert len(asked) == seen, "no longer asked"
+    held = bets.get(store, bet.id)
+    assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
+
+
+async def test_a_stopped_prototype_of_a_project_that_left_folio_is_no_longer_watched(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    store, host = world.store, world.host
+    bet, run, pull = await github_prototype(world, key)
+    bets.shelve(store, bet.id, say=say)
+    asked = gets_of(host, monkeypatch, pull.number)
+    conn, _lock = store.database()
+    conn.execute("UPDATE projects SET gone = 1 WHERE key = ?", (key,))
+    conn.commit()
+    await world.folio.tick()
+    assert not watching(store, run) and asked == [], "nothing asked of GitHub"
+    assert host.pulls[pull.number].state == "OPEN"
+    held = bets.get(store, bet.id)
+    assert held is not None and (held.stage, held.result["code"]) == ("shelved", "shelved")
+
+
+def test_a_bet_of_a_stage_folio_does_not_know_can_be_dropped(store: FolioStore) -> None:
+    bet = opened(store)
+    conn, _lock = store.database()
+    conn.execute("UPDATE bets SET stage = 'trail' WHERE id = ?", (bet.id,))
+    conn.commit()
+    assert (bets.get(store, bet.id) or bet).unreadable == ("stage",)
+    dropped = bets.drop(store, bet.id)
+    assert (dropped.stage, dropped.result) == ("dropped", {"code": "unreadable"})
+
+
+async def test_a_measure_of_another_shape_leaves_the_page_and_the_drop_answering(
+    world: World, tmp_path: Path
+) -> None:
+    key = await confirmed(world, tmp_path, mode=2)
+    client = person_client(world)
+    base = f"/api/folio/projects/{key}/bets"
+    whole = client.post(base, json=case(title="A whole bet", switch="whole_x")).json()
+    damaged = client.post(base, json=case(title="Damaged", switch="damaged_x")).json()
+    conn, _lock = world.store.database()
+    for measure in ('{"kind": "uses", "at_least": "two", "days": 7}', '{"at_least": [2]}'):
+        conn.execute("UPDATE bets SET measure = ? WHERE id = ?", (measure, damaged["id"]))
+        conn.commit()
+        page = client.get(base)
+        assert page.status_code == 200
+        shown = {b["id"]: b for b in page.json()["bets"]}
+        assert "measure" in shown[damaged["id"]]["unreadable"] and whole["id"] in shown
+        assert shown[damaged["id"]]["measure"] == {} and shown[damaged["id"]]["reading"]["of"] == 0
+    dropped = client.post(f"/api/folio/bets/{damaged['id']}/drop")
+    assert dropped.status_code == 200 and dropped.json()["result"] == {"code": "unreadable"}
+    assert client.get(base).status_code == 200
+
+
 def test_folio_db_lets_a_shelved_prototype_say_only_that_it_was_merged(
     store: FolioStore,
 ) -> None:
@@ -3663,6 +3799,8 @@ async def test_folio_takes_a_building_prototypes_own_pull_request_out_of_the_que
     [
         ("measure", "not json", "measure"),
         ("measure", "{}", "measure"),
+        ("measure", '{"kind": "uses", "at_least": "two", "days": 7}', "measure"),
+        ("measure", '{"kind": "uses", "at_least": [2], "days": 7}', "measure"),
         ("case_json", "[1]", "case"),
         ("data", "{", "data"),
         ("trial_ms", "x", "trial_ms"),
@@ -3723,13 +3861,13 @@ async def test_one_bet_that_cannot_be_read_never_stops_the_pass(
             await bet_steps.decide(world.folio, damaged.id, step)
     with pytest.raises(bets.Refused, match="bet_unreadable"):
         bets.note_use(store, damaged.id)
-    if column != "stage":
-        dropped = await bet_steps.decide(world.folio, damaged.id, "drop")
-        assert (dropped["stage"], dropped["result"]) == ("dropped", {"code": "unreadable"})
-        after = conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone()
-        # Only its end is written (stage, result, ended_ms, updated_ms; version aside).
-        kept = [n for n in range(len(before)) if n not in (7, 10, 12, 14, 15)]
-        assert [after[n] for n in kept] == [before[n] for n in kept], "its cells as they were"
+    dropped = await bet_steps.decide(world.folio, damaged.id, "drop")  # a stage Folio lost too
+    assert (dropped["stage"], dropped["result"]) == ("dropped", {"code": "unreadable"})
+    after = conn.execute("SELECT * FROM bets WHERE id = ?", (damaged.id,)).fetchone()
+    # Only its end is written (stage, result, ended_ms, updated_ms; version aside).
+    kept = [n for n in range(len(before)) if n not in (7, 10, 12, 14, 15)]
+    assert [after[n] for n in kept] == [before[n] for n in kept], "its cells as they were"
+    json.dumps(bets.page(store, key), allow_nan=False)  # and the page after the drop
 
 
 #: Any value a damaged or hand-edited cell may hold (NaN aside: that is no JSON).

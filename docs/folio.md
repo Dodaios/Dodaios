@@ -966,8 +966,11 @@ One that merged meanwhile is settled as merged, as a pass would settle it, and
 the step is decided on that (a go before the trial is then refused with
 `bet_prototype_merged`, a shelve ends `prototype_merged`, an end queues the
 removal); on this computer a branch that is gone is settled as closed. When
-GitHub does not answer, nothing moves and the step is refused with
-`bet_pull_unread`: the person tries again.
+GitHub does not answer, or git cannot read the project (its folder moved, a
+drive not mounted), nothing moves and the step is refused with
+`bet_pull_unread`: the person tries again. A branch git cannot see is never
+taken for a branch that is gone, by a step or by a pass (`review._local` asks
+git whether it can read the repository at all first).
 
 When the person moves on to the trial or stops the bet, the prototype's run
 ends as stopped (it counts neither for the level nor in the record) in the
@@ -985,7 +988,13 @@ until its pull request is seen closed and not merged (while it is open, every
 pass takes it out of the merge queue and closes it again, so a close GitHub
 refused, or one the app stopped before, is tried again); on this computer until
 its branch is gone and the head it had is not on the base branch (git is asked
-after the step's commit, so a merge in the step's own instant is seen). A merge
+after the step's commit, so a merge in the step's own instant is seen; a pass
+on which git cannot read the project concludes nothing and looks again). A
+stopped prototype whose project left Folio is no longer watched, nor one whose
+pull request GitHub has not known (`not_found`: its repository deleted or
+renamed, the access lost) for a day from its first such answer (a look that
+reads it starts the day again); either is logged once, without its traceback,
+and its bet stays as it ended. A merge
 seen first, at the close or by a later pass, ends the bet `prototype_merged`
 all the same: one that went to its trial on it has its trial's work withdrawn
 while it has not started, and one shelved says `prototype_merged` instead of
@@ -1082,8 +1091,10 @@ with a field of another type, an ended trial's counts without their day, a
 landing without its deadline, a list with an item of another kind) is left as
 it is: the pass logs it once and goes on with every other bet and project, the
 page names the damaged cells and keys (`unreadable`: `measure`, `data.trial`,
-...) and shows the bet without those keys, every step and use on it is refused
-(`bet_unreadable`), and the person's way out is to drop it, at any open stage:
+...) and shows the bet without those keys (a measure of another shape is shown
+as `{}`, its "x of n" as of 0), every step and use on it is refused
+(`bet_unreadable`), and the person's way out is to drop it, at any stage that
+is no end, a stage Folio does not know included:
 it ends `dropped` with code `unreadable`, its cells as they were (only its
 stage, result and times are written), and the work it queued is in the list as
 any other. A `folio.db` whose `bets` table an
@@ -1170,7 +1181,9 @@ project; 120 characters per title, 600 per field, 8 services of 80 characters;
 a switch is one name of 2 to 63 letters, digits, `_`, `.` or `-` starting with
 a letter; trials of 7 to 60 days, a measure of 1 to 1000, a `references` name
 of 3 to 80 characters on one line; 1000 uses kept; 2 tries of a removal; git
-asked once an hour and a fetch of 30 seconds at most; 3 earlier prototypes
+asked once an hour and a fetch of 30 seconds at most; a stopped prototype's
+pull request GitHub does not know asked about for a day
+(`bet_steps.UNSEEN_MS`); 3 earlier prototypes
 told, with 900 characters of what each established; a 7-day share window and
 5 starts to judge it; a case drafted in 1,600 tokens at most; a prototype and a
 trial counted at level 3 (large work), a removal and a restore at level 2

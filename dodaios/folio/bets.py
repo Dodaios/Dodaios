@@ -499,7 +499,7 @@ def _bet(row: Sequence[Any]) -> Bet:
     """A row as a bet. Never raises: a cell that cannot be read (not JSON, not a number, a
     case or measure that no longer passes its check, a key of its data of another shape than
     the one its writer writes) is named in :attr:`Bet.unreadable`, and such a key is left out
-    of :attr:`Bet.data` (on disk it stays as it is)."""
+    of :attr:`Bet.data`, such a measure out of :attr:`Bet.measure` (on disk they stay)."""
     damaged: list[str] = []
     cells: dict[str, Any] = {}
     for index, name in _JSON_CELLS:
@@ -518,6 +518,10 @@ def _bet(row: Sequence[Any]) -> Bet:
             cells[name] = 0
     if str(row[7]) not in STAGES:
         damaged.append("stage")
+    try:
+        check_measure(cells["measure"])
+    except Refused:  # of another shape: left out of the bet in memory, as a damaged key
+        cells["measure"] = {}
     try:
         check_case(str(row[3]), {**cells["case"], "measure": cells["measure"]})
     except Refused:  # no longer a case Folio can act on: named, and the bet is left alone
@@ -991,15 +995,15 @@ def go_prototype(
 
 def drop(store: FolioStore, bet_id: str, *, stamp: int = 0) -> Bet:
     """The person's no at the case. A bet whose row cannot be read can be dropped at any
-    open stage, the way out of it: it ends ``dropped`` with code ``unreadable``, its damaged
-    cells as they were, and nothing it queued is touched (that work, if any, is in the list
-    as any other)."""
+    stage that is no end (one Folio does not know included), the way out of it: it ends
+    ``dropped`` with code ``unreadable``, its damaged cells as they were, and nothing it
+    queued is touched (that work, if any, is in the list as any other)."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
         bet = _bet_or_refuse(store, bet_id, unreadable=True)
         if bet.unreadable:
-            if bet.stage not in OPEN:
+            if bet.stage in ENDS:  # an unknown stage is no end: it can be dropped
                 raise Refused("bet_ended")
             with conn:
                 conn.execute(
