@@ -422,7 +422,8 @@
       "when": "gilt: {trigger}",
       "tally": "bestanden {passes}, fehlgeschlagen {fails}",
       "origin": "aus: {origin}",
-      "archived": "archiviert"
+      "archived": "archiviert",
+      "candidate": "wartet auf eine Zusammenführung"
     },
     "goals": {
       "title": "Ziele, die {name} sich selbst gesetzt hat",

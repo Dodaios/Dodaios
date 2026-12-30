@@ -116,6 +116,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     store.set_meta(META_CONFIRMED, "1")
     store.add_lesson("p1", "Run the migration test before a schema change.")
     store.note_check("p1", "pytest tests/db", trigger="db/", origin="run")
+    store.keep_merged("run", "c1", project="p1", commands=["pytest tests/db"], trigger="db/")
+    # Passed by a change that was never merged: it judges nothing, so the book leaves it out.
+    store.note_check("p1", "pytest tests/extra", trigger="extra/", origin="closed-run")
     app.state.folio = FakeFolio(store)
 
     yield SimpleNamespace(
@@ -167,8 +170,9 @@ def test_the_route_reads_all_four_loops_in_one_shape(world) -> None:
 
     lesson = next(r for r in found.values() if r["kind"] == "lesson")
     assert lesson["what"] == "Run the migration test before a schema change."
-    check = next(r for r in found.values() if r["kind"] == "check")
+    (check,) = [r for r in found.values() if r["kind"] == "check"]
     assert check["what"] == "pytest tests/db" and check["at_ms"] > 0
+    assert check["state"] == "in_effect" and check["expected"]["trigger"] == "db/"
     assert check["observed"] == {"measured": False, "kind": "runs", "passes": 0, "runs": 0}
 
     build = found[f"self_build:{world.build.id}"]
@@ -186,6 +190,25 @@ def test_the_route_reads_all_four_loops_in_one_shape(world) -> None:
     kept = next(r for r in changes if r["facts"]["change"]["target"] == SCORE)
     assert kept["expected"]["kind"] == "admitted" and kept["expected"]["n"] > 0
     assert kept["observed"]["kind"] == "check" and kept["observed"]["verdict"] == "accept"
+
+
+def test_a_check_kept_without_the_date_of_its_merge_is_dated_when_it_was_noted(
+    world, tmp_path: Path
+) -> None:
+    """An older version keeps a check while this one has ``folio.db`` open: its row carries
+    no date of the merge (``kept_ms`` 0) until the next open dates it. The book dates it
+    when it was noted meanwhile, not at 0."""
+    import sqlite3
+
+    older = sqlite3.connect(tmp_path / "folio.db")
+    older.execute(
+        "INSERT INTO checks (id, project, command, state, created_ms) VALUES"
+        " ('old', 'p1', 'pytest tests/old', 'active', 1234567)"
+    )
+    older.commit()
+    older.close()
+    found = rows(world.http.get("/api/learning-book").json())
+    assert found["folio:check:old"]["at_ms"] == 1234567
 
 
 def test_the_route_pages_and_counts_since_the_last_look(world) -> None:

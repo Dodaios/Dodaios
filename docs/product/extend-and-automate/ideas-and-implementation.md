@@ -148,10 +148,14 @@ in the side panel; any other row opens its entry. The entry says what a merge
 changed, or why the work ended without one, such as a merge that was refused.
 **Learned** shows what your assistant counted about its own work: which kinds go
 well, which it has mastered or is losing ground on, which kinds of work and
-sources of ideas it is resting, and the lessons it gives the next coding agent.
-When it misses a goal it set itself, it first looks for the cause; a miss by
-chance, or while the project, its checks or the coding agent's tools were
-broken, leaves no lesson.
+sources of ideas it is resting, the lessons it gives the next coding agent, and
+the checks it runs on later changes. A check counts once the very version it
+passed is merged; until then its row says **waits for a merge**. A version
+changed after the check ran keeps none. A check that keeps failing is archived,
+and it stays archived even when a later merged change passes it. When it misses
+a goal it set itself, it first looks for the cause; a miss by chance, or while
+the project, its checks or the coding agent's tools were broken, leaves no
+lesson.
 
 ## Answer the Weekly Question
 
@@ -214,8 +218,8 @@ own work.
 2. GitHub, connected under [Plugins](plugins), supplies open issues and holds the
    pull requests. When a rule in your repository asks for a review, that rule
    stays in force.
-3. The **Learning book** lists the lessons and checks these builds leave behind;
-   see [Self-Improvement and the Learning Book](self-improvement).
+3. The **Learning book** lists the lessons these builds leave behind and the
+   checks a merge kept; see [Self-Improvement and the Learning Book](self-improvement).
 4. When no subscription is free, builds wait. They do not switch to a paid key.
    [Safety and Approvals](safety-and-approvals) describes the rules for
    everything else your assistant does.

@@ -10,10 +10,13 @@ asked.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from dodaios.folio.context import Deps
 from dodaios.folio.github import Pull
@@ -54,7 +57,9 @@ class FakeHost:
         return self.rights
 
     def find(self, repo: str, branch: str) -> Pull | None:
-        return next((p for p in self.pulls.values() if p.url.endswith(branch)), None)
+        """As GitHub answers it: the branch's open pull request, else its newest."""
+        found = [p for p in reversed(self.pulls.values()) if p.url.endswith(branch)]
+        return next((p for p in found if p.state == "OPEN"), found[0] if found else None)
 
     def get(self, repo: str, number: int) -> Pull:
         return self.pulls[number]
@@ -137,6 +142,9 @@ class World:
     library: list[Any] = field(default_factory=list)
     reviews: list[dict[str, Any]] = field(default_factory=list)
     seat: Any = None
+    #: Folio's file, and how the app makes a Folio over it (:meth:`restart`).
+    db: Path = Path()
+    make_folio: Callable[[Deps], Folio] | None = None
 
     def add(self, folder: Path, *, name: str = "", opened: float = 0.0, threads: int = 0) -> str:
         """Put a folder into the library; returns the project's Folio key."""
@@ -154,6 +162,16 @@ class World:
             )
         )
         return activity.key_for(activity.main_root(folder) or folder)
+
+    async def restart(self) -> None:
+        """The app restarts: a new store and a new Folio over the same file. GitHub and the
+        coding threads are not the app's: they stay as they are."""
+        assert self.make_folio is not None
+        await self.folio.close()
+        self.store.close()
+        self.store = FolioStore(self.db)
+        self.deps = replace(self.deps, store=self.store, stopping=set())
+        self.folio = self.make_folio(self.deps)
 
     async def finish_runs(self) -> None:
         import asyncio
@@ -211,20 +229,56 @@ def make_world(tmp_path: Path, monkeypatch: Any) -> World:
     async def no_team(name: str) -> list[str]:
         return []
 
-    folio = Folio(
-        deps,
-        library_projects=lambda: list(library),
-        library_threads=threads_of,
-        team_talk=no_team,
-    )
+    def make_folio(deps: Deps) -> Folio:
+        return Folio(
+            deps,
+            library_projects=lambda: list(library),
+            library_threads=threads_of,
+            team_talk=no_team,
+        )
+
     world = World(
-        folio=folio,
+        folio=make_folio(deps),
         store=store,
         thread=thread,
         host=host,
         deps=deps,
         library=library,
         seat=SimpleNamespace(provider="claude", label="Claude Code", drop_env=()),
+        db=tmp_path / "data" / "folio.db",
+        make_folio=make_folio,
     )
     world_ref.append(world)
     return world
+
+
+@pytest.fixture
+def settled_by_settle_merge(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, str]]]:
+    """Hold Folio to it while a test runs: a merge is settled, and a check kept, only by
+    ``review.settle_merge``. The store's ``keep_merged`` called by anything else is a
+    failure of the test, though Folio's loop logs and survives it. Yields the ``(run,
+    commit)`` pairs that function was given, in order."""
+    from dodaios.folio import review
+
+    given: list[tuple[str, str]] = []
+    inside: list[bool] = []
+    past: list[str] = []
+    settle_merge, keep_merged = review.settle_merge, FolioStore.keep_merged
+
+    def settling(deps: Deps, run: Any, head: str, **kwargs: Any) -> bool:
+        given.append((run.id, head))
+        inside.append(True)
+        try:
+            return settle_merge(deps, run, head, **kwargs)
+        finally:
+            inside.pop()
+
+    def keeping(store: FolioStore, run_id: str, head: str, **kwargs: Any) -> bool:
+        if not inside:
+            past.append(f"{run_id} at {head}")
+        return keep_merged(store, run_id, head, **kwargs)
+
+    monkeypatch.setattr(review, "settle_merge", settling)
+    monkeypatch.setattr(FolioStore, "keep_merged", keeping)
+    yield given
+    assert not past, f"merges settled past review.settle_merge: {past}"

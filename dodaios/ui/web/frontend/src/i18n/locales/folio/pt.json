@@ -422,7 +422,8 @@
       "when": "aplica-se: {trigger}",
       "tally": "passou {passes}, falhou {fails}",
       "origin": "de: {origin}",
-      "archived": "arquivada"
+      "archived": "arquivada",
+      "candidate": "aguarda uma integração"
     },
     "goals": {
       "title": "Metas que {name} definiu para si",

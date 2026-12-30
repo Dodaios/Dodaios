@@ -479,6 +479,7 @@ async def _check(
         # The supervisor took the work as finished and nothing changed: the agent declined.
         raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     judged = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree)
+    store.save_run(run, judgements=_judgements(run, judged))
     said = code_builder.scrub(text, worktree)  # a check is kept, the worktree in it is not
     passed, detail = await asyncio.to_thread(
         checks.judge_change,
@@ -505,7 +506,7 @@ async def _check(
         tested=judged if tested else "",  # and the one that merges without CI (review._green)
         tests=detail[:2_000],
         changed=changed[:60],
-        proved=checks.proved(said, detail),  # the checks its merge keeps (review.settle)
+        proofs=_proven(run, judged, checks.proved(said, detail), checks.area(changed)),
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
@@ -527,6 +528,23 @@ async def _check(
     key = "journal.critic_pass" if verdict.get("verdict") == "pass" else "journal.critic_none"
     _note(deps, run, "critic", deps.say(key))
     return ""
+
+
+def _judgements(run: Run, commit: str) -> list[str]:
+    """Every commit the judge judged, passed or not, ``commit`` last: each is the run's own,
+    so a local merge of any of them is a merge of the run (``review.merged_locally``)."""
+    return list(dict.fromkeys([*(run.data.get("judgements") or []), commit]))
+
+
+def _proven(run: Run, commit: str, proved: list[str], area: str) -> dict[str, Any]:
+    """The run's ``proofs`` with what the judge passed on ``commit``: per commit it passed,
+    its checks and the folder they guard from then on. A merge keeps what its own commit
+    passed (review.settle), so a later version that never reaches the pull request takes
+    nothing from the one that did; a commit judged again keeps what it passed both times."""
+    proofs = dict(run.data.get("proofs") or {})
+    earlier = proofs.get(commit, {}).get("proved", [])
+    proofs[commit] = {"proved": list(dict.fromkeys([*earlier, *proved])), "area": area}
+    return proofs
 
 
 def _pulls_in(text: str, repo: str) -> list[int]:
@@ -582,7 +600,10 @@ async def _adopt(deps: Deps, run: Run, project: Project, text: str) -> str | Non
                 "push it again and end with the summary and the link."
             )
         # Unread files: adopted and held, and judged before a merge (review._judge_head).
-        deps.store.save_run(run, adopt=number, judged="" if files is None else pull.head_oid)
+        # The judge ran none of its checks: its head has no proof, so its merge keeps no
+        # check, not one an earlier, refused version of the change passed (review.settle).
+        judged = "" if files is None else pull.head_oid
+        deps.store.save_run(run, adopt=number, judged=judged, proofs=run.data.get("proofs") or {})
         return ""
     return None
 
@@ -657,6 +678,12 @@ async def _pull_for(
         if found.head_oid != head:
             head = await _push(deps, run, head)
         return found, True, head
+    if found is not None and found.state == "MERGED" and not _older(run, found):
+        from .review import settle_merge
+
+        # The person merged the run's pull request while this follow-up was built: that
+        # merge keeps what its own commit passed, before the follow-up gets one of its own.
+        settle_merge(deps, run, found.head_oid)
     head = await _push(deps, run, head)
     worktree = str(run.data["worktree"])
     summary = str(run.data.get("summary") or "")

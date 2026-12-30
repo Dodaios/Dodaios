@@ -570,6 +570,8 @@ def folio(found: Mapping[str, Any]) -> LoopRead:
             )
         )
     for row in _rows(found.get("checks")):
+        if row.get("state") == "candidate":
+            continue  # it judges nothing until a merged change passed it: nothing learned yet
         project = text(row.get("project"))
         passes, fails = as_int(row.get("passes")), as_int(row.get("fails"))
         out.entries.append(
@@ -580,7 +582,9 @@ def folio(found: Mapping[str, Any]) -> LoopRead:
                 track=LEARNED,
                 kind="check",
                 what=text(row.get("title")) or text(row.get("command")),
-                at_ms=as_int(row.get("created_ms")),
+                # In effect from the merge that kept it, not from when a run first named it;
+                # one kept before Folio wrote that down is dated when it was noted.
+                at_ms=as_int(row.get("kept_ms")) or as_int(row.get("created_ms")),
                 state=ARCHIVED if row.get("state") == "archived" else IN_EFFECT,
                 expected={"kind": "check", "trigger": text(row.get("trigger"))},
                 observed={

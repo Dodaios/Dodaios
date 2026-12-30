@@ -43,8 +43,8 @@ show one of them alone.
 
 - **Changed** lists what now works differently, such as a new skill or a tuned
   setting.
-- **Learned** lists what it knows now, such as a memory or a lesson from a coding
-  project.
+- **Learned** lists what it knows now, such as a memory, a lesson from a coding
+  project, or a check a merged change in that project passed.
 
 Select an entry to see where it came from, what it was expected to do, and what
 has been seen so far. "Not measured" means exactly that. Where the entry allows it,

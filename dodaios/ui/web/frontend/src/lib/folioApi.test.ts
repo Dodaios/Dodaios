@@ -190,6 +190,14 @@ describe("normalizeOverview", () => {
     expect(normalizeOverview({}).named_runs).toEqual([]);
   });
 
+  it("keeps a check that waits for a merge apart from one in use", () => {
+    const states = normalizeOverview({
+      checks: [{ id: "a", state: "active" }, { id: "c", state: "candidate" }, { id: "x", state: "archived" }, { id: "o" }],
+    }).checks.map((check) => check.state);
+    // An older backend said only "active" or "archived".
+    expect(states).toEqual(["active", "candidate", "archived", "active"]);
+  });
+
   it("keeps what a run's pull request says, and takes no pull request from a bare word", () => {
     const pr = { number: 7, url: "https://github.com/me/kiln/pull/7", draft: true, checks: "failing", checks_url: "https://github.com/me/kiln/actions/runs/1" };
     const data = normalizeOverview({ runs: [{ id: "a", pr }, { id: "b", pr: "https://github.com/me/kiln/pull/8" as never }] });

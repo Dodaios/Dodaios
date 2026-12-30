@@ -214,6 +214,25 @@ def test_the_next_question_waits_the_whole_week(plain: FolioStore) -> None:
     assert len(worth.questions(plain)) == 2
 
 
+def test_two_processes_that_ask_at_the_same_moment_ask_once(tmp_path: Path) -> None:
+    """Two processes over one file have both read that a question is due, and both write
+    theirs at the same moment, about the same piece of work and about another: one
+    question is asked, and the second process asks nothing, as at most one question in 7
+    days says (docs/folio.md), and no error stops its pass."""
+    runs = [ended(f"r{n}", f"p{n}", "merged", 1_000 + n) for n in range(2)]
+    proposals = [proposal(f"p{n}", kind=("fix", "test")[n]) for n in range(2)]
+    one, two = _store(tmp_path), _store(tmp_path)
+    now = 2 * DAY
+    found = worth.candidates(one, KEY, runs, proposals, now)
+    assert len(found) == 2 and worth.due(one, now) and worth.due(two, now)
+    assert worth._ask(one, found[0], now) is not None
+    assert worth._ask(two, found[0], now) is None, "the same piece of work, at once"
+    assert worth._ask(two, found[1], now) is None, "another piece of work, the same week"
+    assert [q.ref for q in worth.questions(two)] == [found[0].ref]
+    one.close()
+    two.close()
+
+
 def test_each_piece_of_work_is_asked_about_once(plain: FolioStore) -> None:
     runs = [ended("r1", "p1", "merged", 1_000)]
     proposals = [proposal("p1")]

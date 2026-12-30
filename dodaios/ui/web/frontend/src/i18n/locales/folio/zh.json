@@ -422,7 +422,8 @@
       "when": "适用于：{trigger}",
       "tally": "通过 {passes} 次，未通过 {fails} 次",
       "origin": "来自：{origin}",
-      "archived": "已归档"
+      "archived": "已归档",
+      "candidate": "等待合并"
     },
     "goals": {
       "title": "{name} 给自己定的目标",

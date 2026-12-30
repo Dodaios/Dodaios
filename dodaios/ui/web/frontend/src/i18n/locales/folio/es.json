@@ -422,7 +422,8 @@
       "when": "se aplica: {trigger}",
       "tally": "superada {passes}, fallida {fails}",
       "origin": "de: {origin}",
-      "archived": "archivada"
+      "archived": "archivada",
+      "candidate": "espera una fusión"
     },
     "goals": {
       "title": "Metas que {name} se ha puesto",

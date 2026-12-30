@@ -25,7 +25,9 @@ Before the mutants it proves two things about the harness itself:
 
 The real ``dodaios/folio/`` is never touched: a worker process puts an import
 finder in front of everything else that loads ``dodaios.folio`` from the copy,
-and refuses to run when the copy was not the code under test.
+and refuses to run when the copy was not the code under test. A worker also
+hides every installed distribution the ``folio-mutants`` job of CI does not install
+(:data:`GATE_STEP`), so a test that needs one fails here as it fails there.
 
 Usage::
 
@@ -46,6 +48,7 @@ import argparse
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -53,11 +56,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -67,24 +71,151 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 
 PACKAGE = "dodaios.folio"
 SOURCE = ROOT / "dodaios" / "folio"
-#: What the check guards: a change under one of these runs it.
+#: What the check guards: a change under one of these runs it. The last two say what the
+#: folio-mutants job installs for it (:data:`GATE_STEP`): a change there can turn it red too.
 WATCHED: tuple[str, ...] = (
     "dodaios/folio/",
     "tests/folio_world/",
+    "tests/fakes/fake_folio_thread.py",
     "tests/unit/folio/test_folio_world_",
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_runs.py",
+    "tests/unit/folio/test_folio_parts.py",
     "tests/unit/folio/test_folio_autopsy.py",
     "tests/unit/folio/test_charter.py",
     "tests/unit/folio/test_folio_worth.py",
     "tests/unit/folio/test_folio_decisions.py",
+    "tests/unit/folio/test_folio_merges.py",
     # Folio's policy (#2355): its rule tests, the logs they are written in, and the stand-in
     # for the kernel's sequential test they run with in CI's light install.
     "tests/unit/folio/test_folio_policy",
     "tests/unit/folio/policy_log.py",
     "tests/fakes/fake_range.py",
     "scripts/ci/folio_mutation_check.py",
+    # What the folio-mutants job installs for the gate (GATE_STEP): the step's list, its pins,
+    # the action the step uses, the script that action runs and what that script imports.
+    ".github/workflows/ci.yml",
+    "uv.lock",
+    ".github/actions/install-locked/action.yml",
+    "scripts/ci/install_locked.py",
+    "scripts/native_crypto_index.py",
+    # What the tests the mutants name load in the gate's environment beyond the folders
+    # above: their conftests and every module they, and those in turn, import when they load
+    # (test_every_module_the_gate_loads_is_watched holds the list to it).
+    "conftest.py",
+    "dodaios/__init__.py",
+    "dodaios/agentic_ide/__init__.py",
+    "dodaios/agentic_ide/git_local.py",
+    "dodaios/agentic_ide/git_overview.py",
+    "dodaios/agentic_ide/github_checks.py",
+    "dodaios/agentic_ide/github_link.py",
+    "dodaios/brain/__init__.py",
+    "dodaios/brain/background_policy.py",
+    "dodaios/core/__init__.py",
+    "dodaios/core/ack_brain_config.py",
+    "dodaios/core/app_call.py",
+    "dodaios/core/blas_threads.py",
+    "dodaios/core/branding.py",
+    "dodaios/core/bus.py",
+    "dodaios/core/chat_turn.py",
+    "dodaios/core/config.py",
+    "dodaios/core/control_key.py",
+    "dodaios/core/credential_file.py",
+    "dodaios/core/env_prefix.py",
+    "dodaios/core/events.py",
+    "dodaios/core/git_safe.py",
+    "dodaios/core/google_auth_config.py",
+    "dodaios/core/http_guard.py",
+    "dodaios/core/http_pool.py",
+    "dodaios/core/identity_boot.py",
+    "dodaios/core/identity_migration.py",
+    "dodaios/core/instance.py",
+    "dodaios/core/live_config.py",
+    "dodaios/core/log_masking.py",
+    "dodaios/core/marketplace_config.py",
+    "dodaios/core/music_constants.py",
+    "dodaios/core/peer_owner.py",
+    "dodaios/core/pet_defaults.py",
+    "dodaios/core/process_utils.py",
+    "dodaios/core/protocols.py",
+    "dodaios/core/provider_failover_config.py",
+    "dodaios/core/redact.py",
+    "dodaios/core/route_safety.py",
+    "dodaios/core/secret_slots.py",
+    "dodaios/core/shared_tls.py",
+    "dodaios/core/swr_cache.py",
+    "dodaios/core/trigger_context.py",
+    "dodaios/core/turn_language.py",
+    "dodaios/core/wake_constants.py",
+    "dodaios/costs/__init__.py",
+    "dodaios/costs/aggregate.py",
+    "dodaios/costs/ledger.py",
+    "dodaios/costs/model.py",
+    "dodaios/costs/sources.py",
+    "dodaios/i18n/__init__.py",
+    "dodaios/i18n/catalog.py",
+    "dodaios/i18n/locales.py",
+    "dodaios/learning_book/__init__.py",
+    "dodaios/learning_book/book.py",
+    "dodaios/learning_book/entries.py",
+    "dodaios/learning_book/loops.py",
+    "dodaios/safety/__init__.py",
+    "dodaios/safety/bypass.py",
+    "dodaios/safety/command_look.py",
+    "dodaios/safety/origin.py",
+    "dodaios/safety/reversibility.py",
+    "dodaios/safety/shell_git.py",
+    "dodaios/self_build/__init__.py",
+    "dodaios/self_build/brain.py",
+    "dodaios/self_build/code/__init__.py",
+    "dodaios/self_build/code/brief.py",
+    "dodaios/self_build/code/builder.py",
+    "dodaios/self_build/code/commands.py",
+    "dodaios/self_build/code/context.py",
+    "dodaios/self_build/code/gitcmd.py",
+    "dodaios/self_build/code/github.py",
+    "dodaios/self_build/code/idle.py",
+    "dodaios/self_build/code/intake.py",
+    "dodaios/self_build/code/judge.py",
+    "dodaios/self_build/code/loop.py",
+    "dodaios/self_build/code/planner.py",
+    "dodaios/self_build/code/runner.py",
+    "dodaios/self_build/code/seat.py",
+    "dodaios/self_build/code/store.py",
+    "dodaios/self_build/code/triage.py",
+    "dodaios/self_build/code/watch.py",
+    "dodaios/self_build/cost.py",
+    "dodaios/self_build/ledger.py",
+    "dodaios/self_build/policy.py",
+    "dodaios/self_build/records.py",
+    "dodaios/self_build/service.py",
+    "dodaios/self_build/undo.py",
+    "dodaios/self_change/__init__.py",
+    "dodaios/self_change/gate.py",
+    "dodaios/self_change/registry.py",
+    "dodaios/self_change/store.py",
+    "dodaios/self_change/surfaces.py",
+    "dodaios/society/__init__.py",
+    "dodaios/society/notebook.py",
+    "dodaios/ui/__init__.py",
+    "dodaios/ui/web/__init__.py",
+    "dodaios/ui/web/control_auth.py",
+    "dodaios/ui/web/folio_routes.py",
+    "dodaios/ui/web/learning_book_routes.py",
+    "dodaios/ui/web/missions_auth.py",
+    "dodaios/ui/web/surface_security.py",
+    "scripts/ci/checkout_guard.py",
+    "tests/__init__.py",
+    "tests/conftest.py",
+    "tests/fakes/__init__.py",
+    "tests/unit/__init__.py",
+    "tests/unit/conftest.py",
+    "tests/unit/folio/__init__.py",
+    "tests/unit/folio/world.py",
+    "tests/unit/self_build/__init__.py",
+    "tests/unit/self_build/code_sandbox.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
 JOBS = 2
@@ -92,6 +223,11 @@ JOBS = 2
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
 KILLED = 1
+#: CI runs this check in the folio-mutants job, which installs the project without its
+#: dependencies and only the light list of this step. A worker hides every other installed
+#: distribution, so a test that needs one fails here as it fails in CI.
+GATE_JOB = "folio-mutants"
+GATE_STEP = "Install the light gate dependencies from uv.lock"
 #: A failure the planted text itself causes: it names what the code does not have, so the
 #: mutant never ran and its rule was never tested. Such a "kill" fails the gate.
 NOT_PLANTED = re.compile(
@@ -116,6 +252,25 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _PART = f"{_MAP}::test_each_part_of_a_stop_rule_decides_a_reading"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Folio end to end on real git repositories, and its parts one by one: the judge's checks.
+_RUNS = "tests/unit/folio/test_folio_runs.py"
+_PARTS = "tests/unit/folio/test_folio_parts.py"
+#: A merge keeps what its own commit passed, whatever the judge passed after it.
+_LATER = "test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_passed"
+#: The person changed the pull request and merged it on GitHub; or approved a commit
+#: somebody pushed after the judgement (mode 2).
+_ON_GITHUB = "test_a_pull_request_the_person_changed_and_merged_on_github_keeps_no_check"
+_APPROVED = "test_an_approved_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge"
+#: Every merge of a run's commit is settled once, against that commit: the lives of one run,
+#: generated, through Folio's builder and review (#2376).
+_MERGES = "tests/unit/folio/test_folio_merges.py"
+_SETTLED = f"{_MERGES}::test_every_merge_is_settled_once_against_its_own_commit"
+#: The person merged the run's change while a follow-up was built, on GitHub or locally.
+_MEANWHILE = "test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed"
+#: A local merge made while a follow-up was built, whatever the follow-up did to the branch.
+_WHATEVER = "test_a_local_merge_made_while_a_follow_up_was_built_is_settled_whatever_it_did"
+#: Follow-ups that never reached the pull request, which merges at the first version.
+_UNPUBLISHED = "test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks"
 #: Why a goal was missed, with a scripted reviewer (#2348).
 _AUTOPSY = "tests/unit/folio/test_folio_autopsy.py"
 #: The ids of a page of the record (its newest 400 runs and 800 proposals, as Folio read it
@@ -2287,8 +2442,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "corrected-not-kept",
         "record",
         "store.py",
-        "                    int(corrected(run.data)),\n",
-        "                    0,\n",
+        "                int(corrected(run.data)),\n",
+        "                0,\n",
         (f"{_LEARNING}::test_how_a_run_ended_is_counted_as_it_was_saved",),
         "a cell's counts tell a merge the person changed from one merged as built",
     ),
@@ -2296,8 +2451,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "nudges-not-kept",
         "record",
         "store.py",
-        "                    nudges(run.data),\n                    run.id,\n",
-        "                    0,\n                    run.id,\n",
+        "                nudges(run.data),\n                run.id,\n",
+        "                0,\n                run.id,\n",
         (f"{_LEARNING}::test_how_a_run_ended_is_counted_as_it_was_saved",),
         "a cell's median of follow-up orders is of the orders its runs needed",
     ),
@@ -2693,9 +2848,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "window-runs-not-by-id",
         "autopsy",
         "store.py",
-        "        where, args = _narrowed(project, states, ids)\n"
-        "        if updated_after is not None:\n",
-        "        where, args = _narrowed(project, states)\n        if updated_after is not None:\n",
+        "        where, args = _narrowed(project, states, ids)\n        if stages:\n",
+        "        where, args = _narrowed(project, states)\n        if stages:\n",
         (
             f"{_AUTOPSY}::test_a_source_goals_window_runs_and_titles_are_its_own_however_many_came_since",
         ),
@@ -4361,8 +4515,10 @@ MUTANTS: tuple[Mutant, ...] = (
         "merged-check-not-kept",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
-        "",
+        "        settle_merge(deps, run, head, ends=True,"
+        " corrected=bool(handed) and head != handed)\n",
+        '        store.save_run(run, state="merged", stage="landing",'
+        " corrected=bool(handed) and head != handed)\n",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "when a change a candidate check passed is merged, the check becomes active",
     ),
@@ -4370,8 +4526,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "candidate-waits-for-its-first-run",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
-        "        store.promote_checks(run.id)\n",
+        "        project=run.project,\n        commands=passed,\n",
+        "",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check is kept when a change it passed is merged, whichever run first named it",
     ),
@@ -4423,13 +4579,789 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
     ),
+    Mutant(
+        "check-kept-on-close",
+        "judge",
+        "review.py",
+        '    store.save_run(run, state=state, stage="done", corrected=False)\n',
+        '    settle_merge(deps, run, str(run.data.get("head") or ""))\n'
+        '    store.save_run(run, state=state, stage="done", corrected=False)\n',
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a check becomes active when a change it passed is merged; a closed one keeps nothing",
+    ),
+    Mutant(
+        "check-kept-on-fail",
+        "judge",
+        "builder.py",
+        '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n',
+        '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n'
+        '    store.keep_merged(run.id, "")\n',
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a check becomes active when a change it passed is merged; a failed run keeps nothing",
+    ),
+    Mutant(
+        "kept-check-keeps-the-first-folder",
+        "judge",
+        "store.py",
+        "        if trigger is not None:\n"
+        '            kept += ", trigger = ?"\n'
+        "            values.append(trigger)\n",
+        "",
+        (f"{_SCENARIOS}::test_a_kept_check_guards_the_folder_of_the_change_that_kept_it",),
+        "a check becomes active for the folder of the merged change it passed",
+    ),
+    Mutant(
+        "kept-checks-not-in-the-prompt",
+        "judge",
+        "builder.py",
+        "        known_checks=[c.command for c in"
+        ' store.checks(project.key, states=("active",))[:5]],\n',
+        "        known_checks=[],\n",
+        (f"{_SCENARIOS}::test_the_prompt_names_the_checks_folio_keeps",),
+        "the coding agent's prompt names up to 5 of the project's active checks",
+    ),
+    Mutant(
+        "named-check-failure-ignored",
+        "judge",
+        "checks.py",
+        'return "A check you named in your summary fails when run again.\\n" + detail, ran',
+        "continue",
+        (f"{_SCENARIOS}::test_a_check_the_agent_named_that_fails_refuses_the_change",),
+        "the commands the agent names as CHECK: lines pass when run again",
+    ),
+    Mutant(
+        "failed-named-check-stored",
+        "judge",
+        "checks.py",
+        "        verdict, detail = run_command(split(command), root, timeout=timeout)\n",
+        "        verdict, detail = run_command(split(command), root, timeout=timeout)\n"
+        "        store.note_check(project, command, trigger=trigger, origin=run_id,"
+        " title=command[:80])\n",
+        (f"{_SCENARIOS}::test_a_check_the_agent_named_that_fails_refuses_the_change",),
+        "a CHECK: command that failed is not stored",
+    ),
+    Mutant(
+        "check-kept-for-an-earlier-version",
+        "judge",
+        "store.py",
+        "            where = f\"project = ? AND command IN ({', '.join('?' for _ in named)})\"\n"
+        "            args = [project, *named]\n",
+        '            where = f"origin = ? OR (project = ? AND command IN'
+        " ({', '.join('?' for _ in named)}))\"\n"
+        "            args = [run_id, project, *named]\n",
+        (
+            f"{_SCENARIOS}::test_only_the_version_of_a_change_that_was_merged_keeps_its_checks",
+            f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",
+        ),
+        "only the version that was merged counts: a check named for an earlier version stays"
+        " a candidate",
+    ),
+    Mutant(
+        "nothing-proved-read-as-not-written-down",
+        "judge",
+        "review.py",
+        '        return [str(command) for command in proof["proved"]], proof["area"]\n',
+        '        return [str(command) for command in proof["proved"]] or None, proof["area"]\n',
+        (
+            f"{_SCENARIOS}::test_only_the_version_of_a_change_that_was_merged_keeps_its_checks",
+            f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",
+        ),
+        "only the version that was merged counts: a merged change that passed no check keeps none",
+    ),
+    Mutant(
+        "unwritten-proof-keeps-nothing",
+        "judge",
+        "review.py",
+        "    passed = None if proved is None else [str(command) for command in proved]\n",
+        "    passed = [] if proved is None else [str(command) for command in proved]\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what passed on its change keeps the checks it named"
+        " first when it is merged",
+    ),
+    Mutant(
+        "unwritten-proof-read-as-none",
+        "judge",
+        "review.py",
+        "    passed = None if proved is None else [str(command) for command in proved]\n",
+        "    passed = [str(command) for command in proved or []]\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what passed on its change keeps the checks it named"
+        " first when it is merged",
+    ),
+    Mutant(
+        "unwritten-folder-read-as-the-root",
+        "judge",
+        "review.py",
+        '    return passed, run.data.get("area")\n',
+        '    return passed, run.data.get("area", "")\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down its change's folder leaves the folder each check it"
+        " keeps was noted for",
+    ),
+    Mutant(
+        "unwritten-folder-dropped",
+        "judge",
+        "review.py",
+        '    return passed, run.data.get("area")\n',
+        "    return passed, None\n",
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down what each commit passed is merged on the last"
+        " judgement it wrote down, the folder of its change too",
+    ),
+    Mutant(
+        "candidate-noted-for-the-root",
+        "judge",
+        "checks.py",
+        "    trigger = area(changed)\n",
+        '    trigger = ""\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a CHECK: command that passed is stored as a candidate with the folder its change lived in",
+    ),
+    Mutant(
+        "root-merge-keeps-the-noted-folder",
+        "judge",
+        "review.py",
+        '        return [str(command) for command in proof["proved"]], proof["area"]\n',
+        '        return [str(command) for command in proof["proved"]], proof["area"] or None\n',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_RUNS}::test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its_files",
+        ),
+        "a check becomes active for the folder of the merged change, the project's root too",
+    ),
+    Mutant(
+        "root-trigger-read-as-not-written-down",
+        "judge",
+        "store.py",
+        "        if trigger is not None:\n",
+        "        if trigger:\n",
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_a_merge_at_the_root_hands_the_root_to_the_checks_it_keeps",
+        ),
+        "a check becomes active for the folder of the merged change, the project's root too",
+    ),
+    Mutant(
+        "area-of-the-first-file",
+        "judge",
+        "builder.py",
+        "checks.area(changed)),",
+        "checks.area(changed[:1])),",
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_RUNS}::test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its_files",
+        ),
+        "the folder a change lived in is the deepest folder that holds every changed file",
+    ),
+    Mutant(
+        "dot-folder-loses-its-dot",
+        "judge",
+        "checks.py",
+        'common = os.path.commonpath(folders).replace("\\\\", "/").strip("/")',
+        'common = os.path.commonpath(folders).replace("\\\\", "/").strip("./")',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files",
+        ),
+        "a folder whose name starts with a dot is a folder like any other",
+    ),
+    Mutant(
+        "area-is-a-string-prefix",
+        "judge",
+        "checks.py",
+        "os.path.commonpath(folders)",
+        '(os.path.commonprefix(folders) if "." not in folders else "")',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files",
+        ),
+        "the folder a change lived in is the deepest folder that holds every changed file, not"
+        " the characters their paths start with",
+    ),
+    Mutant(
+        "adopted-pull-request-keeps-what-it-named",
+        "judge",
+        "builder.py",
+        "        deps.store.save_run(run, adopt=number, judged=judged,"
+        ' proofs=run.data.get("proofs") or {})\n',
+        "        deps.store.save_run(run, adopt=number, judged=judged)\n",
+        (f"{_RUNS}::test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge",),
+        "a pull request the agent opened from a branch of its own ran none of its checks, so"
+        " its merge keeps no check",
+    ),
+    Mutant(
+        "proof-of-a-passed-version-kept",
+        "judge",
+        "builder.py",
+        '    earlier = proofs.get(commit, {}).get("proved", [])\n',
+        '    earlier = next(reversed(proofs.values()), {}).get("proved", [])\n',
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "only the version that was merged counts: a check an earlier version passed, which the"
+        " judge passed and the critic, the person or CI sent back, stays a candidate",
+    ),
+    Mutant(
+        "folder-of-a-passed-version-kept",
+        "judge",
+        "builder.py",
+        '"area": area}',
+        '"area": next(iter(proofs.values()), {}).get("area", area)}',
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "a check becomes active for the folder that merged change lived in, not the folder of"
+        " an earlier version",
+    ),
+    Mutant(
+        "merge-keeps-only-the-first-check",
+        "judge",
+        "store.py",
+        "            named = list(dict.fromkeys(commands)) if project else []\n",
+        "            named = list(dict.fromkeys(commands))[:1] if project else []\n",
+        (
+            f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",
+            f"{_PARTS}::test_a_merge_keeps_every_check_the_merged_change_passed",
+        ),
+        "when a change it passed is merged, the check becomes active: every check it passed",
+    ),
+    Mutant(
+        "judge-proves-only-the-first-check",
+        "judge",
+        "builder.py",
+        "checks.proved(said, detail), ",
+        "checks.proved(said, detail)[:1], ",
+        (f"{_RUNS}::test_a_merge_keeps_every_check_its_merged_version_passed",),
+        "when a change it passed is merged, the check becomes active: every check it passed",
+    ),
+    Mutant(
+        "active-check-moves-to-a-later-merge",
+        "judge",
+        "store.py",
+        "WHERE state = 'candidate' AND ({where})",
+        "WHERE state IN ('candidate', 'active') AND ({where})",
+        (f"{_PARTS}::test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge",),
+        "a check that is active keeps that folder",
+    ),
+    Mutant(
+        "candidate-shown-as-in-use",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": "archived" if check.state == "archived" else "active",',
+        (f"{_RUNS}::test_a_merged_run_keeps_its_check_for_the_next_change",),
+        "a check no merge kept yet judges nothing, and the page shows it waiting for a merge",
+    ),
+    Mutant(
+        "archived-check-shown-waiting",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": check.state if check.state == "active" else "candidate",',
+        (f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",),
+        "a check that keeps failing is archived; the page and the Learning Book show it archived",
+    ),
+    Mutant(
+        "archived-check-shown-in-use",
+        "judge",
+        "checks.py",
+        '"state": check.state if check.state in ("active", "archived") else "candidate",',
+        '"state": "candidate" if check.state == "candidate" else "active",',
+        (f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",),
+        "a check that keeps failing is archived; the page and the Learning Book show it archived",
+    ),
+    Mutant(
+        "archived-check-revived-by-a-merge",
+        "judge",
+        "store.py",
+        "WHERE state = 'candidate' AND ({where})",
+        "WHERE state IN ('candidate', 'archived') AND ({where})",
+        (
+            f"{_RUNS}::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge",
+            f"{_PARTS}::test_an_archived_check_stays_archived_when_a_merged_change_passes_it_again",
+        ),
+        "an archived check stays archived, even when a merged change passed its command again",
+    ),
+    Mutant(
+        "kept-check-dated-when-noted",
+        "judge",
+        "store.py",
+        "        kept = \"state = 'active', kept_ms = ?\"\n"
+        "        values: list[Any] = [now_ms()]\n",
+        "        kept = \"state = 'active', kept_ms = created_ms\"\n"
+        "        values: list[Any] = []\n",
+        (f"{_RUNS}::test_a_kept_check_enters_the_learning_book_at_the_merge_that_kept_it",),
+        "the check is in effect from that merge on (the Learning Book dates it then)",
+    ),
+    Mutant(
+        "old-kept-checks-left-undated",
+        "judge",
+        "store.py",
+        "            \"UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate'"
+        ' AND kept_ms = 0"\n',
+        '            "SELECT 1"\n',
+        (
+            f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",
+            f"{_PARTS}::test_a_check_kept_without_a_date_is_dated_at_the_next_open",
+        ),
+        "a check a merge kept before Folio wrote down when is dated when it was noted",
+    ),
+    Mutant(
+        "kept-checks-dated-only-when-the-column-is-added",
+        "judge",
+        "store.py",
+        '        self._conn.execute(\n            "UPDATE checks SET kept_ms = created_ms',
+        '        if "kept_ms" not in have:\n'
+        '          self._conn.execute(\n            "UPDATE checks SET kept_ms = created_ms',
+        (f"{_PARTS}::test_a_check_kept_without_a_date_is_dated_at_the_next_open",),
+        "a check a merge kept before Folio wrote down when is dated when it was noted: also"
+        " in a file whose column was added and not yet filled, or one an older version kept",
+    ),
+    Mutant(
+        "kept-checks-dated-again-on-every-open",
+        "judge",
+        "store.py",
+        "WHERE state <> 'candidate' AND kept_ms = 0\"",
+        "WHERE state <> 'candidate'\"",
+        (f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",),
+        "the check is in effect from that merge on (the Learning Book dates it then)",
+    ),
+    Mutant(
+        "proof-of-another-commit-kept",
+        "judge",
+        "review.py",
+        '        proof = proofs.get(head, {"proved": [], "area": None})\n',
+        '        proof = proofs.get(head) or next(reversed(proofs.values()), {"proved": [],'
+        ' "area": None})\n',
+        (
+            f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
+            "_kept",
+            f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
+            f"{_RUNS}::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its"
+            "_merge",
+            f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",
+        ),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "proof-of-the-last-judged-commit-kept",
+        "judge",
+        "review.py",
+        '        proof = proofs.get(head, {"proved": [], "area": None})\n',
+        '        proof = proofs.get(str(run.data.get("judged") or ""),'
+        ' {"proved": [], "area": None})\n',
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps what the judge passed on the commit it merged, not what it passed last",
+    ),
+    Mutant(
+        "proof-of-an-unwritten-commit-kept",
+        "judge",
+        "review.py",
+        '    if passed and run.data.get("proved_on") != head:\n',
+        '    if passed and run.data.get("proved_on", head) != head:\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down the commit its checks passed on keeps none of them",
+    ),
+    Mutant(
+        "proof-held-by-the-first-version-that-passed",
+        "judge",
+        "builder.py",
+        "    proofs[commit] = {",
+        "    proofs[next(iter(proofs), commit)] = {",
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "what the judge passed belongs to the commit it judged: a merge of a later version that"
+        " passed again keeps what that version passed",
+    ),
+    Mutant(
+        "proofs-of-earlier-commits-dropped",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        "    proofs: dict[str, Any] = {}\n",
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps what the judge passed on the commit it merged, though a later version"
+        " passed the judge and never reached the pull request",
+    ),
+    Mutant(
+        "proof-of-a-commit-judged-again-replaced",
+        "judge",
+        "builder.py",
+        '    earlier = proofs.get(commit, {}).get("proved", [])\n',
+        "    earlier: list[str] = []\n",
+        (f"{_RUNS}::{_LATER}",),
+        "a merge keeps every check the judge passed on the commit it merged, in any of its"
+        " judgements",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-handed-over",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n'
+        '        return ""\n',
+        (
+            f"{_RUNS}::{_ON_GITHUB}",
+            f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
+            "_kept",
+        ),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-published",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged",'
+        ' head=str(run.data.get("pr_head") or run.data.get("head") or ""))\n'
+        '        return ""\n',
+        (f"{_RUNS}::{_ON_GITHUB}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on, not the one Folio published",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-seen",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged",'
+        ' head=run.data.get("seen_head") or pull.head_oid)\n'
+        '        return ""\n',
+        (f"{_RUNS}::{_ON_GITHUB}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on, not the one Folio saw last",
+    ),
+    Mutant(
+        "landed-pull-request-read-as-handed-over",
+        "judge",
+        "review.py",
+        '    await settle(deps, run, "merged", head=pull.head_oid)\n\n\nasync def _look_pull',
+        '    await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n\n\n'
+        "async def _look_pull",
+        (f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "landed-pull-request-read-as-judged",
+        "judge",
+        "review.py",
+        '    await settle(deps, run, "merged", head=pull.head_oid)\n\n\nasync def _look_pull',
+        '    await settle(deps, run, "merged", head=str(run.data.get("judged") or ""))\n\n\n'
+        "async def _look_pull",
+        (f"{_RUNS}::{_APPROVED}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on: an approved commit somebody pushed ran none",
+    ),
+    Mutant(
+        "approved-commit-read-as-handed-over",
+        "judge",
+        "review.py",
+        '            await settle(deps, run, "merged", head=pull.head_oid)\n'
+        '            return ""\n',
+        '            await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n'
+        '            return ""\n',
+        (f"{_RUNS}::{_APPROVED}",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on: an approved commit somebody pushed ran none",
+    ),
+    Mutant(
+        "merged-branch-read-as-handed-over",
+        "judge",
+        "review.py",
+        '            await settle(deps, run, "merged", head=tip)\n',
+        '            await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n',
+        (f"{_RUNS}::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "corrected-merge-read-as-built",
+        "record",
+        "review.py",
+        "ends=True, corrected=bool(handed) and head != handed)",
+        "ends=True, corrected=False)",
+        (
+            f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
+            f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",
+        ),
+        "a merge the person changed first is corrected, not as built, and leaves a lesson",
+    ),
+    Mutant(
+        "candidate-judges-a-change",
+        "judge",
+        "checks.py",
+        '    for check in store.checks(project, states=("active",)):\n',
+        '    for check in store.checks(project, states=("active", "candidate")):\n',
+        (f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",),
+        "a candidate judges no change",
+    ),
+    Mutant(
+        "merge-meanwhile-on-github-not-settled",
+        "judge",
+        "builder.py",
+        "        settle_merge(deps, run, found.head_oid)\n",
+        "        pass\n",
+        (f"{_RUNS}::{_MEANWHILE}", _SETTLED),
+        "every merge of a run's commit is settled against that commit: its pull request merged"
+        " while a follow-up was built, when the follow-up gets one of its own",
+    ),
+    Mutant(
+        "merge-meanwhile-locally-not-settled",
+        "judge",
+        "review.py",
+        "        merged = await _settle_local(deps, run, tip)\n",
+        "        merged = (await asyncio.to_thread(merged_locally, run, tip))[0]\n",
+        (f"{_RUNS}::{_MEANWHILE}", _SETTLED),
+        "every merge of a run's commit is settled against that commit: its local branch merged"
+        " while a follow-up was built, once the branch moved on past it",
+    ),
+    Mutant(
+        "merge-meanwhile-left-at-a-local-merge",
+        "judge",
+        "review.py",
+        "        await _settle_local(deps, run, head)\n",
+        "        pass\n",
+        (
+            f"{_RUNS}::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it_is"
+            "_approved",
+        ),
+        "every merge of a run's commit is settled against that commit: one made while a"
+        " follow-up was built, before Folio merges the follow-up",
+    ),
+    Mutant(
+        "unjudged-merge-meanwhile-not-written-down",
+        "judge",
+        "review.py",
+        "        if commit != tip:  # the person merged it while a follow-up was built\n",
+        '        if commit != tip and commit in (run.data.get("proofs") or {}):'
+        "  # (a judged one)\n",
+        (_SETTLED,),
+        "every merge of a run's commit is settled, once: also one of a commit the judge never"
+        " passed, which keeps nothing",
+    ),
+    Mutant(
+        "second-merge-meanwhile-not-settled",
+        "judge",
+        "builder.py",
+        'found.state == "MERGED" and not _older(run, found):',
+        'found.state == "MERGED" and not _older(run, found) and not deps.store.merges(run.id):',
+        (_SETTLED,),
+        "each merge of a run is settled against its own commit, a second pull request merged"
+        " while a later follow-up was built too",
+    ),
+    Mutant(
+        "older-pull-request-read-as-a-merge-of-the-run",
+        "judge",
+        "builder.py",
+        'found.state == "MERGED" and not _older(run, found):',
+        'found.state == "MERGED":',
+        (f"{_RUNS}::test_an_older_pull_request_of_the_branch_is_not_read_as_a_merge_of_the_run",),
+        "a merged pull request older than the run is not a merge of the run",
+    ),
+    Mutant(
+        "moved-back-base-read-as-a-merge",
+        "judge",
+        "review.py",
+        '    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]\n',
+        '    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]\n'
+        '    named.append(gitcmd.out(["merge-base", tip, _ref(run)], folder))\n',
+        (f"{_RUNS}::test_a_default_branch_moved_back_is_not_read_as_a_merge",),
+        "a merge is a commit of the run's branch that the default branch holds, not a commit"
+        " both share because the default branch was moved back",
+    ),
+    Mutant(
+        "branch-commits-read-as-the-runs",
+        "judge",
+        "review.py",
+        '    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]\n',
+        '    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]\n'
+        '    named += gitcmd.out(["rev-list", tip, "--not", start], folder).split()\n',
+        (
+            f"{_RUNS}::test_a_default_branch_the_agent_brought_in_is_not_read_as_a_merge",
+            f"{_RUNS}::{_WHATEVER}",
+            _SETTLED,
+        ),
+        "a merge is one of the run's own commits that the default branch holds, never a commit"
+        " of the default branch the run's branch merged in",
+    ),
+    Mutant(
+        "rewritten-version-merge-missed",
+        "judge",
+        "review.py",
+        '    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]\n',
+        "    named = [handed]\n",
+        (f"{_RUNS}::{_WHATEVER}", _SETTLED),
+        "every commit the judge judged is checked for a merge, not only the one handed over:"
+        " a version merged before a follow-up rewrote the branch, or one the judge refused",
+    ),
+    Mutant(
+        "squash-merge-not-seen",
+        "judge",
+        "review.py",
+        '            return "squash"\n',
+        '            return ""\n',
+        (
+            f"{_RUNS}::test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged",
+            _SETTLED,
+        ),
+        "a local branch squashed into the default branch is merged, by patch identity",
+    ),
+    Mutant(
+        "rebase-merge-not-seen",
+        "judge",
+        "review.py",
+        "    if patches and all(patch in theirs for patch in patches):\n",
+        "    if False:\n",
+        (f"{_RUNS}::test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged",),
+        "a local branch rebased onto the default branch is merged, by patch identity",
+    ),
+    Mutant(
+        "merge-that-came-with-another-settled",
+        "judge",
+        "review.py",
+        "        if not any(came):\n",
+        "        if True:\n",
+        (
+            f"{_RUNS}::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge",
+            _SETTLED,
+        ),
+        "a commit the default branch holds only because a later merged commit holds it came"
+        " with that one: it is not a merge of its own",
+    ),
+    Mutant(
+        "undecided-merge-settled",
+        "judge",
+        "review.py",
+        "        if landed is None:\n            undecided.append(commit)\n",
+        '        if landed is None:\n            how[commit] = "ancestry"\n',
+        (f"{_RUNS}::test_a_local_merge_git_cannot_decide_is_written_down_and_settles_nothing",),
+        "a local merge git cannot decide is settled for no commit",
+    ),
+    Mutant(
+        "undecided-merge-not-written-down",
+        "judge",
+        "review.py",
+        "        deps.store.save_run(run, undecided=undecided)\n",
+        "        pass\n",
+        (f"{_RUNS}::test_a_local_merge_git_cannot_decide_is_written_down_and_settles_nothing",),
+        "a local merge git cannot decide is written down as undecided",
+    ),
+    Mutant(
+        "look-skipped-while-the-default-branch-moved",
+        "judge",
+        "review.py",
+        '    seen = f"{default} {tip}"\n',
+        "    seen = tip\n",
+        (f"{_RUNS}::test_a_default_branch_moved_back_is_not_read_as_a_merge",),
+        "a local look settles every merge the default branch shows since the last look",
+    ),
+    Mutant(
+        "run-written-merged-before-its-merge-is-settled",
+        "judge",
+        "review.py",
+        "        ends=run if ends else None,\n",
+        '        ends=store.save_run(run, state="merged", stage="landing") if ends else None,\n',
+        (f"{_RUNS}::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look",),
+        "the merge that ends a run is settled in the transaction that writes the run down merged",
+    ),
+    Mutant(
+        "merged-run-left-landing",
+        "judge",
+        "review.py",
+        '    for run in deps.store.runs(states=("merged",), stages=("landing",), limit=50):\n',
+        '    for run in deps.store.runs(states=("merged",), stages=("landing",), limit=0):\n',
+        (f"{_RUNS}::test_a_merged_run_the_process_left_before_its_end_is_ended_at_the_next_pass",),
+        "a merged run the process left before its end is ended at the next pass",
+    ),
+    Mutant(
+        "merge-settled-past-settle-merge",
+        "judge",
+        "review.py",
+        "        settle_merge(deps, run, head, ends=True,"
+        " corrected=bool(handed) and head != handed)\n",
+        "        passed, area = _kept(run, head)\n"
+        "        store.keep_merged(run.id, head, project=run.project, commands=passed,"
+        " trigger=area, ends=run, corrected=bool(handed) and head != handed)\n",
+        (
+            f"{_RUNS}::test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request",
+            _SETTLED,
+        ),
+        "one function settles every merge (review.settle_merge); no path keeps a check past it",
+    ),
+    Mutant(
+        "merge-settled-again",
+        "judge",
+        "store.py",
+        "    at_ms INTEGER NOT NULL,\n    PRIMARY KEY (run, head)\n",
+        "    at_ms INTEGER NOT NULL\n",
+        (
+            f"{_PARTS}::test_a_merge_seen_again_is_settled_once",
+            f"{_PARTS}::test_two_processes_that_see_one_merge_at_the_same_moment_settle_it_once",
+            _SETTLED,
+        ),
+        "a merge seen again, by a later pass or another process, is settled once",
+    ),
+    Mutant(
+        "merge-written-down-before-its-checks-are-kept",
+        "judge",
+        "store.py",
+        "            ).rowcount\n",
+        "            ).rowcount\n            self._conn.commit()\n",
+        (
+            f"{_PARTS}::test_a_merge_whose_checks_could_not_be_kept_is_not_written_down",
+            f"{_RUNS}::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look",
+        ),
+        "a merge is written down in the transaction that keeps its checks",
+    ),
+    Mutant(
+        "judge-keeps-only-the-newest-earlier-commit",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        '    proofs = dict(list((run.data.get("proofs") or {}).items())[-1:])\n',
+        (f"{_RUNS}::{_UNPUBLISHED}", _SETTLED),
+        "a merge keeps what the judge passed on the commit it merged, however many later"
+        " versions passed the judge and never reached the pull request",
+    ),
+    Mutant(
+        "judge-keeps-only-the-last-judged-commit",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        '    proofs = {k: v for k, v in (run.data.get("proofs") or {}).items()'
+        ' if k == run.data.get("judged")}\n',
+        (f"{_RUNS}::{_UNPUBLISHED}",),
+        "a merge keeps what the judge passed on the commit it merged, however many later"
+        " versions passed the judge and never reached the pull request",
+    ),
     # ------------------------------------------------------------ worth (#2363)
     Mutant(
         "worth-twice-a-week",
         "worth",
         "worth.py",
-        "(now - WEEK_MS,),",
-        "(now - OPEN_MS,),",
+        "(now - WEEK_MS,)\n",
+        "(now - OPEN_MS,)\n",
         (
             f"{_SCENARIOS}::test_the_question_about_worth_comes_at_most_once_a_week",
             f"{_WORTH}::test_never_more_than_one_question_in_seven_days",
@@ -5262,11 +6194,21 @@ MUTANTS: tuple[Mutant, ...] = (
         "then the newest piece of work",
     ),
     Mutant(
+        "worth-asked-twice-at-once",
+        "worth",
+        "worth.py",
+        'f" WHERE NOT EXISTS (SELECT 1 FROM worth WHERE {clause} OR (about = ? AND ref = ?))",',
+        '" WHERE NOT EXISTS (SELECT 1 FROM worth WHERE 0 AND ? AND ? AND ?)",',
+        (f"{_WORTH}::test_two_processes_that_ask_at_the_same_moment_ask_once",),
+        "at most one question in 7 days, also when two processes over the same file ask at"
+        " the same moment",
+    ),
+    Mutant(
         "worth-week-from-the-answer",
         "worth",
         "worth.py",
-        "FROM worth WHERE asked_ms > ? OR state = 'open'",
-        "FROM worth WHERE closed_ms > ? OR state = 'open'",
+        "return \"asked_ms > ? OR state = 'open'\", (now",
+        "return \"closed_ms > ? OR state = 'open'\", (now",
         (f"{_WORTH}::test_the_next_question_waits_the_whole_week",),
         "the 7 days are counted from the moment the last question was asked, answered or not",
     ),
@@ -7677,10 +8619,250 @@ class _Proof:
             raise SystemExit(f"{PACKAGE} came from {loaded}, not from the copy {self.folder}")
 
 
-def _worker(folder: Path, pytest_args: list[str]) -> int:
-    """Run pytest with ``dodaios.folio`` loaded from ``folder``."""
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def gate_list(root: Path = ROOT) -> list[str]:
+    """The light list of :data:`GATE_STEP` in ``ci.yml`` (canonical names)."""
+    import yaml
+
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    try:
+        (step,) = [s for s in workflow["jobs"][GATE_JOB]["steps"] if s.get("name") == GATE_STEP]
+        listed = str(step["with"]["with"]).split()
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise SystemExit(
+            f"ci.yml: the job {GATE_JOB!r} has no single step {GATE_STEP!r} with a list under"
+            f" `with: with:` ({type(exc).__name__}: {exc}); update GATE_JOB and GATE_STEP in"
+            " scripts/ci/folio_mutation_check.py"
+        ) from exc
+    return [_canonical(name) for name in listed]
+
+
+def locked_closure(
+    lock: dict[str, Any], names: Sequence[str], environment: dict[str, str]
+) -> dict[str, tuple[str, frozenset[str]]]:
+    """What ``uv pip install -c <uv.lock> <names>`` installs (``install_locked.py
+    --tools-only``): ``names`` and what their locked versions need, by the lock's own
+    dependency lists, with each marker read for ``environment`` and the extras a dependency
+    asks for. Name -> (locked version, the extras followed)."""
+    from packaging.markers import Marker
+
+    def holds(marker: str | None) -> bool:
+        return marker is None or Marker(marker).evaluate(environment)
+
+    packages: dict[str, list[dict[str, Any]]] = {}
+    for package in lock.get("package", []):
+        packages.setdefault(_canonical(package["name"]), []).append(package)
+    found: dict[str, tuple[str, frozenset[str]]] = {}
+    todo: list[tuple[str, str | None, frozenset[str]]] = [(n, None, frozenset()) for n in names]
+    while todo:
+        name, version, extras = todo.pop()
+        entries = [p for p in packages.get(name, []) if version in (None, p["version"])]
+        if len(entries) > 1:  # the lock forks this package by platform or interpreter
+            entries = [p for p in entries if any(map(holds, p.get("resolution-markers", [])))]
+        if len(entries) != 1:
+            raise SystemExit(f"uv.lock pins no single version of {name} here: CI's install fails")
+        package = entries[0]
+        seen = found.get(name)
+        if seen is not None and extras <= seen[1]:
+            continue
+        needs = [] if seen is not None else list(package.get("dependencies", []))
+        for extra in sorted(extras - (seen[1] if seen else frozenset())):
+            needs += package.get("optional-dependencies", {}).get(extra, [])
+        found[name] = (package["version"], extras | (seen[1] if seen else frozenset()))
+        todo += [
+            (_canonical(need["name"]), need.get("version"), frozenset(need.get("extra", ())))
+            for need in needs
+            if holds(need.get("marker"))
+        ]
+    return found
+
+
+def _installed(name: str) -> tuple[str, list[str]] | None:
+    """The installed version of ``name`` and what its metadata requires; ``None``: absent."""
+    from importlib import metadata
+
+    try:
+        dist = metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        return None  # not installed here: nothing can import it anyway
+    return dist.version, dist.requires or []
+
+
+@dataclass(frozen=True)
+class GateSet:
+    """What a test the gate runs may import (:func:`gate_distributions`)."""
+
+    #: Canonical names of the distributions: the project, the lock's closure, and ``beyond``.
+    allowed: frozenset[str]
+    #: Installed distributions of the closure whose version is not the locked one.
+    drift: tuple[str, ...]
+    #: What those versions need that the lock's closure does not hold.
+    beyond: frozenset[str]
+
+
+def gate_distributions(
+    root: Path = ROOT,
+    *,
+    environment: dict[str, str] | None = None,
+    installed: Callable[[str], tuple[str, list[str]] | None] = _installed,
+) -> GateSet:
+    """What the folio-mutants job installs (:data:`GATE_STEP`): the project (without its
+    dependencies) and the closure of the step's light list in ``uv.lock``, read for this
+    interpreter (CI's: Linux, Python 3.11). Where an installed version of that closure is not
+    the locked one, what that version needs stays allowed too: hiding it would fail a test
+    for a reason CI never meets, so :attr:`GateSet.drift` names those versions."""
+    import tomllib
+
+    from packaging.markers import default_environment
+    from packaging.requirements import Requirement
+
+    listed = gate_list(root)
+    env = (
+        {k: str(v) for k, v in default_environment().items()}
+        if environment is None
+        else environment
+    )
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    locked = locked_closure(lock, listed, env)
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    allowed = {_canonical(project["name"]), *locked}
+    drift: list[str] = []
+    beyond: set[str] = set()
+    todo = sorted(locked)
+    while todo:
+        name = todo.pop()
+        have = installed(name)
+        version, extras = locked.get(name, ("", frozenset()))
+        if have is None or have[0] == version:
+            continue  # as CI has it: the lock said what it needs
+        if version:
+            drift.append(f"{name} {have[0]} (uv.lock: {version})")
+        for line in have[1]:
+            needed = Requirement(line)
+            marker = needed.marker
+            if marker is None or any(marker.evaluate({**env, "extra": e}) for e in {"", *extras}):
+                dep = _canonical(needed.name)
+                if dep not in allowed:
+                    allowed.add(dep)
+                    beyond.add(dep)
+                    todo.append(dep)
+    return GateSet(frozenset(allowed), tuple(sorted(drift)), frozenset(beyond))
+
+
+def _key(path: str | os.PathLike[str]) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+@dataclass(frozen=True)
+class Unseen:
+    """The installed distributions a test the gate runs may not see (:func:`hide`)."""
+
+    #: Their canonical names: ``importlib.metadata`` does not list them.
+    names: frozenset[str]
+    #: Their files that no allowed distribution installed too: no import finds them.
+    files: frozenset[str]
+    #: The folders that hold only such files (a namespace package of theirs alone).
+    folders: frozenset[str]
+
+
+def gate_job_lacks(allowed: frozenset[str], distributions: Iterable[Any] | None = None) -> Unseen:
+    """Every installed distribution not in ``allowed``, by its own files: a namespace
+    package that an allowed distribution shares (``opentelemetry``) stays, and the modules
+    another distribution put into it do not."""
+    from importlib import metadata
+
+    names: set[str] = set()
+    files: dict[bool, set[str]] = {True: set(), False: set()}
+    folders: dict[bool, set[str]] = {True: set(), False: set()}
+    for dist in metadata.distributions() if distributions is None else distributions:
+        name = _canonical(dist.metadata["Name"] or "")
+        lacking = name not in allowed
+        if lacking:
+            names.add(name)
+        base = _key(str(dist.locate_file("")))
+        for path in dist.files or ():
+            parts = os.path.normcase(str(path)).replace("\\", "/").split("/")
+            if ".." in parts:
+                continue  # a script or data file outside the folder it was installed into
+            files[lacking].add(os.path.join(base, *parts))
+            for depth in range(1, len(parts)):
+                folders[lacking].add(os.path.join(base, *parts[:depth]))
+    return Unseen(
+        frozenset(names),
+        frozenset(files[True] - files[False]),
+        frozenset(folders[True] - folders[False]),
+    )
+
+
+def save_unseen(unseen: Unseen, path: Path) -> Path:
+    """Write ``unseen`` to ``path`` for the workers (:func:`load_unseen`); ``path``."""
+    fields = {"names": unseen.names, "files": unseen.files, "folders": unseen.folders}
+    path.write_text(json.dumps({k: sorted(v) for k, v in fields.items()}), encoding="utf-8")
+    return path
+
+
+def unseen_file(gate: GateSet, folder: Path) -> Path:
+    """What every worker hides, worked out once: the installed distributions ``gate`` leaves
+    out (:func:`gate_job_lacks`), written to a file in ``folder``; its path."""
+    return save_unseen(gate_job_lacks(gate.allowed), folder / "unseen.json")
+
+
+def load_unseen(path: Path) -> Unseen:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return Unseen(frozenset(data["names"]), frozenset(data["files"]), frozenset(data["folders"]))
+
+
+class _Unseeing(importlib.machinery.FileFinder):
+    """A path entry's finder that does not see the files of :attr:`unseen` (:func:`hide`)."""
+
+    unseen = Unseen(frozenset(), frozenset(), frozenset())
+
+    def find_spec(
+        self, fullname: str, target: ModuleType | None = None
+    ) -> importlib.machinery.ModuleSpec | None:
+        spec = super().find_spec(fullname, target)
+        if spec is None:
+            return None
+        if spec.loader is None:  # one folder of a namespace package
+            where = list(spec.submodule_search_locations or [])
+            return None if where and all(_key(p) in self.unseen.folders for p in where) else spec
+        return None if spec.origin and _key(spec.origin) in self.unseen.files else spec
+
+
+def hide(unseen: Unseen) -> None:
+    """Make ``unseen`` look uninstalled in this process: an import of one of its modules
+    fails, ``importlib.util.find_spec`` finds nothing, and ``importlib.metadata`` (so
+    pytest's plugin loading) does not list it. Modules imported before stay loaded."""
+    _Unseeing.unseen = unseen
+    loaders = (
+        (importlib.machinery.ExtensionFileLoader, importlib.machinery.EXTENSION_SUFFIXES),
+        (importlib.machinery.SourceFileLoader, importlib.machinery.SOURCE_SUFFIXES),
+        (importlib.machinery.SourcelessFileLoader, importlib.machinery.BYTECODE_SUFFIXES),
+    )
+    sys.path_hooks.insert(0, _Unseeing.path_hook(*loaders))
+    sys.path_importer_cache.clear()
+    importlib.invalidate_caches()
+    listed = importlib.machinery.PathFinder.find_distributions
+
+    def find_distributions(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        return (
+            dist
+            for dist in listed(*args, **kwargs)
+            if _canonical(dist.metadata["Name"] or "") not in unseen.names
+        )
+
+    importlib.machinery.PathFinder.find_distributions = staticmethod(find_distributions)  # type: ignore[method-assign]
+
+
+def _worker(folder: Path, unseen: Path, pytest_args: list[str]) -> int:
+    """Run pytest with ``dodaios.folio`` loaded from ``folder``, and with only what the
+    folio-mutants job installs: everything ``unseen`` (:func:`save_unseen`) names is hidden."""
     if PACKAGE in sys.modules:
         raise SystemExit(f"{PACKAGE} was imported before the redirect")
+    hide(load_unseen(unseen))
     sys.meta_path.insert(0, Redirect(PACKAGE, folder))
     import pytest
 
@@ -7707,11 +8889,17 @@ class Outcome:
     failed: str
     #: The first line pytest marked ``E`` for the failure: how the harness saw the fault.
     seen: str
-    tail: str
+    #: Everything the run printed.
+    output: str
     #: The planted text never ran as code: a name it uses that nothing defines
     #: (:data:`UNDEFINED`, its tests then not run), a failure on :data:`NOT_PLANTED`, or
     #: one of :data:`PLANTED_CRASHES` raised on a planted line (:func:`raised_on`).
     crashed: bool = False
+
+    @property
+    def tail(self) -> str:
+        """The end of :attr:`output`: what the report shows for a mutant not killed."""
+        return self.output[-3000:]
 
 
 def _env(hash_seed: str) -> dict[str, str]:
@@ -7791,9 +8979,10 @@ def raised_on(output: str, path: Path, lines: range) -> bool:
     )
 
 
-def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
-    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none). A
-    mutant whose planted text uses a name nothing defines is not run (``crashed``)."""
+def run_tests(mutant: Mutant | None, tests: Sequence[str], unseen: Path) -> Outcome:
+    """Run ``tests`` against a copy of the package with ``mutant`` planted (None: none),
+    hiding what ``unseen`` names (:func:`save_unseen`). A mutant whose planted text uses a
+    name nothing defines is not run (``crashed``)."""
     name = mutant.name if mutant else "(no mutant)"
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="folio-mutant-") as tmp:
@@ -7803,7 +8992,8 @@ def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
         if lacking:
             named = lacking.splitlines()[0][:90]
             return Outcome(name, KILLED, time.monotonic() - started, "", named, lacking, True)
-        args = ["--worker", str(copy), "--", "-x", "-q", "-p", "no:cacheprovider", *tests]
+        args = ["--worker", str(copy), str(unseen), "--", "-x", "-q", "-p", "no:cacheprovider"]
+        args += tests
         code, output = _call(args)
         crashed = bool(NOT_PLANTED.search(output))
         if mutant is not None:
@@ -7817,7 +9007,7 @@ def run_tests(mutant: Mutant | None, tests: Sequence[str]) -> Outcome:
         time.monotonic() - started,
         found[0] if found else "",
         seen[0].strip()[:90] if seen else "",
-        output[-3000:],
+        output,
         crashed,
     )
 
@@ -7913,8 +9103,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--worker" in argv:
         at = argv.index("--worker")
-        rest = argv[at + 2 :]
-        return _worker(Path(argv[at + 1]), rest[1:] if rest[:1] == ["--"] else rest)
+        rest = argv[at + 3 :]
+        pytest_args = rest[1:] if rest[:1] == ["--"] else rest
+        return _worker(Path(argv[at + 1]), Path(argv[at + 2]), pytest_args)
     if argv == ["--fingerprint"]:
         return _fingerprint()
 
@@ -7961,17 +9152,27 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("determinism: the same worlds in two processes with different hash seeds")
 
+    gate = gate_distributions()
+    if gate.beyond:
+        print(
+            f"note: {len(gate.drift)} installed versions are not uv.lock's"
+            f" ({', '.join(gate.drift[:4])}{', ...' if len(gate.drift) > 4 else ''}); what they"
+            f" need beyond the lock stays importable here: {', '.join(sorted(gate.beyond))}"
+        )
     tests = sorted({test for mutant in chosen for test in mutant.tests})
-    clean = run_tests(None, tests)
-    if clean.code != 0:
-        print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.tail}")
-        return 1
-    print(
-        f"baseline: {len(tests)} guarding tests pass on the unmutated copy ({clean.seconds:.0f} s)"
-    )
-
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        outcomes = list(pool.map(lambda m: run_tests(m, m.tests), chosen))
+    with tempfile.TemporaryDirectory(prefix="folio-gate-") as tmp:
+        unseen = unseen_file(gate, Path(tmp))
+        clean = run_tests(None, tests, unseen)
+        if clean.code != 0:
+            print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.output}")
+            print(f"(a test here can import only what CI's step {GATE_STEP!r} installs)")
+            return 1
+        print(
+            f"baseline: {len(tests)} guarding tests pass on the unmutated copy"
+            f" ({clean.seconds:.0f} s)"
+        )
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            outcomes = list(pool.map(lambda m: run_tests(m, m.tests, unseen), chosen))
     ok = _report(outcomes, chosen)
     killed = sum(1 for o in outcomes if o.code == KILLED and not o.crashed)
     print(f"\n{killed} of {len(chosen)} mutants killed")

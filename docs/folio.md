@@ -294,6 +294,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
+| `merges` | every merge of a run's commit Folio settled: the run, the commit, when |
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a goal missed for a cause other than chance or the surroundings says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
@@ -301,17 +302,119 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `decisions` | every run Folio chose by itself: what it could have chosen, everything the choice read then, why it chose, whether by lot, and how the run ended (`decisions.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
-with the folder its change lived in. When a change it passed is merged, the
-check becomes active, whichever run named it first: every later change in that
-folder is judged with it first. A stored command runs without a shell, only
-when it starts with a known test or lint runner, asks it for a test, a lint, a
-type check or a build, and holds no shell syntax. What a runner may be asked
-for is a list in `checks.py`: an install, a publish, another program or an
-option that names one is not on it, and neither is a path that leads out of the
-project; such a line is skipped, and the run's notes say so. `uv run` gets a fresh environment from the lock file, never the
-project's `.venv`, and `npx` uses only what the project has, also with `-y`. A
-check that keeps failing is archived: the failure that puts its failures 3
-above its passes archives it.
+with the folder its change lived in (the deepest folder that holds every
+changed file, `.storybook/` as much as `src/`; the project's root when the
+files lie in two top-level folders); <!-- rule: keeps.candidate-folder -->
+one that failed is not stored. <!-- rule: keeps.failed-not-stored -->
+A candidate judges no change. <!-- rule: keeps.candidate-judges-nothing -->
+When a change it passed is merged, the check becomes active, whichever run
+named it first, <!-- rule: keeps.whichever-run -->
+for the folder that merged change lived in: every later change in that folder
+is judged with it first. <!-- rule: keeps.merged-folder -->
+What the judge passed belongs to the commit it judged (`proofs`: for every
+commit it passed, its checks and its change's folder): a merge keeps a check
+only when the commit it merged is the very commit the judge passed it on, <!-- rule: keeps.merged-commit-only -->
+and then keeps every candidate that commit passed, <!-- rule: keeps.every-check -->
+in any of its judgements. <!-- rule: keeps.any-judgement -->
+Every merge is settled once, against the commit it merged, also one of a
+commit the judge never passed, which keeps nothing; <!-- rule: keeps.settled-once -->
+`review.settle_merge` is the one place a check is kept. <!-- rule: keeps.one-function -->
+A run can be merged more than once: the person merges its pull request, or its
+local branch, while a follow-up is being built, and the follow-up becomes a
+change of its own, a second pull request or the branch that moved on past the
+merged commit. Folio settles that merge when it hands the follow-up over on
+GitHub (before it pushes it and opens its pull request), <!-- rule: keeps.meanwhile-on-github -->
+at its next look at a local branch, <!-- rule: keeps.meanwhile-locally -->
+or before it merges the follow-up's local branch on an approval; <!-- rule: keeps.meanwhile-approved -->
+a merge no follow-up moved past ends the run at the next look, and is settled
+then, as the run's last merge is when the run ends; a run's second merge during
+a follow-up is settled against its own commit too. <!-- rule: keeps.every-merge-of-a-run -->
+Each settled merge is written down (`merges`: the run and the commit) in the
+transaction that keeps its checks, <!-- rule: keeps.one-transaction -->
+so a merge seen again, by a later pass, after a restart or by a second process
+over the same file, keeps nothing again. <!-- rule: keeps.seen-again -->
+The merge that ends a run is settled in the transaction that also writes the
+run down merged: when that fails (the disk is full), nothing of it is written,
+the run stays in review and the next look settles it. <!-- rule: keeps.end-in-one-transaction -->
+The rest of the run's end (its proposal, its lesson, the journal line, the
+cleanup) follows while the run reads as merged and still landing; a process
+that ends before that is through leaves it so, and the next pass ends it. <!-- rule: keeps.end-healed -->
+
+How Folio tells that a commit of a run was merged: on GitHub only the pull
+request says so, merged, at the commit it held when it was (its head); Folio
+never reads a GitHub merge from the history of the branches, so a squash or a
+rebase merge there is settled against the commit the pull request held. <!-- rule: keeps.github-from-the-pull-request -->
+Of a local branch Folio checks each commit of the run at every look: every
+commit the judge judged, passed or refused (`judgements`), the one it handed
+over, and the branch's tip when it is that commit or came after it (a commit
+of the person's own). <!-- rule: keeps.local-commits-of-the-run -->
+Such a commit is merged when the default branch holds it, or holds its change
+in another form: squashed (one commit of the default branch makes the change
+the branch made up to it, since it forked or since an earlier merged commit of
+the run) or rebased (each of the branch's own commits up to it has one there
+with the same patch), told by patch identity as `git patch-id`
+reads it (the diff without its line numbers and whitespace), against the
+default branch's commits since the run's base. <!-- rule: keeps.local-squash-or-rebase -->
+A commit of the default branch that the run's branch merged in is not a commit
+of the run, <!-- rule: keeps.merged-in-not-the-runs -->
+unless the branch's tip is that very commit: a branch moved forward to the
+default branch, by a fast-forward, reads as a branch the person added that
+commit to, as git cannot tell the two apart. A commit the default branch holds
+only because it holds a later merged commit of the run (by ancestry, or both
+rebased) came with that one: two merges between two looks are one to Folio (it
+looks again as soon as a follow-up ends). <!-- rule: keeps.two-local-merges-are-one -->
+The tip's merge ends the run; any other is settled while it waits. A change
+that landed with another patch (a conflict resolved, a line edited on the way,
+the lines around it changed since) is not seen as merged, and the run waits in
+review until the person closes it. While neither the default branch nor the
+run's branch moved since a look that decided every commit, Folio reads nothing
+again.
+When git cannot decide whether a commit was merged (the commit is gone from the
+repository, a patch cannot be read, the default branch holds more than 1,000
+commits since the run's base, or git fails), Folio makes no guess: the commit is
+written down as undecided (the run's `undecided`, and the log) and no merge is
+settled for it; when git cannot tell whether the default branch holds a commit
+that exists, nothing of the run is settled at that look, and the next look asks
+again. <!-- rule: keeps.undecided -->
+A merged pull request of a branch of the same name that is older than the run
+is not a merge of the run, <!-- rule: keeps.older-pull-request -->
+and neither is a commit the default branch shares with the branch because it
+was moved back. <!-- rule: keeps.moved-back -->
+A later version that passed the judge and never reached the pull request (its
+push was refused, or GitHub was not connected) takes nothing from the commit
+that did. <!-- rule: keeps.unpublished-versions -->
+The check is in effect from that merge on (`kept_ms`; the Learning Book dates
+it then). <!-- rule: keeps.kept-ms -->
+An archived check stays archived, even when a merged change passed its command
+again. <!-- rule: keeps.archived-stays -->
+Only the version that was merged counts: a check the run named for an earlier
+version of its change, which that version passed and a later one failed or no
+longer named, stays a candidate, whether the judge refused that version <!-- rule: keeps.earlier-version-refused -->
+or it passed and the critic, the person or a check on the pull request sent it
+back. <!-- rule: keeps.earlier-version-sent-back -->
+A merge of any other commit keeps no check: a pull request the agent opened
+from a branch of its own (the judge reads only its files and runs none of its
+checks), <!-- rule: keeps.adopted -->
+also when a later version the judge passed on Folio's branch never reached it; <!-- rule: keeps.adopted-follow-up -->
+a commit somebody pushed to the pull request's branch after the judgement, on
+which the judge ran no check (Folio reads only its files before it merges one in
+mode 3); <!-- rule: keeps.pushed-after -->
+a commit the person added to a local branch. <!-- rule: keeps.local-commit -->
+The last two are merges the person changed first, not "as built" (see the
+level). <!-- rule: keeps.corrected -->
+A check that is active keeps that folder. <!-- rule: keeps.active-keeps-folder -->
+The coding agent's prompt names up to 5 of the project's active checks: those
+that judged a change most recently first, then those that have not judged one
+yet, newest first. <!-- rule: keeps.prompt-names-kept-checks -->
+A stored command runs without a shell, only when it starts with
+a known test or lint runner, asks it for a test, a lint, a type check or a
+build, and holds no shell syntax. What a runner may be asked for is a list in
+`checks.py`: an install, a publish, another program or an option that names one
+is not on it, and neither is a path that leads out of the project; such a line
+is skipped, and the run's notes say so. `uv run` gets a fresh environment from
+the lock file, never the project's `.venv`, and `npx` uses only what the
+project has, also with `-y`. A check that keeps failing is archived: the
+failure that puts its failures 3 above its passes archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
@@ -354,6 +457,71 @@ one transaction with the column it fills, so a file whose opening was stopped
 midway (a crash, a full disk, a locked file) is brought up to date the next
 time it opens. Lessons written before there were two kinds are warnings; <!-- rule: store.migration-in-one-transaction -->
 nothing is derived for runs that ended before.
+A run judged before Folio wrote down what each commit passed (`proofs`) is
+merged on the last judgement it wrote down (`review.settle_merge`), each merge
+once. <!-- rule: keeps.older-last-judgement -->
+One judged before Folio wrote down what passed on its change (`proved`) keeps
+the checks it named first when it is merged, as Folio did then: which version
+passed them cannot be told. <!-- rule: keeps.older-without-proved -->
+One judged before Folio wrote down its change's folder (`area`) leaves the
+folder each check it keeps was noted for. <!-- rule: keeps.older-without-area -->
+One judged before Folio wrote down the commit its checks passed on
+(`proved_on`) keeps none of them: whether that commit is the one that was
+merged cannot be told, and a later merged change that passes a check keeps it. <!-- rule: keeps.older-without-commit -->
+A check a merge kept before Folio wrote down when, in a file from before or by
+an older version since, is dated when it was noted, the only time the file
+holds for it; every open of the file dates such checks (`_date_kept_checks`), <!-- rule: keeps.undated-kept-checks -->
+and the Learning Book reads a check without that date the same way. <!-- rule: keeps.book-reads-undated -->
+
+#### Rules and their guards
+
+| Rule | Test | Mutant |
+| --- | --- | --- |
+| `keeps.failed-not-stored` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_check_the_agent_named_that_fails_refuses_the_change` | `failed-named-check-stored` |
+| `keeps.candidate-folder` | `tests/unit/folio/test_folio_parts.py::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files[changed8-.storybook/]` | `dot-folder-loses-its-dot` |
+| `keeps.candidate-judges-nothing` | `tests/unit/folio/test_folio_runs.py::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge` | `candidate-judges-a-change` |
+| `keeps.whichever-run` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_check_a_merged_change_passed_is_kept` | `candidate-waits-for-its-first-run` |
+| `keeps.merged-folder` | `tests/unit/folio/test_folio_world_scenarios.py::test_a_kept_check_guards_the_folder_of_the_change_that_kept_it` | `kept-check-keeps-the-first-folder` |
+| `keeps.merged-commit-only` | `tests/unit/folio/test_folio_runs.py::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge` | `proof-of-another-commit-kept` |
+| `keeps.every-check` | `tests/unit/folio/test_folio_runs.py::test_a_merge_keeps_every_check_its_merged_version_passed` | `merge-keeps-only-the-first-check` |
+| `keeps.any-judgement` | `tests/unit/folio/test_folio_runs.py::test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_passed[it-changes-nothing]` | `proof-of-a-commit-judged-again-replaced` |
+| `keeps.settled-once` | `tests/unit/folio/test_folio_merges.py::test_every_merge_is_settled_once_against_its_own_commit` | `unjudged-merge-meanwhile-not-written-down` |
+| `keeps.one-function` | `tests/unit/folio/test_folio_runs.py::test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request` | `merge-settled-past-settle-merge` |
+| `keeps.meanwhile-on-github` | `tests/unit/folio/test_folio_runs.py::test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed[on-github]` | `merge-meanwhile-on-github-not-settled` |
+| `keeps.meanwhile-locally` | `tests/unit/folio/test_folio_runs.py::test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed[locally]` | `merge-meanwhile-locally-not-settled` |
+| `keeps.meanwhile-approved` | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it_is_approved` | `merge-meanwhile-left-at-a-local-merge` |
+| `keeps.every-merge-of-a-run` | `tests/unit/folio/test_folio_merges.py::test_every_merge_is_settled_once_against_its_own_commit` | `second-merge-meanwhile-not-settled` |
+| `keeps.one-transaction` | `tests/unit/folio/test_folio_parts.py::test_a_merge_whose_checks_could_not_be_kept_is_not_written_down` | `merge-written-down-before-its-checks-are-kept` |
+| `keeps.seen-again` | `tests/unit/folio/test_folio_parts.py::test_a_merge_seen_again_is_settled_once` | `merge-settled-again` |
+| `keeps.end-in-one-transaction` | `tests/unit/folio/test_folio_runs.py::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look[locally]` | `run-written-merged-before-its-merge-is-settled` |
+| `keeps.end-healed` | `tests/unit/folio/test_folio_runs.py::test_a_merged_run_the_process_left_before_its_end_is_ended_at_the_next_pass` | `merged-run-left-landing` |
+| `keeps.github-from-the-pull-request` | `tests/unit/folio/test_folio_runs.py::test_a_pull_request_the_person_changed_and_merged_on_github_keeps_no_check` | `merged-pull-request-read-as-seen` |
+| `keeps.local-commits-of-the-run` | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_whatever_it_did[the-agent-amends-its-commit]` | `rewritten-version-merge-missed` |
+| `keeps.local-squash-or-rebase` | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged[squashed]` | `squash-merge-not-seen` |
+| `keeps.local-squash-or-rebase` | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_squashed_or_rebased_into_the_default_branch_is_merged[rebased]` | `rebase-merge-not-seen` |
+| `keeps.merged-in-not-the-runs` | `tests/unit/folio/test_folio_runs.py::test_a_default_branch_the_agent_brought_in_is_not_read_as_a_merge` | `branch-commits-read-as-the-runs` |
+| `keeps.two-local-merges-are-one` | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge` | `merge-that-came-with-another-settled` |
+| `keeps.undecided` | `tests/unit/folio/test_folio_runs.py::test_a_local_merge_git_cannot_decide_is_written_down_and_settles_nothing` | `undecided-merge-settled`, `undecided-merge-not-written-down` |
+| `keeps.older-pull-request` | `tests/unit/folio/test_folio_runs.py::test_an_older_pull_request_of_the_branch_is_not_read_as_a_merge_of_the_run` | `older-pull-request-read-as-a-merge-of-the-run` |
+| `keeps.moved-back` | `tests/unit/folio/test_folio_runs.py::test_a_default_branch_moved_back_is_not_read_as_a_merge` | `moved-back-base-read-as-a-merge` |
+| `keeps.unpublished-versions` | `tests/unit/folio/test_folio_runs.py::test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks[its-push-is-refused]` | `judge-keeps-only-the-newest-earlier-commit` |
+| `keeps.kept-ms` | `tests/unit/folio/test_folio_runs.py::test_a_kept_check_enters_the_learning_book_at_the_merge_that_kept_it` | `kept-check-dated-when-noted` |
+| `keeps.archived-stays` | `tests/unit/folio/test_folio_parts.py::test_an_archived_check_stays_archived_when_a_merged_change_passes_it_again` | `archived-check-revived-by-a-merge` |
+| `keeps.earlier-version-refused` | `tests/unit/folio/test_folio_runs.py::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge` | `check-kept-for-an-earlier-version` |
+| `keeps.earlier-version-sent-back` | `tests/unit/folio/test_folio_runs.py::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge[the-critic-objects]` | `proof-of-a-passed-version-kept` |
+| `keeps.adopted` | `tests/unit/folio/test_folio_runs.py::test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_merge` | `adopted-pull-request-keeps-what-it-named` |
+| `keeps.adopted-follow-up` | `tests/unit/folio/test_folio_runs.py::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not_kept` | `proof-of-another-commit-kept` |
+| `keeps.pushed-after` | `tests/unit/folio/test_folio_runs.py::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge` | `landed-pull-request-read-as-handed-over` |
+| `keeps.local-commit` | `tests/unit/folio/test_folio_runs.py::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge` | `merged-branch-read-as-handed-over` |
+| `keeps.corrected` | `tests/unit/folio/test_folio_runs.py::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge` | `corrected-merge-read-as-built` |
+| `keeps.active-keeps-folder` | `tests/unit/folio/test_folio_parts.py::test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge` | `active-check-moves-to-a-later-merge` |
+| `keeps.prompt-names-kept-checks` | `tests/unit/folio/test_folio_world_scenarios.py::test_the_prompt_names_the_checks_folio_keeps` | `kept-checks-not-in-the-prompt` |
+| `keeps.older-last-judgement` | `tests/unit/folio/test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did[the-whole-last-judgement]` | `unwritten-folder-dropped` |
+| `keeps.older-without-proved` | `tests/unit/folio/test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did[neither-what-passed-nor-its-folder]` | `unwritten-proof-keeps-nothing` |
+| `keeps.older-without-area` | `tests/unit/folio/test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did[what-passed-but-not-its-folder]` | `unwritten-folder-read-as-the-root` |
+| `keeps.older-without-commit` | `tests/unit/folio/test_folio_runs.py::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did[what-passed-but-not-on-which-commit]` | `proof-of-an-unwritten-commit-kept` |
+| `keeps.undated-kept-checks` | `tests/unit/folio/test_folio_parts.py::test_a_check_kept_without_a_date_is_dated_at_the_next_open` | `kept-checks-dated-only-when-the-column-is-added` |
+| `keeps.book-reads-undated` | none (the Learning Book reads it, outside `dodaios/folio/`, the only package the check plants into, so no mutant can be judged by its test: `tests/unit/learning_book/test_learning_book.py::test_a_folio_check_is_dated_by_the_merge_that_kept_it_or_else_when_it_was_noted` shows it) | none |
 
 ## The level
 
@@ -487,7 +655,11 @@ are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
 A goal's line says how it ended, once it has, and how much of its window is
 counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
 the newest row stands first, by that time. A check carries no time in the
-contract and stands last.
+contract and stands last: those in use, then those that wait for a merge (a
+candidate: a quiet icon of its own, "waits for a merge" instead of its tally,
+since it judged no change yet, and in its detail no tally and no folder it
+applies to), <!-- rule: record.candidate-waits -->
+then the archived ones. <!-- rule: record.archived-shown -->
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to
@@ -525,6 +697,13 @@ for a cell, as `standing: "losing"` or `standing: "resting"` (`Cell.standing`
 in `record.py`; `""` otherwise). The two never hold at once: a rest takes six
 runs without a clean merge, losing ground a clean one among the five before
 the newest. The page works neither out by itself.
+
+#### Rules and their guards
+
+| Rule | Test | Mutant |
+| --- | --- | --- |
+| `record.candidate-waits` | `tests/unit/folio/test_folio_runs.py::test_a_merged_run_keeps_its_check_for_the_next_change` | `candidate-shown-as-in-use` |
+| `record.archived-shown` | `tests/unit/folio/test_folio_runs.py::test_an_archived_check_stays_archived_on_the_page_in_the_book_and_at_a_merge` | `archived-check-shown-waiting` |
 
 ### A source rests
 
@@ -1042,7 +1221,10 @@ finished piece of work. It is all counting; no model is asked.
   work, by the moment it finished (a goal ended, a run was merged), not the
   moment it started.
 - **When**: at most one question in 7 days, counted from the moment the last
-  one was asked, answered or not. Never while the switch is off. Never while a
+  one was asked, answered or not. Two processes over the same file that ask at
+  the same moment ask once: the question is written by one statement that asks
+  only while none keeps it waiting, so the second asks nothing. Never while the
+  switch is off. Never while a
   run of a project Folio looks after waits for the person's review; a question
   that is already open is not shown then either. A run of a project that was
   switched off, is gone or is no longer active holds nothing back: the page no

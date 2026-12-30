@@ -115,7 +115,7 @@ class _Gate:
         self.events.append("fingerprints")
         return not self.differ, "busy_life:1:1\n--\nbusy_life:1:2"
 
-    def run_tests(self, mutant: check.Mutant | None, tests: Any) -> check.Outcome:
+    def run_tests(self, mutant: check.Mutant | None, tests: Any, unseen: Any) -> check.Outcome:
         if mutant is None:
             self.events.append("baseline")
             self.baseline = list(tests)
@@ -219,7 +219,8 @@ def test_the_folio_lane_follows_what_the_check_watches_and_nothing_else() -> Non
         expected = bool(check.watched(classify_changes._normalize(paths)))
         assert lanes["folio"] is expected, paths
     assert classify_changes.classify(["jarvis/folio/loop.py"])["folio"] is True
-    assert classify_changes.classify(["dodaios/core/config.py"])["folio"] is False
+    # Imported only inside a function by what the check runs: not watched (folio-verification.md).
+    assert classify_changes.classify(["dodaios/society/store.py"])["folio"] is False
     pipeline = classify_changes.classify(["scripts/ci/run_gates.py"])
     assert pipeline["python"] and pipeline["full"] and not pipeline["folio"]
     both = classify_changes.classify(["scripts/ci/run_gates.py", "tests/folio_world/truth.py"])

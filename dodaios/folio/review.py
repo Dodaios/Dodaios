@@ -14,8 +14,13 @@ For every run in ``review`` the loop looks again on each pass:
 * **A failing check on the pull request** goes back to the coding agent as a
   follow-up order, at most :data:`MAX_CI_FIXES` times.
 * **A local branch** (a project that is not on GitHub, or one the person
-  cannot push to): merged once it is an ancestor of the default branch,
-  closed when the branch is gone.
+  cannot push to): merged once the default branch holds its tip, as it is or
+  squashed or rebased (:func:`merged_locally`), closed when the branch is gone.
+
+Every merge of a run's commit is settled once, against that commit, by
+:func:`settle_merge`, whichever path sees it: a run can be merged more than once,
+when the person merges its pull request or its branch while a follow-up is being
+built and the follow-up becomes a change of its own.
 
 The person's actions on the page are here too: :func:`approve`,
 :func:`reject` and :func:`diff`. A request for changes is a follow-up order
@@ -25,6 +30,7 @@ the loop starts (``Folio.changes``).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 from typing import Any, Final
 
@@ -60,8 +66,11 @@ def ci_order(failing: tuple[str, ...]) -> str:
 # ------------------------------------------------------------------ settling
 
 
-async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -> None:
-    """The run reached its end: ``merged`` or ``closed``."""
+async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
+    """The run reached its end: ``merged`` (``head`` is the commit that was merged) or
+    ``closed``. A merge is *corrected* when ``head`` is not the commit Folio, or its agent,
+    handed over. It is settled, and the run written down merged, in one transaction
+    (:func:`settle_merge`); the rest follows (:func:`_end_merged`)."""
     store = deps.store
     proposal = store.proposal(run.proposal)
     if (
@@ -74,10 +83,38 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
         base = str(run.data.get("base") or "")
         landed = await asyncio.to_thread(gitcmd.out, ["rev-parse", f"refs/heads/{base}"], folder)
         store.save_run(run, merged_revision=landed)
-    store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
-        proved = [str(command) for command in run.data.get("proved") or []]
-        store.promote_checks(run.id, project=run.project, commands=proved)
+        handed = str(run.data.get("pr_head") or run.data.get("head") or "")
+        settle_merge(deps, run, head, ends=True, corrected=bool(handed) and head != handed)
+        await _end_merged(deps, run)
+        return
+    store.save_run(run, state=state, stage="done", corrected=False)
+    store.update_proposal(run.proposal, state="closed")
+    if proposal is not None:
+        store.add_lesson(run.project, f"{proposal.title}: closed without a merge", run=run.id)
+        established.record(store, run, proposal, end="closed")
+    builder._note(deps, run, "review", deps.say("journal.closed"))
+    await builder.cleanup(deps, run, force=True, remote=True)
+
+
+#: The runs whose end this process is going through now (:func:`_end_merged`).
+_ENDING: set[str] = set()
+
+
+async def _end_merged(deps: Deps, run: Run) -> None:
+    """What follows the merge that ended ``run``, once it is settled and the run written down
+    merged, still ``landing``: its proposal, lesson, journal line and cleanup, then
+    ``done``. A process that ends before this is through leaves the run so, and
+    :func:`watch` does it again at its next pass; never twice at once in one process, and
+    never for a run that is through."""
+    store = deps.store
+    now = store.run(run.id)
+    if run.id in _ENDING or now is None or (now.state, now.stage) != ("merged", "landing"):
+        return
+    _ENDING.add(run.id)
+    try:
+        proposal = store.proposal(run.proposal)
+        corrected = bool(run.data.get("corrected"))
         store.update_proposal(run.proposal, state="merged")
         if corrected and proposal is not None:
             store.add_lesson(
@@ -87,30 +124,69 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
             )
         key = "journal.merged_corrected" if corrected else "journal.merged"
         builder._note(deps, run, "review", deps.say(key))
-    else:
-        store.update_proposal(run.proposal, state="closed")
-        if proposal is not None:
-            store.add_lesson(run.project, f"{proposal.title}: closed without a merge", run=run.id)
-            established.record(store, run, proposal, end="closed")
-        builder._note(deps, run, "review", deps.say("journal.closed"))
-    await builder.cleanup(deps, run, force=state != "merged", remote=state != "merged")
+        await builder.cleanup(deps, run, force=False, remote=False)
+        store.save_run(run, stage="done")
+    finally:
+        _ENDING.discard(run.id)
+
+
+def settle_merge(
+    deps: Deps, run: Run, head: str, *, ends: bool = False, corrected: bool = False
+) -> bool:
+    """A merge of ``head``, a commit of ``run``, was seen: keep the checks the judge passed
+    on that very commit (:func:`_kept`), once. The only place a check is kept; every path
+    that sees a commit of a run merged comes here: the run's end (:func:`settle`), and a
+    merge the person made while a follow-up was built, which the follow-up's own pull
+    request (``builder._pull_for``) or the run's local branch (:func:`merged_locally`, at
+    :func:`_look_local` and :func:`merge_local`) shows. The store writes the merge down in
+    the transaction that keeps its checks, so a run merged twice keeps what each merged
+    commit passed, and a merge seen again, by a later pass or another process, keeps
+    nothing again. With ``ends`` the merge ends the run: the same transaction writes the
+    run down merged (``corrected`` when ``head`` is not the commit handed over), so a
+    failure leaves it in review for the next look to settle. True when this call settled
+    the merge."""
+    passed, area = _kept(run, head)
+    store = deps.store
+    settled = store.keep_merged(
+        run.id,
+        head,
+        project=run.project,
+        commands=passed,
+        trigger=area,
+        ends=run if ends else None,
+        corrected=corrected,
+    )
+    if settled:
+        logger.info("folio: run {} merged at {}: merge settled", run.id, head[:12])
+    return settled
+
+
+def _kept(run: Run, head: str) -> tuple[list[str] | None, str | None]:
+    """The checks a merge of ``head`` keeps, and the folder they guard from then on: what
+    the judge passed on that very commit (``proofs``), none when it never passed it. A run
+    judged before Folio wrote ``proofs`` down keeps what Folio kept then: ``None`` is the
+    candidates it named first, and no folder leaves each the folder it was noted for."""
+    proofs = run.data.get("proofs")
+    if proofs is not None:
+        proof = proofs.get(head, {"proved": [], "area": None})
+        return [str(command) for command in proof["proved"]], proof["area"]
+    proved = run.data.get("proved")
+    passed = None if proved is None else [str(command) for command in proved]
+    if passed and run.data.get("proved_on") != head:
+        passed = []  # it passed on another commit, or on one not written down: not this one
+    return passed, run.data.get("area")
 
 
 # ------------------------------------------------------------------ one look
 
 
 async def look(deps: Deps, run: Run) -> str:
-    """One look at a run in ``review``. Returns a follow-up order to start, or ``""``."""
-    if run.data.get("host") == "github" and run.data.get("pr"):
-        return await _look_pull(deps, run)
+    """One look at a run in ``review``. Returns a follow-up order to start, or ``""``. On
+    GitHub only the pull request says whether, and at which commit, it was merged."""
+    if run.data.get("host") == "github":
+        return await _look_pull(deps, run) if run.data.get("pr") else ""
     await _look_local(deps, run)
     return ""
-
-
-def _corrected(run: Run, pull: Any) -> bool:
-    """Was the pull request changed after Folio (or its agent) pushed it?"""
-    head = str(run.data.get("pr_head") or run.data.get("head") or "")
-    return bool(head) and pull.head_oid != head
 
 
 def refusal_reason(exc: Exception) -> str:
@@ -239,7 +315,7 @@ async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
     except Exception as exc:  # noqa: BLE001  # broad-except: a repository rule refuses: wait
         _note_refusal(deps, run, exc)
         return
-    await settle(deps, run, "merged", corrected=_corrected(run, pull))
+    await settle(deps, run, "merged", head=pull.head_oid)
 
 
 async def _look_pull(deps: Deps, run: Run) -> str:
@@ -249,7 +325,7 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     number = int((run.data.get("pr") or {}).get("number") or 0)
     pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
     if pull.state == "MERGED":
-        await settle(deps, run, "merged", corrected=_corrected(run, pull))
+        await settle(deps, run, "merged", head=pull.head_oid)
         return ""
     if pull.state == "CLOSED":
         await settle(deps, run, "closed")
@@ -273,8 +349,7 @@ async def _look_pull(deps: Deps, run: Run) -> str:
 
 
 async def _look_local(deps: Deps, run: Run) -> None:
-    folder = str(run.data.get("folder") or "")
-    branch, base = str(run.data.get("branch") or ""), str(run.data.get("base") or "")
+    folder, branch = str(run.data.get("folder") or ""), str(run.data.get("branch") or "")
     if not folder or not branch:
         return
     tip = await asyncio.to_thread(
@@ -283,14 +358,210 @@ async def _look_local(deps: Deps, run: Run) -> None:
     if not tip:
         await settle(deps, run, "closed")
         return
-    merged = await asyncio.to_thread(
-        gitcmd.git, ["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder
+    default = await asyncio.to_thread(
+        gitcmd.out, ["rev-parse", "--verify", "--quiet", _ref(run)], folder
     )
-    if merged.ok and tip != str(run.data.get("base_sha") or ""):
-        head = str(run.data.get("head") or "")
-        await settle(deps, run, "merged", corrected=bool(head) and tip != head)
-    elif run.mode >= 3:
+    seen = f"{default} {tip}"
+    if _LOOKED.get((folder, run.id)) != seen:  # else nothing moved, and nothing was merged
+        merged = await _settle_local(deps, run, tip)
+        if tip in merged:
+            await settle(deps, run, "merged", head=tip)
+            return
+        if not run.data.get("undecided"):
+            _LOOKED[(folder, run.id)] = seen
+    if run.mode >= 3:
         await land_local(deps, run)
+
+
+#: Per run's folder and id, the default branch's commit and the run branch's tip at the
+#: last look that decided everything: while neither moves, nothing can have been merged.
+_LOOKED: dict[tuple[str, str], str] = {}
+
+
+def _ref(run: Run) -> str:
+    return f"refs/heads/{run.data.get('base') or ''}"
+
+
+async def _settle_local(deps: Deps, run: Run, tip: str) -> list[str]:
+    """Settle the merges of the run's local branch :func:`merged_locally` finds, but for
+    ``tip``'s (that ends the run, :func:`settle`); write down what it could not decide.
+    Returns the merged commits."""
+    merged, undecided = await asyncio.to_thread(merged_locally, run, tip)
+    if undecided != run.data.get("undecided", []):
+        deps.store.save_run(run, undecided=undecided)
+        if undecided:
+            logger.info("folio: run {}: merge of {} undecided", run.id, ", ".join(undecided))
+    for commit in merged:
+        if commit != tip:  # the person merged it while a follow-up was built
+            settle_merge(deps, run, commit)
+    return merged
+
+
+def merged_locally(run: Run, tip: str) -> tuple[list[str], list[str]]:
+    """``(merged, undecided)``: the commits of the run's local branch, up to its ``tip``,
+    that the default branch holds, and those git could not decide.
+
+    The run's commits are :func:`_run_commits`. A commit is merged when the default branch
+    holds it (ancestry) or its change in another form, a squash or a rebase (:func:`_ways`).
+    One that another merged the same way holds (by ancestry, or both rebased) came with it:
+    two merges between two looks are one (:func:`_own_merges`). ``merged`` is in the order
+    the judge saw them, ``tip`` last. A commit that is gone, or whose change git cannot
+    compare, is undecided and never settled; when git cannot tell whether the default
+    branch holds one that exists, nothing is settled this time, and all are undecided."""
+    folder = str(run.data.get("folder") or "")
+    commits = _run_commits(run, tip)
+    default = gitcmd.out(["rev-parse", "--verify", "--quiet", _ref(run)], folder)
+    found = _ways(run, commits, default) if default else None
+    merged = None if found is None else _own_merges(folder, found[0])
+    if found is None or merged is None:
+        return [], commits  # git failed: whether one is merged, and what came with it, unknown
+    return sorted(merged, key=lambda commit: commit == tip), found[1]
+
+
+def _run_commits(run: Run, tip: str) -> list[str]:
+    """The run's commits, in the order the judge saw them: those the judge judged, passed or
+    not (``judgements``, ``proofs``), the one Folio handed over (``head``), and the branch's
+    ``tip`` when it is that commit or came after it (a commit of the person's own); never a
+    commit of the default branch the branch merged in."""
+    data = run.data
+    folder, start = str(data.get("folder") or ""), str(data.get("base_sha") or "")
+    handed = str(data.get("head") or "")
+    named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]
+    if handed and (tip == handed or _holds(folder, tip, handed)):
+        named.append(tip)
+    return [commit for commit in dict.fromkeys(named) if commit and commit != start]
+
+
+def _ways(run: Run, commits: list[str], default: str) -> tuple[dict[str, str], list[str]] | None:
+    """How the default branch holds each of ``commits`` it holds (``ancestry``, or by
+    :func:`_landed`), and the commits it cannot tell of (gone, or a patch unread); ``None``
+    when git fails on whether it holds one that exists."""
+    folder, start = str(run.data.get("folder") or ""), str(run.data.get("base_sha") or "")
+    how: dict[str, str] = {}
+    undecided: list[str] = []
+    theirs: list[set[str] | None] = []  # read once, when a commit is not held as it is
+    for commit in commits:
+        known = gitcmd.git(["cat-file", "-e", commit], folder)
+        held = _holds(folder, default, commit) if known.ok else False
+        if known.code not in (0, 1) or held is None:
+            return None
+        if held:
+            how[commit] = "ancestry"
+            continue
+        if known.ok and not theirs:
+            theirs.append(_patches_since(folder, default, start))
+        landed = _landed(folder, commit, default, theirs[0], list(how)) if known.ok else None
+        if landed is None:
+            undecided.append(commit)
+        elif landed:
+            how[commit] = landed
+    return how, undecided
+
+
+def _own_merges(folder: str, how: dict[str, str]) -> list[str] | None:
+    """The merged commits that came with no other (another merged the same way holds them,
+    by ancestry or both rebased; a squash comes with none); ``None`` when git failed."""
+    merged = []
+    for commit, way in how.items():
+        later = [other for other, kind in how.items() if other != commit and kind == way]
+        came = [_holds(folder, other, commit) for other in later if way != "squash"]
+        if None in came:
+            return None
+        if not any(came):
+            merged.append(commit)
+    return merged
+
+
+def _holds(folder: str, newer: str, older: str) -> bool | None:
+    """Does ``newer`` hold ``older`` (``older`` is its ancestor, or it)? ``None``: git failed."""
+    done = gitcmd.git(["merge-base", "--is-ancestor", older, newer], folder)
+    return None if done.code not in (0, 1) else done.ok
+
+
+#: The newest commits of the default branch the change of a commit is compared with.
+PATCHES_COMPARED: Final[int] = 1_000
+#: Patches read, by the commits they lie between (a commit never changes): each once.
+_PATCHES: dict[tuple[str, str], str] = {}
+_PATCHES_KEPT: Final[int] = 20_000
+
+
+def _patch(folder: str, start: str, end: str) -> str | None:
+    """The patch identity of what ``end`` changes against ``start``, as ``git patch-id``
+    reads it: the diff without its line numbers, ``index`` lines and whitespace, hashed;
+    ``""`` when it changes nothing, ``None`` when git cannot read it."""
+    if (start, end) in _PATCHES:
+        return _PATCHES[(start, end)]
+    done = gitcmd.git(
+        ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--binary"]
+        + [start, end, "--"],
+        folder,
+    )
+    if not done.ok:
+        return None
+    lines = (
+        "@@" if line.startswith("@@") else "".join(line.split())
+        for line in done.out.splitlines()
+        if not line.startswith("index ")
+    )
+    found = hashlib.sha256("\n".join(lines).encode()).hexdigest() if done.out else ""
+    if len(_PATCHES) >= _PATCHES_KEPT:
+        _PATCHES.clear()
+    _PATCHES[(start, end)] = found
+    return found
+
+
+def _rev_list(folder: str, *span: str, most: int = 0) -> list[tuple[str, list[str]]] | None:
+    """``(commit, parents)`` of ``rev-list span``, newest first; ``None`` when git failed."""
+    limit = [f"--max-count={most}"] if most else []
+    done = gitcmd.git(["rev-list", "--parents", *limit, *span], folder)
+    if not done.ok:
+        return None
+    return [(line.split()[0], line.split()[1:]) for line in done.out.splitlines() if line]
+
+
+def _patches_since(folder: str, default: str, start: str) -> set[str] | None:
+    """The patches of the default branch's own commits since the run's ``start`` (its
+    newest :data:`PATCHES_COMPARED`); ``None`` when git cannot read them, or there are more."""
+    commits = (
+        _rev_list(folder, default, "--not", start, most=PATCHES_COMPARED + 1) if start else None
+    )
+    if commits is None or len(commits) > PATCHES_COMPARED:
+        return None
+    patches = {
+        _patch(folder, parents[0], commit) for commit, parents in commits if len(parents) == 1
+    }
+    return None if None in patches else {str(patch) for patch in patches if patch}
+
+
+def _landed(
+    folder: str, commit: str, default: str, theirs: set[str] | None, since: list[str]
+) -> str | None:
+    """How the change of the run's branch up to ``commit`` landed on the default branch in
+    another form, by patch identity against ``theirs`` (:func:`_patches_since`): ``rebase``
+    (every commit of the branch's own up to it has one of the same patch there; a branch of
+    one commit squashed too), ``squash`` (one commit there changes what the branch changed
+    up to it, since it forked or since an earlier merged commit of the run, ``since``),
+    ``""`` for neither; ``None`` when git cannot tell."""
+    if theirs is None:
+        return None
+    if not theirs:
+        return ""
+    fork = gitcmd.git(["merge-base", commit, default], folder)
+    own = _rev_list(folder, commit, "--not", default)
+    if fork.code not in (0, 1) or own is None:
+        return None
+    patches = [_patch(folder, parents[0], one) for one, parents in own if len(parents) == 1]
+    if None in patches:
+        return None
+    if patches and all(patch in theirs for patch in patches):
+        return "rebase"
+    for start in dict.fromkeys([fork.out.strip()] * fork.ok + since):
+        squash = _patch(folder, start, commit)
+        if squash is None:
+            return None
+        if squash and squash in theirs:
+            return "squash"
+    return ""
 
 
 async def hold_building(deps: Deps, run: Run) -> None:
@@ -322,12 +593,14 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     """Merge the run's local branch into the default branch; False when git refused."""
     from dodaios.agentic_ide import git_ops
 
-    worktree = str(run.data.get("worktree") or "")
+    worktree, head = str(run.data.get("worktree") or ""), str(run.data.get("head") or "")
+    if head:  # an earlier version the person merged while a follow-up was built, first
+        await _settle_local(deps, run, head)
 
     def merge() -> None:
         if not worktree or not Path(worktree).is_dir():
             raise git_ops.GitError("the run's worktree is gone")
-        if gitcmd.out(["rev-parse", "HEAD"], worktree) != run.data.get("head"):
+        if gitcmd.out(["rev-parse", "HEAD"], worktree) != head:
             raise git_ops.GitError(deps.say("unmerged.not_shown"))
         git_ops.merge_back(worktree, into=str(run.data.get("base") or ""))
 
@@ -336,7 +609,7 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     except git_ops.GitError as exc:  # said on the page; the branch waits as it is
         _note_refusal(deps, run, exc)
         return False
-    await settle(deps, run, "merged")
+    await settle(deps, run, "merged", head=head)
     return True
 
 
@@ -383,8 +656,7 @@ async def approve(deps: Deps, run: Run, head: str = "") -> str:
         ready = pull.merge_state not in ("UNKNOWN", "DRAFT")
         if ready and (pull.passing or _no_ci(run, pull)):
             await asyncio.to_thread(host.merge, pull)
-            head = str(run.data.get("pr_head") or run.data.get("head") or "")
-            await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
+            await settle(deps, run, "merged", head=pull.head_oid)
             return ""
     except Exception as exc:  # noqa: BLE001  # broad-except: GitHub refused; the next pass tries again
         _note_refusal(deps, run, exc)
@@ -481,7 +753,14 @@ def diff(run: Run) -> dict[str, Any]:
 
 
 async def watch(deps: Deps) -> list[tuple[str, str]]:
-    """Look at every run in review. Returns ``(run id, follow-up order)`` to start."""
+    """Look at every run in review, and end every merged run still ``landing`` (the process
+    ended before :func:`_end_merged` was through). Returns ``(run id, follow-up order)`` to
+    start."""
+    for run in deps.store.runs(states=("merged",), stages=("landing",), limit=50):
+        try:
+            await _end_merged(deps, run)
+        except Exception:  # noqa: BLE001  # broad-except: the next pass tries again; the rest goes on
+            logger.opt(exception=True).info("folio: end of merged run {} failed", run.id)
     orders: list[tuple[str, str]] = []
     for run in deps.store.runs(states=("review",), limit=50):
         try:

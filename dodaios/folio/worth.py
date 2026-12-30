@@ -374,22 +374,32 @@ def _waiting_review(store: FolioStore, projects: Collection[str]) -> bool:
     return any(store.runs(project=key, states=("review",), limit=1) for key in projects)
 
 
+def _waits(now: int) -> tuple[str, tuple[int, ...]]:
+    """The clause of a question that keeps the next one waiting at ``now``, and its value:
+    one asked in the last :data:`WEEK_MS`, or one that is open."""
+    return "asked_ms > ? OR state = 'open'", (now - WEEK_MS,)
+
+
 def due(store: FolioStore, now: int) -> bool:
     """No question was asked in the last :data:`WEEK_MS`, and none is open."""
+    clause, args = _waits(now)
     conn, lock = _db(store)
     with lock:
         row = conn.execute(
-            "SELECT COUNT(*) FROM worth WHERE asked_ms > ? OR state = 'open'",
-            (now - WEEK_MS,),
+            f"SELECT COUNT(*) FROM worth WHERE {clause}",  # noqa: S608 - fixed clause
+            args,
         ).fetchone()
     return not (row and int(row[0]))
 
 
 def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question | None:
     """Write the question about ``chosen``; ``None`` when the switch went off since the pass
-    read it. The person's switch runs in a thread of its own and can land while the pass
-    reads the period, so it is read again under the store's lock, which writing it takes
-    too: either the question is written first and the switch ends it, or nothing is asked."""
+    read it, or another process over the same file asked meanwhile. The person's switch runs
+    in a thread of its own and can land while the pass reads the period, so it is read again
+    under the store's lock, which writing it takes too: either the question is written first
+    and the switch ends it, or nothing is asked. The write is one statement that asks only
+    while no question keeps it waiting (:func:`due`) and none was asked about this piece of
+    work: of two processes that ask at the same moment, the second asks nothing."""
     asked = Question(
         id=f"{chosen.about}-{chosen.ref}",
         project=chosen.project,
@@ -401,12 +411,14 @@ def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question | None:
         asked_ms=now,
         until_ms=now + OPEN_MS,
     )
+    clause, args = _waits(now)
     conn, lock = _db(store)
     with lock:
         if not asking(store):
             return None
         conn.execute(
-            f"INSERT INTO worth ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+            f"INSERT INTO worth ({_COLS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"  # noqa: S608 - fixed column list
+            f" WHERE NOT EXISTS (SELECT 1 FROM worth WHERE {clause} OR (about = ? AND ref = ?))",
             (
                 asked.id,
                 asked.project,
@@ -421,10 +433,14 @@ def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question | None:
                 asked.answer,
                 asked.note,
                 asked.closed_ms,
+                *args,
+                asked.about,
+                asked.ref,
             ),
         )
+        written = conn.execute("SELECT changes()").fetchone()[0]
         conn.commit()
-    return asked
+    return asked if written else None
 
 
 def step(

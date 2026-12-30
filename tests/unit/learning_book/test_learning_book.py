@@ -258,7 +258,7 @@ def folio_answer() -> dict[str, Any]:
                 "passes": 7,
                 "fails": 2,
                 "state": "active",
-                "created_ms": NOW - 7 * DAY,
+                "kept_ms": NOW - 7 * DAY,
             },
             {
                 "id": "k2",
@@ -268,7 +268,7 @@ def folio_answer() -> dict[str, Any]:
                 "passes": 0,
                 "fails": 0,
                 "state": "archived",
-                "created_ms": NOW - 8 * DAY,
+                "kept_ms": NOW - 8 * DAY,
             },
         ],
     }
@@ -390,6 +390,43 @@ def test_a_stopped_loop_reads_as_stopped_in_its_own_words() -> None:
     quiet = loops.self_build({"status": {"paused": False, "silent": True}, "builds": []})
     assert (quiet.state, quiet.reason) == ("running", "quiet_start")
     assert loops.memory({"running": False, "activity": []}).state == "stopped"
+
+
+def test_a_folio_check_no_merge_kept_yet_is_not_in_the_book() -> None:
+    """A candidate judges no change until a merged change passed it (docs/folio.md), so
+    nothing was learned yet: the book lists the checks a merge kept and those archived."""
+    answer = folio_answer()
+    answer["checks"].append(
+        {
+            "id": "k3",
+            "project": "p1",
+            "title": "",
+            "command": "pytest extra/test_extra.py",
+            "trigger": "extra/",
+            "passes": 0,  # a candidate judged no change: count_check counts only checks in use
+            "fails": 0,
+            "state": "candidate",
+            "kept_ms": 0,
+        }
+    )
+    states = {row["id"]: row["state"] for row in loops.folio(answer).entries}
+    assert states == {
+        "folio:lesson:7": "in_effect",
+        "folio:check:k1": "in_effect",
+        "folio:check:k2": "archived",
+    }
+
+
+def test_a_folio_check_is_dated_by_the_merge_that_kept_it_or_else_when_it_was_noted() -> None:
+    """A kept check is in effect from the merge that kept it (``kept_ms``), not from when a
+    run first named it; one kept before Folio wrote that down (``kept_ms`` 0) is dated when
+    it was noted, the only time there is for it."""
+    answer = folio_answer()
+    answer["checks"][0]["created_ms"] = NOW - 9 * DAY  # noted two days before its merge
+    answer["checks"][1].update(kept_ms=0, created_ms=NOW - 10 * DAY)
+    at = {row["id"]: row["at_ms"] for row in loops.folio(answer).entries}
+    assert at["folio:check:k1"] == NOW - 7 * DAY
+    assert at["folio:check:k2"] == NOW - 10 * DAY
 
 
 def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:

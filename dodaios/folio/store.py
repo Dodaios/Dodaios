@@ -31,7 +31,7 @@ import threading
 import time
 import uuid
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -125,7 +125,14 @@ CREATE TABLE IF NOT EXISTS checks (
     state      TEXT NOT NULL DEFAULT 'candidate',
     created_ms INTEGER NOT NULL,
     used_ms    INTEGER NOT NULL DEFAULT 0,
+    kept_ms    INTEGER NOT NULL DEFAULT 0,
     UNIQUE (project, command)
+);
+CREATE TABLE IF NOT EXISTS merges (
+    run   TEXT NOT NULL,
+    head  TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    PRIMARY KEY (run, head)
 );
 CREATE TABLE IF NOT EXISTS lessons (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -428,6 +435,8 @@ class Check:
     state: str = "candidate"
     created_ms: int = 0
     used_ms: int = 0
+    #: When a merge kept it (it is in effect from then on); 0 while it is a candidate.
+    kept_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,6 +531,9 @@ class FolioStore:
         self._add_run_level()
         self._add_run_ends()
         self._order_runs_project_by_id()
+        # Its UPDATE opens the transaction that the steps below share and the commit ends:
+        # so after the migrations of runs, each of which begins its own (_add_run_columns).
+        self._date_kept_checks()
         self._adopt_declined()
         self._adopt_crashed()
         self._adopt_goal_bets()
@@ -533,6 +545,19 @@ class FolioStore:
         for name, declared in _LESSON_ADDED.items():
             if name not in have:
                 self._conn.execute(f"ALTER TABLE lessons ADD COLUMN {name} {declared}")
+
+    def _date_kept_checks(self) -> None:
+        """A file from before Folio wrote down when a merge kept a check gets the column. A
+        check kept without that date (in such a file, or by an older version since) is dated
+        when it was noted, the only time the file holds for it. On every open, so a file
+        whose column was added and not yet filled (the process ended in between) is filled
+        the next time: a merge of this version dates every check it keeps."""
+        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(checks)")}
+        if "kept_ms" not in have:
+            self._conn.execute("ALTER TABLE checks ADD COLUMN kept_ms INTEGER NOT NULL DEFAULT 0")
+        self._conn.execute(
+            "UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate' AND kept_ms = 0"
+        )
 
     def _add_run_columns(self, declared: dict[str, str], fill: str | None = None) -> None:
         """A file from before runs held the columns ``declared`` gets them, and ``fill`` (SQL,
@@ -1081,13 +1106,18 @@ class FolioStore:
         *,
         project: str = "",
         states: tuple[str, ...] | list[str] | None = None,
+        stages: tuple[str, ...] = (),
         ids: Collection[str] = (),
         limit: int = 100,
         updated_after: int | None = None,
     ) -> list[Run]:
         """Runs, the last changed first (:func:`end_key`); only those named in ``ids`` when it
-        names any; with ``updated_after``, only those updated later."""
+        names any, and in one of ``stages`` when it names any; with ``updated_after``, only
+        those updated later."""
         where, args = _narrowed(project, states, ids)
+        if stages:
+            where.append(f"stage IN ({', '.join('?' for _ in stages)})")
+            args.extend(stages)
         if updated_after is not None:
             where.append("updated_ms > ?")
             args.append(updated_after)
@@ -1237,22 +1267,25 @@ class FolioStore:
         run.data.update(data)
         run.updated_ms = now_ms()
         with self._lock:
-            self._conn.execute(
-                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?,"
-                " corrected = ?, nudges = ? WHERE id = ?",
-                (
-                    run.state,
-                    run.stage,
-                    json.dumps(run.data),
-                    redact_secrets(run.note),
-                    run.updated_ms,
-                    int(corrected(run.data)),
-                    nudges(run.data),
-                    run.id,
-                ),
-            )
+            self._write_run(run)
             self._conn.commit()
         return run
+
+    def _write_run(self, run: Run) -> None:
+        self._conn.execute(
+            "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?,"
+            " corrected = ?, nudges = ? WHERE id = ?",
+            (
+                run.state,
+                run.stage,
+                json.dumps(run.data),
+                redact_secrets(run.note),
+                run.updated_ms,
+                int(corrected(run.data)),
+                nudges(run.data),
+                run.id,
+            ),
+        )
 
     def runs_since(self, since_ms: int, *, project: str = "") -> int:
         where = "started_ms >= ?" + (" AND project = ?" if project else "")
@@ -1299,6 +1332,7 @@ class FolioStore:
             state=str(row[8]),
             created_ms=int(row[9]),
             used_ms=int(row[10]),
+            kept_ms=int(row[11]),
         )
 
     def checks(self, project: str = "", *, states: tuple[str, ...] = ()) -> list[Check]:
@@ -1314,7 +1348,8 @@ class FolioStore:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, project, title, command, trigger, origin, passes, fails, state,"  # noqa: S608 - fixed columns, bound values
-                f" created_ms, used_ms FROM checks{clause} ORDER BY used_ms DESC, created_ms DESC",
+                f" created_ms, used_ms, kept_ms FROM checks{clause}"
+                " ORDER BY used_ms DESC, created_ms DESC",
                 args,
             ).fetchall()
         return [self._check(r) for r in rows]
@@ -1345,27 +1380,90 @@ class FolioStore:
             self._conn.execute("UPDATE checks SET state = ? WHERE id = ?", (state, check_id))
             self._conn.commit()
 
-    def promote_checks(
-        self, run_id: str, *, project: str = "", commands: Sequence[str] = ()
-    ) -> None:
-        """The run's change was merged: the commands that checked it are kept for reuse.
+    def keep_merged(
+        self,
+        run_id: str,
+        head: str,
+        *,
+        project: str = "",
+        commands: Sequence[str] | None = None,
+        trigger: str | None = None,
+        ends: Run | None = None,
+        corrected: bool = False,
+    ) -> bool:
+        """A merge of ``head``, a commit of the run, was seen: settle it, once.
 
-        Those are the candidates the run first named, and those of ``project`` whose
-        command is in ``commands`` (the ones that passed on the merged change, though
-        an earlier run of the project named them first).
+        The merge is written down (``merges``) in the transaction that keeps its checks, so
+        a later pass, or another process that sees the same merge, keeps nothing again; two
+        that see it at the same moment wait for each other (``BEGIN IMMEDIATE``) and the
+        second finds it written down. Returns whether this call settled it. A run merged
+        twice (its pull request while a follow-up was built, then the follow-up's) is
+        settled once for each commit (``review.settle_merge``, the only caller).
+
+        ``commands`` are the ``CHECK:`` commands that passed on the merged commit (the
+        judgements of that very commit, ``checks.proved``; none when the judge never passed
+        it, ``review._kept``), stored for ``project`` by whichever run named them first.
+        Only those: a command the run named for an earlier version of its change, which
+        that version passed and a later one failed or left out, proved nothing about the
+        change that was merged. ``None`` (a run judged before Folio wrote them down) keeps
+        the candidates the run itself named, as Folio did then.
+
+        ``trigger`` is the folder the merged change lived in (``checks.area``; ``""`` is
+        the project's root); every check kept here guards that folder from then on. A
+        candidate carries the folder of the change it first passed, which may be a change
+        that was never merged and lay elsewhere: that proved nothing about its folder.
+        ``None`` (a run judged before Folio wrote the folder down) leaves the folder as it
+        was noted. A check that is kept already keeps its folder, and an archived one stays
+        archived. Each check kept here is dated now (``kept_ms``): it is in effect from the
+        merge on, not from when it was noted.
+
+        ``ends`` is the run when this merge ends it: the same transaction writes it down
+        ``merged`` and still ``landing`` (with ``corrected``), also when the merge was
+        settled already, and ``ends`` takes that on once it is committed. Then a failure
+        leaves the run in review, merge and checks unwritten, and the next look settles it.
         """
-        named = list(dict.fromkeys(commands)) if project else []
-        where = "origin = ?"
-        args: list[Any] = [run_id]
-        if named:
-            where += f" OR (project = ? AND command IN ({', '.join('?' for _ in named)}))"
-            args += [project, *named]
+        where, args = "origin = ?", [run_id]
+        if commands is not None:
+            named = list(dict.fromkeys(commands)) if project else []
+            where = f"project = ? AND command IN ({', '.join('?' for _ in named)})"
+            args = [project, *named]
+        # In effect from this merge on: the Learning Book dates the check from here.
+        kept = "state = 'active', kept_ms = ?"
+        values: list[Any] = [now_ms()]
+        if trigger is not None:
+            kept += ", trigger = ?"
+            values.append(trigger)
+        ended = None
+        if ends is not None:
+            data = {**ends.data, "corrected": corrected}
+            ended = replace(ends, state="merged", stage="landing", data=data, updated_ms=now_ms())
+        # The connection commits the transaction, or rolls all of it back on any error:
+        # then nothing of the merge is written, nor the run's end.
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            settled = self._conn.execute(
+                "INSERT OR IGNORE INTO merges (run, head, at_ms) VALUES (?, ?, ?)",
+                (run_id, head, now_ms()),
+            ).rowcount
+            if settled:
+                self._conn.execute(
+                    f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                    [*values, *args],
+                )
+            if ended is not None:
+                self._write_run(ended)
+        if ends is not None and ended is not None:
+            ends.state, ends.stage, ends.data = ended.state, ended.stage, ended.data
+            ends.updated_ms = ended.updated_ms
+        return bool(settled)
+
+    def merges(self, run_id: str) -> list[str]:
+        """The commits of the run whose merge was settled, in the order they were."""
         with self._lock:
-            self._conn.execute(
-                f"UPDATE checks SET state = 'active' WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
-                args,
-            )
-            self._conn.commit()
+            rows = self._conn.execute(
+                "SELECT head FROM merges WHERE run = ? ORDER BY at_ms, rowid", (run_id,)
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     # ------------------------------------------------------------ rests
 
