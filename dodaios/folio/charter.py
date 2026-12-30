@@ -41,7 +41,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
@@ -404,6 +404,23 @@ def bars_by(line: str, name: str) -> str:
         elif not word.isnumeric() and word not in _FUNCTION_WORDS and word in words:
             return word
     return ""
+
+
+#: The lists of a charter whose whole meaning is a no: they bar what they name. No list
+#: allows anything: the person does.
+BARRING: Final[tuple[str, ...]] = ("limits", "not")
+
+
+def bar(services: Iterable[Any], in_force: Mapping[str, list[str]] | None) -> dict[str, str]:
+    """The first line of a hard limit or of the "not" list that bars one of ``services``,
+    ``{service, section, line, word}`` (``word``: :func:`bars_by`); ``{}`` when none does."""
+    barring = [(name, line) for name in BARRING for line in (in_force or {}).get(name) or []]
+    for service in map(str, services):
+        for section, line in barring:
+            word = bars_by(line, service)
+            if word:
+                return {"service": service, "section": section, "line": line, "word": word}
+    return {}
 
 
 # ------------------------------------------------------------------ the files

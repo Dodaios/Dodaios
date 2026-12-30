@@ -907,7 +907,7 @@ sentence of the charter means, so no wording of it is ever taken for a yes. <!--
   articles, prepositions and conjunctions of the supported languages), or
   holds anywhere a run of two or more Chinese, Japanese or Korean characters
   of the name. "Never Redis." bars "Redis server", "Redis 7", "Redis (cache)",
-  "a Redis instance" and "Amazon ElastiCache for Redis"; "Kein Redis." bars
+  "a Redis instance" and "Amazon ElastiCache for Redis"; "Kein Redis." bars <!-- i18n-allow: a German limit quoted -->
   "Redis-Server"; "不使用 PostgreSQL。" bars "PostgreSQL server"; "Keep 7
   days." bars no "Redis 7". <!-- rule: bets.bar-by-a-word --> A word may bar more than its line meant ("Never
   Google Analytics." bars "Google Cloud Storage"): that is the safe side, so

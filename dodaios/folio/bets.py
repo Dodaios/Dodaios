@@ -250,6 +250,8 @@ _READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
 _LEFT: set[str] = set()
 
 Say = Callable[..., str]
+#: The charter in force, its lines per list (``charter.in_force``), ``None`` without one.
+InForce = Mapping[str, list[str]] | None
 
 
 class Refused(BuildError):
@@ -261,9 +263,8 @@ class Moved(Refused):
 
 
 class Barred(Refused):
-    """A hard limit or a "not" line bars a service the case needs (``bet_crosses_limit``).
-    ``barred`` says which and why: ``{service, section, line, word}``, the line as the
-    charter holds it and the word of the service it names (:func:`bar`)."""
+    """A hard limit or a "not" line bars a service the case needs (``bet_crosses_limit``);
+    ``barred`` names the service, the line and the word that bars it (``charter.bar``)."""
 
     def __init__(self, barred: Mapping[str, str]) -> None:
         super().__init__("bet_crosses_limit")
@@ -383,51 +384,32 @@ def check_case(title: Any, raw: Mapping[str, Any]) -> tuple[str, dict[str, Any],
     return name, case, check_measure(raw.get("measure"))
 
 
-#: The lists of a charter whose whole meaning is a no: they bar what they name. The other
-#: lists can allow it.
-_BARRING: Final[tuple[str, ...]] = ("limits", "not")
-
-
 def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> str:
     """Why the charter stops a case that needs a service or server, ``""`` when it does not.
 
     The charter bars, the person allows: nothing reads what a sentence means. Without a
     confirmed charter a case that names a service cannot pass its case stage
     (``bet_needs_charter``). A hard limit or a "not" line that names a service, or a word of
-    its name, bars the case (``bet_crosses_limit``, :func:`bar`), whatever else it says. No
-    line is a yes, whatever it says: a service the charter does not bar is allowed only by
-    the person's go (:func:`allow`).
+    its name, bars the case (``bet_crosses_limit``, ``charter.bar``), whatever else it says.
+    No line is a yes, whatever it says: a service the charter does not bar is allowed only
+    by the person's go (:func:`allow`).
     """
     if not case.get("services"):
         return ""
     if in_force is None:
         return "bet_needs_charter"
-    return "bet_crosses_limit" if bar(case, in_force) else ""
+    return "bet_crosses_limit" if charter.bar(case["services"], in_force) else ""
 
 
-def bar(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> dict[str, str]:
-    """The first line of a hard limit or of the "not" list that bars a service the case
-    needs, ``{service, section, line, word}`` (``word``: :func:`charter.bars_by`); ``{}``
-    when none does."""
-    services = [str(s) for s in case.get("services") or []]
-    barring = [(name, line) for name in _BARRING for line in (in_force or {}).get(name) or []]
-    for service in services:
-        for section, line in barring:
-            word = charter.bars_by(line, service)
-            if word:
-                return {"service": service, "section": section, "line": line, "word": word}
-    return {}
-
-
-def _charter_check(
-    case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None, *, passed: bool
-) -> None:
+def _charter_check(case: Mapping[str, Any], in_force: InForce, *, passed: bool) -> None:
     """:class:`Refused` when the charter stops the case. A case that waits may wait for a
     charter; only a limit that bars it refuses it (:class:`Barred`, naming the line and the
     word). From the go at the case on (``passed``), everything :func:`charter_refusal` says."""
     refusal = charter_refusal(case, in_force)
     if refusal and (passed or refusal == "bet_crosses_limit"):
-        raise Barred(bar(case, in_force)) if refusal == "bet_crosses_limit" else Refused(refusal)
+        if refusal == "bet_crosses_limit":
+            raise Barred(charter.bar(case["services"], in_force))
+        raise Refused(refusal)
 
 
 def services_shown(bet: Bet, in_force: Mapping[str, list[str]] | None) -> list[dict[str, Any]]:
@@ -442,12 +424,12 @@ def services_shown(bet: Bet, in_force: Mapping[str, list[str]] | None) -> list[d
         lines: list[dict[str, str]] = []
         for section, held in (in_force or {}).items():
             for line in held:
-                word = charter.bars_by(line, name) if section in _BARRING else ""
+                word = charter.bars_by(line, name) if section in charter.BARRING else ""
                 if word:
                     lines.append({"section": section, "text": line, "word": word})
                 elif charter.names(line, name):
                     lines.append({"section": section, "text": line})
-        bars = any(line["section"] in _BARRING for line in lines)
+        bars = any(line["section"] in charter.BARRING for line in lines)
         shown.append({"name": name, "lines": lines, "bars": bars, "allowed": name in allowed})
     return shown
 
@@ -1220,21 +1202,14 @@ def _removed(bet: Bet, run: Run | None) -> dict[str, Any]:
 
 
 def restore(
-    store: FolioStore,
-    bet_id: str,
-    *,
-    say: Say,
-    in_force: Mapping[str, list[str]] | None = None,
-    stamp: int = 0,
+    store: FolioStore, bet_id: str, *, say: Say, in_force: InForce = None, stamp: int = 0
 ) -> Bet:
     """The person takes a removal back. Not started yet: it is withdrawn and the bet is kept.
     Merged (whether or not a pass has seen it yet): a restore that reverts its commits is
     queued, unless another bet of the project is past its case (``bet_one_at_a_time``).
     While the removal runs or waits in review, the person stops or rejects that run instead
-    (``bet_removal_running``). The charter in force bars the undo as it bars a go: a hard
-    limit or a "not" line that now names a service of the case refuses it
-    (``bet_crosses_limit``) and the bet stays as it is; its services need no new go, the
-    person's goes allowed them and a case does not change from its trial on."""
+    (``bet_removal_running``). The charter in force bars it as it bars a go (the bet stays
+    as it is); its services need no new go, the person's goes allowed them."""
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:

@@ -2177,9 +2177,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-first-service-barred-only",
         "bets",
-        "bets.py",
-        "    for service in services:\n        for section, line in barring:\n",
-        "    for service in services[:1]:\n        for section, line in barring:\n",
+        "charter.py",
+        "    for service in map(str, services):\n",
+        "    for service in list(map(str, services))[:1]:\n",
         (f"{_BETS}::test_every_service_needs_the_persons_go_and_any_bar_refuses",),
         "a limit that names any service of the case refuses it",
     ),
@@ -2713,9 +2713,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-bar-from-any-list",
         "bets",
-        "bets.py",
-        "    barring = [(name, line) for name in _BARRING for line in (in_force or {}).get(name) o"
-        "r []]\n",
+        "charter.py",
+        "    barring = [(name, line) for name in BARRING for line in (in_force or {}).get(name) or"
+        " []]\n",
         "    barring = [(name, line) for name, held in (in_force or {}).items() for line in held]"
         "\n",
         (f"{_BETS}::test_no_line_of_the_charter_allows_a_service_and_only_a_limit_bars_it",),
@@ -2724,9 +2724,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bet-charter-no-bar-from-not",
         "bets",
-        "bets.py",
-        '_BARRING: Final[tuple[str, ...]] = ("limits", "not")\n',
-        '_BARRING: Final[tuple[str, ...]] = ("limits",)\n',
+        "charter.py",
+        'BARRING: Final[tuple[str, ...]] = ("limits", "not")\n',
+        'BARRING: Final[tuple[str, ...]] = ("limits",)\n',
         (
             f"{_BETS}::test_no_line_of_the_charter_allows_a_service_and_only_a_limit_bars_it",
             f"{_BETS}::test_a_service_needs_the_charter_and_a_limit_that_names_it_refuses",
@@ -2981,7 +2981,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-page-shows-no-bar",
         "bets",
         "bets.py",
-        '        bars = any(line["section"] in _BARRING for line in lines)\n',
+        '        bars = any(line["section"] in charter.BARRING for line in lines)\n',
         "        bars = False\n",
         (f"{_BETS}::test_the_page_shows_a_bar_the_charter_gained_after_the_case",),
         "the page shows that a limit or a not line bars a service",
