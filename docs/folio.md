@@ -972,16 +972,19 @@ force for nothing.
   are shown only in `GET /api/folio`, for the 20 lessons archived last: the
   page leaves them out, and the learning book marks them archived without the
   counts (it reads the 50 archived last next to its newest 200).
-- When every later run of its cell is shown a lesson, its *without* side stays
-  the runs from before it, and a short history cannot outweigh the halving
-  bars: the chance of the split levels off while each look's bar keeps
-  halving. In the world `planted_lessons` (seeds 1 to 20) the misleading note
-  is archived in 9 of the 20 worlds and the good note in none; in the other 11
-  the note's cell had 14 to 46 runs before it (seed 2: 25 of 128 against 8 of
-  17 at the fifth look, about 1 in 60 against a bar of 1 in 640). No rule that
-  keeps a lesson's whole life under 1 in 20 archives it from those counts.
-  Nothing yet holds a lesson back from some runs of its cell to give it runs
-  to be compared with.
+- A lesson whose runs are few is slow to judge: the bar halves at each look,
+  and a short world or a short history gives few runs to pass it. In the
+  world `planted_lessons` (seeds 1 to 20, with the choice of #2346) the
+  misleading note is archived in 6 of the 20, at its first or second look,
+  and the good note in none. In the other 14 the note has 22 to 61 runs with
+  it by the end, so it reaches its second or third look and no further, and
+  its runs without it are few (seed 1: 1 of 16 against 5 of 12 at the second
+  look, about 1 in 28 against a bar of 1 in 80). Judged after every run
+  against 1 in 20, as before, it was archived in 13; that rule also archived
+  a lesson that makes no difference 3 to 6 times as often as promised. When
+  every later run of a lesson's cell holds it, its *without* side stays the
+  runs from before it. Nothing yet holds a lesson back from some runs of its
+  cell to give it runs to be compared with.
 
 ## Tests
 
