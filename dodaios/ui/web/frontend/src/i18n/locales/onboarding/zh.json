@@ -27,6 +27,8 @@
       "waiting": "正在等待…",
       "signed_in": "已登录",
       "signed_in_as": "已登录为 {account}",
+      "found_login": "已在此电脑上登录",
+      "add_login": "添加",
       "key_saved": "API 密钥已保存",
       "plans_or_key": "{plans}，或 API 密钥",
       "key_only": "API 密钥",

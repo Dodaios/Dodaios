@@ -75,6 +75,9 @@ export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
 export const NETWORK_WAITING_KIND = "network_waiting";
 export const NETWORK_RESUMED_KIND = "network_resumed";
 
+/** The agent's own voice mode could not be started for the thread (`thread_voice.py`). */
+export const VOICE_FAILED_KIND = "voice_failed";
+
 /**
  * Drop notices that belong outside the thread transcript.
  * Queued follow-ups live exclusively in the composer's QueuedMessages tray.
@@ -95,7 +98,15 @@ export function quietNoticeLine(item: NoticeItem): ReactElement | null {
   if (item.kind === NETWORK_WAITING_KIND || item.kind === NETWORK_RESUMED_KIND) {
     return <NetworkResumeLine item={item} />;
   }
+  if (item.kind === VOICE_FAILED_KIND) return <VoiceFailedLine item={item} />;
   return null;
+}
+
+function VoiceFailedLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  return <p data-testid="thread-voice-failed" role="note" className="py-1 text-center text-xs text-muted-foreground">
+    {fill(t("ide_threads.voice.failed"), { reason: item.text })}
+  </p>;
 }
 
 /** Quiet divider line showing that the conversation (and optionally files) reverted to a checkpoint. */

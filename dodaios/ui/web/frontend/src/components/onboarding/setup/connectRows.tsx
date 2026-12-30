@@ -6,6 +6,7 @@ import { ApiKeyForm } from "@/components/ApiKeyForm";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { CliVersion } from "./cliAccounts";
 import { cliState, type CliState, type DiscoveredCli } from "./connectDetection";
 
 export function ReadyMark() {
@@ -97,11 +98,13 @@ function cliDetail(cli: DiscoveredCli, state: CliState, t: (key: string) => stri
  */
 export function DiscoveredCliRow({
   cli,
+  version,
   selected,
   onSelect,
   onCheckAgain,
 }: {
   cli: DiscoveredCli;
+  version?: string;
   /** The person chose it although its login cannot be checked. */
   selected: boolean;
   onSelect: () => void;
@@ -119,7 +122,10 @@ export function DiscoveredCliRow({
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <AgentMark agent={cli.agent} label={cli.label} logoUrl={cli.logoUrl} variant="plain" size="md" />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">{cli.label}</p>
+          <p className="text-sm font-medium text-foreground">
+            {cli.label}
+            <CliVersion version={version} />
+          </p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{cliDetail(cli, state, t)}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

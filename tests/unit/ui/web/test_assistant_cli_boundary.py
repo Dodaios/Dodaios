@@ -226,6 +226,7 @@ ASKS_FIRST = {
     ("POST", "/api/codex/logout"),
     ("PUT", "/api/agent-chat/selection"),
     ("POST", f"{_CHAT}/siblings"),  # one more agent, perhaps with a wider mode than picked
+    ("POST", f"{_CHAT}/open-in-app"),  # goes on without the limits it has here
     ("PUT", "/api/memory/vault/items/{memory_id}/sensitive"),  # outranks the learning review
     ("POST", f"{_CHAT}/messages"),  # starts a turn there, with that chat's rights
     ("POST", f"{_CHAT}/queue/resume"),
@@ -257,6 +258,10 @@ NEVER_OFFERED = {
     ("PATCH", "/api/agent-chat/lead/standing/{standing_id}"),
     ("POST", "/api/agent-chat/lead/standing/{standing_id}/{action}"),
     ("PATCH", f"{_CHAT}/queue/{{queue_id}}"),  # the words of the person's own message
+    ("POST", f"{_CHAT}/cli-voice"),  # opens their microphone; docs/agentic-ide-threads.md
+    ("POST", f"{_CHAT}/cli-voice/{{button}}"),
+    ("POST", f"{_CHAT}/cli-voice-message"),  # typed there, it is the person's word
+    ("POST", f"{_IDE}/terminals/{{name}}/cli-voice"),
     ("PATCH", "/api/society/browser/profiles/{profile_id}"),  # docs/browser-profiles.md
     ("PUT", "/api/society/browser/profiles/{profile_id}/sharing"),
     ("PUT", "/api/society/agents/{agent_id}/browser/profile"),
