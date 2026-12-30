@@ -7038,7 +7038,13 @@ class Outcome:
     failed: str
     #: The first line pytest marked ``E`` for the failure: how the harness saw the fault.
     seen: str
-    tail: str
+    #: Everything the run printed.
+    output: str
+
+    @property
+    def tail(self) -> str:
+        """The end of :attr:`output`: what the report shows for a mutant not killed."""
+        return self.output[-3000:]
 
 
 def _env(hash_seed: str) -> dict[str, str]:
@@ -7092,7 +7098,7 @@ def run_tests(mutant: Mutant | None, tests: Sequence[str], unseen: Path) -> Outc
         time.monotonic() - started,
         found[0] if found else "",
         seen[0].strip()[:90] if seen else "",
-        output[-3000:],
+        output,
     )
 
 
@@ -7246,7 +7252,7 @@ def main(argv: list[str] | None = None) -> int:
         unseen = unseen_file(gate, Path(tmp))
         clean = run_tests(None, tests, unseen)
         if clean.code != 0:
-            print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.tail}")
+            print(f"the harness is red without a mutant (exit {clean.code}):\n{clean.output}")
             print(f"(a test here can import only what CI's step {GATE_STEP!r} installs)")
             return 1
         print(

@@ -147,6 +147,23 @@ def test_a_change_to_what_ci_installs_for_the_gate_runs_it(
     assert "skipped" in capsys.readouterr().out
 
 
+def test_a_red_baseline_prints_everything_its_run_printed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The cause of a red baseline is often near the start of its run (a traceback while
+    the guarding tests load, say ``database is locked``), so the gate prints the whole run
+    to the job log, not only the end a mutant that was not killed gets."""
+    printed = "the cause, at the start of the run\n" + "a later line\n" * 1000
+
+    def run(args: list[str], hash_seed: str = "0") -> tuple[int, str]:
+        return (0, "busy_life:1:1\n") if args == ["--fingerprint"] else (1, printed)
+
+    monkeypatch.setattr(check, "_call", run)
+    assert check.main(["--always"]) == 1
+    assert len(check.Outcome("", 1, 0.0, "", "", printed).tail) < len(printed)
+    assert f"the harness is red without a mutant (exit 1):\n{printed}" in capsys.readouterr().out
+
+
 def test_every_file_the_gate_step_installs_with_is_watched() -> None:
     """The gate's install step (:data:`GATE_STEP`) uses a local action, the action runs a
     script, and that script imports another: each decides what the folio-mutants job
