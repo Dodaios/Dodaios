@@ -8,13 +8,13 @@ environment did that program and those above it start, and which of them did the
 for an agent. The last it remembers itself (:func:`remember`): a program can take the place of
 the shell the app started, without its environment, and not every system shows that.
 
-The processes that hold the app's terminals and turns look the same way who connects
-(:func:`an_agents`), so this module loads next to nothing.
+The processes that hold the app's terminals and turns look the same way who connects, so this
+module loads next to nothing; they take nobody they do not find (:func:`an_agents`).
 
 What stays unseen: a program that was started without the variable and whose own parents have
 ended, so that nothing leads from it to one that has it, and one that hides from its own
 account while one of the person's hides there too. Whoever is not seen counts as the person,
-as if nobody had looked.
+as if nobody had looked, except by a host on a system that lists connections.
 """
 
 from __future__ import annotations
@@ -234,15 +234,44 @@ def told_to(scope: Mapping[str, Any]) -> list[Mapping[str, str]] | None:
 
 
 def an_agents(line: Any) -> bool:
-    """For a host: whether the program at the other end of ``line`` is an agent's, or did not
-    stay to be looked at. Blocking."""
+    """For a host: whether the program at the other end of ``line`` may be an agent's.
+
+    Only a program that is found, and that still runs once what it and those above it were
+    started with has been read, is taken for the person's. One that did not stay to be looked
+    at, or that the system lists without naming it, is not. Where the system lists no
+    connections at all, nobody can be looked at. Blocking.
+    """
+    import psutil
+
     ends = {PEER_SCOPE_KEY: line.get_extra_info("peername")}
     try:
-        told = told_to({**ends, "server": line.get_extra_info("sockname")})
+        pid = program_of({**ends, "server": line.get_extra_info("sockname")})
     except Exception:  # broad-except: a system nobody tried must not lock the app out
         logging.getLogger(__name__).warning("the program behind a line is unknown", exc_info=True)
         return False
-    return told is None or any(map(told_by, told))
+    if pid is None:
+        return _lists_connections()
+    if pid == GONE:
+        return True
+    try:
+        program = psutil.Process(pid)
+        told = environments(pid, stop=os.getpid())
+        return any(map(told_by, told)) or not program.is_running()
+    except psutil.Error:  # it ended before it could be looked at
+        return True
+
+
+def _lists_connections() -> bool:
+    """Whether this system lists the connections of the programs it shows this one."""
+    import psutil
+
+    try:
+        psutil.net_connections("tcp")
+    except psutil.AccessDenied:  # macOS, program by program
+        return True
+    except (OSError, RuntimeError):  # no such table on this system
+        return False
+    return True
 
 
 def _hidden(client: _End, server: _End) -> list[int]:

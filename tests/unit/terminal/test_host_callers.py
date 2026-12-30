@@ -15,8 +15,10 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import psutil
 import pytest
 
 from dodaios.agent_chat import turn_host, turn_host_client
@@ -83,9 +85,6 @@ async def test_an_agents_program_does_not_get_the_terminals_and_the_turns(host: 
 
 
 @pytest.mark.usefixtures("environments_are_shown")
-@pytest.mark.skipif(
-    sys.platform == "darwin", reason="macOS lists no connection that its program has closed"
-)
 async def test_one_that_does_not_wait_gets_nothing_done(host: Any) -> None:
     hasty = _HELLO.replace("said = line.makefile().readline()", """
     line.sendall(b'{"op": "list"}\\n'); said = ""
@@ -99,6 +98,68 @@ async def test_one_that_does_not_wait_gets_nothing_done(host: Any) -> None:
     await _run(host, hasty, **AGENT)
     await _run(host, **AGENT)  # by then the first has been looked at
     assert not handled
+
+
+async def _asks(host: Any, listed: Any) -> bool:
+    """Whether the host answers a hello and a request that stay on the line, where the system
+    lists that line as ``listed(here, there)`` says."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", host.port)
+    listed(writer.get_extra_info("sockname")[:2], writer.get_extra_info("peername")[:2])
+    hello = {"op": "hello", "token": TOKEN, "proto": 1, "rid": 0}
+    writer.write(json.dumps(hello).encode() + b'\n{"op": "list"}\n')
+    try:
+        return bool(await asyncio.wait_for(reader.readline(), 30))
+    finally:
+        writer.close()
+
+
+@pytest.mark.parametrize(
+    "leaves", ["after it closed", "before it is named", "while it is looked at"]
+)
+async def test_one_the_host_cannot_find_gets_nothing_done(
+    host: Any, monkeypatch: pytest.MonkeyPatch, leaves: str
+) -> None:
+    """The system lists the line as closed, or still open under a program that has ended, or
+    the program ends while the host reads what it was started with."""
+    handled: list[Any] = []
+
+    async def handle(_client: Any, frame: Any) -> None:
+        handled.append(frame)
+
+    host._handle = handle
+    monkeypatch.setattr(calling_program, "_CALLED", [])
+    with _waits() as program:
+        if leaves != "while it is looked at":
+            program.kill()
+            program.wait()
+        else:
+            before = calling_program.environments
+
+            def ends_meanwhile(pid: int, **how: Any) -> Any:
+                program.kill()
+                program.wait()
+                return before(pid, **how)
+
+            monkeypatch.setattr(calling_program, "environments", ends_meanwhile)
+
+        def listed(here: tuple[str, int], there: tuple[str, int]) -> None:
+            status = "FIN_WAIT2" if leaves == "after it closed" else "ESTABLISHED"
+            line = SimpleNamespace(laddr=here, raddr=there, status=status, pid=program.pid)
+            monkeypatch.setattr(psutil, "net_connections", lambda kind: [line])
+
+        assert not await _asks(host, listed)
+    assert not handled
+
+
+async def test_where_the_system_lists_no_connections_nobody_is_looked_at(
+    host: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_table(kind: str) -> list[Any]:
+        raise NotImplementedError(kind)
+
+    monkeypatch.setattr(calling_program, "_CALLED", [])
+    monkeypatch.setattr(psutil, "net_connections", no_table)
+    assert await _asks(host, lambda here, there: None)
 
 
 @contextmanager
