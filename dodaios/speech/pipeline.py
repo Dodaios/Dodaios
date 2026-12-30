@@ -405,6 +405,12 @@ def _feed_live_mic_level(chunk: AudioChunk) -> None:
         mic_level.feed(float(np.sqrt(np.mean(np.square(samples)))))
 
 
+def _feed_waiting_mic_level(chunk: AudioChunk, *, candidate: bool) -> None:
+    """The level while waiting for the wake word: for a ``candidate``, or an agent's call."""
+    if candidate or mic_level.watched():
+        _feed_live_mic_level(chunk)
+
+
 class _ChunkSource(Protocol):
     """Anything one lane can drain audio frames from.
 

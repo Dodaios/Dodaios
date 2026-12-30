@@ -117,6 +117,13 @@ A line in the pane shows what happened to the instruction:
 **Prompt history** in the pane's menu keeps every instruction word for word, on this
 computer.
 
+### Talk to an Agent in Its Pane
+
+A pane whose CLI has a voice mode of its own shows a sound-wave button in its title bar. It
+starts that voice mode in the pane. A second press ends it; Claude Code then sends what you
+dictated. If the button reports that the input box is not empty, send or clear its text
+first. [Agentic IDE](agentic-ide) lists which agents can talk.
+
 ### Hand Over Files
 
 Drop a file on a pane to insert its path, then write what to do with it. Files from

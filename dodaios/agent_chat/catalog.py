@@ -58,8 +58,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from dodaios.agent_chat import desktop_app
 from dodaios.agent_chat.effort import default_effort, effort_levels
 from dodaios.brain.model_catalog import CURATED_MODELS, GROK_BUILD_MODELS
+from dodaios.workspace import cli_voice
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +158,8 @@ class ProviderRow:
             "native_resume": self.native_resume,
             "agent": self.agent,
             "successor": self.successor,
+            "cli_voice": cli_voice.describe(self.agent),
+            "opens_in_app": desktop_app.app_of(self.agent),
             # A custom CLI has no effort knob: its command line is the user's.
             "effort_levels": [] if self.runner == CUSTOM_RUNNER else list(effort_levels(self.id)),
             "default_effort": "" if self.runner == CUSTOM_RUNNER else default_effort(self.id),

@@ -98,7 +98,8 @@ _EXCLUDED: Final[re.Pattern[str]] = re.compile(
 #: switching on a skill. Answering a proposal, its own included, is never the
 #: assistant's. A coding agent opens through ``workspace-orchestrate``, which hands
 #: back a delivery receipt. The rest is the person's own click or choice: the button of
-#: a draft card, a thread's question card and the Terms; the words
+#: a draft card, a thread's question card and the Terms; a call with a coding agent, which
+#: opens their microphone and takes what is said or typed there as their word; the words
 #: of a message they left waiting; which server or program the app talks through,
 #: whether it follows main, what a live voice is told and which account pays for it
 #: (``core/self_mod/forbidden.py``); a repository's own scripts; what keeps the
@@ -111,7 +112,8 @@ _EXCLUDED_OPERATIONS: Final[re.Pattern[str]] = re.compile(
     r"POST /api/marketplace/community/(?:install/[^/]+|plugins/[^/]+/install)|"
     r"POST /api/skills/[^/]+/enable|"
     r"POST /api/society/agents/[^/]+/review/[^/]+/[^/]+|"
-    r"POST /api/agentic-ide/(?:session|fanout|terminals(?:/batch|/[^/]+/prompt)?)|"
+    r"POST /api/agentic-ide/(?:session|fanout|terminals(?:/batch|/[^/]+/(?:prompt|cli-voice))?)|"
+    r"POST /api/agent-chat/sessions/[^/]+/cli-voice(?:-message|/[^/]+)?|"
     r"POST /api/agent-chat/sessions/[^/]+/(?:drafts/[^/]+|questions/.+|reply-to-question)|"
     r"PATCH /api/agent-chat/sessions/[^/]+/queue/[^/]+|"
     r"PUT /api/agentic-ide/git/scm/follow-main|"
