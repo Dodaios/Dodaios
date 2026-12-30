@@ -5890,7 +5890,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "worth-goals-read-without-index",
         "worth",
-        "store.py",
+        "tables.py",
         "CREATE INDEX IF NOT EXISTS goals_settled ON goals(project, state, settled_ms);\n",
         "",
         (

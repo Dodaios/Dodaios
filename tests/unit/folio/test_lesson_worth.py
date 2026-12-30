@@ -11,7 +11,6 @@ from __future__ import annotations
 import ast
 import heapq
 import importlib.util
-import inspect
 import itertools
 import json
 import math
@@ -19,10 +18,8 @@ import random
 import re
 import shutil
 import sqlite3
-import sys
 from fractions import Fraction
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
@@ -1961,24 +1958,53 @@ def test_the_page_counts_a_lesson_in_every_cell_it_was_shown_in_not_its_origin_r
     ]
 
 
-def _reads_through(module: ModuleType) -> set[str]:
-    """The ``dodaios`` modules ``module`` imports anywhere in it, also inside a function (the
-    store reads the record only when a run is written)."""
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(inspect.getsource(module))):
-        if isinstance(node, ast.Import):
-            named = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            base = importlib.util.resolve_name(
-                "." * node.level + (node.module or ""), module.__package__
-            )
-            named = [
-                f"{base}.{alias.name}" if f"{base}.{alias.name}" in sys.modules else base
-                for alias in node.names
-            ]
-        else:
-            continue
-        found.update(n for n in named if n.startswith("dodaios.") and n != module.__name__)
+def _is_module(name: str) -> bool:
+    """Is ``name`` a module of ``dodaios`` (``from x import name``), not a name in one?"""
+    try:
+        return name.startswith("dodaios.") and importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:  # a name inside a module that is no package: not a module
+        return False
+
+
+def _imports(node: ast.AST, package: str) -> list[str]:
+    """The ``dodaios`` modules one import statement names."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        base = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+        return [
+            f"{base}.{alias.name}" if _is_module(f"{base}.{alias.name}") else base
+            for alias in node.names
+        ]
+    return []
+
+
+def _reads_through(name: str) -> set[str]:
+    """The ``dodaios`` modules ``name`` imports as it loads, and for a Folio module also those
+    it imports inside a function (the store reads the record only when a run is written).
+    Read from the module's source as the import system finds it, so a mutated copy of
+    ``dodaios/folio`` is read as planted, and nothing is imported to find out."""
+    spec = importlib.util.find_spec(name)
+    assert spec is not None and spec.origin, name
+    tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
+    package = name if spec.submodule_search_locations is not None else name.rpartition(".")[0]
+    nodes = ast.walk(tree) if name.startswith("dodaios.folio.") else _loaded(tree.body)
+    found = {n for node in nodes for n in _imports(node, package)}
+    return {n for n in found if n.startswith("dodaios.") and n != name}
+
+
+def _loaded(body: list[ast.stmt]) -> list[ast.stmt]:
+    """The statements of a module that run as it loads: its top level, and the blocks of its
+    ``try`` and ``if`` there, but for ``if TYPE_CHECKING``."""
+    found: list[ast.stmt] = []
+    for node in body:
+        found.append(node)
+        if isinstance(node, ast.Try):
+            found += _loaded([*node.body, *node.orelse, *node.finalbody])
+            for handler in node.handlers:
+                found += _loaded(handler.body)
+        elif isinstance(node, ast.If) and "TYPE_CHECKING" not in ast.unparse(node.test):
+            found += _loaded([*node.body, *node.orelse])
     return found
 
 
@@ -1989,15 +2015,18 @@ def test_no_self_change_can_edit_anything_a_lesson_is_measured_with() -> None:
         name = todo.pop()
         if name not in seen:
             seen.add(name)
-            todo.extend(_reads_through(sys.modules[name]))
+            todo.extend(_reads_through(name))
     # By module name, not by file: the same wherever the package was loaded from.
+    specs = {name: importlib.util.find_spec(name) for name in seen}
     paths = {
-        n.replace(".", "/") + ("/__init__.py" if hasattr(sys.modules[n], "__path__") else ".py")
-        for n in seen
+        name.replace(".", "/")
+        + ("/__init__.py" if spec is not None and spec.submodule_search_locations else ".py")
+        for name, spec in specs.items()
     }
     # What a prompt held and what the counts are, read through the store; what a settled
-    # and a clean end are, which the store counts by, through the record.
-    assert {"dodaios/folio/record.py", "dodaios/folio/store.py"} <= paths
+    # and a clean end are, which the store counts by, through the record; and the policy
+    # the record reads its spans by (a lesson's yardstick reads none of it).
+    assert {"dodaios/folio/record.py", "dodaios/folio/store.py", "dodaios/folio/policy.py"} <= paths
     assert sorted(p for p in paths if not surfaces.is_kernel_path(p)) == []
 
 
