@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.folio import capability, lesson_worth, record
+from dodaios.folio import capability, goals, lesson_worth, record
 from dodaios.folio import investigate as inv
 from dodaios.folio import store as store_mod
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
@@ -781,7 +781,7 @@ def test_a_lesson_that_makes_no_difference_is_seldom_archived_through_folios_own
 
 
 async def test_folios_pass_takes_the_look_and_an_archive_tells_the_page(
-    world: World, tmp_path: Path
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key, lesson = await _one_run(world, tmp_path)
     (proposal,) = world.store.proposals(project=key)
@@ -799,6 +799,9 @@ async def test_folios_pass_takes_the_look_and_an_archive_tells_the_page(
     world.folio.learn()
     assert world.folio.learn() is False, "the rest of the record is up to date, no look due"
     ended(held=True, clean=False)
+    # The run that brings the look can move a goal too: here only the look may say so.
+    monkeypatch.setattr(goals, "review", lambda *args: False)
+    monkeypatch.setattr(record, "sync_rests", lambda *args: False)
 
     assert world.folio.learn() is True, "an archived lesson changes the page"
     (row,) = [row for row in world.store.lessons(key) if row["id"] == str(lesson.id)]
