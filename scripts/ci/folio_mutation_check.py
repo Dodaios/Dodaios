@@ -93,6 +93,14 @@ _CHARTER = "tests/unit/folio/test_charter.py"
 _DRAFT_STORES = "            merged = merge(charter, fresh, found.files)\n"
 #: The newest stamp a charter's versions had, without the clock (``Charter.next_stamp``).
 _STAMPED = "max(charter.confirmed_ms, charter.draft_ms, charter.tried_ms, charter.stamped_ms)"
+#: Under the write lock, a table an earlier version wrote gets the columns it lacks.
+_MIGRATES = (
+    '        conn.execute("BEGIN IMMEDIATE")\n'
+    '        have = {str(row[1]) for row in conn.execute("PRAGMA table_info(charters)")}\n'
+    "        for name, declared in _ADDED.items():\n"
+    "            if name not in have:  # a table written before the column existed\n"
+    '                conn.execute(f"ALTER TABLE charters ADD COLUMN {name} {declared}")\n'
+)
 #: Where a discard starts once the stamp it was sent matches.
 _DISCARD_STARTS = (
     '    """Drop what waits. A confirmed charter stays in force as it was."""\n'
@@ -1447,6 +1455,18 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_CHARTER}::test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps",
         ),
         "a charter an earlier version wrote reads as it was",
+    ),
+    Mutant(
+        "old-table-migrated-outside-the-lock",
+        "charter",
+        "charter.py",
+        _MIGRATES,
+        _MIGRATES.replace('        conn.execute("BEGIN IMMEDIATE")\n', "")
+        + '        conn.execute("BEGIN IMMEDIATE")\n',
+        (
+            f"{_CHARTER}::test_two_readings_that_open_a_table_of_an_earlier_version_at_once_both_read_it",
+        ),
+        "a charter an earlier version wrote reads as it was, also by two readings at once",
     ),
     Mutant(
         "discard-is-a-reading",

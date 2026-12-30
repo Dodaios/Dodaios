@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,7 @@ def test_a_draft_keeps_six_lines_a_list_and_a_sentence_once() -> None:
         ("README.MD", "readme"),  # names in any letter case
         ("Docs/README.md", "docs_index"),
         ("docs/ADR/0001.md", "decisions"),
+        ("adrs/0002-offline.md", "decisions"),
         ("a/b/decisions/0001.md", "decisions"),
         ("a/b/c/decisions/0001.md", ""),
         ("docs/adr/diagram.png", ""),
@@ -1331,6 +1333,18 @@ def test_the_newest_removed_lines_are_remembered(tmp_path: Path) -> None:
     assert charter.load(path, "p").removed == gone[5:]
 
 
+#: The table as a version before ``stamped_ms`` wrote it.
+EARLIER_TABLE = (
+    "CREATE TABLE charters (project TEXT PRIMARY KEY, confirmed TEXT NOT NULL DEFAULT '',"
+    " confirmed_ms INTEGER NOT NULL DEFAULT 0, confirmed_rev TEXT NOT NULL DEFAULT '',"
+    " draft TEXT NOT NULL DEFAULT '', draft_ms INTEGER NOT NULL DEFAULT 0,"
+    " draft_rev TEXT NOT NULL DEFAULT '', basis TEXT NOT NULL DEFAULT '',"
+    " missing TEXT NOT NULL DEFAULT '[]', drafted INTEGER NOT NULL DEFAULT 0,"
+    " dropped INTEGER NOT NULL DEFAULT 0, removed TEXT NOT NULL DEFAULT '[]',"
+    " tried_ms INTEGER NOT NULL DEFAULT 0)"
+)
+
+
 def test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1341,15 +1355,7 @@ def test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps
     """
     path = tmp_path / "folio.db"
     old = sqlite3.connect(str(path))
-    old.execute(
-        "CREATE TABLE charters (project TEXT PRIMARY KEY, confirmed TEXT NOT NULL DEFAULT '',"
-        " confirmed_ms INTEGER NOT NULL DEFAULT 0, confirmed_rev TEXT NOT NULL DEFAULT '',"
-        " draft TEXT NOT NULL DEFAULT '', draft_ms INTEGER NOT NULL DEFAULT 0,"
-        " draft_rev TEXT NOT NULL DEFAULT '', basis TEXT NOT NULL DEFAULT '',"
-        " missing TEXT NOT NULL DEFAULT '[]', drafted INTEGER NOT NULL DEFAULT 0,"
-        " dropped INTEGER NOT NULL DEFAULT 0, removed TEXT NOT NULL DEFAULT '[]',"
-        " tried_ms INTEGER NOT NULL DEFAULT 0)"
-    )
+    old.execute(EARLIER_TABLE)
     line = {"id": "c1", "text": "No telemetry.", "by": "folio", "file": "README.md", "quote": "q"}
     waits = {
         "id": "",
@@ -1395,3 +1401,60 @@ def test_a_charter_an_earlier_version_wrote_reads_as_it_was_and_keeps_its_stamps
     with pytest.raises(charter.Refused, match="charter_changed"):
         charter.confirm(path, "p", 12 * DAY)
     assert charter.page(after)["drafted_ms"] == 10 * DAY
+
+
+def test_two_readings_that_open_a_table_of_an_earlier_version_at_once_both_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first opening after an update adds the column under the write lock: of two at once
+    (the page and Folio's own step, or the heads of two projects) one adds it, the other finds
+    it, and neither says the charter could not be read.
+
+    Each connection, once it has read the table's columns, waits until the other has read them
+    too or waits for the lock. Read outside the lock, both would add the column and one fail.
+    """
+    path = tmp_path / "folio.db"
+    old = sqlite3.connect(str(path))
+    old.execute(EARLIER_TABLE)
+    old.execute("INSERT INTO charters (project, confirmed_ms) VALUES ('p', 5)")
+    old.commit()
+    old.close()
+    real = sqlite3.connect
+    order = itertools.count()
+    ready = (threading.Event(), threading.Event())
+
+    class Paced:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self.inner, self.me = inner, next(order)
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith("BEGIN"):
+                ready[self.me].set()  # it waits for the lock, so the other may go on
+            out = self.inner.execute(sql, *args)
+            if not sql.startswith("PRAGMA table_info"):
+                return out
+            columns = out.fetchall()
+            ready[self.me].set()
+            ready[1 - self.me].wait(5.0)
+            return iter(columns)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(charter.sqlite3, "connect", lambda *a, **k: Paced(real(*a, **k)))
+    read: list[int] = []
+    failed: list[BaseException] = []
+
+    def open_it() -> None:
+        try:
+            read.append(charter.load(path, "p").confirmed_ms)
+        except Exception as exc:  # said by the assertion below, with what was raised
+            failed.append(exc)
+
+    readers = [threading.Thread(target=open_it) for _ in range(2)]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    assert failed == []
+    assert read == [5, 5]

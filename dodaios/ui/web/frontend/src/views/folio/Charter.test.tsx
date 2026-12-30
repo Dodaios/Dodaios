@@ -90,6 +90,7 @@ function backend() {
       if (url.endsWith(suffix) && method !== "GET") return json({ detail }, status);
     }
     if (url === "/api/folio") return json(workingOverview());
+    if (url === "/api/folio/pause") return json({ paused: body?.paused });
     const match = /^\/api\/folio\/projects\/([^/]+)\/charter(\/\w+)?$/.exec(url);
     if (!match) return json({ detail: "Not found" }, 404);
     if (match[1] !== "harbor-notes") return json(charterOf("none", { project: match[1] }));
@@ -232,6 +233,7 @@ describe("the way to the charter", () => {
     await waitFor(() => expect(link.dataset.state).toBe("draft"));
     expect(link.textContent).toContain("Charter");
     expect(link.textContent).toContain("A draft waits for you");
+    expect(link.title).toBe("A draft waits for you");
     // The project's work is still what the page shows until the person opens the charter.
     expect(screen.getByTestId("folio-project")).toBeTruthy();
     expect(screen.queryByTestId("folio-charter")).toBeNull();
@@ -572,6 +574,24 @@ describe("a line opens over the list", () => {
     const same = await openLine(section(again, "limits"), 1);
     expect(same.dataset.key).toBe("line:l2");
     expect(within(same).getByTestId("folio-charter-line-error").textContent).toBe(CHANGED);
+  });
+
+  it("keeps a line's refusal with that line when another of Folio's controls acts", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    await closeLine();
+
+    // Folio is paused from the page's head: an action of another control, not the charter's.
+    fireEvent.click(screen.getByTestId("folio-pause"));
+    await waitFor(() => expect(sent("/pause")).toHaveLength(1));
+    await waitFor(() => expect((screen.getByTestId("folio-pause") as HTMLButtonElement).disabled).toBe(false));
+    const same = await openLine(section(page, "limits"), 1);
+    expect(same.dataset.key).toBe("line:l2");
+    expect(within(same).getByTestId("folio-charter-line-error").textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
   });
 
   it("a line's change still under way is not said at the head when the charter is opened again", async () => {

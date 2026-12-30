@@ -872,10 +872,11 @@ with its time. A click opens the line over the list with the passage and the
 file it rests on, and the person's reword and remove. A refusal is said beside
 the control that caused it: one on a line in that line's detail and no other.
 Where an action started is kept with its error (`useFolioActions`), so it
-stays there when the person leaves the charter and opens it again, until the
-next action starts. One change runs at a time: while one is under way, and
-until the page has read the charter again, every control that sends one
-waits, so the next change carries the stamp of what the person now reads.
+stays there when the person leaves the charter and opens it again, and while
+other controls of Folio act, until the charter's next action starts. One
+change runs at a time: while one is under way, and until the page has read
+the charter again, every control that sends one waits, so the next change
+carries the stamp of what the person now reads.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
