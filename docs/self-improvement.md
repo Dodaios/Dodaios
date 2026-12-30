@@ -1144,12 +1144,13 @@ itself read their thresholds from one policy (`dodaios/folio/policy.py`). Its
 rule learner proposes one changed value a round through this registry (surface
 `folio_policy`, author `folio-learner`), and its own gate decides on Folio's
 decision log, not on the benchmark: the night's gate leaves these candidates
-alone. The page shows a section "Folio's own rules" with the rules in effect
-against the fixed rule as counts ("x of n decisions drawn by lot", "not
-certain yet" while the range includes zero), each learned value with undo and
-lock, and how well goals were predicted, which decides nothing
-(`folio_policy` in `GET /api/self-improvement`, `null` while Folio is not
-running). The gate, the guardrail and the limits are in `policy.py`, a core
+alone. Once a value of them waits, is in effect or rests, the page shows a
+section "Folio's own rules": the rules in effect against the fixed rule as
+counts, as the last learning round measured them ("x of n decisions drawn by
+lot", "not certain yet" while the range includes zero), then each value, the
+newest first, with undo and lock (`folio_policy` in `GET
+/api/self-improvement`, `null` while Folio is not running; reading it replays
+nothing). The gate, the guardrail and the limits are in `policy.py`, a core
 path. The details: [folio.md](folio.md), "Folio changes its own rules".
 
 ## Locks

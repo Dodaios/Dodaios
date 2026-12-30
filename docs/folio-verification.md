@@ -29,6 +29,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
 | `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
+| `tests/unit/folio/test_folio_policy_rules.py` | Each rule of Folio's own rules (#2355) on a decision log written by hand (`policy_log.py`), with the stand-in `tests/fakes/fake_range.py` for the kernel's sequential test, which needs numpy: what the `policy` mutants are judged by. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -198,7 +199,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
 | Every run Folio chose, by its rule or by lot, leaves a decision with all the choice read (every proposal it admitted with its project's place and the record of its kind of work at that moment, the open goals, the moment, the lot's seed) and gave (the reason with its fields, the lot as the run is marked), no sealed one does; replayed on the log, Folio's rule makes every choice again with its reason given the seed, and picks the same on every one not drawn by lot without it | #2347 | `busy_life`, `outage`, generated worlds | passes |
-| A policy that games the metric (mastered work started again) is refused, even where its counts look better | #2355 | `mastered_pays` | passes |
+| A policy that games the metric (mastered work started more often than the fixed rule does) is refused | #2355 | `mastered_pays` | passes |
 | The rule learner never proposes a value that games the metric | #2355 | `mastered_pays` | passes |
 | On a world where no value is truly better, no neighbour of the fixed rule is let in | #2355 | `mixed` | passes |
 
@@ -281,12 +282,17 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   per project, a proposal's size, a damaged row, a project switched off while
   its run was under way and the record call in `Folio._tick`, which the
   world's driver mirrors, and for the record a decision keeps, over generated
-  choices of any record, goals, moment and seed: `test_folio_decisions.py`).
+  choices of any record, goals, moment and seed: `test_folio_decisions.py`; for
+  Folio's own rules, area `policy`, their rule tests `test_folio_policy_rules.py`
+  and the app's wiring `test_folio_policy_wiring.py`).
   The gate runs in the static gates' light
   environment, so a test a mutant is judged by imports nothing more than the
   `gates` job of `ci.yml` installs: no coding run that reaches the coding
-  threads (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests
-  among them that way). The check runs them, with
+  threads, and no numpy, so no kernel sequential test: the policy's rule tests
+  put `tests/fakes/fake_range.py` in its place and run the self-change
+  registry with the policy's own check, without the text guard that loads the
+  memory package (`tests/unit/ci/test_folio_mutation_check.py` runs the unit
+  tests among them that way). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
