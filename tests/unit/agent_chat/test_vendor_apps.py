@@ -74,9 +74,14 @@ async def test_only_the_turn_that_starts_a_conversation_lists_it(
 
 #: ``kimi web --port 0 --json``: one import call, answered from a file.
 KIMI = """
-import http.server, json, os, pathlib, sys
+import http.server, json, os, pathlib, socket, sys
+from tests.fakes.loopback_http import LoopbackHTTPServer
 home = pathlib.Path(os.environ["KIMI_CODE_HOME"])
 assert sys.argv[1:] == ["web", "--port", "0", "--json"], sys.argv
+def no_lookup(name=""):
+    # The hosted macOS runners stall on this lookup past Kimi's start window.
+    raise OSError(f"host name lookup of {name!r}")
+socket.getfqdn = no_lookup  # So a stand-in that needs one fails on every system.
 class Server(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_POST(self):
@@ -89,7 +94,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(reply)))
         self.end_headers()
         self.wfile.write(reply)
-server = http.server.HTTPServer(("127.0.0.1", 0), Server)
+server = LoopbackHTTPServer(("127.0.0.1", 0), Server)
 ready = {"origin": f"http://127.0.0.1:{server.server_port}", "token": "one-time"}
 print(json.dumps(ready), flush=True)
 server.serve_forever()
@@ -99,7 +104,8 @@ server.serve_forever()
 @pytest.fixture
 def kimi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     script = tmp_path / "kimi.py"
-    script.write_text(KIMI, encoding="utf-8")
+    root = Path(__file__).parents[3]
+    script.write_text(f"import sys\nsys.path.insert(0, {str(root)!r})\n{KIMI}", encoding="utf-8")
     monkeypatch.setattr(runner_cli, "kimi_argv_prefix", lambda: [sys.executable, str(script)])
     # On top of this process's own: without SYSTEMROOT, Windows opens no socket.
     return {**os.environ, "KIMI_CODE_HOME": str(tmp_path)}
