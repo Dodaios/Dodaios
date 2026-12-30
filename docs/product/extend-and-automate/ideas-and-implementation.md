@@ -64,7 +64,21 @@ Main is the project's default branch, the version everyone builds on.
 
 Some proposals wait for you in every mode: your own ideas, ideas from team
 messages, large changes, and work above the project's level. The same goes for a
-project without a test command, until one is set up.
+project without a test command, until one is set up. For up to 14 days your
+assistant also starts nothing by itself from a source of ideas whose last three
+were turned down, or of a kind of work whose last six builds were not merged
+unchanged; you can still approve them.
+
+When your assistant starts work by itself, one start in five is drawn by lot, so
+that no kind of work is left out for good. Otherwise it takes first what counts
+toward one of its open goals for the project, then the kind of work it learns
+the most from: one it has hardly tried, one it is losing ground on, mastered
+work it has not built for 12 days, then work it is still learning. The first
+line of the build's journal says why it was chosen. For each project it also
+keeps its last 500 such choices on this computer, with what it could have
+started instead and how the build ended, so that another way of choosing can
+later be checked against them. They hold no titles or prompts, and nothing
+shows them yet.
 
 The level, from 1 to 4, shows what your assistant has proven in this project. It
 rises when finished work is merged unchanged. Point at the four marks to see the
@@ -125,8 +139,8 @@ desktop app. To turn the work down, close the pull request on GitHub.
 in the side panel; any other row opens its entry. The entry says what a merge
 changed, or why the work ended without one, such as a merge that was refused.
 **Learned** shows what your assistant counted about its own work: which kinds go
-well, which sources of ideas it is resting, and the lessons it gives the next
-coding agent.
+well, which it has mastered or is losing ground on, which kinds of work and
+sources of ideas it is resting, and the lessons it gives the next coding agent.
 
 ## Write a Charter
 

@@ -14,11 +14,15 @@ call. From then on one pass every :data:`TICK_S`:
    goal the record asks for next;
 5. while not paused: look for new work in one project (:meth:`Folio.scout`),
    then start the next run, one at a time: first what the person approved,
-   then, in a project at mode 2 or 3, the proposal within the project's level
-   whose kind of work Folio knows least about (:mod:`.choice`).
+   then, in a project at mode 2 or 3, one start in five drawn by lot, else
+   the proposal within the project's level that counts toward an open goal,
+   and among those the kind of work Folio learns the most from (:mod:`.choice`).
 
 The mode of a project decides how far a run goes (docs/folio.md). Mode 1 is
 the default: a proposal waits until the person seals it.
+
+Every run Folio starts by itself is written into its decision log with what it
+could have started (:mod:`.decisions`); a later pass attaches how it ended.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Collection
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -41,6 +46,7 @@ from . import (
     charter,
     checks,
     critic,
+    decisions,
     explore,
     goals,
     library,
@@ -122,6 +128,8 @@ class Folio:
         self._team_talk = team_talk
         self._research = research.Research(deps, occupied_seats=occupied_seats)
         self._capabilities = capabilities.CapabilityMap(deps.store)
+        #: Every run Folio chose by itself, with what it could have chosen (:mod:`.decisions`).
+        self.decisions = decisions.DecisionLog(deps.store)
         self._research_task: asyncio.Task[None] | None = None
         self._research_project = ""
         self._research_wait = ""
@@ -242,11 +250,16 @@ class Folio:
 
     @staticmethod
     def needs_seal(
-        proposal: Proposal, project: Project, level_now: int, rested: Collection[str] = ()
+        proposal: Proposal,
+        project: Project,
+        level_now: int,
+        rested: Collection[str] = (),
+        resting_cells: Collection[record.CellKey] = (),
     ) -> bool:
         """Does this proposal wait for the person, whatever else is free?
 
         ``rested``: the sources Folio starts nothing from by itself right now.
+        ``resting_cells``: the kinds of work it starts nothing of by itself right now.
         """
         if proposal.state != "proposed":
             return False
@@ -255,6 +268,8 @@ class Folio:
         if proposal.level > level_now or proposal.size == "large":
             return True
         if proposal.source in rested:
+            return True
+        if record.cell_of(proposal) in resting_cells:
             return True
         return not project.has_tests and proposal.dedupe != "test-setup"
 
@@ -270,6 +285,9 @@ class Folio:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
+        # How each run Folio chose by itself ended goes into its decision log, whatever has
+        # become of its project since: switched off, gone, quiet or blocked.
+        self.decisions.settle()
         for project in self.store.projects(include_gone=True):
             if project.gone or project.choice == "off":
                 changed = self._give_up(project, stamp) or changed
@@ -603,8 +621,13 @@ class Folio:
 
         task.add_done_callback(done)
 
-    def _begin(self, proposal: Proposal, project: Project, why: str = "") -> Run:
+    def _begin(
+        self, proposal: Proposal, project: Project, why: str = "", *, explored: bool = False
+    ) -> Run:
         run = self.store.open_run(proposal, project.mode)
+        if explored:
+            # Drawn by lot (choice.py): the run says so, so it can be told apart later.
+            self.store.save_run(run, explored=True)
         self.store.update_proposal(proposal.id, state="running", run=run.id)
         if why:
             self.store.write(run.id, "choice", why)
@@ -634,16 +657,18 @@ class Folio:
         level_now = int(capability.level(runs, by_id)["now"])
         rested = record.resting(store, project.key, stamp)
         cells = record.cells(runs, by_id)
+        resting_cells = record.resting_cells(cells, stamp)
         return [
             Candidate(p, project, cells.get(record.cell_of(p)), place)
             for p in proposals
             if p.state == "proposed"
             and not p.dedupe.startswith("idea:")
-            and not self.needs_seal(p, project, level_now, rested)
+            and not self.needs_seal(p, project, level_now, rested, resting_cells)
         ]
 
     def _next(self) -> Choice | None:
-        """What to start now: what the person sealed, else what Folio learns the most from."""
+        """What to start now: what the person sealed, else by lot, else what an open goal
+        needs, else what Folio learns the most from (:mod:`.choice`)."""
         store = self.store
         projects = {p.key: p for p in store.projects() if p.enabled and not p.blocked}
         for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
@@ -656,7 +681,21 @@ class Folio:
             for place, project in enumerate(projects.values())
             for candidate in self._free(project, place, stamp)
         ]
-        return choose(free)
+        if not free:
+            return None
+        open_goals = [
+            goal
+            for key in dict.fromkeys(c.project.key for c in free)
+            for goal in store.goals(key, states=("open",))
+        ]
+        # The lot is seeded with the number of runs opened so far: the same record draws
+        # the same way.
+        seed = store.runs_since(0)
+        chosen = choose(free, goals=open_goals, now=stamp, seed=seed)
+        if chosen is None:
+            return None
+        # Everything the rule read, as it read it: the decision log keeps it (decisions.py).
+        return replace(chosen, among=tuple(free), goals=tuple(open_goals), at_ms=stamp, seed=seed)
 
     async def changes(self, run_id: str, text: str) -> None:
         run = self.store.run(run_id)
@@ -778,7 +817,9 @@ class Folio:
             self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}
         why = deps.say(f"choice.{chosen.reason}", **chosen.fields)
-        run = self._begin(chosen.proposal, chosen.project, why)
+        run = self._begin(chosen.proposal, chosen.project, why, explored=chosen.explored)
+        # Folio's own choice is written down with what it could have chosen; a seal is not.
+        self.decisions.record(chosen, run)
         return {"note": f"started {run.id}", "key": ""}
 
     # ------------------------------------------------------------ the page
@@ -813,8 +854,11 @@ class Folio:
         project: Project | None,
         level_now: int,
         rested: Collection[str] = (),
+        resting_cells: Collection[record.CellKey] = (),
     ) -> dict[str, Any]:
-        waits = project is not None and self.needs_seal(proposal, project, level_now, rested)
+        waits = project is not None and self.needs_seal(
+            proposal, project, level_now, rested, resting_cells
+        )
         # In a mode that starts work by itself, a rested source is why this one does not.
         resting = project is not None and project.mode >= 2 and proposal.source in rested
         return {
@@ -906,7 +950,7 @@ class Folio:
         """What Folio knows about its work in one project, read for the page."""
         runs, proposals = self._facts(project.key)
         rests = record.resting(self.store, project.key, stamp)
-        known = record.to_json(runs, proposals, rests)
+        known = record.to_json(runs, proposals, rests, stamp)
         by_id = {p.id: p for p in proposals}
         # The runs a kind of work names as its last ones: the page names and opens each of
         # them, however far back in the history it lies, by the title of its work.
@@ -914,6 +958,7 @@ class Folio:
         return {
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
+            "resting_cells": record.resting_cells(record.cells(runs, by_id), stamp),
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
@@ -948,6 +993,7 @@ class Folio:
                 by_key.get(proposal.project),
                 known.get("level", 1),
                 known.get("rested", ()),
+                known.get("resting_cells", ()),
             )
 
         return {
