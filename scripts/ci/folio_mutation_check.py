@@ -81,8 +81,16 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_decisions.py",
     "scripts/ci/folio_mutation_check.py",
 )
-#: Two jobs keep a shared 4-core machine usable; CI may pass more.
+#: Two jobs keep a shared 4-core machine usable; a CI runner, which nothing else shares, runs
+#: as many as it has cores (the gates job has 20 minutes for every gate).
 JOBS = 2
+
+
+def default_jobs() -> int:
+    """Mutants at once when ``--jobs`` is not given: :data:`JOBS`, or every core on CI."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(JOBS, os.cpu_count() or JOBS)
+    return JOBS
 #: A mutant whose tests run longer than this is reported as broken, not as killed.
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
@@ -4639,7 +4647,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="", help="Diff base; default origin/main.")
     parser.add_argument("--always", action="store_true", help="Run even if nothing changed.")
     parser.add_argument("--only", default="", help="Comma-separated mutant names.")
-    parser.add_argument("--jobs", type=int, default=JOBS, help="Mutants at once.")
+    parser.add_argument("--jobs", type=int, default=default_jobs(), help="Mutants at once.")
     parser.add_argument("--list", action="store_true", help="List the mutants and exit.")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):

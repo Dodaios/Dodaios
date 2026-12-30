@@ -32,7 +32,7 @@ byte for byte.
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
+python scripts/ci/folio_mutation_check.py --always               # 2 jobs here, every core on CI
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 ```

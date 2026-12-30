@@ -923,8 +923,8 @@ misreading costs the person a plain line, never a no read as a yes:
   非, 别, 別, 勿, 禁, 免, 避, 除, 拒, 弃, 棄, 替, 停, 删, 刪, 未, 否, 莫, 去掉,
   以外 and 之外 wherever they stand, except inside the common words that hold
   one and say no no: 非常, 不错, 无论, 不断, 不仅, 不但, 没错, 无疑, 免费, 不久,
-  不同, 不少, 特别, 区别, 分别, 未来, 是否, 别的 and 别人 (each also in its
-  traditional form). The lists are data in `charter.py`, and
+  不同, 不少, 特别, 区别, 分别, 未来, 是否, 别的 and 别人 (and their
+  traditional forms, where theirs differ). The lists are data in `charter.py`, and
   `tests/unit/folio/test_bets_charter.py` holds the standard they are read
   against: per language at least 15 ordinary plain permissions that must read
   as a yes and at least 15 prohibitions that must not, one for every cue that it
