@@ -892,7 +892,10 @@ MUTANTS: tuple[Mutant, ...] = (
         "lesson_worth.py",
         "return self.runs_with < MIN_RUNS or self.runs_without < MIN_RUNS",
         "return self.runs_with < MIN_RUNS",
-        (f"{_WORTH}::test_a_look_with_too_few_runs_without_it_is_spent",),
+        (
+            f"{_WORTH}::test_a_verdict_needs_eight_settled_runs_on_each_side",
+            f"{_WORTH}::test_a_look_with_too_few_runs_without_it_is_spent",
+        ),
         "a look with fewer than 8 runs without the lesson reads too few runs to say",
     ),
     Mutant(
@@ -1020,7 +1023,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "store.py",
         '" SELECT cell, clean, (recorded OR started_ms < ?) AS side FROM run_ends"',
         '" SELECT cell, clean, (1 OR started_ms < ?) AS side FROM run_ends"',
-        (f"{_WORTH}::test_the_counts_kept_as_runs_end_are_those_the_table_holds",),
+        (f"{_WORTH}::test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say",),
         "after a look's last run, a run with no record counts without it by the rule kept",
     ),
     Mutant(

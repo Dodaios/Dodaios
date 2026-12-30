@@ -1949,10 +1949,20 @@ def test_a_file_from_before_lessons_were_counted_gets_the_counts_its_runs_say(
         history = _all_runs(again)
         lessons = again.lesson_rows("p", limit=None)
         assert len(lessons) > 10 and any(lesson.opened >= MIN_RUNS for lesson in lessons)
+        now, looked = store_mod.now_ms(), 0
+        WAIT = lesson_worth.WAIT_MS  # noqa: N806 - the constant, for short
         for lesson in lessons:
             assert _counts(again, lesson) == _definition(lesson, history, again._counted_at), lesson
             assert _order(again, lesson) == [run.id for run in _opened_with(lesson, history)]
             assert lesson.opened == len(_opened_with(lesson, history))
+            # Its looks too, on an earlier version's runs: those with no record count by it.
+            cells = set(lesson.applies_in) or set(again.cell_ends("p"))
+            for size, at in itertools.product((MIN_RUNS, 2 * MIN_RUNS), (now, now + WAIT)):
+                if lesson.opened >= size:
+                    want = _look_definition(lesson, history, size, cells, at, again._counted_at)
+                    assert _taken(again, lesson, size, at) == want, (lesson, size)
+                    looked += want is not None
+        assert looked >= 3
         again.close()
 
 
