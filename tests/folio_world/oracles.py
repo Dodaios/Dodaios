@@ -434,6 +434,8 @@ class CheckBook:
     - "When a change it passed is merged, the check becomes active, whichever run named it
       first, for the folder that merged change lived in. A check that is active keeps
       that folder."
+    - "A merge keeps a check only when the commit it merged is the very commit the judge
+      passed it on": a merge of a commit the person added keeps none.
     - "Every later change in that folder is judged with it first", in the order of
       :meth:`active`, and the first that fails stops the judge.
     - "The failure that puts its failures 3 above its passes archives it."
@@ -492,9 +494,12 @@ class CheckBook:
                 )
         return passed
 
-    def merge(self, run: str, passed: Sequence[str], changed: Sequence[str]) -> None:
-        """The change of ``run``, which ``passed``, was merged."""
-        for command in passed:
+    def merge(
+        self, run: str, passed: Sequence[str], changed: Sequence[str], *, as_judged: bool = True
+    ) -> None:
+        """The change of ``run``, which ``passed``, was merged; ``as_judged``: the commit the
+        judge passed, not one the person added."""
+        for command in passed if as_judged else ():
             noted = self.checks[command]
             if noted.state == "candidate":
                 noted.state, noted.kept_by = "active", run

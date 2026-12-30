@@ -7,6 +7,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -101,13 +102,23 @@ def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
     assert check.watched(judges) == judges
 
 
-@pytest.mark.parametrize("changed", [".github/workflows/ci.yml", "uv.lock"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ".github/workflows/ci.yml",
+        "uv.lock",
+        ".github/actions/install-locked/action.yml",
+        "scripts/ci/install_locked.py",
+        "scripts/native_crypto_index.py",
+    ],
+)
 def test_a_change_to_what_ci_installs_for_the_gate_runs_it(
     changed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The light list of :data:`GATE_STEP` and its pins in ``uv.lock`` decide what a test the
-    gate runs may import: a pull request that changes either runs the gate as run_gates.py
-    calls it (``--base`` only), or the next Folio change finds it red (#2413)."""
+    """The light list of :data:`GATE_STEP`, its pins in ``uv.lock`` and the action and
+    scripts that install it decide what a test the gate runs may import: a pull request
+    that changes any of them runs the gate as run_gates.py calls it (``--base`` only), or
+    the next Folio change finds it red (#2413)."""
     monkeypatch.setattr(check, "changed_paths", lambda base: [changed, "README.md"])
     monkeypatch.setattr(check, "fingerprints_agree", lambda: (False, "stopped after the skip"))
     assert check.main(["--base", "origin/main"]) == 1
@@ -116,6 +127,32 @@ def test_a_change_to_what_ci_installs_for_the_gate_runs_it(
     monkeypatch.setattr(check, "changed_paths", lambda base: ["README.md"])
     assert check.main(["--base", "origin/main"]) == 0
     assert "skipped" in capsys.readouterr().out
+
+
+def test_every_file_the_gate_step_installs_with_is_watched() -> None:
+    """The gate's install step (:data:`GATE_STEP`) uses a local action, the action runs a
+    script, and that script imports another: each decides what the static-gates job
+    installs for the gate, so each is watched, and one added to that chain must be too."""
+    import yaml
+
+    def load(path: str) -> Any:
+        return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+    steps = load(".github/workflows/ci.yml")["jobs"][check.GATE_JOB]["steps"]
+    (step,) = [s for s in steps if s.get("name") == check.GATE_STEP]
+    action = f"{str(step['uses']).removeprefix('./')}/action.yml"
+    runs = " ".join(str(s.get("run", "")) for s in load(action)["runs"]["steps"])
+    scripts = re.findall(r"scripts/[\w/]+\.py", runs)
+    imported = [
+        name.replace(".", "/") + ".py"
+        for script in scripts
+        for name in re.findall(
+            r"^from (scripts\.[\w.]+) import", (ROOT / script).read_text(encoding="utf-8"), re.M
+        )
+    ]
+    inputs = [action, *scripts, *imported]
+    assert {"scripts/ci/install_locked.py", "scripts/native_crypto_index.py"} <= set(inputs)
+    assert check.watched(inputs) == inputs
 
 
 def test_the_gate_sees_what_the_static_gates_job_installs() -> None:

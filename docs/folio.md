@@ -304,17 +304,24 @@ changed file, `.storybook/` as much as `src/`; the project's root when the
 files lie in two top-level folders); one that failed is not stored. A
 candidate judges no change. When a change it passed is merged, the check
 becomes active, whichever run named it first, for the folder that merged change
-lived in: every later change in that folder is judged with it first. A merge
-keeps every candidate its change passed, and the check is in effect from that
-merge on (`kept_ms`; the Learning Book dates it then). An archived check stays
-archived, even when a merged change passed its command again. Only the version
-that was merged counts: a check the run named for an earlier version of its
-change, which that version passed and a later one failed or no longer named,
-stays a candidate, whether the judge refused that version or it passed and the
-critic, the person or a check on the pull request sent it back; a pull request
-the agent opened from a branch of its own ran none of its checks (the judge
-reads only its files), so its merge keeps no check. A check that is active
-keeps that folder. The coding agent's prompt names up to 5 of the project's
+lived in: every later change in that folder is judged with it first. What the
+judge passed belongs to the commit it judged (`proved`, `proved_on`): a merge
+keeps a check only when the commit it merged is the very commit the judge
+passed it on, and then keeps every candidate that commit passed. The check is in
+effect from that merge on (`kept_ms`; the Learning Book dates it then). An
+archived check stays archived, even when a merged change passed its command
+again. Only the version that was merged counts: a check the run named for an
+earlier version of its change, which that version passed and a later one failed
+or no longer named, stays a candidate, whether the judge refused that version
+or it passed and the critic, the person or a check on the pull request sent it
+back. A merge of any other commit keeps no check: a pull request the agent
+opened from a branch of its own (the judge reads only its files and runs none
+of its checks), also when a later version the judge passed on Folio's branch
+never reached it; a commit somebody pushed to the pull request's branch after
+the judgement, on which the judge ran no check (Folio reads only its files
+before it merges one in mode 3); a commit the person added to a local branch.
+The last two are merges the person changed first, not "as built" (see the
+level). A check that is active keeps that folder. The coding agent's prompt names up to 5 of the project's
 active checks: those that judged a change most recently first, then those that
 have not judged one yet, newest first. A stored command runs without a shell, only when it starts with
 a known test or lint runner, asks it for a test, a lint, a type check or a
@@ -364,8 +371,13 @@ before Folio wrote down what passed on its change (`proved`) keeps the checks
 it named first when it is merged, as Folio did then: which version passed them
 cannot be told. A run judged before Folio wrote down its change's folder
 (`area`) leaves the folder each check it keeps was noted for (`review.settle`).
-A check a merge kept before Folio wrote down when is dated when it was noted,
-the only time the file holds for it (`_date_kept_checks`).
+One judged before Folio wrote down the commit its checks passed on
+(`proved_on`) keeps none of them: whether that commit is the one that was
+merged cannot be told, and a later merged change that passes a check keeps it.
+A check a merge kept before Folio wrote down when, in a file from before or by
+an older version since, is dated when it was noted, the only time the file
+holds for it; every open of the file dates such checks (`_date_kept_checks`),
+and the Learning Book reads a check without that date the same way.
 
 ## The level
 

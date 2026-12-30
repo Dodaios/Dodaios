@@ -139,6 +139,11 @@ class Workshop:
             raise self._seal.breach(f"git {' '.join(args)} in {cwd}")
         return self._heads.setdefault(cwd, self._sha())
 
+    def commit(self, worktree: str) -> str:
+        """The person adds a commit of their own to the run's branch: its new head."""
+        self._heads[worktree] = self._sha()
+        return self._heads[worktree]
+
     def _sha(self) -> str:
         self._commits += 1
         return f"{self._commits:040x}"

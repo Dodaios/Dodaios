@@ -198,7 +198,8 @@ def test_every_bad_end_leaves_a_lesson() -> None:
 def test_a_check_a_merged_change_passed_is_kept() -> None:
     """Replayed in time order: a ``CHECK:`` command that passed is a candidate until a
     change it passed is merged, and is kept from that merge on, also when the run that
-    first named it ended without a merge. A run that failed or was closed keeps nothing."""
+    first named it ended without a merge. A run that failed or was closed keeps nothing,
+    and so does a merge of a commit the person added after the judgement."""
     traces = [
         *_seeds("reusable_checks"),
         *_seeds("mixed"),
@@ -214,6 +215,11 @@ def test_a_check_a_merged_change_passed_is_kept() -> None:
     for trace in [*_seeds("busy_life"), *_seeds("moving_checks")]:
         ends = claims.replay_checks(trace).unkept_passes
         assert ends["closed"], "no closed run passed a check that was not kept yet: vacuous"
+    for trace in _seeds("busy_life"):
+        assert claims.replay_checks(trace).corrected_unkept, (
+            "no merge of the person's own commit came after a version that passed a check not"
+            " kept yet: vacuous"
+        )
     assert _all(claims.checks_kept_when_proved, traces) == []
 
 

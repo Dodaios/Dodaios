@@ -695,6 +695,41 @@ def test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted(
     assert {c.id: c.kept_ms for c in again.checks("k")} == {"a": 100, "b": 200, "c": merged}
 
 
+def test_a_check_kept_without_a_date_is_dated_at_the_next_open(tmp_path: Path) -> None:
+    """A file whose column was added by a process that ended before it filled it holds a
+    kept check without the date of its merge; so does one an older version kept a check in
+    since (it writes no date). The next open dates each when it was noted; a check this
+    version kept keeps the date of its merge."""
+    halfway = tmp_path / "halfway.db"
+    raw = sqlite3.connect(halfway)
+    raw.executescript(OLD_CHECKS)
+    raw.execute(
+        "INSERT INTO checks (id, project, command, state, created_ms) VALUES"
+        " ('a', 'k', 'pytest a', 'active', 100)"
+    )
+    raw.execute("ALTER TABLE checks ADD COLUMN kept_ms INTEGER NOT NULL DEFAULT 0")
+    raw.commit()  # and the process ends here, before the column is filled
+    raw.close()
+    assert [c.kept_ms for c in FolioStore(halfway).checks("k")] == [100]
+
+    back = tmp_path / "back.db"
+    store = FolioStore(back)
+    store.note_check("k", "pytest a", trigger="", origin="r1")
+    store.promote_checks("r1", project="k", commands=["pytest a"], trigger="")
+    merged = store.checks("k")[0].kept_ms
+    store.close()
+    raw = sqlite3.connect(back)  # what origin/main's store.py writes when a merge keeps one
+    raw.execute(
+        "INSERT INTO checks (id, project, command, state, created_ms) VALUES"
+        " ('b', 'k', 'pytest b', 'candidate', 200)"
+    )
+    raw.execute("UPDATE checks SET state = 'active' WHERE id = 'b'")
+    raw.commit()
+    raw.close()
+    dated = {c.command: c.kept_ms for c in FolioStore(back).checks("k")}
+    assert dated == {"pytest a": merged, "pytest b": 200}
+
+
 def test_only_a_check_that_passed_is_proved() -> None:
     summary = "CHECK: pytest tests/a.py\nCHECK: pytest tests/b.py\nCHECK: ruff check src\n"
     detail = (

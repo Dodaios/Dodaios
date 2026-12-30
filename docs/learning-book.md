@@ -38,7 +38,8 @@ Every entry, whatever loop it comes from (`entries.py`):
   yet" or "Not run yet". A note shown in fewer requests than the loop's own
   minimum says "too few to say".
 - `at_ms`: when it was learned or went into effect (a Folio check: when Folio
-  saw the merge that kept it, not when a run first named it). Taking it back
+  saw the merge that kept it, not when a run first named it; one kept before
+  Folio wrote that down, when it was noted). Taking it back
   does not change it: a change taken back keeps the time it went into effect (the
   registry's first move to trial or live), so its row stays where it was.
 - `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`. It is
@@ -187,12 +188,14 @@ case file in "Built for you"; the other entries open their loop's page.
 `tests/unit/learning_book/test_learning_book.py` (the shape with all four loops
 faked, each unreadable in turn, paging, rows from another version, a notebook
 entry folded from its ledger, endings counted since the last look, a Folio
-check that waits for a merge left out),
+check that waits for a merge left out, one kept before Folio dated its merge
+dated when it was noted),
 `tests/unit/folio/test_folio_runs.py` (a check enters the book dated by the
 merge that kept it, new since a look between its judgement and that merge; an
 archived one reads as archived and stays so after a later merge),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
 and the loops' buttons, the memory's pause included, through the loops' own
 routes; memories the vault ended, replaced or imported; changes taken back by
-the person, by the gate and twice; builds that never went live),
+the person, by the gate and twice; builds that never went live; a Folio check
+an older version kept while the file was open),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.

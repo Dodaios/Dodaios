@@ -120,8 +120,11 @@ async def test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request(
     # The person approves on the page: ready, merged, settled.
     note = await world.folio.approve(run.id)
     assert note == ""
-    assert world.store.run(run.id).state == "merged"
+    merged = world.store.run(run.id)
+    assert merged.state == "merged" and merged.data["corrected"] is False, "merged as built"
     assert world.store.proposals()[0].state == "merged"
+    kept = [(c.command, c.state) for c in world.store.checks(merged.project)]
+    assert kept == [("python -m pytest -q tests/test_mul.py", "active")], "the judged commit"
 
 
 async def test_mode_3_merges_once_the_checks_pass(world: World, tmp_path: Path) -> None:
@@ -202,6 +205,8 @@ async def test_a_local_project_is_reviewed_on_a_branch_and_merged_on_approval(
     assert world.store.run(run.id).state == "merged"
     work = Path(run.data["folder"])
     assert "def mul" in (work / "calc.py").read_text(encoding="utf-8")
+    kept = [(c.command, c.state) for c in world.store.checks(only_run(world).project)]
+    assert kept == [("python -m pytest -q tests/test_mul.py", "active")], "merged as judged"
 
 
 async def test_no_push_rights_means_a_local_review(world: World, tmp_path: Path) -> None:
@@ -794,6 +799,137 @@ async def test_a_pull_request_the_agent_opened_elsewhere_keeps_no_check_at_its_m
     assert after == [(command, "candidate")], "the judge ran none of the merged change's checks"
 
 
+async def test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not_kept(
+    world: World, tmp_path: Path
+) -> None:
+    """The agent opened a pull request of its own and Folio adopted it. The person asked for
+    changes; the agent made them on Folio's branch and named a check, which passed there.
+    That commit never reached the adopted pull request: its merge keeps no check, and a
+    later change in extra/ is not judged with it."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q extra/test_extra.py"
+    heads: list[str] = []
+
+    def elsewhere(thread: FakeThread, sid: str, turn: str) -> None:
+        folder = Path(thread.folders[sid])
+        folios = git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+        git(folder, "checkout", "-b", "agent/mul")
+        (folder / "calc.py").write_text(MUL)
+        git(folder, "add", "-A")
+        git(folder, "commit", "-m", "feat: mul")
+        git(folder, "push", "-u", "origin", "agent/mul")
+        heads.append(git(folder, "rev-parse", "HEAD"))
+        git(folder, "checkout", folios)
+        made = world.host.create(
+            "me/proj", head="agent/mul", base="main", title="mul", body="", draft=False
+        )
+        world.host.set(made.number, head_oid=heads[0])
+        thread.say(sid, turn, f"Opened https://github.com/me/proj/pull/{made.number}")
+
+    def more(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "extra/test_extra.py", EXTRA_OK)
+        thread.say(sid, turn, f"Added the test as asked.\n\nCHECK: {command}")
+
+    world.thread.script = [elsewhere]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["adopt"] == 1, run.note
+    world.thread.script = [more]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    run = world.store.run(run.id)
+    assert run.data["proved"] == [command] and run.data["proved_on"] != heads[0]
+    assert world.host.pulls[1].head_oid == heads[0], "the adopted pull request is as it was"
+
+    world.host.set(1, state="MERGED", head_oid=heads[0])
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged"]
+    assert world.store.run(run.id).data["corrected"] is False, "merged as it was adopted"
+    after = [(c.command, c.state) for c in world.store.checks(key)]
+    assert after == [(command, "candidate")], "the merged commit never ran the check"
+
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="docs",
+            title="Add a note in extra",
+            prompt="Add extra/NOTE.md.",
+            dedupe="note",
+        )
+    )
+
+    def note(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "extra/NOTE.md", "a note\n")
+        thread.say(sid, turn, "Added the note.")
+
+    world.thread.script = [note]
+    await world.folio.tick()
+    await world.finish_runs()
+    later = next(r for r in world.store.runs() if r.id != run.id)
+    assert later.state == "review", later.note
+    assert command not in later.data["tests"], "a check no merged commit passed judges nothing"
+    assert [(c.state, c.passes, c.fails) for c in world.store.checks(key)] == [("candidate", 0, 0)]
+
+
+async def test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """Mode 3. Folio judged and pushed a version that passed a check. Then somebody pushed a
+    commit that takes the check's test out to the pull request's branch. Folio reads that
+    commit's files and merges it, as a corrected merge: the merged commit never ran the
+    check, so it stays a candidate."""
+    key = await ready(world, tmp_path, mode=3)
+    command = "python -m pytest -q extra/test_extra.py"
+    world.thread.script = [build_in({"calc.py": MUL, "extra/test_extra.py": EXTRA_OK}, command)]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data["proved"] == [command] and run.data["proved_on"] == run.data["head"]
+
+    person = tmp_path / "person"
+    remote = git(Path(run.data["folder"]), "remote", "get-url", "origin")
+    git(tmp_path, "clone", "-q", remote, str(person))
+    git(person, "checkout", "-q", str(run.data["branch"]))
+    git(person, "rm", "-q", "extra/test_extra.py")
+    git(person, "-c", "user.email=p@x", "-c", "user.name=p", "commit", "-qm", "no extra test")
+    git(person, "push", "-q", "origin", str(run.data["branch"]))
+    pushed = git(person, "rev-parse", "HEAD")
+    world.host.set(1, head_oid=pushed, checks="passing")
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is True
+    assert after.data["judged"] == pushed, "its files were read before the merge"
+    kept = [(c.command, c.state) for c in world.store.checks(key)]
+    assert kept == [(command, "candidate")], "the merged commit never ran the check"
+
+
+async def test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """A local review: the person adds a commit of their own to Folio's branch and merges
+    the branch into the default branch. The merge is corrected and keeps no check: the
+    judge passed it on Folio's commit, not on the one that was merged."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    command = "python -m pytest -q extra/test_extra.py"
+    world.thread.script = [build_in({"calc.py": MUL, "extra/test_extra.py": EXTRA_OK}, command)]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["host"] == "local"
+    worktree, folder = Path(run.data["worktree"]), Path(run.data["folder"])
+    git(worktree, "rm", "-q", "extra/test_extra.py")
+    git(worktree, "-c", "user.email=p@x", "-c", "user.name=p", "commit", "-qm", "no extra test")
+    git(folder, "-c", "user.email=p@x", "-c", "user.name=p", "merge", "-q", str(run.data["branch"]))
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is True
+    kept = [(c.command, c.state) for c in world.store.checks(key)]
+    assert kept == [(command, "candidate")], "the merged commit never ran the check"
+
+
 def build_in(files: dict[str, str], command: str) -> Any:
     """The agent's whole change is ``files``, and it names ``command`` as its check."""
 
@@ -852,10 +988,19 @@ async def test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its
 
 
 @pytest.mark.parametrize(
-    ("unwritten", "noted", "folder"),
+    ("unwritten", "noted", "folder", "state"),
     [
-        pytest.param(("proved", "area"), None, "extra/", id="neither-what-passed-nor-its-folder"),
-        pytest.param(("area",), "docs/", "docs/", id="what-passed-but-not-its-folder"),
+        pytest.param(
+            ("proved", "proved_on", "area"),
+            None,
+            "extra/",
+            "active",
+            id="neither-what-passed-nor-its-folder",
+        ),
+        pytest.param(("area",), "docs/", "docs/", "active", id="what-passed-but-not-its-folder"),
+        pytest.param(
+            ("proved_on",), None, "extra/", "candidate", id="what-passed-but-not-on-which-commit"
+        ),
     ],
 )
 async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as_folio_did(
@@ -864,11 +1009,14 @@ async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_a
     unwritten: tuple[str, ...],
     noted: str | None,
     folder: str,
+    state: str,
 ) -> None:
     """A run judged before Folio wrote down what passed on its change (``proved``) keeps, at
     its merge, the candidates it named first, for the folder they were noted for: which
     version passed them cannot be told. One judged before Folio wrote down the change's
-    folder (``area``) keeps what passed, for the folder the check was noted for."""
+    folder (``area``) keeps what passed, for the folder the check was noted for. One judged
+    before Folio wrote down the commit they passed on (``proved_on``) keeps none of them:
+    whether that commit is the one that was merged cannot be told."""
     key = await ready(world, tmp_path, mode=2)
     command = "python -m pytest -q extra/test_extra.py"
     if noted is not None:
@@ -878,6 +1026,7 @@ async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_a
     await world.finish_runs()
     run = only_run(world)
     assert run.data["proved"] == [command] and run.data["area"] == "extra/"
+    assert run.data["proved_on"] == run.data["head"]
     for name in unwritten:
         del run.data[name]
     world.store.save_run(run)
@@ -886,7 +1035,7 @@ async def test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_a
     await world.folio.tick()
     assert [r.state for r in world.store.runs()] == ["merged"]
     kept = world.store.checks(key)[0]
-    assert (kept.command, kept.state, kept.trigger) == (command, "active", folder)
+    assert (kept.command, kept.state, kept.trigger) == (command, state, folder)
 
 
 async def test_an_agent_opened_pull_request_is_adopted_and_held(

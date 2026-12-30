@@ -446,11 +446,16 @@ class FolioStore:
 
     def _date_kept_checks(self) -> None:
         """A file from before Folio wrote down when a merge kept a check gets the column. A
-        check kept then is dated when it was noted, the only time that file holds for it."""
+        check kept without that date (in such a file, or by an older version since) is dated
+        when it was noted, the only time the file holds for it. On every open, so a file
+        whose column was added and not yet filled (the process ended in between) is filled
+        the next time: a merge of this version dates every check it keeps."""
         have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(checks)")}
         if "kept_ms" not in have:
             self._conn.execute("ALTER TABLE checks ADD COLUMN kept_ms INTEGER NOT NULL DEFAULT 0")
-            self._conn.execute("UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate'")
+        self._conn.execute(
+            "UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate' AND kept_ms = 0"
+        )
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
@@ -1079,8 +1084,9 @@ class FolioStore:
     ) -> None:
         """The run's change was merged: the checks that passed on it are kept for reuse.
 
-        ``commands`` are the ``CHECK:`` commands that passed on the merged change (its last
-        judgement, ``checks.proved``), stored for ``project`` by whichever run named them
+        ``commands`` are the ``CHECK:`` commands that passed on the merged commit (the
+        judgement of that very commit, ``checks.proved``; none when another commit was
+        merged, ``review.settle``), stored for ``project`` by whichever run named them
         first. Only those: a command the run named for an earlier version of its change,
         which that version passed and a later one failed or left out, proved nothing about
         the change that was merged. ``None`` (a run judged before Folio wrote them down)

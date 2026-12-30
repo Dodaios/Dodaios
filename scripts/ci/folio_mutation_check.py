@@ -78,8 +78,13 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_runs.py",
     "tests/unit/folio/test_folio_parts.py",
     "scripts/ci/folio_mutation_check.py",
+    # What the static-gates job installs for the gate (GATE_STEP): the step's list, its pins,
+    # the action the step uses, the script that action runs and what that script imports.
     ".github/workflows/ci.yml",
     "uv.lock",
+    ".github/actions/install-locked/action.yml",
+    "scripts/ci/install_locked.py",
+    "scripts/native_crypto_index.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
 JOBS = 2
@@ -1038,6 +1043,9 @@ MUTANTS: tuple[Mutant, ...] = (
         " not kept.\n"
         '        proved = run.data.get("proved")\n'
         "        passed = None if proved is None else [str(command) for command in proved]\n"
+        '        if passed and run.data.get("proved_on") != head:\n'
+        "            passed = []  # it passed on another commit, or on one not written down:"
+        " not this one\n"
         '        area = run.data.get("area")\n'
         "        store.promote_checks(run.id, project=run.project,"
         " commands=passed, trigger=area)\n",
@@ -1361,11 +1369,120 @@ MUTANTS: tuple[Mutant, ...] = (
         "old-kept-checks-left-undated",
         "judge",
         "store.py",
-        '            self._conn.execute("UPDATE checks SET kept_ms = created_ms'
-        " WHERE state <> 'candidate'\")\n",
-        "",
-        (f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",),
+        "            \"UPDATE checks SET kept_ms = created_ms WHERE state <> 'candidate'"
+        ' AND kept_ms = 0"\n',
+        '            "SELECT 1"\n',
+        (
+            f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",
+            f"{_PARTS}::test_a_check_kept_without_a_date_is_dated_at_the_next_open",
+        ),
         "a check a merge kept before Folio wrote down when is dated when it was noted",
+    ),
+    Mutant(
+        "kept-checks-dated-only-when-the-column-is-added",
+        "judge",
+        "store.py",
+        '        self._conn.execute(\n            "UPDATE checks SET kept_ms = created_ms',
+        '        if "kept_ms" not in have:\n'
+        '          self._conn.execute(\n            "UPDATE checks SET kept_ms = created_ms',
+        (f"{_PARTS}::test_a_check_kept_without_a_date_is_dated_at_the_next_open",),
+        "a check a merge kept before Folio wrote down when is dated when it was noted: also"
+        " in a file whose column was added and not yet filled, or one an older version kept",
+    ),
+    Mutant(
+        "kept-checks-dated-again-on-every-open",
+        "judge",
+        "store.py",
+        "WHERE state <> 'candidate' AND kept_ms = 0\"",
+        "WHERE state <> 'candidate'\"",
+        (f"{_PARTS}::test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted",),
+        "the check is in effect from that merge on (the Learning Book dates it then)",
+    ),
+    Mutant(
+        "proof-of-another-commit-kept",
+        "judge",
+        "review.py",
+        '        if passed and run.data.get("proved_on") != head:\n',
+        "        if False:\n",
+        (
+            f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
+            "_kept",
+            f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
+            f"{_RUNS}::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its"
+            "_merge",
+            f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",
+        ),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "proof-of-an-unwritten-commit-kept",
+        "judge",
+        "review.py",
+        '        if passed and run.data.get("proved_on") != head:\n',
+        '        if passed and run.data.get("proved_on", head) != head:\n',
+        (
+            f"{_RUNS}::test_a_run_judged_before_folio_wrote_its_judgement_down_keeps_checks_as"
+            "_folio_did",
+        ),
+        "a run judged before Folio wrote down the commit its checks passed on keeps none of them",
+    ),
+    Mutant(
+        "proof-held-by-the-first-version-that-passed",
+        "judge",
+        "builder.py",
+        "        proved_on=judged,\n",
+        '        proved_on=run.data.get("proved_on", judged),\n',
+        (f"{_RUNS}::test_only_the_merged_version_counts_after_a_version_that_passed_the_judge",),
+        "what the judge passed belongs to the commit it judged: a merge of a later version that"
+        " passed again keeps what that version passed",
+    ),
+    Mutant(
+        "merged-pull-request-read-as-handed-over",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=pull.head_oid)\n        return ""\n',
+        '        await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n'
+        '        return ""\n',
+        (
+            f"{_RUNS}::test_a_check_passed_on_a_commit_the_adopted_pull_request_never_held_is_not"
+            "_kept",
+        ),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "landed-pull-request-read-as-handed-over",
+        "judge",
+        "review.py",
+        '    await settle(deps, run, "merged", head=pull.head_oid)\n\n\nasync def _look_pull',
+        '    await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n\n\n'
+        "async def _look_pull",
+        (f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "merged-branch-read-as-handed-over",
+        "judge",
+        "review.py",
+        '        await settle(deps, run, "merged", head=tip)\n',
+        '        await settle(deps, run, "merged", head=str(run.data.get("head") or ""))\n',
+        (f"{_RUNS}::test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge",),
+        "a merge keeps a check only when the commit it merged is the very commit the judge"
+        " passed it on",
+    ),
+    Mutant(
+        "corrected-merge-read-as-built",
+        "record",
+        "review.py",
+        '    corrected = state == "merged" and bool(handed) and head != handed\n',
+        "    corrected = False\n",
+        (
+            f"{_SCENARIOS}::test_every_bad_end_leaves_a_lesson",
+            f"{_RUNS}::test_a_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge",
+        ),
+        "a merge the person changed first is corrected, not as built, and leaves a lesson",
     ),
 )
 

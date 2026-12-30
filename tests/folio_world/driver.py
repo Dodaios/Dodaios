@@ -27,7 +27,7 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
    for every version the agent hands in, and handed over
    (``builder.publish``); the run ends through the real code that
    ends runs: ``review.settle`` (merged, corrected, closed; a merge keeps the
-   checks that proved it), ``builder.fail``, ``builder.decline`` and
+   checks that proved the commit it merged), ``builder.fail``, ``builder.decline`` and
    ``builder.hold``, which write the record, the lessons and the journal and
    remove the worktree;
 10. time passes: :data:`STEP_MS`, and every cell not practised rests.
@@ -145,7 +145,8 @@ class Plan:
     steps: int
     mode: int = 2
     step_ms: int = STEP_MS
-    #: Of the runs that merge, the share the person changed first (not "as built").
+    #: Of the runs that merge, the share the person changed first (not "as built"): they add
+    #: a commit of their own, and that commit is merged.
     corrected_share: float = 0.0
     #: Of the runs that fail, the share closed without a merge instead.
     closed_share: float = 0.0
@@ -827,7 +828,10 @@ class World:
             if await self._judge(run, proposal, project, spec, sound=True, bare=reworked):
                 return await self._blocked(run, proposal)
             await builder.publish(deps, run, proposal, project)
-            await review.settle(deps, run, "merged", corrected=corrected)
+            # Corrected: the person adds a commit of their own and merges that one.
+            worktree = str(run.data["worktree"])
+            head = self.workshop.commit(worktree) if corrected else str(run.data["head"])
+            await review.settle(deps, run, "merged", head=head)
             self._proved(run.id, project.key, spec)
             return "corrected" if corrected else "clean"
         if outage:

@@ -252,7 +252,11 @@ def _folio(request: Request) -> Reader | None:
                 "first_visit": not folio.confirmed(),
                 "lessons": store.lessons(limit=_LESSON_ROWS),
                 "checks": [
-                    {**checks.to_json(check), "kept_ms": getattr(check, "kept_ms", 0)}
+                    {
+                        **checks.to_json(check),
+                        "created_ms": getattr(check, "created_ms", 0),
+                        "kept_ms": getattr(check, "kept_ms", 0),
+                    }
                     for check in store.checks()
                 ],
                 "projects": {p.key: p.name for p in store.projects(include_gone=True)},

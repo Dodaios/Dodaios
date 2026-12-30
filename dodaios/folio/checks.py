@@ -23,9 +23,10 @@ anything else, so a mistake a check caught once is caught again without anyone
 remembering it. The run that first named it need not be that run
 (:func:`proved`), and its change may have lain elsewhere. Only the version of
 the change that was merged counts: a command the run named for an earlier
-version, which a later version failed or left out, is not kept. A check is
-archived by the failure that puts its failures :data:`ARCHIVE_AFTER_FAILS`
-above its passes.
+version, which a later version failed or left out, is not kept, and a merge of
+another commit than the one the judge passed (one somebody pushed or added
+since, or the agent's own pull request) keeps none. A check is archived by the
+failure that puts its failures :data:`ARCHIVE_AFTER_FAILS` above its passes.
 
 A stored command is run without a shell, and only when it starts with a known
 test or lint runner, asks it for a check (never for an install, a publish or

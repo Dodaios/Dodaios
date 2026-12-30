@@ -185,6 +185,25 @@ def test_the_route_reads_all_four_loops_in_one_shape(world) -> None:
     assert kept["observed"]["kind"] == "check" and kept["observed"]["verdict"] == "accept"
 
 
+def test_a_check_kept_without_the_date_of_its_merge_is_dated_when_it_was_noted(
+    world, tmp_path: Path
+) -> None:
+    """An older version keeps a check while this one has ``folio.db`` open: its row carries
+    no date of the merge (``kept_ms`` 0) until the next open dates it. The book dates it
+    when it was noted meanwhile, not at 0."""
+    import sqlite3
+
+    older = sqlite3.connect(tmp_path / "folio.db")
+    older.execute(
+        "INSERT INTO checks (id, project, command, state, created_ms) VALUES"
+        " ('old', 'p1', 'pytest tests/old', 'active', 1234567)"
+    )
+    older.commit()
+    older.close()
+    found = rows(world.http.get("/api/learning-book").json())
+    assert found["folio:check:old"]["at_ms"] == 1234567
+
+
 def test_the_route_pages_and_counts_since_the_last_look(world) -> None:
     first = world.http.get("/api/learning-book", params={"since_ms": 0, "limit": 1}).json()
     assert first["since"] == {"since_ms": 0, "learned": 3, "changed": 3}

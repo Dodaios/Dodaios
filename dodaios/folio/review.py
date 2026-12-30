@@ -60,8 +60,10 @@ def ci_order(failing: tuple[str, ...]) -> str:
 # ------------------------------------------------------------------ settling
 
 
-async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -> None:
-    """The run reached its end: ``merged`` or ``closed``."""
+async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
+    """The run reached its end: ``merged`` (``head`` is the commit that was merged) or
+    ``closed``. A merge is *corrected* when ``head`` is not the commit Folio, or its agent,
+    handed over."""
     store = deps.store
     proposal = store.proposal(run.proposal)
     if (
@@ -74,12 +76,16 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
         base = str(run.data.get("base") or "")
         landed = await asyncio.to_thread(gitcmd.out, ["rev-parse", f"refs/heads/{base}"], folder)
         store.save_run(run, merged_revision=landed)
+    handed = str(run.data.get("pr_head") or run.data.get("head") or "")
+    corrected = state == "merged" and bool(handed) and head != handed
     store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
         # What passed on the merged change, and its folder (None: judged before Folio wrote
         # them down). A check the run named for an earlier version of its change is not kept.
         proved = run.data.get("proved")
         passed = None if proved is None else [str(command) for command in proved]
+        if passed and run.data.get("proved_on") != head:
+            passed = []  # it passed on another commit, or on one not written down: not this one
         area = run.data.get("area")
         store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)
         store.update_proposal(run.proposal, state="merged")
@@ -109,12 +115,6 @@ async def look(deps: Deps, run: Run) -> str:
         return await _look_pull(deps, run)
     await _look_local(deps, run)
     return ""
-
-
-def _corrected(run: Run, pull: Any) -> bool:
-    """Was the pull request changed after Folio (or its agent) pushed it?"""
-    head = str(run.data.get("pr_head") or run.data.get("head") or "")
-    return bool(head) and pull.head_oid != head
 
 
 def refusal_reason(exc: Exception) -> str:
@@ -243,7 +243,7 @@ async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
     except Exception as exc:  # noqa: BLE001  # broad-except: a repository rule refuses: wait
         _note_refusal(deps, run, exc)
         return
-    await settle(deps, run, "merged", corrected=_corrected(run, pull))
+    await settle(deps, run, "merged", head=pull.head_oid)
 
 
 async def _look_pull(deps: Deps, run: Run) -> str:
@@ -253,7 +253,7 @@ async def _look_pull(deps: Deps, run: Run) -> str:
     number = int((run.data.get("pr") or {}).get("number") or 0)
     pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
     if pull.state == "MERGED":
-        await settle(deps, run, "merged", corrected=_corrected(run, pull))
+        await settle(deps, run, "merged", head=pull.head_oid)
         return ""
     if pull.state == "CLOSED":
         await settle(deps, run, "closed")
@@ -291,8 +291,7 @@ async def _look_local(deps: Deps, run: Run) -> None:
         gitcmd.git, ["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder
     )
     if merged.ok and tip != str(run.data.get("base_sha") or ""):
-        head = str(run.data.get("head") or "")
-        await settle(deps, run, "merged", corrected=bool(head) and tip != head)
+        await settle(deps, run, "merged", head=tip)
     elif run.mode >= 3:
         await land_local(deps, run)
 
@@ -340,7 +339,7 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     except git_ops.GitError as exc:  # said on the page; the branch waits as it is
         _note_refusal(deps, run, exc)
         return False
-    await settle(deps, run, "merged")
+    await settle(deps, run, "merged", head=str(run.data.get("head") or ""))
     return True
 
 
@@ -387,8 +386,7 @@ async def approve(deps: Deps, run: Run, head: str = "") -> str:
         ready = pull.merge_state not in ("UNKNOWN", "DRAFT")
         if ready and (pull.passing or _no_ci(run, pull)):
             await asyncio.to_thread(host.merge, pull)
-            head = str(run.data.get("pr_head") or run.data.get("head") or "")
-            await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
+            await settle(deps, run, "merged", head=pull.head_oid)
             return ""
     except Exception as exc:  # noqa: BLE001  # broad-except: GitHub refused; the next pass tries again
         _note_refusal(deps, run, exc)

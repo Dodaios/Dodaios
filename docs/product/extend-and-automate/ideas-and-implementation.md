@@ -135,9 +135,10 @@ desktop app. To turn the work down, close the pull request on GitHub.
 assistant counted about its own work: which kinds go well, which it has mastered
 or is losing ground on, which kinds of work and sources of ideas it is resting,
 the lessons it gives the next coding agent, and the checks it runs on later
-changes. A check counts from the merge of a change it passed; until then its
-row says **waits for a merge**. A check that keeps failing is archived, and it
-stays archived even when a later merged change passes it.
+changes. A check counts once the very version it passed is merged; until then
+its row says **waits for a merge**. A version changed after the check ran
+keeps none. A check that keeps failing is archived, and it stays archived even
+when a later merged change passes it.
 
 ## Write a Charter
 

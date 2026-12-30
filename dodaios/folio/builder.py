@@ -502,8 +502,10 @@ async def _check(
         tested=judged if tested else "",  # and the one that merges without CI (review._green)
         tests=detail[:2_000],
         changed=changed[:60],
-        # The checks its merge keeps, and the folder they guard from then on (review.settle).
+        # The checks a merge of this very commit keeps, and the folder they guard from then on
+        # (review.settle); a merge of any other commit keeps none of them.
         proved=checks.proved(said, detail),
+        proved_on=judged,
         area=checks.area(changed),
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))

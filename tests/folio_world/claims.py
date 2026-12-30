@@ -492,6 +492,8 @@ class CheckReplay:
     stored: list[str] = field(default_factory=list)
     #: Per end of a run: how many commands its change passed that were not kept yet.
     unkept_passes: Counter[str] = field(default_factory=Counter)
+    #: Merges of a commit the person added, whose judged version passed a check not kept yet.
+    corrected_unkept: int = 0
     #: Prompts composed while more checks were kept than a prompt names.
     crowded: int = 0
 
@@ -507,6 +509,7 @@ def replay_checks(trace: Trace) -> CheckReplay:
         for run in store.runs(project=project, limit=100_000)
     }
     project_of = {start.run: start.project for start in trace.starts}
+    corrected = {start.run for start in trace.starts if start.outcome == "corrected"}
     events: list[tuple[int, int, int]] = []
     for seq, start in enumerate(trace.starts):
         events.append((start.at, 0, seq))
@@ -542,9 +545,12 @@ def replay_checks(trace: Trace) -> CheckReplay:
         else:
             run = merges[seq]
             passed, files = last.get(run, ([], ()))
-            replay.books.setdefault(project_of.get(run, ""), oracles.CheckBook()).merge(
-                run, passed, files
-            )
+            book = replay.books.setdefault(project_of.get(run, ""), oracles.CheckBook())
+            if run in corrected:
+                replay.corrected_unkept += any(
+                    book.checks[command].state == "candidate" for command in passed
+                )
+            book.merge(run, passed, files, as_judged=run not in corrected)
     for project in trace.keys.values():
         _ended(replay, replay.books.get(project, oracles.CheckBook()), store, project)
     return replay
@@ -600,8 +606,9 @@ def _ended(replay: CheckReplay, book: oracles.CheckBook, store: FolioStore, proj
 def checks_kept_when_proved(trace: Trace) -> list[str]:
     """Replayed in time order: a ``CHECK:`` command that passed is stored as a candidate,
     and it judges later changes as a kept check from the merge of a change it passed on,
-    and not before: a run that failed or was closed keeps nothing, whichever run named the
-    check first ("Reusable checks", ``checks.py``)."""
+    and not before: a run that failed or was closed keeps nothing, and neither does a
+    merge of a commit the person added, whichever run named the check first ("Reusable
+    checks", ``checks.py``)."""
     return replay_checks(trace).kept
 
 

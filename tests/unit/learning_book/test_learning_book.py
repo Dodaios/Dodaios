@@ -402,6 +402,18 @@ def test_a_folio_check_no_merge_kept_yet_is_not_in_the_book() -> None:
     }
 
 
+def test_a_folio_check_is_dated_by_the_merge_that_kept_it_or_else_when_it_was_noted() -> None:
+    """A kept check is in effect from the merge that kept it (``kept_ms``), not from when a
+    run first named it; one kept before Folio wrote that down (``kept_ms`` 0) is dated when
+    it was noted, the only time there is for it."""
+    answer = folio_answer()
+    answer["checks"][0]["created_ms"] = NOW - 9 * DAY  # noted two days before its merge
+    answer["checks"][1].update(kept_ms=0, created_ms=NOW - 10 * DAY)
+    at = {row["id"]: row["at_ms"] for row in loops.folio(answer).entries}
+    assert at["folio:check:k1"] == NOW - 7 * DAY
+    assert at["folio:check:k2"] == NOW - 10 * DAY
+
+
 def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:
     rows = by_id(build(readers(), now_ms=NOW))
 

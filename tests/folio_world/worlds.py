@@ -257,21 +257,18 @@ def reworked_checks(seed: int) -> Plan:
     the second, and the third names no check. Each version lies in its source's folder, its
     kind's, a folder whose name starts with a dot, in two folders under its source's whose
     names start alike (``deep``), or under its source's folder and ``tests/`` (``spread``:
-    the project's root). A fifth of the runs that fail are closed instead (``checks.py``)."""
-    cells = (
-        CellSpec("issue", "fix", 1, "learnable"),
-        CellSpec("issue", "test", 1, "noise"),
-        CellSpec("issue", "docs", 1, "mastered"),
-        CellSpec("scout", "fix", 1, "noise"),
-        CellSpec("scout", "chore", 1, "mastered"),
-        CellSpec("scout", "test", 1, "learnable"),
-        CellSpec("idea", "feature", 1, "learnable"),
-        CellSpec("idea", "fix", 1, "noise"),
-    )
+    the project's root). A fifth of the runs that fail are closed instead (``checks.py``).
+
+    Every kind of work of every source (24 cells), half of them coin flips: each cell's
+    check is kept once, by the first merged change that passes it, and a check first
+    noted in a folder and kept for the root needs that change to lie in two top-level
+    folders after one that passed it and was not merged. That is rare for one cell, so
+    the world has many (docs/folio-verification.md)."""
+    natures = ["learnable", "noise", "mastered", "noise"] * 6
     return Plan(
-        projects={"main": cells},
+        projects={"main": grid(natures)},
         seed=seed,
-        steps=180,
+        steps=240,
         closed_share=0.2,
         rework=0.25,
         layouts=LAYOUTS,
