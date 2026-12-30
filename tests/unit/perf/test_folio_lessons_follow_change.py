@@ -153,7 +153,6 @@ def test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_his
     store.add_lesson("p", "Parser rewrite: the tokenizer", run=run.id)
     bare = store.open_run(proposal, 2)
     store.save_run(bare, state="failed")
-    assert max(lock.held) < HELD_MS, max(lock.held)
     # A run's end reads the lessons it counts for by index, never the whole table: one with a
     # record of its prompt, and an earlier version's (``r10`` kept none), ending anew.
     ended: list[str] = []
@@ -163,7 +162,8 @@ def test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_his
     store.save_run(held, state="merged")
     earlier = store.run("r10")
     assert earlier is not None and not earlier.keeps_record and "lessons" not in earlier.data
-    store.save_run(earlier, state="closed" if earlier.state != "closed" else "failed")
+    as_built = earlier.state == "merged" and not earlier.data.get("corrected")
+    store.save_run(earlier, state="failed" if as_built else "merged", corrected=False)
     store._conn.set_trace_callback(None)
     plans = [
         (sql, row[3])
@@ -172,4 +172,5 @@ def test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_his
         for row in store._conn.execute(f"EXPLAIN QUERY PLAN {sql}").fetchall()
     ]
     assert plans and not [plan for plan in plans if plan[1].startswith("SCAN lessons")], plans
+    assert max(lock.held) < HELD_MS, max(lock.held)
     store.close()

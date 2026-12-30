@@ -1196,6 +1196,68 @@ MUTANTS: tuple[Mutant, ...] = (
         "a run's end reads the lessons it counts for by index",
     ),
     Mutant(
+        "lesson-cell-not-its-runs",
+        "lessons",
+        "store.py",
+        "                cell = self._cell_of_run(run)\n",
+        "                cell = ''\n",
+        (f"{_WORTH}::test_a_lesson_takes_the_cell_of_the_run_it_came_from",),
+        "a lesson takes the cell of the run it came from",
+    ),
+    Mutant(
+        "five-lessons-of-a-kind",
+        "lessons",
+        "store.py",
+        "    def offer(\n        self, project: str, words: str, limit: int = 4,",
+        "    def offer(\n        self, project: str, words: str, limit: int = 5,",
+        (f"{_WORTH}::test_a_run_is_offered_at_most_four_lessons_of_each_kind",),
+        "a run is offered at most 4 lessons of each kind",
+    ),
+    Mutant(
+        "reading-counts-a-use",
+        "lessons",
+        "store.py",
+        "        return [lesson.to_json() for lesson in found]\n",
+        "        self._conn.execute('UPDATE lessons SET uses = uses + 1')\n"
+        "        return [lesson.to_json() for lesson in found]\n",
+        (f"{_WORTH}::test_the_idea_step_is_never_given_an_archived_lesson",),
+        "the idea step reads lessons and counts no use",
+    ),
+    Mutant(
+        "lesson-reads-outside-the-kernel",
+        "lessons",
+        "lesson_worth.py",
+        "from .store import LESSON_ACTIVE, FolioStore, Lesson, LookCounts, Run, lessons_held\n",
+        "from dodaios.core import process_utils  # noqa: F401\n"
+        "from .store import LESSON_ACTIVE, FolioStore, Lesson, LookCounts, Run, lessons_held\n",
+        (f"{_WORTH}::test_no_self_change_can_edit_anything_a_lesson_is_measured_with",),
+        "everything a lesson is measured with is kernel",
+    ),
+    Mutant(
+        "open-earlier-run-left-out",
+        "lessons",
+        "lesson_worth.py",
+        "    return 2 if run.keeps_record or run.started_ms < lesson.ts_ms else None\n",
+        "    return 2 if run.keeps_record else None\n",
+        (
+            f"{_WORTH}::"
+            "test_an_earlier_versions_run_open_two_weeks_counts_as_a_failure_without_a_later_lesson",
+        ),
+        "an earlier version's run open two weeks counts as a failure without a later lesson",
+    ),
+    Mutant(
+        "run-end-scans-lessons-by-time",
+        "lessons",
+        "tables.py",
+        "CREATE INDEX IF NOT EXISTS lessons_written ON lessons(project, ts_ms);\n",
+        "",
+        (
+            "tests/unit/perf/test_folio_lessons_follow_change.py::"
+            "test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_history",
+        ),
+        "an earlier version's run's end reads the lessons written after it by index",
+    ),
+    Mutant(
         "prompt-failure-counted-without",
         "lessons",
         "store.py",

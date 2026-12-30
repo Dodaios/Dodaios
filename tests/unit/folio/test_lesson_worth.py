@@ -116,6 +116,16 @@ def test_a_lesson_takes_the_cell_of_the_run_it_came_from(tmp_path: Path) -> None
     assert cells["Parser: a ru"] == ("", ["gone"])
 
 
+@pytest.mark.parametrize("kind", ["warning", "established"])
+def test_a_run_is_offered_at_most_four_lessons_of_each_kind(tmp_path: Path, kind: str) -> None:
+    store = _store(tmp_path)
+    for n in range(6):
+        store.add_lesson(
+            "p", f"Parser rewrite {n}: the tokenizer tests failed", cell=ISSUE_FIX, kind=kind
+        )
+    assert len(store.offer("p", "the tokenizer tests", cell=ISSUE_FIX, kind=kind)) == 4
+
+
 @pytest.mark.parametrize("fts", [True, False])
 def test_a_lesson_is_preferred_inside_its_cell(tmp_path: Path, fts: bool) -> None:
     store = _store(tmp_path, fts=fts)
@@ -319,6 +329,8 @@ async def test_the_idea_step_is_never_given_an_archived_lesson(
     # What the model is asked to find a question from: the active lesson, not the archived one.
     context = asked[inv.QUESTION]["context"]
     assert "write the tests last" in context
+    # It reads lessons and starts no run: no lesson counts a use for it.
+    assert {lesson.uses for lesson in world.store.lesson_rows(key, limit=None)} == {0}
     assert archived.text not in context
     assert _uses(world, key, archived) == 0, "the idea step counts no use"
 
@@ -1252,6 +1264,32 @@ def test_a_run_whose_prompt_was_not_sent_in_two_weeks_counts_as_a_failure_withou
     assert lesson_worth.review(store, "p", stuck.started_ms + lesson_worth.WAIT_MS) is True
     worth = _row(store, lesson).worth
     assert (worth["open"], worth["without"]) == (1, {"clean": 20, "of": 41})
+
+
+def test_an_earlier_versions_run_open_two_weeks_counts_as_a_failure_without_a_later_lesson(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier version's run under way at the upgrade kept no record: still open two weeks
+    on, it counts at a look as not merged without a lesson written after it started, as the
+    lesson would most like it; for a lesson written before it started, on neither side."""
+    store = _store(tmp_path)
+    _ticking(monkeypatch)
+    for n in range(40):
+        _shown(store, _proposal(store), clean=n % 2 == 1, held=[])
+    before = _lesson(store, "Parser rewrite: an older note")
+    carried = store.open_run(_proposal(store), 2)
+    store = _counted_again(store)  # an earlier version's run, under way at the upgrade
+    after = _lesson(store, "Parser rewrite: start from scratch")
+    for _ in range(MIN_RUNS):
+        _shown(store, _proposal(store), clean=True, held=[after.id, before.id])
+    two_weeks = carried.started_ms + lesson_worth.WAIT_MS
+    assert lesson_worth.review(store, "p", two_weeks - 1) is False
+    assert lesson_worth.review(store, "p", two_weeks) is True
+    assert (_row(store, after).worth["open"], _row(store, after).worth["without"]) == (
+        1,
+        {"clean": 20, "of": 41},
+    )
+    assert _row(store, before).worth["open"] == 0
 
 
 def _before_prompt(store: FolioStore, proposal: Proposal) -> Run:
@@ -2277,7 +2315,7 @@ def test_a_failure_this_version_saved_with_a_crash_like_note_stays_a_failure(
     assert (worth["verdict"], worth["with"]) == ("worse", {"clean": 1, "of": 8})
 
 
-@pytest.mark.parametrize("skew", [10**9, -(10**9)])
+@pytest.mark.parametrize("skew", [1_000_000_000, -1_000_000_000])
 def test_which_runs_are_an_earlier_versions_needs_no_clock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skew: int
 ) -> None:
