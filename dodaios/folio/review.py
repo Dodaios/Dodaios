@@ -399,28 +399,44 @@ async def _settle_local(deps: Deps, run: Run, tip: str) -> list[str]:
 
 def merged_locally(run: Run, tip: str) -> tuple[list[str], list[str]]:
     """``(merged, undecided)``: the commits of the run's local branch, up to its ``tip``,
-    that the default branch holds, and those git could not decide (blocking).
+    that the default branch holds, and those git could not decide.
 
-    The run's commits are those the judge judged, passed or not (``judgements``, ``proofs``),
-    the one Folio handed over (``head``), and the branch's ``tip`` when it is that commit or
-    came after it (a commit of the person's own); never a commit of the default branch the
-    branch merged in. A commit is merged when the default branch holds it (ancestry) or its
-    change in another form, a squash or a rebase (:func:`_landed`). One that another merged
-    the same way holds (by ancestry, or both rebased) came with it: two merges between two
-    looks are one. ``merged``
-    is in the order the judge saw them, ``tip`` last. A commit that is gone, or whose
-    change git cannot compare, is undecided and never settled; when git cannot tell
-    whether the default branch holds one that exists, nothing is settled this time."""
+    The run's commits are :func:`_run_commits`. A commit is merged when the default branch
+    holds it (ancestry) or its change in another form, a squash or a rebase (:func:`_ways`).
+    One that another merged the same way holds (by ancestry, or both rebased) came with it:
+    two merges between two looks are one (:func:`_own_merges`). ``merged`` is in the order
+    the judge saw them, ``tip`` last. A commit that is gone, or whose change git cannot
+    compare, is undecided and never settled; when git cannot tell whether the default
+    branch holds one that exists, nothing is settled this time, and all are undecided."""
+    folder = str(run.data.get("folder") or "")
+    commits = _run_commits(run, tip)
+    default = gitcmd.out(["rev-parse", "--verify", "--quiet", _ref(run)], folder)
+    found = _ways(run, commits, default) if default else None
+    merged = None if found is None else _own_merges(folder, found[0])
+    if found is None or merged is None:
+        return [], commits  # git failed: whether one is merged, and what came with it, unknown
+    return sorted(merged, key=lambda commit: commit == tip), found[1]
+
+
+def _run_commits(run: Run, tip: str) -> list[str]:
+    """The run's commits, in the order the judge saw them: those the judge judged, passed or
+    not (``judgements``, ``proofs``), the one Folio handed over (``head``), and the branch's
+    ``tip`` when it is that commit or came after it (a commit of the person's own); never a
+    commit of the default branch the branch merged in."""
     data = run.data
     folder, start = str(data.get("folder") or ""), str(data.get("base_sha") or "")
     handed = str(data.get("head") or "")
     named = [*(data.get("judgements") or []), *(data.get("proofs") or {}), handed]
     if handed and (tip == handed or _holds(folder, tip, handed)):
         named.append(tip)
-    commits = [commit for commit in dict.fromkeys(named) if commit and commit != start]
-    default = gitcmd.out(["rev-parse", "--verify", "--quiet", _ref(run)], folder)
-    if not default:
-        return [], commits
+    return [commit for commit in dict.fromkeys(named) if commit and commit != start]
+
+
+def _ways(run: Run, commits: list[str], default: str) -> tuple[dict[str, str], list[str]] | None:
+    """How the default branch holds each of ``commits`` it holds (``ancestry``, or by
+    :func:`_landed`), and the commits it cannot tell of (gone, or a patch unread); ``None``
+    when git fails on whether it holds one that exists."""
+    folder, start = str(run.data.get("folder") or ""), str(run.data.get("base_sha") or "")
     how: dict[str, str] = {}
     undecided: list[str] = []
     theirs: list[set[str] | None] = []  # read once, when a commit is not held as it is
@@ -428,7 +444,7 @@ def merged_locally(run: Run, tip: str) -> tuple[list[str], list[str]]:
         known = gitcmd.git(["cat-file", "-e", commit], folder)
         held = _holds(folder, default, commit) if known.ok else False
         if known.code not in (0, 1) or held is None:
-            return [], commits  # git failed: whether it is merged, and what came with it, unknown
+            return None
         if held:
             how[commit] = "ancestry"
             continue
@@ -439,15 +455,21 @@ def merged_locally(run: Run, tip: str) -> tuple[list[str], list[str]]:
             undecided.append(commit)
         elif landed:
             how[commit] = landed
+    return how, undecided
+
+
+def _own_merges(folder: str, how: dict[str, str]) -> list[str] | None:
+    """The merged commits that came with no other (another merged the same way holds them,
+    by ancestry or both rebased; a squash comes with none); ``None`` when git failed."""
     merged = []
     for commit, way in how.items():
         later = [other for other, kind in how.items() if other != commit and kind == way]
         came = [_holds(folder, other, commit) for other in later if way != "squash"]
         if None in came:
-            return [], commits
+            return None
         if not any(came):
             merged.append(commit)
-    return sorted(merged, key=lambda commit: commit == tip), undecided
+    return merged
 
 
 def _holds(folder: str, newer: str, older: str) -> bool | None:

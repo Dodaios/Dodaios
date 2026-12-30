@@ -476,9 +476,7 @@ async def _check(
         # The supervisor took the work as finished and nothing changed: the agent declined.
         raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     judged = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree)
-    # Every commit judged is the run's: a local merge of any of them is one of the run's own.
-    judgements = list(dict.fromkeys([*(run.data.get("judgements") or []), judged]))
-    store.save_run(run, judgements=judgements)
+    store.save_run(run, judgements=_judgements(run, judged))
     said = code_builder.scrub(text, worktree)  # a check is kept, the worktree in it is not
     passed, detail = await asyncio.to_thread(
         checks.judge_change,
@@ -527,6 +525,12 @@ async def _check(
     key = "journal.critic_pass" if verdict.get("verdict") == "pass" else "journal.critic_none"
     _note(deps, run, "critic", deps.say(key))
     return ""
+
+
+def _judgements(run: Run, commit: str) -> list[str]:
+    """Every commit the judge judged, passed or not, ``commit`` last: each is the run's own,
+    so a local merge of any of them is a merge of the run (``review.merged_locally``)."""
+    return list(dict.fromkeys([*(run.data.get("judgements") or []), commit]))
 
 
 def _proven(run: Run, commit: str, proved: list[str], area: str) -> dict[str, Any]:
