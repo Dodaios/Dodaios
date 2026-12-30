@@ -454,7 +454,7 @@ function TraceToolRow({ block, status }: { block: ToolBlock; status: TurnStatus 
   const rail = useRail();
   const pending = Boolean(block.approval && block.approval.decision === null);
   const denied = block.approval?.decision === "deny";
-  const running = status === "running" && block.output === null && !pending && !denied;
+  const running = status === "running" && block.output === null && block.abandonedMs === undefined && !pending && !denied;
   const elapsed = useClock(block.startedMs, running);
   const view = traceToolIdentity(block);
   const { description, action } = view;

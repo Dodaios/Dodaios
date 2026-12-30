@@ -45,6 +45,10 @@ function replay(events: Array<[string, Record<string, unknown>]>): ThinkingStep[
 }
 
 describe("trace timeline", () => {
+  it("marks an unanswered call from a switched runner as interrupted", () => {
+    expect(only(tool("old", { output: null, abandonedMs: 3000 }), { status: "running", live: true }).status).toBe("interrupted");
+  });
+
   it("alternates the model's words with one line per stretch of calls", () => {
     const line = buildTimeline([
       text("n1", "I'll look at the blog first."),

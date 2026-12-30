@@ -14,6 +14,7 @@ import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActi
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
 import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
+import { abandonInFlight, emptySubagent, finishSubagent, settleSubagents } from "./reduceSubagents";
 export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { resultPreview, toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
@@ -162,6 +163,12 @@ export interface ToolBlock extends ToolPreview {
   subagent?: SubagentState;
   /** The action receipt the gateway attached to a side-effect call (proof, or "no external evidence"). */
   receipt?: ToolReceipt;
+  /**
+   * When the runner that owned this in-flight call died (`runner_switched`),
+   * so no result will ever arrive for it; the call stayed unanswered because
+   * its process is gone, not because it still works.
+   */
+  abandonedMs?: number;
 }
 
 /** How a sub-agent stands: still working, or how it ended. */
@@ -666,27 +673,6 @@ function upsertBlock<B extends TurnBlock>(
   return { ...turn, blocks: replaceAt(turn.blocks, i, next) };
 }
 
-function emptySubagent(startedMs: number): SubagentState {
-  return {
-    description: "",
-    agentType: "",
-    model: "",
-    prompt: "",
-    background: false,
-    threadId: "",
-    status: "running",
-    summary: "",
-    activity: "",
-    lastTool: "",
-    tokens: null,
-    toolUses: null,
-    durationMs: null,
-    startedMs,
-    finishedMs: null,
-    blocks: [],
-  };
-}
-
 /**
  * `blocks` with the first tool block `match` picks — at the top or inside
  * any sub-agent's conversation — replaced by `fn(block)`. Null when none matches.
@@ -856,43 +842,7 @@ function updateHost(tl: Timeline, turnId: string, agentId: string, tsMs: number,
   );
 }
 
-function closeLiveBlocks(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
-  return blocks.some((b) => b.kind === "reasoning" && b.live)
-    ? blocks.map((b) => b.kind === "reasoning" && b.live ? { ...b, live: false, durationMs: b.durationMs ?? Math.max(0, nowMs - b.startedMs) } : b)
-    : blocks;
-}
-
-function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: number, summary = ""): SubagentState {
-  return {
-    ...sub, status, summary: summary || sub.summary, activity: "",
-    finishedMs: sub.finishedMs ?? nowMs,
-    durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
-    blocks: closeLiveBlocks(sub.blocks, nowMs).map(clearFrame),
-  };
-}
 const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
-
-/**
- * A turn's end settles every sub-agent still marked working, however deep: a
- * foreground one by its call's result, a background one that never reported
- * its end as stopped — its process is gone.
- */
-function settleSubagents(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
-  let changed = false;
-  const next = blocks.map((b) => {
-    if (b.kind !== "tool" || !b.subagent) return b;
-    const inner = settleSubagents(b.subagent.blocks, nowMs);
-    let sub = inner === b.subagent.blocks ? b.subagent : { ...b.subagent, blocks: inner };
-    if (sub.status === "running") {
-      const answered = !sub.background && b.output !== null;
-      sub = finishSubagent(sub, answered ? (b.isError ? "failed" : "done") : "stopped", nowMs, answered ? b.output ?? "" : "");
-    }
-    if (sub === b.subagent) return b;
-    changed = true;
-    return { ...b, subagent: sub };
-  });
-  return changed ? next : blocks;
-}
 
 const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed", "stopped"];
 
@@ -1683,10 +1633,19 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         data: { ...p },
         resolved: "",
       };
+      // The old runner's process is gone. A turn it was still driving keeps
+      // running under the new runner, but nothing the old one had in flight
+      // — sub-agents, unanswered calls — will ever report back: settle them
+      // where they stand instead of showing dead work as live.
+      const items = base.items.map((item) => {
+        if (item.type !== "turn" || item.status !== "running") return item;
+        const blocks = abandonInFlight(settleSubagents(item.blocks, ev.ts_ms), ev.ts_ms);
+        return blocks === item.blocks ? item : { ...item, blocks };
+      });
       return {
         ...base,
         ...(fromRunner && toRunner && fromRunner !== toRunner ? { context: undefined } : {}),
-        items: [...base.items, line],
+        items: [...items, line],
       };
     }
 

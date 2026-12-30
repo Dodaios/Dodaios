@@ -785,7 +785,7 @@ function BackgroundWait({ tasks, since }: { tasks: readonly string[]; since: num
  */
 export function CompactionLine({ block, running }: { block: ToolBlock; running: boolean }) {
   const t = useT();
-  const live = running && block.output === null;
+  const live = running && block.output === null && block.abandonedMs === undefined;
   const info = compactionInfo(block);
   const failed = block.isError;
   const before = info.tokensBefore != null ? formatTokens(info.tokensBefore) : "";

@@ -1,4 +1,4 @@
-import { EMPTY_TIMELINE, reduceEvents, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus, type UserItem } from "@/components/agentchat/reduce";
+import { EMPTY_TIMELINE, reduceEvents, RUNNER_SWITCHED, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus, type UserItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
 
 /**
@@ -159,6 +159,7 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
   const output = block.output;
   const status: SubagentStatus = output !== null && !isLaunchReceipt(output)
     ? block.isError ? "failed" : "done"
+    : block.abandonedMs !== undefined ? "stopped"
     : turnStatus === "running" ? "running" : "stopped";
   return {
     description,
@@ -175,7 +176,7 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
     toolUses: null,
     durationMs: block.durationMs,
     startedMs: block.startedMs,
-    finishedMs: block.durationMs !== null ? block.startedMs + block.durationMs : null,
+    finishedMs: block.abandonedMs ?? (block.durationMs !== null ? block.startedMs + block.durationMs : null),
     blocks: [],
   };
 }
@@ -446,6 +447,22 @@ function insertAt(blocks: TurnBlock[], startedMs: number, finished: boolean): nu
 }
 
 /**
+ * The first runner switch at or after `startedMs`, when the thread switched
+ * runners at all. A discovered agent whose file still says "running" but
+ * whose birth predates the switch died with the old runner's process: the
+ * file is stale because nothing survived to write its end.
+ */
+function switchAfterMs(items: readonly TimelineItem[], startedMs: number): number | null {
+  let at: number | null = null;
+  for (const item of items) {
+    if (item.type === "notice" && item.kind === RUNNER_SWITCHED && item.tsMs >= startedMs) {
+      if (at === null || item.tsMs < at) at = item.tsMs;
+    }
+  }
+  return at;
+}
+
+/**
  * The thread with the sub-agents its CLI filed on its own folded in: a known
  * one (its spawn call named its thread) gains its steps and its end; an
  * unknown one gets a card of its own in the turn it ran in, or inside the
@@ -456,7 +473,11 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
   let next = items;
   for (const agent of agents) {
     const blocks = discoveredBlocks(agent);
-    const status = discoveredStatus(agent.status);
+    const killedAt = switchAfterMs(next, agent.started_ms);
+    const fileStatus = discoveredStatus(agent.status);
+    const killed = fileStatus === "running" && killedAt !== null;
+    const status: SubagentStatus = killed ? "stopped" : fileStatus;
+    const endedMs = killed ? killedAt : agent.updated_ms || null;
     const turnIndex = next.findIndex((item) => item.type === "turn" && findThread(item.blocks, agent.thread_id));
     if (turnIndex >= 0) {
       const turn = next[turnIndex] as TurnItem;
@@ -477,7 +498,7 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
             status: (sub.status === "running" && status !== "running")
               || (sub.status === "stopped" && (status === "done" || status === "failed"))
               ? status : sub.status,
-            finishedMs: sub.finishedMs ?? (status === "running" ? null : agent.updated_ms || null),
+            finishedMs: sub.finishedMs ?? (status === "running" ? null : endedMs),
           },
         };
       });
@@ -499,17 +520,24 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
         promptEncrypted: !text(agent.prompt) && Boolean(agent.prompt_encrypted),
         background: true, threadId: agent.thread_id, status, summary: agent.summary,
         activity: "", lastTool: "", tokens: null, toolUses: null, durationMs: null,
-        startedMs: agent.started_ms, finishedMs: status === "running" ? null : agent.updated_ms || null, blocks,
+        startedMs: agent.started_ms, finishedMs: status === "running" ? null : endedMs, blocks,
       },
     };
     if (agent.parent_thread_id && agent.parent_thread_id !== rootThread) {
       const parentIndex = next.findIndex((item) => item.type === "turn" && findThread(item.blocks, agent.parent_thread_id));
       if (parentIndex < 0) continue;
       const turn = next[parentIndex] as TurnItem;
-      const patched = patchThread(turn.blocks, agent.parent_thread_id, (b) => ({
-        ...b,
-        subagent: { ...b.subagent!, blocks: [...b.subagent!.blocks, spawn] },
-      }));
+      const patched = patchThread(turn.blocks, agent.parent_thread_id, (b) => {
+        // A nested agent cannot outlive the sub-agent or the turn it ran in.
+        const parentAlive = turn.status === "running" && b.subagent!.status === "running";
+        const child = !parentAlive && spawn.subagent!.status === "running"
+          ? { ...spawn, subagent: { ...spawn.subagent!, status: "stopped" as const, finishedMs: agent.updated_ms || agent.started_ms } }
+          : spawn;
+        return {
+          ...b,
+          subagent: { ...b.subagent!, blocks: [...b.subagent!.blocks, child] },
+        };
+      });
       next = next.map((item, index) => (index === parentIndex ? { ...turn, blocks: patched } : item));
       continue;
     }

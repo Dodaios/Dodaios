@@ -304,7 +304,7 @@ function statusOf(block: ToolBlock, turn: TurnStatus, t: Translate): { status: C
     const rule = refusalReason(block.approval.summary || block.output || "", t);
     return rule ? { status: "blocked", reason: rule } : { status: "declined", reason: "" };
   }
-  if (block.output === null) return turn === "running" ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
+  if (block.output === null) return turn === "running" && block.abandonedMs === undefined ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
   if (block.isError) {
     const raw = stripCapMarker(block.output);
     const rule = refusalReason(raw, t);

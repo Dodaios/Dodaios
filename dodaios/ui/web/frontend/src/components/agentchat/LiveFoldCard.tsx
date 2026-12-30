@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, FileEdit, Loader2, Wrench, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, CircleMinus, FileEdit, Loader2, Wrench, XCircle } from "lucide-react";
 
 import type { ToolBlock, TurnItem } from "./reduce";
 import { useT } from "@/i18n";
@@ -16,7 +16,7 @@ export interface TurnWorkSummary {
   failedTools: number;
   editedFiles: string[];
   activeLabel: string;
-  toolSteps: { callId: string; name: string; status: "running" | "done" | "error" }[];
+  toolSteps: { callId: string; name: string; status: "running" | "done" | "error" | "stopped" }[];
 }
 
 function extractFilePathsFromInput(input: unknown): string[] {
@@ -62,8 +62,8 @@ export function summarizeTurnWork(turn: TurnItem): TurnWorkSummary {
     }
     if (block.kind !== "tool") continue;
     const tool: ToolBlock = block;
-    const isRunning = tool.output === null && !tool.isError && turn.status === "running";
-    const status: "running" | "done" | "error" = tool.isError ? "error" : isRunning ? "running" : "done";
+    const isRunning = tool.output === null && tool.abandonedMs === undefined && !tool.isError && turn.status === "running";
+    const status = tool.isError ? "error" : isRunning ? "running" : tool.output === null ? "stopped" : "done";
     if (isRunning) {
       runningTools += 1;
       activeLabel = turn.toolTitles?.[tool.callId] || tool.name;
@@ -186,6 +186,8 @@ export function LiveFoldCard({ turn, defaultOpen = false, className }: LiveFoldC
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin text-orange-500" aria-hidden />
                   ) : step.status === "error" ? (
                     <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-hidden />
+                  ) : step.status === "stopped" ? (
+                    <CircleMinus className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
                   ) : (
                     <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-500" aria-hidden />
                   )}

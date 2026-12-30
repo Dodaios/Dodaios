@@ -71,6 +71,16 @@ describe("LiveFoldCard", () => {
     expect(summary.editedFiles).toEqual(["src/components/Chat.tsx", "src/utils/helper.ts"]);
   });
 
+  it("does not count an unanswered call from a switched runner as active", () => {
+    const turn = makeTurn("running");
+    const pending = turn.blocks[1];
+    if (pending.kind !== "tool") throw new Error("expected tool block");
+    turn.blocks[1] = { ...pending, abandonedMs: 3000 };
+    const summary = summarizeTurnWork(turn);
+    expect(summary.runningTools).toBe(0);
+    expect(summary.toolSteps[1].status).not.toBe("running");
+  });
+
   it("collapses and expands live work and edited files cleanly", () => {
     render(<LiveFoldCard turn={makeTurn("running")} />);
     expect(screen.getByTestId("live-fold-card")).toBeTruthy();

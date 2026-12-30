@@ -302,7 +302,7 @@ export function activityOf(turn: TurnItem, nameOf: NameOf = identity): Activity 
     const block = blocks[i];
     if (isPoll(block)) continue;
     if (block.kind === "tool") {
-      if (block.output === null) return toolActivity(block, nameOf);
+      if (block.output === null && block.abandonedMs === undefined) return toolActivity(block, nameOf);
       // A helper the agent started keeps working after its spawn call returned.
       const helpers = runningHelpers(blocks);
       if (helpers) return helpers;
