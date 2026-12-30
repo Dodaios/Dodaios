@@ -741,13 +741,14 @@ def ensure_parity(platform: Platform, account_id: str | None) -> ParityReport:
 
     A no-op — and an empty report — for the built-in login, for an unknown
     account, and for a host where the account's directory IS the native one.
-    Nothing was redirected in those cases, so nothing was lost.
+    Nothing was redirected in those cases, so nothing was lost. An ``external``
+    folder is the person's own, with a setup they gave it: it is left as it is.
 
     Safe to call before every spawn: idempotent, cheap when everything is in
     place, and never raising.
     """
     account = resolve(account_id)
-    if account is None or account.platform != platform or account.builtin:
+    if account is None or account.platform != platform or account.keeps_own_setup:
         return ParityReport()
     native = native_dir(platform)
     if _same_path(native, account.config_dir):
@@ -793,7 +794,7 @@ def share_user_setup(platform: Platform, account_id: str | None) -> None:
     own default from a mode chosen for this login (``agent_accounts.inherit_default_mode``).
     """
     account, name = resolve(account_id), mode_file_name(platform)
-    if account is None or account.builtin or account.platform != platform or name is None:
+    if account is None or account.keeps_own_setup or account.platform != platform or name is None:
         ensure_parity(platform, account_id)
         return
     folder = account.config_dir

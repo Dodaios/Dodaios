@@ -630,7 +630,7 @@ class WakeMixin(_HostBase):
                     recent_chunks.append(chunk)
                     if self._wake_preroll_active:
                         self._pending_session_preroll.append(chunk)
-                        _pl._feed_live_mic_level(chunk)
+                    _pl._feed_waiting_mic_level(chunk, candidate=self._wake_preroll_active)
                     if audio_queue.full():
                         audio_queue.get_nowait()
                     # Mask only the detector input, before catch-up batching.

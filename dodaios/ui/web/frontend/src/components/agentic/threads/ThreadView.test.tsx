@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
-import type { IdeProject } from "@/lib/agenticIdeApi";
+import type { IdeProject, WorkspacePaneRow } from "@/lib/agenticIdeApi";
+import type { VoiceCall } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
@@ -12,7 +13,9 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
+import { useWorkspacePanesStore } from "@/store/workspacePanes";
 
+vi.mock("./call/CallLight", () => ({ CallLight: () => null, CallBars: () => null }));
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
@@ -172,6 +175,25 @@ describe("ThreadView", () => {
     expect(api.sendAgentChatMessage.mock.calls[0][1]).toBe("fix the login test");
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s1" }));
     expect(useIdeThreadsStore.getState().projectOf).toEqual({ s1: "p1" });
+  });
+
+  it("keeps the start page while a call has only just begun, and docks the box with the first words", async () => {
+    const call = { phase: "listening", heard: "", level: 0, can_mute: true, can_send: false };
+    const row = sessionRow({ title: "", message_count: 0 });
+    useThreadChatStore.setState({ sessions: [row], activeSessionId: "s1", activeSession: row, timeline: { ...EMPTY_TIMELINE, voiceCall: call as VoiceCall } });
+    useWorkspacePanesStore.setState({ panes: [{ workspace_id: "w1", name: "T1", history_id: "h1", thread_id: "s1", agent: "claude", display_name: "Claude Code", status: "live" } as WorkspacePaneRow] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: { s1: "p1" } });
+    render(<ThreadView onScreen />);
+    expect(screen.getByText(/What should we build in/)).toBeTruthy();
+    expect(screen.getByTestId("thread-call").dataset.phase).toBe("listening");
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    act(() => useThreadChatStore.setState((state) => ({
+      timeline: reduceEvents(state.timeline, [{ seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "Clean up", spoken: true } }]),
+    })));
+    expect(screen.queryByText(/What should we build in/)).toBeNull();
+    expect(screen.getByTestId("thread-user-message").textContent).toContain("Clean up");
+    expect(screen.getByTestId("thread-call")).toBeTruthy();
+    useWorkspacePanesStore.setState({ panes: [] });
   });
 
   describe("a sent message", () => {

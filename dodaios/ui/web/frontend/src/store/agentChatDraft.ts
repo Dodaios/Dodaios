@@ -1,4 +1,4 @@
-import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
+import type { AgentChatSession, AgentChatSurface, CreateSessionInput } from "@/lib/agentChatApi";
 import type { AgentChatProvider } from "@/lib/agentChatCatalogTypes";
 import { onLadder } from "@/lib/effortLadder";
 
@@ -93,6 +93,23 @@ export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; 
     ...(d.computerId ? { computer_id: d.computerId } : {}),
     ...(d.cloudRepo ? { cloud_repo: d.cloudRepo } : {}),
     ...(d.cloudBranch ? { cloud_branch: d.cloudBranch } : {}),
+  };
+}
+
+/** The session a draft's picks create. */
+export function draftSessionInput(d: ComposerDraft, surface: AgentChatSurface, provider: AgentChatProvider | null): CreateSessionInput {
+  return {
+    provider: d.provider,
+    ...(d.accountId ? { account_id: d.accountId } : {}),
+    model: d.model,
+    effort: d.effort,
+    ...(d.speed ? { speed: d.speed } : {}),
+    cwd: d.cwd || null,
+    permission_mode: offeredMode(d.permissionMode, provider),
+    // A thread that starts in Plan: the pill's mode is where Build returns to.
+    ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
+    ...cloudFieldsForCreate(d),
+    surface,
   };
 }
 

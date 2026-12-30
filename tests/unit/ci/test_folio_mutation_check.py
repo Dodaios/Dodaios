@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def test_there_are_enough_mutants_in_every_area() -> None:
     areas = Counter(mutant.area for mutant in check.MUTANTS)
     assert len(check.MUTANTS) >= 10
-    assert set(areas) == {"choice", "record", "goals", "lessons", "map", "judge"}
+    assert set(areas) == {"choice", "record", "goals", "lessons", "map", "judge", "charter"}
     assert all(count >= 2 for count in areas.values())
     assert len({mutant.name for mutant in check.MUTANTS}) == len(check.MUTANTS)
 
@@ -89,7 +89,7 @@ def test_only_changes_to_folio_or_its_harness_run_the_check() -> None:
     assert check.watched(["tests/folio_world/driver.py"]) == ["tests/folio_world/driver.py"]
     assert check.watched(["tests/unit/folio/test_folio_world_scenarios.py"])
     assert check.watched(["tests\\folio_world\\truth.py"])
-    assert check.watched(["tests/unit/folio/test_charter.py", "docs/folio.md"]) == []
+    assert check.watched(["tests/unit/folio/test_research.py", "docs/folio.md"]) == []
 
 
 def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
@@ -102,14 +102,14 @@ def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
 
 
 def _gate_tools() -> list[str]:
-    """What the ``gates`` job of ci.yml installs for the static gates, folio-mutants among
-    them: a light set, not the app's dependencies."""
+    """What the ``folio-mutants`` job of ci.yml installs for the check: a light set, not
+    the app's dependencies."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    for step in workflow["jobs"]["gates"]["steps"]:
+    for step in workflow["jobs"]["folio-mutants"]["steps"]:
         given = step.get("with") or {}
         if str(step.get("uses", "")).endswith("install-locked") and given.get("tools-only"):
             return str(given["with"]).split()
-    raise AssertionError("the gates job installs no light tool set")
+    raise AssertionError("the folio-mutants job installs no light tool set")
 
 
 def _with_requirements(names: list[str]) -> set[str]:
@@ -151,7 +151,7 @@ sys.exit(pytest.main(sys.argv[2:]))
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the gates job runs on ubuntu-latest only")
+@pytest.mark.skipif(sys.platform != "linux", reason="the gate's job runs on ubuntu-latest only")
 def test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs(
     tmp_path: Path,
 ) -> None:
