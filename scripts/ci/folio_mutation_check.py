@@ -34,7 +34,7 @@ Usage::
     python scripts/ci/folio_mutation_check.py                  # when Folio or the harness changed
     python scripts/ci/folio_mutation_check.py --base origin/main
     python scripts/ci/folio_mutation_check.py --always --only met-strictly
-    python scripts/ci/folio_mutation_check.py --always --shard 2/4      # as one CI shard
+    python scripts/ci/folio_mutation_check.py --always --shard 2/8      # as one CI shard
     python scripts/ci/folio_mutation_check.py --list
 
 Exit 0 when every mutant was killed (or nothing the check guards changed), 1

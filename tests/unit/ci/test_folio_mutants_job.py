@@ -37,7 +37,7 @@ def _mutant(name: str) -> check.Mutant:
 # ------------------------------------------------------------------ the split
 
 
-@pytest.mark.parametrize("count", [1, 2, 3, 4, 7, len(check.MUTANTS)])
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 7, 8, len(check.MUTANTS)])
 def test_every_mutant_is_judged_in_exactly_one_shard(count: int) -> None:
     shards = [check.shard(check.MUTANTS, index, count) for index in range(1, count + 1)]
     names = [mutant.name for part in shards for mutant in part]

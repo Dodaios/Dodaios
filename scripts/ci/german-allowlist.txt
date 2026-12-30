@@ -54,6 +54,7 @@ dodaios/skills/builtin/*/SKILL.md
 wiki/obsidian-vault/*
 # --- German speech-recognition intent data (bilingual assistant; the German
 #     phrases ARE the recognizer's input vocabulary, not outward-facing text) ---
+dodaios/assets/lexicon/technical_terms.json
 dodaios/pointer/*
 dodaios/brain/navigation_intent.py
 dodaios/brain/local_action_gate.py

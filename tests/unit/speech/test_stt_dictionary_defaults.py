@@ -213,3 +213,43 @@ def test_a_user_mishearing_for_that_spelling_wins(store: DictionaryStore) -> Non
     assert get_corrector(store).correct("in unser Dios Projekt", "de") == (  # i18n-allow
         "in unser Adios Projekt"  # i18n-allow
     )
+
+
+@pytest.mark.parametrize(
+    ("heard", "expected"),
+    [
+        ("Cloud von Antropik in der Cloud", "Claude von Anthropic in der Cloud"),  # i18n-allow
+        ("Cloud Code, Google Cloud Code", "Claude Code, Google Cloud Code"),
+        ("Cloud Sonnet, Open AI Kodex", "Claude Sonnet, OpenAI Codex"),
+        ("Cloud de Anthropic", "Claude de Anthropic"),
+        ("Klaude, Codeks, Deep Seek", "Claude, Codex, DeepSeek"),
+        ("type script, postgre sql, kubernetes", "TypeScript, PostgreSQL, Kubernetes"),
+        ("Audio Codecs, Kodex, Cloud Storage", "Audio Codecs, Kodex, Cloud Storage"),
+        ("in der Cloud Code ausführen", "in der Cloud Code ausführen"),  # i18n-allow
+        ("Cloud. Code in the cloud.", "Cloud. Code in the cloud."),
+        ("Cloud and Claude", "Cloud and Claude"),
+    ],
+)
+def test_technical_terms_in_context(store: DictionaryStore, heard: str, expected: str) -> None:
+    corrector = get_corrector(store)
+    assert corrector.correct(heard) == expected
+    assert corrector.correct(expected) == expected
+
+
+def test_user_spelling_and_deletion_override_context(store: DictionaryStore) -> None:
+    store.add("Cloud")
+    assert store.delete("default-codex")
+    assert get_corrector(store).correct("Cloud Code, OpenAI Kodex") == "Cloud Code, OpenAI Kodex"
+
+
+def test_registered_full_name_resolves_only_the_matching_phrase(store: DictionaryStore) -> None:
+    store.add("Marc Winter")
+    corrector = get_corrector(store)
+    assert corrector.correct("Mark Winter and Mark Smith") == "Marc Winter and Mark Smith"
+
+
+@pytest.mark.parametrize("other", ["Mark", "Mark Winter"])
+def test_registered_competing_spelling_wins(store: DictionaryStore, other: str) -> None:
+    store.add("Marc Winter")
+    store.add(other)
+    assert get_corrector(store).correct("Mark Winter") == "Mark Winter"

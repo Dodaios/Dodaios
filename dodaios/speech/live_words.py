@@ -1,4 +1,4 @@
-"""Local vocabulary for live captions that bypass the STT provider wrapper."""
+"""Local vocabulary for transcript text that bypasses the STT provider wrapper."""
 
 from __future__ import annotations
 
@@ -13,16 +13,16 @@ log = logging.getLogger(__name__)
 _TOKEN = re.compile(r"\w+")
 
 
-def user_words(text: str) -> str:
+def user_words(text: str, language: str | None = None) -> str:
     """Correct a complete user snapshot, never a tool argument or assistant line."""
     if not text:
         return text
     try:
         from dodaios.speech.stt_dictionary import get_corrector
 
-        return get_corrector().correct(text)
+        return get_corrector().correct(text, language)
     except Exception:  # broad-except: a broken optional dictionary must not end the call
-        log.debug("Live transcript dictionary unavailable", exc_info=True)
+        log.debug("Transcript dictionary unavailable", exc_info=True)
         return text
 
 
