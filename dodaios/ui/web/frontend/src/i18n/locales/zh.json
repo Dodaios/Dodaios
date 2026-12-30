@@ -6595,6 +6595,11 @@
     "settings_updated": "已更新：设置",
     "note_saved": "已记下"
   },
+  "first_task": {
+    "title": "试试你的第一个编程任务",
+    "body": "一个带有失败测试的示例项目。任务已经写好，你只需点击发送。",
+    "open": "打开示例"
+  },
   "provider_errors": {
     "missing_key": "此模型尚未设置 API 密钥。请连接服务商，或选择其他模型。",
     "bad_key": "服务商拒绝了此模型的 API 密钥。请检查密钥，或选择其他模型。",

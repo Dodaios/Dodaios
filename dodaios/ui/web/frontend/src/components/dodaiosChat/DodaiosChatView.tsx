@@ -36,6 +36,7 @@ import { useHomeStore } from "@/store/home";
 import "./DodaiosChat.css";
 import { ConnectAiNotice, useFirstSeat } from "./ConnectAiNotice";
 import { DodaiosComposer } from "./DodaiosComposer";
+import { FirstTaskCard } from "./FirstTaskCard";
 import {
   DodaiosMessageActionsProvider,
   loadStoredReactions,
@@ -469,6 +470,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
         </div>
         {surface === "jarvis" && <ConnectAiNotice />}
         {composer}
+        {surface === "jarvis" && !compact && <FirstTaskCard />}
       </div>
     );
   }

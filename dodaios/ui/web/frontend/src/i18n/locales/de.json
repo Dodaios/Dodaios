@@ -6595,6 +6595,11 @@
     "settings_updated": "Aktualisiert: Einstellungen",
     "note_saved": "Notiert"
   },
+  "first_task": {
+    "title": "Probier deinen ersten Coding-Auftrag",
+    "body": "Ein Beispielprojekt mit einem fehlschlagenden Test. Der Auftrag steht schon da, du drückst nur noch auf Senden.",
+    "open": "Beispiel öffnen"
+  },
   "provider_errors": {
     "missing_key": "Für dieses Modell ist kein API-Key hinterlegt. Verbinde einen Anbieter oder wähle ein anderes Modell.",
     "bad_key": "Der Anbieter hat den API-Key für dieses Modell abgelehnt. Prüfe den Key oder wähle ein anderes Modell.",

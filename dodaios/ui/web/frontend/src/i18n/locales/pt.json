@@ -6595,6 +6595,11 @@
     "settings_updated": "Atualizadas: Definições",
     "note_saved": "Anotado"
   },
+  "first_task": {
+    "title": "Experimente sua primeira tarefa de programação",
+    "body": "Um projeto de exemplo com um teste que falha. A tarefa já está escrita, basta clicar em Enviar.",
+    "open": "Abrir o exemplo"
+  },
   "provider_errors": {
     "missing_key": "Não há nenhuma chave de API para este modelo. Conecte um provedor ou escolha outro modelo.",
     "bad_key": "O provedor recusou a chave de API deste modelo. Verifique a chave ou escolha outro modelo.",

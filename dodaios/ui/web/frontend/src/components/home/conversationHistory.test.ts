@@ -21,6 +21,19 @@ it("only presents the person's messages, replies and calls, including messages s
   expect(conversationHistory(items)).toEqual([items[0], spoken, call]);
 });
 
+it("says that an answer waits for the network, only while it does", () => {
+  const started = [
+    { seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "Say hi" } },
+    { seq: 2, ts_ms: 2, kind: "turn_started", payload: { turn_id: "a" } },
+    { seq: 3, ts_ms: 3, kind: "notice", payload: { kind: "network_waiting", turn_id: "a", text: "Connection lost" } },
+  ];
+  const shown = (...later: object[]) => conversationHistory(reduceEvents(EMPTY_TIMELINE, [...started, ...later] as never).items)
+    .filter((item) => item.type === "notice").map((item) => (item as NoticeItem).kind);
+  expect(shown()).toEqual(["network_waiting"]);
+  expect(shown({ seq: 4, ts_ms: 4, kind: "notice", payload: { kind: "network_resumed", turn_id: "a", text: "Back" } })).toEqual([]);
+  expect(shown({ seq: 4, ts_ms: 4, kind: "turn_finished", payload: { turn_id: "a", status: "cancelled" } })).toEqual([]);
+});
+
 it("drops a zero-length empty placeholder and keeps a real call without a transcript", () => {
   const empty = { ...notice("call_recap", ""), status: "empty", data: { duration_s: 0 } };
   const real = { ...empty, data: { duration_s: 52 } };
