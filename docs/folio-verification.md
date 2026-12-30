@@ -38,7 +38,7 @@ python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s o
 python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
-python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
+python scripts/ci/folio_mutation_check.py --always --shard 2/8   # one of CI's eight shards
 ```
 
 The scenario, baseline and property tests run in the normal test tier on every
@@ -53,8 +53,8 @@ base (`origin/main` without `--base`), and skips otherwise.
 
 In CI the check runs in the `folio-mutants` job, not in the static gates:
 `detect` turns its lane on from the same `WATCHED` list (and for the nightly
-and a full manual run), and four runners each take a quarter of the mutants,
-every fourth in the order of their names (`--shard I/4`), so each mutant is
+and a full manual run), and eight runners each take an eighth of the mutants,
+every eighth in the order of their names (`--shard I/8`), so each mutant is
 judged in exactly one shard whatever order `MUTANTS` lists them in. Each shard
 proves the harness deterministic and the guarding tests of its own mutants
 green on the unmutated copy before it plants anything, and fails on any mutant
