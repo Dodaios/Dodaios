@@ -207,7 +207,7 @@ _FAULTS = {
 @pytest.mark.parametrize("fault", sorted(_FAULTS))
 def test_the_checker_bites_on(fault: str) -> None:
     """Each fault planted in a copy of the map is found, by its own message: the checker's
-    own mutants (the mutation check plants only into ``dodaios/folio``)."""
+    own mutants (the mutation check plants only into the Folio package)."""
     text = DOC.read_text(encoding="utf-8")
     old, new, said = _FAULTS[fault]
     assert text.count(old) == 1, old
