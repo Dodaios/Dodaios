@@ -1196,6 +1196,11 @@ def _describe_generic(account: AgentAccount) -> AccountSnapshot:
     variable genuinely redirects the CLI — and the pane itself will say if a
     login is missing, which is the one place that can actually know.
     """
+    from dodaios import single_logins
+
+    single = single_logins.get(account.platform)
+    if single is not None:
+        return single.snapshot()
     spec = _account_spec(account.platform)
     markers = tuple(getattr(spec, "login_markers", ()) or ())
     if not markers:
@@ -1453,11 +1458,12 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
     command at all — a CLI whose only sign-in lives inside its TUI cannot be
     driven from here, and saying so beats opening an empty terminal.
     """
+    from dodaios import single_logins
     from dodaios.core.path_augment import ensure_cli_paths
     from dodaios.workspace import agents as workspace_agents
 
     entry = workspace_agents.get_agent(account.platform)
-    spec = entry.account if entry is not None else None
+    spec = (entry.account if entry is not None else None) or single_logins.get(account.platform)
     login_argv = tuple(getattr(spec, "login_argv", ()) or ())
     if entry is None or not login_argv:
         raise AccountError(
@@ -1471,7 +1477,8 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
         raise FileNotFoundError(
             f"{entry.display_name} is not installed" + (f" (run: {hint})." if hint else ".")
         )
-    return [binary, *login_argv]
+    direct = workspace_agents.behind_win_shim(entry, binary)
+    return [*(direct or (binary,)), *login_argv]
 
 
 def login_command(account: AgentAccount) -> tuple[list[str], str]:

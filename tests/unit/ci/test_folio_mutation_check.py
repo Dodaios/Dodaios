@@ -33,6 +33,7 @@ def test_there_are_enough_mutants_in_every_area() -> None:
         "map",
         "judge",
         "charter",
+        "worth",
         "opportunities",
     }
     assert all(count >= 2 for count in areas.values())
