@@ -75,7 +75,7 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.core.calling_program import ANYBODY, an_agents, remember, remember_the_app
+from dodaios.core.calling_program import ANYBODY, an_agents, can_look, remember, remember_the_app
 
 #: Bumped only for an incompatible change. A client refuses a host speaking
 #: another version rather than guessing — and must then leave it alone, since
@@ -171,6 +171,7 @@ class PtyHost:
     async def serve(self, state_path: Path) -> None:
         """Listen on a loopback port, publish it, and run until idle."""
         remember_the_app(self._app)
+        can_look()  # while this process still has files to spare
         server = await asyncio.start_server(
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
