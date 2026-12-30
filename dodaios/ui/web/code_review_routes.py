@@ -270,7 +270,11 @@ def submit(request: Request, token: Token, body: Decision) -> dict:
 _active_ship: set[tuple[str, int]] = set()
 
 
-@router.post("/ship")
+@router.post(
+    "/ship",
+    summary="Review a pull request and optionally merge the selected revision",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def run_ship(request: Request, token: Token, body: ship.Run) -> StreamingResponse:
     """Stream one bounded run. Only the server can supply verdicts or choose a mutation."""
     from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
