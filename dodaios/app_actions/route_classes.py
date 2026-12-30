@@ -419,13 +419,18 @@ RUNS_FREELY: Final[frozenset[str]] = _table("""
     POST /api/downloads/save
     POST /api/environments/{env_id}/probe
     POST /api/environments/{env_id}/threads
+    POST /api/folio/bets/{bet_id}/uses
+    POST /api/folio/bets/{bet_id}/{step}
+    PUT /api/folio/bets/{bet_id}
     POST /api/folio/confirm
     POST /api/folio/pause
     PUT /api/folio/projects/{key}
+    POST /api/folio/projects/{key}/bets
     PUT /api/folio/projects/{key}/charter
     POST /api/folio/projects/{key}/charter/confirm
     POST /api/folio/projects/{key}/charter/discard
     POST /api/folio/projects/{key}/charter/draft
+    PUT /api/folio/projects/{key}/shares
     POST /api/folio/proposals
     POST /api/folio/proposals/{proposal_id}/discard
     POST /api/folio/proposals/{proposal_id}/seal

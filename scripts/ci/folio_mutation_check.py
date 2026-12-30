@@ -1637,7 +1637,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-prototype-pull-merges",
         "bets",
         "bets.py",
-        '        if number in (shown, int(data.get("adopt") or 0)) or (\n',
+        '        if number in (shown, _whole(data.get("adopt"))) or (\n',
         "        if False and (\n",
         (
             f"{_BETS}::test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked",
@@ -2417,7 +2417,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-prototype-pull-not-adopted",
         "bets",
         "bets.py",
-        'int(data.get("adopt") or 0)',
+        '_whole(data.get("adopt"))',
         "0",
         (f"{_BETS}::test_a_prototypes_pull_request_is_known_by_its_runs_branch_in_every_state",),
         "a prototype's pull request Folio adopted is known by its number",

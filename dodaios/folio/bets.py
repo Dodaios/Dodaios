@@ -1677,12 +1677,17 @@ def prototype_pull(store: FolioStore, repo: str, number: int, branch: str = "") 
         if str(data.get("repo") or "").casefold() != wanted:
             continue
         pull = data.get("pr")
-        shown = int(pull.get("number") or 0) if isinstance(pull, dict) else 0
-        if number in (shown, int(data.get("adopt") or 0)) or (
+        shown = _whole(pull.get("number")) if isinstance(pull, dict) else 0
+        if number in (shown, _whole(data.get("adopt"))) or (
             branch and data.get("branch") == branch
         ):
             return True
     return False
+
+
+def _whole(value: Any) -> int:
+    """A number a run's data holds, 0 for anything else (a damaged cell blinds no other run)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def never_merged(store: FolioStore, repo: str, number: int, branch: str = "") -> bool:
