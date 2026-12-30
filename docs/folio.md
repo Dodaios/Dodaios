@@ -400,8 +400,11 @@ well once its work has left the page), its `thread`, Folio's `note` (why it
 failed, was declined or closed) and the `summary` of what a merge changed.
 Without a note of Folio's, the `note` of a run that has not merged is why its
 merge was refused, if it was: a run closed after a rule refused its merge says
-that refusal. A merge ends a refusal: the entry of a run that merged after a
-refused attempt says what the merge changed; the refusal stays in its journal.
+that refusal, and one the person rejected after it says `rejected`. A merge ends
+a refusal: the entry of a run that merged after a refused attempt says what the
+merge changed; the refusal stays in its journal. The page shows that summary for
+a merge only: the entry of a run that ended any other way never says what its
+change would have done.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's

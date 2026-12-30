@@ -1201,6 +1201,18 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(lines[3].textContent).toBe("Merged unchanged");
   });
 
+  it("a run whose work has left the page is named by its branch in its kind of work", async () => {
+    state.proposals = state.proposals.filter((proposal) => proposal.id !== "p-older-5");
+    renderView();
+    await screen.findByTestId("folio-project");
+    const lines = within(openRow("cell:scout:fix:1")).getAllByTestId("folio-cell-run");
+    expect(lines[3].dataset.run).toBe("r-older-5");
+    fireEvent.click(within(lines[3]).getByRole("button", { name: /folio\/r-older-5/ }));
+    const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
+    expect(entry.dataset.run).toBe("r-older-5");
+    expect(within(entry).getByRole("heading").textContent).toBe("folio/r-older-5");
+  });
+
   it("a run older than the page's window opens from its kind of work, and the history does not list it", async () => {
     // The backend sends such a run apart from the window: its entry of the history, with the title of its work.
     const older = state.runs.find((run) => run.id === "r-older-4")!;

@@ -85,7 +85,7 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
-_REFUSED = "test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what_changed"
+_REFUSED = "test_after_a_refused_merge_the_entry_says_why_the_run_ended"
 
 
 @dataclass(frozen=True)
@@ -254,6 +254,17 @@ MUTANTS: tuple[Mutant, ...] = (
         "if run.note:",
         (f"{_LEARNING}::{_REFUSED}",),
         "a merge ends a refusal: the entry of a merged run says what it changed",
+    ),
+    Mutant(
+        "entry-says-refusal-over-note",
+        "record",
+        "loop.py",
+        '"merged":\n        return run.note\n',
+        '"merged":\n'
+        '        return run.note if run.state == "merged"'
+        ' else str(run.data.get("merge_refused") or run.note)\n',
+        (f"{_LEARNING}::{_REFUSED}",),
+        "a run rejected after a refused merge says rejected: Folio's note comes before a refusal",
     ),
     Mutant(
         "history-entry-without-summary",

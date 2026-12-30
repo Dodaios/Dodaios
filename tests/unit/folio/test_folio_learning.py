@@ -584,14 +584,21 @@ async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bound
     assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
 
 
-@pytest.mark.parametrize("ends", ["closed", "merged"])
-async def test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what_changed(
-    world: World, tmp_path: Path, ends: str
+#: Folio's note on a run whose follow-up found its work gone (``builder.execute``).
+GONE = "its proposal or project is gone"
+
+
+@pytest.mark.parametrize("ends", ["closed", "rejected", "failed", "merged"])
+async def test_after_a_refused_merge_the_entry_says_why_the_run_ended(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
 ) -> None:
-    """A rule refused the merge, and the pull request waited. Closed after that, the run
-    ended for that reason, and Folio wrote no other note: its entry of the history says the
-    refusal. Merged after all, the refusal is over: its entry says what the merge changed,
-    never why an earlier attempt was refused."""
+    """A rule refused the merge, and the pull request waited: meanwhile the run says that
+    refusal. What came next is what the run's entry of the history says. Closed on GitHub,
+    the run ended for that reason, and Folio wrote no other note: the entry says the
+    refusal. Rejected by the person, or failed because the follow-up the person asked for
+    found its work gone, Folio's own note says why, never the old refusal. Merged after all,
+    the refusal is over: the entry says what the merge changed. The refusal stays on the run
+    in every case."""
     await ready(world, tmp_path, mode=3)
     world.thread.script = [build_mul]
     await world.folio.tick()
@@ -604,15 +611,32 @@ async def test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what
     assert waiting is not None and waiting.state == "review"
     refusal = str(waiting.data["merge_refused"])
     assert "approving review" in refusal
+    page = await world.folio.overview()
+    (shown,) = [shown for shown in page["runs"] if shown["id"] == run.id]
+    assert shown["note"] == refusal, "while it waits, the run says why its merge was refused"
 
     if ends == "closed":
         world.host.set(1, state="CLOSED")  # closed on GitHub
+        await world.folio.tick()
+    elif ends == "rejected":
+        await world.folio.reject(run.id)
+    elif ends == "failed":
+        with monkeypatch.context() as gone:
+            gone.setattr(world.store, "proposal", lambda _id: None)  # its work left the store
+            await world.folio.changes(run.id, "Also add sub(a, b).")
+            await world.finish_runs()
     else:
         world.host.refuse_merge = ""  # the review the rule asked for was given
-    await world.folio.tick()
+        await world.folio.tick()
+    state, note, says = {
+        "closed": ("closed", "", refusal),
+        "rejected": ("closed", "rejected", "rejected"),
+        "failed": ("failed", GONE, GONE),
+        "merged": ("merged", "", ""),
+    }[ends]
     settled = world.store.run(run.id)
-    assert settled is not None and settled.state == ends
-    assert settled.note == "" and settled.data["merge_refused"] == refusal
+    assert settled is not None and (settled.state, settled.note) == (state, note)
+    assert settled.data["merge_refused"] == refusal
     summary = str(settled.data["summary"])
     assert summary
 
@@ -620,10 +644,7 @@ async def test_a_refused_merge_says_why_a_run_closed_and_a_later_merge_says_what
     (entry,) = [shown for shown in page["runs"] if shown["id"] == run.id]
     assert "journal" not in entry, "an entry of the history"
     assert entry["summary"] == summary
-    if ends == "closed":
-        assert entry["note"] == refusal, "why it ended: the rule that refused the merge"
-    else:
-        assert entry["note"] == "", "a merge ends the refusal: its entry says what it changed"
+    assert entry["note"] == says, "why it ended, as Folio knows it; a merge ends a refusal"
 
 
 # ------------------------------------------------------------------ a source rests
