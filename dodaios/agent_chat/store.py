@@ -673,6 +673,9 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         session = self.get_session(session_id)
         if session is None or session.cli_title == cleaned or not self.title_is_automatic(session):
             return False
+        if session.title == cleaned:
+            # The name this app gave the CLI's conversation, read back.
+            return False
         with self._lock:
             # A manual rename, clear or new runner may have won while the title waited.
             updated = self._conn.execute(
