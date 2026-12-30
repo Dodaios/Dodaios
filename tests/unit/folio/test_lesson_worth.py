@@ -972,7 +972,7 @@ def test_a_run_keeps_the_cell_it_was_started_in(tmp_path: Path) -> None:
     # cell's level, and the record GET /api/folio carries says the same.
     runs, proposals = store.runs(project="p"), store.proposals(project="p")
     assert list(record.cells(runs)) == [("issue", "fix", 1)]
-    (cell,) = record.to_json(runs, proposals, {})["cells"]
+    (cell,) = record.to_json(runs, proposals, {}, store_mod.now_ms())["cells"]
     assert (cell["source"], cell["kind"], cell["level"], cell["clean"]) == ("issue", "fix", 1, 1)
     assert capability.level_of(kept) == 1
     assert capability.level(runs)["clean"] == 1

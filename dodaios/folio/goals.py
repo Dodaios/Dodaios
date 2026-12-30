@@ -51,9 +51,11 @@ What a goal is measured with (:data:`METRICS`, :func:`measure`) is fixed in
 this module. A goal only names a metric; nothing it holds can change how the
 metric is counted.
 
-What a goal changes: nothing by itself. It is a measurement Folio commits to
-before the runs happen; what it learns from goes into the lessons and into the
-choice of the next run (:mod:`.choice`).
+What a goal changes is the choice of the next run: among the proposals Folio
+may start by itself, one that counts toward an open goal of its project goes
+first, unless the lot draws (:func:`.choice.counts_toward`, :mod:`.choice`).
+Otherwise a goal is a measurement Folio commits to before the runs happen;
+what it learns from goes into the lessons.
 """
 
 from __future__ import annotations
