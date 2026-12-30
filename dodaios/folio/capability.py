@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from .store import FolioStore, Run, end_key
+from .store import FolioStore, Run, corrected, end_key
 
 TOP: Final[int] = 4
 WINDOW: Final[int] = 5
@@ -40,7 +40,7 @@ COUNTED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed"})
 
 def clean(run: Run) -> bool:
     """Merged as Dodaios built it (the person changed nothing before the merge)."""
-    return run.state == "merged" and not run.data.get("corrected")
+    return run.state == "merged" and not corrected(run.data)
 
 
 def last_runs(store: FolioStore, project: str, *, until_ms: int | None = None) -> list[Run]:

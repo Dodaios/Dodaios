@@ -311,7 +311,6 @@ function runs(now: number): FolioRun[] {
     provider: "pilot",
     agent_id: "codex",
     nudges: 0,
-    level: 1 as const,
     tests: "",
     head: "",
     changed: [] as string[],

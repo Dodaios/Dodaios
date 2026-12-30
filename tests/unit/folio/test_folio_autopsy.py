@@ -4,11 +4,15 @@ script, or its seats are listed by the test."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import importlib
+import importlib.util
+import inspect
 import json
 import re
 import sqlite3
-import sys
+import threading
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -19,7 +23,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.folio import autopsy, capability, goals, record
+from dodaios.folio import autopsy, capability, choice, goals, record
 from dodaios.folio import store as store_mod
 from dodaios.folio.autopsy import Case
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
@@ -31,12 +35,14 @@ from dodaios.self_change import surfaces
 from dodaios.self_change.surfaces import Surface
 from dodaios.ui.web.folio_routes import router
 
-from .test_folio_learning import ended, keep, proposal, reviewed
+from .test_folio_learning import ended, history, keep, proposal, reviewed
 from .test_folio_runs import build_mul, ready
 from .world import World, make_world
 
 #: The moment the goal opened: runs before it are its baseline, runs after it its window.
 OPENED = 50
+#: The repository.
+ROOT = Path(__file__).resolve().parents[3]
 #: When the goal's window is judged.
 NOW = 1_000
 #: What the window's failed runs left as their note.
@@ -212,20 +218,105 @@ def test_a_learner_cannot_move_the_bar_a_missed_goal_is_judged_by(name: str) -> 
     assert surfaces.core_reasons(Surface.CODE, "x", "text", (path,))
 
 
-@pytest.mark.parametrize("module", [autopsy, goals], ids=["autopsy", "goals"])
-def test_every_module_a_verdict_holds_is_kernel(module: ModuleType) -> None:
-    """What the cause of a miss is decided by reads only kernel code: every module of the app
-    that ``autopsy`` and ``goals`` hold, or that a function or class they hold comes from."""
-    held = {
-        value.__name__ if isinstance(value, ModuleType) else getattr(value, "__module__", "")
-        for value in vars(module).values()
-    }
-    ours = sorted(name for name in held if isinstance(name, str) and name.startswith("dodaios."))
-    assert "dodaios.folio.store" in ours, "the walk sees what the module holds"
-    root = Path(goals.__file__).resolve().parents[2]
-    for name in ours:
-        found = Path(str(sys.modules[name].__file__)).resolve().relative_to(root).as_posix()
-        assert surfaces.is_kernel_path(found), found
+#: The modules outside the kernel that the verdict's modules import, through kernel modules
+#: only, each named in docs/folio.md with what it can change.
+OUTSIDE_THE_KERNEL = (
+    "dodaios/agent_accounts.py",
+    "dodaios/agent_chat/catalog.py",
+    "dodaios/agent_chat/events.py",
+    "dodaios/agent_chat/permissions.py",
+    "dodaios/agent_chat/runner_cli/__init__.py",
+    "dodaios/agent_chat/service.py",
+    "dodaios/agent_usage.py",
+    "dodaios/brain/background_policy.py",
+    "dodaios/brain/resolver.py",
+    "dodaios/brain/streaming.py",
+    "dodaios/brain/task_seats.py",
+    "dodaios/claude_auth_state.py",
+    "dodaios/claude_quota_state.py",
+    "dodaios/codex_auth_state.py",
+    "dodaios/codex_quota_state.py",
+    "dodaios/core/protocols.py",
+    "dodaios/core/trigger_context.py",
+    "dodaios/i18n/__init__.py",
+    "dodaios/providers/catalog.py",
+    "dodaios/providers/families.py",
+    "dodaios/self_build/code/runner.py",
+    "dodaios/society/coding_threads.py",
+    "dodaios/workspace/agents.py",
+)
+
+
+def _imports(module: ModuleType) -> set[str]:
+    """The ``dodaios`` modules ``module`` imports anywhere in it, also inside a function."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(inspect.getsource(module))):
+        if isinstance(node, ast.Import):
+            named = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = importlib.util.resolve_name(
+                "." * node.level + (node.module or ""), module.__package__
+            )
+            named = [
+                f"{base}.{alias.name}"
+                if importlib.util.find_spec(base) is not None and _is_module(f"{base}.{alias.name}")
+                else base
+                for alias in node.names
+            ]
+        else:
+            continue
+        found.update(n for n in named if n.startswith("dodaios.") and n != module.__name__)
+    return found
+
+
+def _is_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:  # a name in a module, not a module of a package
+        return False
+
+
+def _folio_doc() -> str:
+    """``docs/folio.md``, where the modules outside the kernel are named."""
+    return (ROOT / "docs" / "folio.md").read_text(encoding="utf-8")
+
+
+def _path(name: str) -> str:
+    module = importlib.import_module(name)
+    return name.replace(".", "/") + ("/__init__.py" if hasattr(module, "__path__") else ".py")
+
+
+def test_every_module_a_verdict_reads_through_is_kernel_or_named() -> None:
+    """Every module ``autopsy`` and ``goals`` import, inside functions too, and every module
+    those import in turn while they are kernel paths, is a kernel path; the modules outside
+    the kernel this walk reaches (where it stops) are exactly :data:`OUTSIDE_THE_KERNEL`,
+    and docs/folio.md names each with what it can change."""
+    seen: set[str] = set()
+    outside: set[str] = set()
+    todo = [autopsy.__name__, goals.__name__]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        path = _path(name)
+        if surfaces.is_kernel_path(path):
+            todo.extend(_imports(importlib.import_module(name)))
+        else:
+            outside.add(path)
+    kernel = {_path(name) for name in seen} - outside
+    assert {
+        "dodaios/folio/store.py",
+        "dodaios/folio/capacity.py",
+        "dodaios/core/redact.py",
+        "dodaios/self_build/brain.py",
+        "dodaios/self_build/code/seat.py",
+    } <= kernel, "the walk reaches the store, the mask, the seats and their import inside ask"
+    assert sorted(outside) == sorted(OUTSIDE_THE_KERNEL)
+    named = _folio_doc()
+    for path in OUTSIDE_THE_KERNEL:
+        short = path.removeprefix("dodaios/").removesuffix("__init__.py")
+        assert f"`{short}`" in named, path
 
 
 def test_the_seat_a_run_bills_is_read_from_kernel_code() -> None:
@@ -676,6 +767,19 @@ async def test_a_wrong_goal_rests_that_kind_of_goal(tmp_path: Path) -> None:
     assert (again.kind, again.subject) == ("level", "1"), "after the rest it is set again"
 
 
+async def test_a_wrong_plan_rests_no_kind_of_goal(tmp_path: Path) -> None:
+    """Only a wrong goal rests its kind: after a wrong plan the record asks for the same goal
+    again at once."""
+    store = FolioStore(tmp_path / "f.db")
+    _, runs, proposals = _far_behind(store)
+    missed, follow = await _autopsy(store, runs, proposals, Reviewer(_answer("wrong_plan")))
+    assert missed.reason["cause"] == "wrong_plan" and "until_ms" not in missed.reason
+    assert follow is None and autopsy.resting(store, "k", NOW) == set()
+    reviewed(store, runs, proposals, NOW + 1)
+    (again,) = store.goals("k", states=("open",))
+    assert (again.kind, again.subject) == ("level", "1")
+
+
 def test_the_goal_above_a_level_that_rests_is_given_up_and_the_cap_holds(tmp_path: Path) -> None:
     """The project fell back to level 1, whose goal rests after a wrong goal. Nothing takes
     the place of its level-2 goal, so that goal ends as given up (Folio fills no window
@@ -1069,7 +1173,11 @@ def _seat(provider: str, billing: str = "subscription") -> Seat:
 
 def _listed(monkeypatch: pytest.MonkeyPatch, seats: list[Seat], answer: Any) -> None:
     """The background seats ``brain.seats`` lists and how each answers (``brain.ask_seat``):
-    the reviewer's own loop runs over them (``capacity.answer``)."""
+    the reviewer's own loop runs over them (``capacity.answer``). Set at that seam because
+    these tests are about the loop over the seats: which it asks, in what order, and one
+    that the person takes while it answers, which ``RecordingRegistry`` cannot play. The
+    seats themselves, the background policy and the registry under them, are played by
+    ``tests/fakes`` in ``test_the_live_reviewer_sits_on_a_signed_in_seat_that_built_no_run``."""
     monkeypatch.setattr(brain, "seats", lambda config: seats)
     monkeypatch.setattr(brain, "ask_seat", answer)
 
@@ -1241,18 +1349,20 @@ async def test_the_reviewer_leaves_a_seat_the_person_takes_while_it_answers(
             return '{"cause": ""}'
         taken.add(seat.provider)  # the person starts a turn on this seat
         try:
-            await asyncio.Event().wait()
+            # It would answer, but later than the reviewer looks again whether the person took
+            # it (every second): the loop's timers fire in the order they are due.
+            await asyncio.sleep(1.5)
         finally:
             left.set()
-        return None
+        return '{"cause": "wrong_plan"}'
 
     _listed(monkeypatch, [_seat("first-seat"), _seat(REVIEWER)], answer)
-    said = await asyncio.wait_for(autopsy.ask(CONFIG, found, occupied_seats=lambda: taken), 5)
+    said = await autopsy.ask(CONFIG, found, occupied_seats=lambda: taken)
     assert said == ({"cause": ""}, REVIEWER) and left.is_set()
 
     taken.clear()
     _listed(monkeypatch, [_seat("first-seat")], answer)
-    finding = await asyncio.wait_for(autopsy.examine(found, _live(busy=lambda: taken)), 5)
+    finding = await autopsy.examine(found, _live(busy=lambda: taken))
     assert (finding.cause, finding.missing) == ("not_examined", "no_seat")
 
 
@@ -1273,6 +1383,7 @@ async def test_whatever_seats_are_listed_or_busy_the_builder_never_reviews(
         asked.append(seat.provider)
         return json.dumps(_answer("wrong_plan"))
 
+    proved = []
     for listed in ([BUILDER, BUILT_ON], [BUILT_ON, REVIEWER], [REVIEWER]):
         for busy in (set(), {REVIEWER}, {"*"}, {BUILDER, BUILT_ON}):
             asked.clear()
@@ -1281,6 +1392,9 @@ async def test_whatever_seats_are_listed_or_busy_the_builder_never_reviews(
             assert BUILDER not in asked and BUILT_ON not in asked, (listed, busy)
             assert finding.cause in ("wrong_plan", "not_examined"), (listed, busy)
             assert (finding.cause == "wrong_plan") == (asked == [REVIEWER]), (listed, busy)
+            proved += [(len(listed), sorted(busy))] if finding.cause == "wrong_plan" else []
+    builders = sorted({BUILDER, BUILT_ON})
+    assert proved == [(2, []), (2, builders), (1, []), (1, builders)], "a free seat proves it"
 
 
 async def test_a_run_records_the_seat_its_coding_cli_bills(world: World, tmp_path: Path) -> None:
@@ -1485,6 +1599,112 @@ async def test_the_live_reviewer_sits_on_a_signed_in_seat_that_built_no_run(
     assert registry.answered == [], "neither the builder's plan nor a per-token key is asked"
 
 
+def test_a_goal_that_took_the_place_of_another_is_judged_by_its_own_baseline(
+    tmp_path: Path,
+) -> None:
+    """Three clean level-1 runs: a goal for level 3 opens. Two failures later the project is
+    back at level 1, and a goal for level 2 takes the place of the first, which it names as
+    its parent, with a baseline of its own: 3 of the last 5 level-1 runs clean. Only a
+    follow-up keeps the baseline of the goal it follows; this goal's five failures are
+    judged against its own 3 of 5, which the counts cannot explain."""
+    store = FolioStore(tmp_path / "f.db")
+    props = [proposal("p"), proposal("big", level=2)]
+    risen = history("p", "ccc", start=10)
+    reviewed(store, risen, props, 100)
+    fallen = [*risen, *history("p", "ff", start=300)]
+    reviewed(store, fallen, props, 400)
+    (goal,) = [g for g in store.goals("k", states=("open",)) if g.kind == "level"]
+    assert (goal.subject, goal.baseline) == ("1", {"counted": 5, "value": 3})
+    assert goal.parents and goal.trigger["kind"] != autopsy.FOLLOW_UP
+    waiting: list[goals.Waiting] = []
+    reviewed(store, [*fallen, *history("p", "fffff", start=500)], props, 600, waiting=waiting)
+    assert [waits.id for waits, _, _ in waiting] == [goal.id], "it waits for its reviewer"
+
+
+def test_a_review_that_ends_one_goal_says_so_while_another_waits(tmp_path: Path) -> None:
+    """A nudges goal whose window met its target ends; a level goal judged in the same review
+    waits for its reviewer. The review says something changed, so the page is told."""
+    store = FolioStore(tmp_path / "f.db")
+    waits = _goal(store, _before("c" * 10))
+    met = store.open_goal(
+        Goal(
+            id="",
+            project="k",
+            kind="nudges",
+            subject="",
+            metric="median_nudges",
+            target=1,
+            span=5,
+            unit="runs",
+            baseline={"counted": 5, "value": 3.0},
+            after_ms=60,
+            opened_ms=60,
+        )
+    )
+    keep(store, [*_before("c" * 10), *_failed()], [proposal("p")])
+    waiting: list[goals.Waiting] = []
+    assert goals.review(store, "k", NOW, waiting=waiting) is True
+    assert _ended(store, met).state == "met"
+    assert [goal.id for goal, _, _ in waiting] == [waits.id]
+
+
+def _tied(at: str) -> list[Run]:
+    """Runs of a level-1 goal opened at 50 (10 of 10 clean before it) and of level 2 around
+    its window of 5 failures, ending in the same millisecond as a boundary of the read of
+    the runs around the window: the first run that got through after the goal opened, the
+    window's first run, or its last."""
+    level_two = {"since": ("a", "z", 60), "first": ("x", "h", 70), "through": ("a", "z", 110)}
+    merged, held, held_at = level_two[at]
+    starts = {"since": 100, "first": 100, "through": 104}[at]
+    window = [
+        _run(f"w{n}", "failed", starts if at != "since" else starts + n, note=FAILED[n])
+        for n in range(5)
+    ]
+    merged_at = {"since": 60, "first": 100, "through": 104}[at]
+    kept = _run(held, "stopped", held_at, note=f"{CLI_KEPT_FAILING}exit code 1")
+    runs = [*_before("c" * 10), ended(merged, "q", "merged", merged_at), kept, *window]
+    if at == "first":
+        runs.append(ended("a", "q", "merged", 60))
+    kept.proposal = "q"
+    return runs
+
+
+@pytest.mark.parametrize("at", ["since", "first", "through"])
+def test_the_runs_around_a_window_are_read_in_end_order_at_each_boundary(
+    tmp_path: Path, at: str
+) -> None:
+    """A run held on a broken coding CLI and a run that got through end in the same
+    millisecond as a boundary of the stretch around the window (``autopsy.around``): they
+    are read in the order they ended, by id among those of one millisecond, so the broken
+    stretch holds all five failures of the window: the surroundings explain the miss."""
+    store = FolioStore(tmp_path / "f.db")
+    goal = _goal(store, _before("c" * 10))
+    found = _diagnose(store, goal, _tied(at), [proposal("p"), proposal("q", level=2)])
+    assert found is not None
+    assert (found.cause, found.counts) == ("surroundings", {"hit": {"value": 5, "of": 5}})
+
+
+def test_a_project_rises_past_level_3_on_its_level_3_runs(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    runs = [
+        ended(f"r{lvl}{n}", f"p{lvl}", "merged", 10 * lvl + n)
+        for lvl in (1, 2, 3)
+        for n in range(5)
+    ]
+    keep(store, runs, [proposal(f"p{lvl}", level=lvl) for lvl in (1, 2, 3)])
+    assert capability.level(capability.last_runs(store, "k"))["now"] == capability.TOP == 4
+    assert {run.level for run in capability.last_runs(store, "k")} == {1, 2, 3}
+
+
+def test_a_nudges_goal_needs_five_settled_runs_to_be_asked_for(tmp_path: Path) -> None:
+    """Two settled runs that needed 3 follow-up orders each: their median is above 2, but
+    the rule looks at the last 5, so no nudges goal opens yet."""
+    store = FolioStore(tmp_path / "f.db")
+    runs = [ended(f"m{n}", "p", "merged", 10 + n, nudges=3) for n in range(2)]
+    reviewed(store, runs, [proposal("p")], 100)
+    assert [g.kind for g in store.goals("k", states=("open",))] == ["level"]
+
+
 # ------------------------------------------------------------------ in the loop
 
 
@@ -1675,7 +1895,8 @@ def _ran(
 
 
 def _capped(store: FolioStore) -> tuple[list[Run], list[Proposal]]:
-    """The page ``Folio._facts`` reads: the 400 newest runs and the 800 newest proposals."""
+    """A page of the record as Folio read it for every list before (and still reads for the
+    overview's list of sources): the 400 newest runs and the 800 newest proposals."""
     return store.runs(project="k", limit=400), store.proposals(project="k", limit=800)
 
 
@@ -1733,43 +1954,118 @@ def test_what_ended_is_read_by_level_or_source_and_end_time(
     assert [p.id for p in store.proposals(states=("declined",))][:3] == newest
 
 
-def test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then(
-    tmp_path: Path,
-) -> None:
-    """A ``folio.db`` from before a run held its level: when it opens, each run gets the
-    level of its proposal, else the one it kept, else 1, once."""
-    path = tmp_path / "folio.db"
-    with_level = (
-        ",\n    level      INTEGER NOT NULL DEFAULT 1\n);\nCREATE INDEX IF NOT EXISTS runs_state"
+#: Runs of a ``folio.db`` from before runs held their cell and level: ``(id, proposal, data)``.
+_OLD_RUNS = (
+    ("of-q", "q", '{"level": 2}'),
+    ("kept", "gone", '{"level": 2}'),
+    ("plain", "gone", "{}"),
+    ("damaged", "gone", "not json"),
+    ("none", "gone", '{"level": 0}'),
+    ("blank", "gone", '{"level": ""}'),
+    ("fixed", "q", '{"corrected": true, "nudges": 3}'),
+)
+
+
+def _old_file(path: Path) -> Path:
+    """A ``folio.db`` as origin/main wrote it, before runs held their cell, their level and
+    how they ended in columns: one proposal ``q`` at level 3, and :data:`_OLD_RUNS`."""
+    added = (
+        ",\n    cell       TEXT NOT NULL DEFAULT '',\n    level      INTEGER NOT NULL DEFAULT 1,"
+        "\n    corrected  INTEGER NOT NULL DEFAULT 0,\n    nudges     INTEGER NOT NULL DEFAULT 0"
+        "\n);\nCREATE INDEX IF NOT EXISTS runs_state"
     )
-    assert with_level in store_mod._SCHEMA
-    old = store_mod._SCHEMA.replace(with_level, "\n);\nCREATE INDEX IF NOT EXISTS runs_state")
+    assert added in store_mod._SCHEMA
+    old = store_mod._SCHEMA.replace(added, "\n);\nCREATE INDEX IF NOT EXISTS runs_state")
     raw = sqlite3.connect(path)
     raw.executescript(old)
     raw.execute(
         "INSERT INTO proposals (id, project, source, kind, title, prompt, level, dedupe,"
         " created_ms, updated_ms) VALUES ('q', 'k', 'idea', 'feature', 'Q', 'Do it.', 3, 'q', 1, 1)"
     )
-    for ident, proposal_id, data in (
-        ("of-q", "q", '{"level": 2}'),
-        ("kept", "gone", '{"level": 2}'),
-        ("plain", "gone", "{}"),
-        ("damaged", "gone", "not json"),
-    ):
-        raw.execute(
-            "INSERT INTO runs (id, proposal, project, state, data, started_ms, updated_ms)"
-            " VALUES (?, ?, 'k', 'failed', ?, 1, 2)",
-            (ident, proposal_id, data),
-        )
+    raw.executemany(
+        "INSERT INTO runs (id, proposal, project, state, data, started_ms, updated_ms)"
+        " VALUES (?, ?, 'k', 'failed', ?, 1, 2)",
+        _OLD_RUNS,
+    )
     raw.commit()
     raw.close()
+    return path
 
+
+def test_a_file_from_before_reads_each_run_at_the_level_it_was_read_at_then(
+    tmp_path: Path,
+) -> None:
+    """A ``folio.db`` from before a run held its cell and its level: when it opens, each run
+    gets the cell of its proposal and that cell's level; a run whose proposal is gone keeps
+    no cell and gets the level it kept, else 1 (as for a level of 0 or none), once. Whether
+    the person corrected it and its follow-up orders are read from its data into the
+    columns its kind of work is counted by."""
+    path = _old_file(tmp_path / "folio.db")
     store = FolioStore(path)
-    levels = {run.id: run.level for run in store.runs(project="k")}
-    assert levels == {"of-q": 3, "kept": 2, "plain": 1, "damaged": 1}
-    assert [r.id for r in store.runs_ended("k", states=("failed",), level=3)] == ["of-q"]
+    read = {run.id: (run.cell, run.level) for run in store.runs(project="k")}
+    assert read == {
+        "of-q": ("idea/feature/3", 3),
+        "kept": ("", 2),
+        "plain": ("", 1),
+        "damaged": ("", 1),
+        "none": ("", 1),
+        "blank": ("", 1),
+        "fixed": ("idea/feature/3", 3),
+    }
+    conn, _ = store.database()
+    ends = {str(r[0]): (r[1], r[2]) for r in conn.execute("SELECT id, corrected, nudges FROM runs")}
+    assert ends == {ident: (0, 0) for ident, _, _ in _OLD_RUNS} | {"fixed": (1, 3)}
+    assert {r.id for r in store.runs_ended("k", states=("failed",), level=3)} == {"of-q", "fixed"}
+    assert [r.id for r in store.runs_ended("k", states=("failed",), level=0)] == []
     store.close()
-    assert {run.id: run.level for run in FolioStore(path).runs(project="k")} == levels
+    again = FolioStore(path).runs(project="k")
+    assert {run.id: (run.cell, run.level) for run in again} == read
+
+
+@pytest.mark.parametrize(
+    ("column", "after"),
+    [("cell", 1), ("cell", 40), ("level", 1), ("level", 40), ("corrected", 1), ("corrected", 9)],
+)
+def test_a_file_whose_opening_stopped_midway_is_brought_up_to_date_when_it_opens_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, column: str, after: int
+) -> None:
+    """Opening a file from before is stopped (as a crash, a full disk or a locked file stop
+    it) right after the column is added, or while it is filled. Each column is added and
+    filled in one transaction, so the file keeps neither or both, and the next opening
+    gives every run the cell and the level a first opening that went through gives."""
+    clean = FolioStore(_old_file(tmp_path / "clean.db"))
+    wanted = {run.id: (run.cell, run.level) for run in clean.runs(project="k")}
+    clean.close()
+    path = _old_file(tmp_path / "folio.db")
+    connect = sqlite3.connect
+
+    def stopped(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        conn = connect(*args, **kwargs)
+        filling = [False]
+        fill = f"UPDATE runs SET {column} ="  # noqa: S608 - the start of the fill, matched
+
+        conn.set_trace_callback(lambda sql: filling.__setitem__(0, sql.startswith(fill)))
+        conn.set_progress_handler(lambda: int(filling[0]), after)
+        return conn
+
+    monkeypatch.setattr(store_mod.sqlite3, "connect", stopped)
+    with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+        FolioStore(path)
+    monkeypatch.undo()
+    raw = sqlite3.connect(path)
+    have = {str(row[1]) for row in raw.execute("PRAGMA table_info(runs)")}
+    raw.close()
+    added = ("cell", "level", "corrected")
+    before = added[: added.index(column)]
+    assert [name in have for name in added] == [name in before for name in added], have
+    again = FolioStore(path)
+    assert {run.id: (run.cell, run.level) for run in again.runs(project="k")} == wanted
+    assert wanted["of-q"] == ("idea/feature/3", 3)
+    conn, _ = again.database()
+    assert conn.execute("SELECT corrected, nudges FROM runs WHERE id = 'fixed'").fetchone() == (
+        1,
+        3,
+    )
 
 
 @pytest.mark.parametrize("past", ["window", "before", "stretch", "proposals"])
@@ -1778,7 +2074,8 @@ def test_a_goal_is_judged_by_its_own_rows_however_far_back_they_lie(
 ) -> None:
     """More than 400 runs and 800 proposals ended after what a goal is judged by: its window,
     the runs its baseline counted, a run that broke its window's stretch, or the proposals
-    of a source goal's window. The page Folio reads for its lists no longer holds them; the
+    of a source goal's window. A page of the newest 400 runs and 800 proposals no longer holds
+    them; the
     goal's window, its numbers and the cause of its miss are read from ``folio.db`` all the
     same."""
     store, clock = FolioStore(tmp_path / "f.db"), _Clock(monkeypatch)
@@ -1968,11 +2265,11 @@ def test_a_run_is_at_the_level_it_opened_at_however_far_back_its_proposal_lies(
 async def test_which_level_goal_opens_does_not_depend_on_the_goals_that_are_open(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Which goal the record asks for is read from the page Folio reads for its lists, never
-    from that page with an open goal's rows folded in. Five clean level-1 runs fill an open
+    """Which goal the record asks for is read from the last runs of each level in
+    ``folio.db``, whatever an open goal's window holds. Five clean level-1 runs fill an open
     nudges goal's window; three level-1 runs fail, 450 level-2 runs are declined, two
-    level-1 runs merge. The page holds the last two: the project is at level 1, and its
-    goal opens with the last 5 level-1 runs of ``folio.db``, 2 of 5."""
+    level-1 runs merge. A page of the 400 newest runs holds the last two: the project is at
+    level 1, and its goal opens with the last 5 level-1 runs of ``folio.db``, 2 of 5."""
     key = await ready(world, tmp_path, mode=1)
     store = world.store
     clock = _Clock(monkeypatch)
@@ -2017,7 +2314,7 @@ async def test_folio_learns_from_the_rows_a_goal_is_judged_by(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The baseline of a waiting goal lies behind 450 newer runs, past the page ``Folio``
-    reads for its lists: ``learn`` still reads it, so the miss waits for its reviewer
+    once read for its lists: ``learn`` still reads it, so the miss waits for its reviewer
     instead of ending as chance with too few runs before it."""
     key = await ready(world, tmp_path, mode=1)
     store = world.store
@@ -2080,8 +2377,8 @@ async def test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Five clean level-1 runs, one level-3 run the person sealed, 398 level-2 runs of which
-    every third failed, then two clean level-1 runs. The page Folio reads for its lists
-    holds only the last two of level 1: by it alone the project would be at level 1.
+    every third failed, then two clean level-1 runs. A page of the 400 newest runs holds
+    only the last two of level 1: by it alone the project would be at level 1.
     ``folio.db`` says level 2 (5 of 5 at level 1; at level 2, 3 of the last 5 clean and 2
     failed), and so do the page and the goal that opens: reach level 3, holding the last 5
     level-2 runs, the runs its rule looked at, and predicting from all 398. The page's
@@ -2106,7 +2403,7 @@ async def test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db(
     ]
     for n in range(2):
         _ran(store, clock, start + 600 + n, work, "merged")
-    page, _ = world.folio._facts(key)
+    page = store.runs(project=key, limit=400)
     assert capability.level(page)["now"] == 1, "the page alone would say level 1"
 
     clock.at = start + 1_000
@@ -2127,6 +2424,205 @@ async def test_the_level_and_the_goal_it_asks_for_are_read_from_folio_db(
     }
     (shown,) = [p for p in _app(world).get("/api/folio").json()["projects"] if p["key"] == key]
     assert shown["level"] == {"now": 2, "settled": 10, "merged": 8, "clean": 8}
+
+
+DAY_MS = 86_400_000
+
+
+async def _choosing(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, _Clock]:
+    """A project at mode 2 whose own proposal and goals are out of the way, and the clock."""
+    key = await ready(world, tmp_path, mode=2)
+    store = world.store
+    clock = _Clock(monkeypatch)
+    clock.at = store_mod.time.time_ns() // 1_000_000
+    for waiting in store.proposals(project=key):
+        store.update_proposal(waiting.id, state="discarded")
+    for gone in store.goals(key, states=("open",)):
+        store.settle_goal(gone, "given_up", {}, clock.at, reason={"code": "test"})
+    return key, clock
+
+
+def _free(world: World, key: str, stamp: int) -> dict[str, Any]:
+    """What ``Folio._free`` lets start by itself at ``stamp``: each proposal's kind of work."""
+    project = world.store.project(key)
+    assert project is not None
+    return {c.proposal.id: c for c in world.folio._free(project, 0, stamp)}
+
+
+async def test_the_next_run_is_chosen_from_folio_db_however_far_back_its_record_lies(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six clean level-1 fixes, a level-2 feature proposed then, 400 level-2 feature runs whose
+    newest 3 merged as built after 5 that failed, then 800 proposals the person turned down
+    and a new fix. The page Folio's lists read holds neither a fix's run nor the waiting
+    feature. The choice reads folio.db: both may start (level 2), fixes are mastered and
+    features still being learned, so the feature goes first, for a reason true of its 400
+    runs: 3 of the newest 4 clean against 0 of the 4 before."""
+    key, clock = await _choosing(world, tmp_path, monkeypatch)
+    store, start = world.store, clock.at
+    fixes = _offer(store, clock, start, "hist-fix", project=key, state="merged")
+    made = _offer(store, clock, start + 1, "hist-feature", project=key, state="merged")
+    features = store.update_proposal(made.id, kind="feature", level=2)
+    assert features is not None
+    for n in range(6):
+        _ran(store, clock, start + 10 + n, fixes, "merged")
+    feature = _offer(store, clock, start + 20, "cand-feature", project=key, kind="feature", level=2)
+    for n in range(400):
+        clean = n >= 397 or (n < 392 and n % 2 == 0)
+        _ran(store, clock, start + 100 + n, features, "merged" if clean else "failed")
+    for n in range(800):
+        _offer(
+            store,
+            clock,
+            start + 600 + n,
+            f"x{n:03d}",
+            project=key,
+            source="idea",
+            state="discarded",
+        )
+    fix = _offer(store, clock, start + 1_500, "cand-fix", project=key)
+    assert {r.proposal for r in store.runs(project=key, limit=400)} == {features.id}
+    assert feature.id not in {p.id for p in store.proposals(project=key, limit=800)}
+
+    stamp = start + 1_500 + DAY_MS + 1
+    assert world.folio._level(key)["now"] == 2
+    free = _free(world, key, stamp)
+    assert sorted(free) == [feature.id, fix.id], "a proposal older than any page may start"
+    mastered, learning = free[fix.id].cell, free[feature.id].cell
+    assert mastered is not None and learning is not None
+    assert (mastered.settled, mastered.clean, mastered.mastered) == (6, 6, True)
+    assert (learning.settled, learning.clean, learning.count("failed")) == (400, 199, 201)
+    assert learning.outcomes[:8] == ("clean",) * 3 + ("failed",) * 5
+    picked = choice.choose(list(free.values()), now=stamp)
+    assert picked is not None
+    assert (picked.proposal.id, picked.reason) == (feature.id, "learning_only")
+    assert picked.fields == {"recent": 3, "before": 0, "n": 4}
+
+
+async def test_a_kind_of_work_rests_by_its_runs_however_far_back_and_the_page_says_so(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six level-1 tests that never merged, then 400 clean fixes. The page Folio's lists read
+    holds no test's run, so by it alone tests would not rest. folio.db says they rest: Folio
+    starts the waiting test by itself no more, and the page marks it as waiting for the
+    person and its kind of work as resting, as the choice reads it."""
+    key, clock = await _choosing(world, tmp_path, monkeypatch)
+    store, start = world.store, clock.at
+    tests = _offer(store, clock, start, "hist-test", project=key, kind="test", state="merged")
+    fixes = _offer(store, clock, start + 1, "hist-fix", project=key, state="merged")
+    for n in range(6):
+        _ran(store, clock, start + 10 + n, tests, "failed")
+    for n in range(400):
+        _ran(store, clock, start + 100 + n, fixes, "merged")
+    test = _offer(store, clock, start + 600, "cand-test", project=key, kind="test")
+    fix = _offer(store, clock, start + 601, "cand-fix", project=key)
+    assert {r.proposal for r in store.runs(project=key, limit=400)} == {fixes.id}
+
+    assert sorted(_free(world, key, start + 601 + DAY_MS)) == [fix.id], "tests rest"
+    page = _app(world).get("/api/folio").json()
+    waits = {p["id"]: p["needs_seal"] for p in page["proposals"] if p["project"] == key}
+    assert (waits[test.id], waits[fix.id]) == (True, False)
+    (known,) = [known for known in page["record"] if known["project"] == key]
+    standing = {(c["kind"], c["level"]): (c["standing"], c["settled"]) for c in known["cells"]}
+    assert standing == {("test", 1): ("resting", 6), ("fix", 1): ("", 400)}
+
+
+async def test_the_level_lets_work_start_as_folio_db_says_however_old_its_runs(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five clean level-1 runs, then 400 level-2 runs the coding agent declined. By the page
+    Folio's lists read the project is at level 1; folio.db says 2 (declined runs do not
+    count). A level-2 proposal starts by itself, and the page does not say it waits."""
+    key, clock = await _choosing(world, tmp_path, monkeypatch)
+    store, start = world.store, clock.at
+    ones = _offer(store, clock, start, "hist-one", project=key, state="merged")
+    made = _offer(
+        store, clock, start + 1, "hist-two", project=key, kind="feature", state="declined"
+    )
+    twos = store.update_proposal(made.id, level=2)
+    assert twos is not None
+    for n in range(5):
+        _ran(store, clock, start + 10 + n, ones, "merged")
+    for n in range(400):
+        _ran(store, clock, start + 100 + n, twos, "declined")
+    two = _offer(store, clock, start + 600, "cand-two", project=key, kind="chore", level=2)
+    assert capability.level(store.runs(project=key, limit=400))["now"] == 1, "the page says 1"
+
+    assert world.folio._level(key)["now"] == 2
+    assert sorted(_free(world, key, start + 600 + DAY_MS)) == [two.id]
+    page = _app(world).get("/api/folio").json()
+    (shown,) = [p for p in page["proposals"] if p["id"] == two.id]
+    assert shown["needs_seal"] is False
+
+
+async def test_the_choice_of_the_next_run_reads_folio_db_off_the_event_loop(
+    world: World, tmp_path: Path
+) -> None:
+    """A pass that starts work by itself reads what it chooses by in a worker thread, so
+    however much of folio.db that is, it never holds up the event loop."""
+    await ready(world, tmp_path, mode=2)
+    conn, _ = world.store.database()
+    threads: list[int] = []
+
+    def traced(sql: str) -> None:
+        if "state IN ('proposed')" in sql:  # the proposals that may start
+            threads.append(threading.get_ident())
+
+    conn.set_trace_callback(traced)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    conn.set_trace_callback(None)
+    await world.finish_runs()
+    assert len(world.store.runs()) == 1, "the pass chose and started the work"
+    assert threads and threading.get_ident() not in threads
+
+
+def test_a_source_rests_by_its_last_decided_proposals_however_far_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An issue declined long ago, 800 ideas since, then two issues turned down: by folio.db
+    the last 3 decided issues were all unwanted, so issues rest, the rest begun by the same
+    3 proposals the source goal next to it holds. A merged issue after the rest began ends
+    it, also with 800 proposals after the merge."""
+    store, clock = FolioStore(tmp_path / "f.db"), _Clock(monkeypatch)
+    _offer(store, clock, 10, "old0", source="issue", state="declined")
+    for n in range(800):
+        _offer(
+            store,
+            clock,
+            100 + n,
+            f"x{n:03d}",
+            source="idea",
+            state="discarded" if n % 2 else "merged",
+        )
+    _offer(store, clock, 2_000, "new0", source="issue", state="declined")
+    _offer(store, clock, 2_001, "new1", source="issue", state="discarded")
+    on_the_page = [p.id for p in _capped(store)[1] if p.source == "issue"]
+    assert on_the_page == ["new1", "new0"], "the page holds two of the three"
+
+    assert record.sync_rests(store, "k", 3_000) is True
+    (rest,) = store.rests("k")
+    assert (rest.source, rest.last, rest.since_ms) == ("issue", "new1", 2_001)
+    assert (rest.declined, rest.discarded) == (2, 1)
+    goals.review(store, "k", 3_000)
+    (goal,) = [g for g in store.goals("k", states=("open",)) if g.subject == "issue"]
+    assert goal.trigger["proposals"] == ["new1", "new0", "old0"], "the rule's rows, the rest's"
+
+    _offer(store, clock, 3_100, "fixed", source="issue", state="merged")
+    for n in range(800):
+        _offer(
+            store,
+            clock,
+            3_200 + n,
+            f"y{n:03d}",
+            source="idea",
+            state="merged" if n % 2 else "discarded",
+        )
+    assert "fixed" not in {p.id for p in _capped(store)[1]}
+    assert record.sync_rests(store, "k", 5_000) is True
+    assert store.rests("k") == [], "a merge after the rest began ends it"
 
 
 @pytest.mark.parametrize(
@@ -2159,7 +2655,7 @@ def test_a_source_goal_is_asked_for_and_opens_from_folio_db(
     prediction: dict[str, Any],
 ) -> None:
     """A source's older decided proposals, 800 newer proposals of another source, then the
-    source's newest declined ones: the page Folio reads for its lists holds only those. The
+    source's newest declined ones: a page of the 800 newest proposals holds only those. The
     rule reads the source's last 4 decided proposals from ``folio.db``, so it asks for the
     goal even when the page alone would not, and the goal opens holding exactly those 4:
     its baseline, the declined ones behind its trigger, its guardrail's baseline, and a
@@ -2175,7 +2671,9 @@ def test_a_source_goal_is_asked_for_and_opens_from_folio_db(
         _offer(store, clock, 2_000 + n, f"new{n}", source="signal", state="declined")
         for n in range(new)
     ]
-    on_the_page = record.decided(_capped(store)[1], "signal")[: goals.SOURCE_LOOK]
+    on_the_page = [
+        p for p in _capped(store)[1] if p.source == "signal" and p.state in record.DECIDED
+    ][: goals.SOURCE_LOOK]
     assert [p.id for p in on_the_page] == [p.id for p in newer[::-1]]
     assert (len(on_the_page) >= goals.SOURCE_OPEN_AT) is asked_on_the_page
 
@@ -2196,7 +2694,7 @@ def test_a_nudges_goal_is_asked_for_and_opens_from_folio_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Five merged runs that needed 3 follow-up orders each, then 400 runs held while the
-    coding CLI kept failing: the page Folio reads for its lists holds no settled run. The
+    coding CLI kept failing: a page of the 400 newest runs holds no settled run. The
     rule reads the last 5 settled runs from ``folio.db``, a median of 3, above 2, and the
     goal opens holding them."""
     store, clock = FolioStore(tmp_path / "f.db"), _Clock(monkeypatch)
@@ -2207,7 +2705,7 @@ def test_a_nudges_goal_is_asked_for_and_opens_from_folio_db(
         pushed.append(store.save_run(store.open_run(work, 1), state="merged", nudges=3))
     for n in range(400):
         _ran(store, clock, 100 + n, work, "stopped", f"{CLI_KEPT_FAILING}exit code 1")
-    assert record.settled(_capped(store)[0]) == [], "the page holds no settled run"
+    assert not [r for r in _capped(store)[0] if r.state in record.SETTLED], "the page holds none"
 
     clock.at = 1_000
     assert goals.review(store, "k", 1_000) is True
@@ -2255,14 +2753,12 @@ async def test_a_run_stays_at_the_level_it_opened_at_whatever_its_proposal_says_
     assert [r.id for r in capability.last_runs(store, key) if r.level == 1] == [run.id]
     counted = store.runs_ended(key, states=capability.COUNTED, level=1)
     assert [r.id for r in counted] == [run.id]
-    runs, proposals = world.folio._facts(key)
-    cells = record.cells(runs, {p.id: p for p in proposals})
+    cells = record.cells(store, key)
     assert [cell.runs for key_, cell in cells.items() if key_ == ("person", "feature", 1)] == [
         (run.id,)
     ]
+    assert store_mod.cell_parts(run.cell) == ("person", "feature", 1)
     page = _app(world).get("/api/folio").json()
-    (shown,) = [r for r in page["runs"] if r["id"] == run.id]
-    assert shown["level"] == 1
     (cell,) = [c for known in page["record"] for c in known["cells"] if c["source"] == "person"]
     assert (cell["kind"], cell["level"], cell["settled"]) == ("feature", 1, 1)
 
@@ -2281,6 +2777,100 @@ async def test_a_waiting_goal_learned_again_in_the_same_pass_is_reviewed_once(
     assert await world.folio.autopsies() is True
     assert len(reviewer.cases) == 1, "one model call"
     assert _goal_of(world.store, goal).reason["cause"] == "execution"
+
+
+async def test_one_pass_ends_every_waiting_goal_the_reviewer_proves(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two projects, each with a miss the counts cannot explain, and a reviewer who proves
+    each was the coding agent's: one pass of ``Folio.autopsies`` asks about each once and
+    ends both, the second too after the first ended."""
+    first, _ = await _a_miss_the_counts_cannot_explain(world, tmp_path / "a", monkeypatch)
+    second, _ = await _a_miss_the_counts_cannot_explain(world, tmp_path / "b", monkeypatch)
+    asked: list[Case] = []
+
+    async def reviewer(case: Case) -> tuple[dict[str, Any], str]:
+        asked.append(case)
+        return _answer("execution", run=case.runs[2]["run"]), REVIEWER
+
+    world.deps.examine = reviewer
+    world.folio.learn()
+    assert await world.folio.autopsies() is True
+    assert len(asked) == 2
+    for goal in (first, second):
+        ended_as = _goal_of(world.store, goal)
+        assert (ended_as.state, ended_as.reason["cause"]) == ("missed", "execution"), goal.id
+
+
+class _Judging:
+    """Folio's lock around its goals, telling ``asked`` when the thread named ``discard`` has
+    to wait for it."""
+
+    def __init__(self, asked: threading.Event) -> None:
+        self._lock, self._asked = threading.Lock(), asked
+
+    def __enter__(self) -> None:
+        if self._lock.acquire(blocking=False):
+            return
+        if threading.current_thread().name == "discard":
+            self._asked.set()
+        self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
+
+
+async def test_a_discard_while_a_missed_goal_ends_opens_no_second_goal_of_its_kind(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A miss the reviewer proved was the coding agent's ends in one worker thread
+    (``Folio.autopsies``), which opens its follow-up once it has read the follow-up's
+    prediction. A discard learns the project in another (``Folio.discard``) right then. The
+    discard waits for the miss to end, so it finds the follow-up open: one level goal, never
+    two. Each thread waits on the other's signal, so the order is the same every time."""
+    goal, failed = await _a_miss_the_counts_cannot_explain(world, tmp_path, monkeypatch)
+    folio, store = world.folio, world.store
+    world.deps.examine = Reviewer(_answer("execution", run=failed[2].id))
+    folio.learn()
+    ((missed, result, case),) = folio._waiting.values()
+    finding = await autopsy.examine(case, world.deps.examine)
+    assert (missed.id, finding.cause) == (goal.id, "execution")
+    inside, asked = threading.Event(), threading.Event()
+    folio._judging = _Judging(asked)  # type: ignore[assignment]
+    predicted = goals._predicted
+
+    def held(store_: FolioStore, goal_: Goal) -> dict[str, Any]:
+        # The follow-up's prediction is read before it opens: the discard comes right then,
+        # and the miss goes on once the discard waits for the lock, or was done without it.
+        if threading.current_thread().name == "autopsies":
+            inside.set()
+            asked.wait(60)
+        return predicted(store_, goal_)
+
+    monkeypatch.setattr(goals, "_predicted", held)
+    project = store.project(goal.project)
+    assert project is not None
+
+    def discard() -> None:
+        inside.wait(60)
+        folio._learn(project, store_mod.now_ms())
+        asked.set()
+
+    threads = [
+        threading.Thread(target=folio._settle_missed, args=(missed, result, finding), name=name)
+        if name == "autopsies"
+        else threading.Thread(target=discard, name=name)
+        for name in ("autopsies", "discard")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert inside.is_set() and asked.is_set()
+    opened = [g for g in store.goals(goal.project, states=("open",)) if g.kind == "level"]
+    assert [(g.trigger["kind"], g.parents) for g in opened] == [
+        (autopsy.FOLLOW_UP, [{"kind": "goal", "id": goal.id}])
+    ], "one goal of a kind: the follow-up"
 
 
 async def test_learn_leaves_every_projects_waiting_goals_for_the_reviewer(
@@ -2564,20 +3154,61 @@ def test_what_ended_is_read_over_its_index(tmp_path: Path) -> None:
     assert not any("TEMP B-TREE" in plan for plan in plans), plans
 
 
+def test_the_choice_reads_each_kind_of_work_over_its_indexes(tmp_path: Path) -> None:
+    """What the choice reads goes over an index: the proposals waiting in a project, the
+    runs it started in the last day, a kind of work's counts (over an index that holds all
+    they are counted by, so no run itself is read) and its newest runs, with no sort of
+    their own."""
+    store = FolioStore(tmp_path / "f.db")
+    conn, _ = store.database()
+    columns = {
+        name: [str(row[2]) for row in conn.execute(f"PRAGMA index_info({name})")]
+        for name in ("runs_cell", "runs_ends", "runs_started", "proposals_waiting")
+    }
+    assert columns == {
+        "runs_cell": ["project", "cell", "updated_ms", "id"],
+        "runs_ends": ["project", "cell", "state", "corrected", "nudges"],
+        "runs_started": ["project", "started_ms"],
+        "proposals_waiting": ["project", "state", "updated_ms", "id"],
+    }
+    asked: list[str] = []
+    conn.set_trace_callback(asked.append)
+    store.proposals(project="k", states=("proposed",), limit=None)
+    store.runs_since(NOW, project="k")
+    store.cell_ends("k", states=record.SETTLED, cells=["scout/fix/1"], newest=record.NEWEST)
+    store.runs_ended("k", states=record.SETTLED, cell="scout/fix/1", limit=record.NEWEST)
+    conn.set_trace_callback(None)
+    plans = [
+        " ".join(str(row[3]) for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}")) for sql in asked
+    ]
+    assert [re.findall(r"USING (?:COVERING )?INDEX (\w+)", plan) for plan in plans] == [
+        ["proposals_waiting"],
+        ["runs_started"],
+        ["runs_ends"],
+        ["runs_cell"],
+    ]
+    assert "COVERING INDEX runs_ends" in plans[2]
+    assert not any("FOR ORDER BY" in plan for plan in plans), plans
+
+
 def test_a_run_keeps_its_level_when_folio_db_opens_again(tmp_path: Path) -> None:
-    """The level a run opened at is written once: a later change of its proposal's level, and
-    opening ``folio.db`` again, leave it where it was."""
+    """The cell and the level a run opened in are written once, from the same proposal: a
+    later change of its proposal's kind or level, and opening ``folio.db`` again, leave them
+    where they were, and the cell's level is the run's."""
     path = tmp_path / "folio.db"
     store = FolioStore(path)
     work = store.add_proposal(replace(proposal("p", level=2), dedupe="p"))
     assert work is not None
     run = store.save_run(store.open_run(work, 1), state="failed")
-    store.update_proposal(work.id, level=1)
+    store.update_proposal(work.id, level=1, kind="feature")
     store.close()
     again = FolioStore(path)
     found = again.run(run.id)
-    assert found is not None and found.level == 2
+    assert found is not None and (found.cell, found.level) == ("scout/fix/2", 2)
+    assert store_mod.cell_parts(found.cell) == ("scout", "fix", found.level)
     assert [r.id for r in again.runs_ended("k", states=("failed",), level=2)] == [run.id]
+    assert [r.id for r in again.runs_ended("k", states=("failed",), cell="scout/fix/2")] == [run.id]
+    assert list(record.cells(again, "k")) == [("scout", "fix", 2)]
 
 
 def test_a_prediction_counts_every_run_of_its_level_however_many(

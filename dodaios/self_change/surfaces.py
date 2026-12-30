@@ -108,6 +108,7 @@ CORE_PATHS: Final[tuple[str, ...]] = (
 #: that list, and these files are everyday work for a coding agent the person sent.)
 EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/store.py",
+    "dodaios/core/redact.py",  # the mask every record of a run is written through
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",

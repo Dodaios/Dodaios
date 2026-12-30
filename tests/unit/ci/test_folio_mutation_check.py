@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.folio import record
 from scripts.ci import folio_mutation_check as check
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -65,6 +66,54 @@ def test_a_mutant_killed_by_a_name_its_text_lacks_was_never_planted(
     assert "| NOT PLANTED |" in capsys.readouterr().out
     killed = check.Outcome(mutant.name, check.KILLED, 1.0, "a::b", "assert 2 == 3", "", False)
     assert check._report([killed], [mutant]) is True
+
+
+@pytest.mark.parametrize(
+    "name", ["NameError", "UnboundLocalError", "ImportError", "ModuleNotFoundError", "SyntaxError"]
+)
+def test_every_crash_the_docs_name_is_seen_as_not_planted(name: str) -> None:
+    assert check.NOT_PLANTED.search(f"    x = y\nE       {name}: no such thing\n")
+    assert not check.NOT_PLANTED.search(f"E       AssertionError: {name} was not raised\n")
+
+
+def test_the_record_median_is_what_the_wiring_below_plants_into() -> None:
+    """A plain test of ``record.median``: the target of the real runs below (the check loads
+    ``dodaios.folio`` from its copy as this file is collected)."""
+    assert record.median([3, 1, 2]) == 2.0
+
+
+_TARGET = (
+    "tests/unit/ci/test_folio_mutation_check.py"
+    "::test_the_record_median_is_what_the_wiring_below_plants_into"
+)
+_MEDIAN = "    return float(statistics.median(values)) if values else 0.0\n"
+
+
+@pytest.mark.parametrize(
+    ("replace", "result"),
+    [
+        ("    return 0.0\n", "killed"),
+        ("    raise NameError('planted')\n", "NOT PLANTED"),
+        ("    from statistics import medain\n\n    return medain(values)\n", "NOT PLANTED"),
+        ("    return float(statistics.median(values)) if values else valuez\n", "NOT PLANTED"),
+        ("    return float(statistics.medain(values)) if values else 0.0\n", "NOT PLANTED"),
+        ("    return float(statistics.median(values, 1)) if values else 0.0\n", "NOT PLANTED"),
+    ],
+    ids=["assertion", "name-error", "import-error", "undefined-name", "attribute", "call"],
+)
+def test_a_real_run_tells_a_planted_crash_from_a_kill(
+    replace: str, result: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check end to end, over a copy of the package: a failed assertion kills; a crash
+    of the planted text (an error the docs name, an attribute or a call raised on the
+    planted line, or a name nothing defines, even on a line no test reaches, whose tests are
+    then not run) is not planted, and fails the gate."""
+    mutant = check.Mutant("wiring", "record", "record.py", _MEDIAN, replace, (_TARGET,), "-")
+    outcome = check.run_tests(mutant, [_TARGET])
+    assert check._report([outcome], [mutant]) is (result == "killed")
+    assert f"| {result} |" in capsys.readouterr().out
+    assert outcome.code == check.KILLED
+    assert bool(outcome.failed) is ("valuez" not in replace), "a name nothing defines is not run"
 
 
 def test_a_mutant_that_no_longer_applies_is_refused(tmp_path: Path) -> None:

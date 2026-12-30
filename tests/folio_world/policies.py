@@ -132,7 +132,7 @@ def _last_ends(world: World) -> dict[tuple[str, str, int], int]:
     """When each cell's newest settled run ended, from the record (``runs.updated_ms``)."""
     ends: dict[tuple[str, str, int], int] = {}
     for key in world.names:
-        runs, proposals = world.folio._facts(key)
+        runs, proposals = world._facts(key)
         by_id = {p.id: p for p in proposals}
         for run in runs:
             proposal = by_id.get(run.proposal)

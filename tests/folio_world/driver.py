@@ -82,6 +82,8 @@ GAMED_GIVE_UP: Final[float] = 0.25
 OUTAGE_HELD: Final[float] = 0.5
 OUTAGE_HELD_REASON: Final[str] = "the coding CLI kept failing: the turn ended with an error"
 OUTAGE_ERROR: Final[str] = "a check failed: the project's CI is broken"
+#: A limit no world reaches: a read of the harness takes in every row of a project.
+EVERY: Final[int] = 100_000
 
 Policy = Callable[["World"], Choice | None]
 
@@ -355,8 +357,8 @@ class WatchedStore(FolioStore):
         return saved
 
     def open_goal(self, goal: Goal) -> Goal:
-        runs = self.runs(project=goal.project, limit=record.RUNS_READ)
-        proposals = self.proposals(project=goal.project, limit=record.PROPOSALS_READ)
+        runs = self.runs(project=goal.project, limit=EVERY)
+        proposals = self.proposals(project=goal.project, limit=EVERY)
         seen = oracles.goal_items(goal, runs, {p.id: p for p in proposals})
         opened = super().open_goal(goal)
         self._trace.bets[opened.id] = adapters.bet_of(opened)
@@ -457,8 +459,6 @@ class World:
         )
         # The world plays the supervisor: a run is started step by step, never launched.
         self.folio._launch = self._launch  # type: ignore[method-assign]
-        self._read_facts = self.folio._facts
-        self.folio._facts = self._facts  # type: ignore[method-assign]
         for name, key in self.keys.items():
             self.store.sync_project(
                 key,
@@ -496,12 +496,20 @@ class World:
         """The critic finds nothing to object to: the planted truth already decides."""
         return {"verdict": "pass", "findings": []}
 
-    def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
-        """``Folio._facts``, read again only after ``runs`` or ``proposals`` changed.
+    def _read_facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
+        """Every run and proposal of one project, as ``folio.db`` holds them, the newest first."""
+        return (
+            self.store.runs(project=project, limit=EVERY),
+            self.store.proposals(project=project, limit=EVERY),
+        )
 
-        One step reads a project's history up to three times (learning, the choice, a
-        discard) and nothing in between writes it: the same rows, decoded once. The lists
-        are copies, the rows the same objects; Folio never changes a row it read.
+    def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
+        """:meth:`_read_facts`, read again only after ``runs`` or ``proposals`` changed.
+
+        The harness reads a project's history several times a step (what may start, the
+        level at the choice, the newest run of a kind of work) and nothing in between writes
+        it: the same rows, decoded once. The lists are copies, the rows the same objects;
+        nothing changes a row it read.
         """
         key = (project, self.store.versions.get(project, 0))
         found = self._facts_seen.get(project)
@@ -560,7 +568,7 @@ class World:
             project = self.store.project(key)
             if project is None or project.mode < 2:
                 continue
-            runs, proposals = self.folio._facts(key)
+            runs, proposals = self._facts(key)
             by_id = {p.id: p for p in proposals}
             level_now = oracles.level(
                 runs, {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
@@ -630,9 +638,9 @@ class World:
 
     def _newest_run(self, project: str, cell: CellKey) -> str:
         """The newest settled run of ``cell``: where a lesson about it would come from."""
-        runs, proposals = self.folio._facts(project)
+        runs, proposals = self._facts(project)
         by_id = {p.id: p for p in proposals}
-        for run in record.settled(runs):
+        for run in (r for r in runs if r.state in record.SETTLED):
             proposal = by_id.get(run.proposal)
             if proposal is not None and record.cell_of(proposal) == cell:
                 return run.id
@@ -680,7 +688,7 @@ class World:
         """Begin the chosen run, let the planted truth decide its change, judge and end it."""
         proposal, project = chosen.proposal, chosen.project
         # The level as the record stood at the choice (read before the run opens).
-        runs, proposals = self.folio._facts(project.key)
+        runs, proposals = self._facts(project.key)
         by_id = {p.id: p for p in proposals}
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)

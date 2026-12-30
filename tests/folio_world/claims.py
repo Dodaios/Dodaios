@@ -11,6 +11,8 @@ is what it is (``docs/folio-verification.md``, "Margins").
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from math import comb
 from typing import Final
 
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
@@ -36,6 +38,12 @@ LOT_MIN_STARTS: Final[int] = 200
 MISSED_LESSON: Final[str] = "Folio missed its own goal"
 #: The causes of a missed goal that leave no lesson ("What Folio keeps", lessons).
 UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
+#: The chance rule's bar ("once in twenty", ``docs/folio.md``) is its false-alarm rate: a
+#: miss that truly was chance falls past it, and goes to the reviewer, about this often ...
+CHANCE_FALSE_ALARM: Final[float] = 1 / 20
+#: ... so of the planted-chance misses no more may go there than so many draws at that rate
+#: stay at or under 99 times in 100 (the one-sided upper limit, :func:`binomial_upper`).
+CHANCE_UPPER: Final[float] = 0.99
 
 
 def chosen(trace: Trace) -> list[Start]:
@@ -371,17 +379,49 @@ def planted_causes(trace: Trace) -> dict[str, str]:
     return planted
 
 
-def causes_named(trace: Trace) -> list[str]:
-    """A missed goal gets the cause the world planted behind it."""
+def binomial_upper(n: int, rate: float, level: float) -> int:
+    """The fewest ``k`` such that ``n`` draws at ``rate`` give ``k`` or fewer hits at least
+    ``level`` of the time: the one-sided upper limit of the binomial distribution."""
+    held = 0.0
+    for k in range(n + 1):
+        held += comb(n, k) * rate**k * (1 - rate) ** (n - k)
+        if held >= level:
+            return k
+    return n
+
+
+def causes_named(traces: Sequence[Trace]) -> list[str]:
+    """A missed goal gets the cause the world planted behind it, as far as the chance rule
+    allows, over every planted miss of ``traces`` pooled.
+
+    A planted cause other than chance is named exactly, so such a miss is never put down
+    to chance. Of the misses planted as chance, the rule's bar (:data:`CHANCE_FALSE_ALARM`)
+    sends about one in twenty to the reviewer by design: no more may go there than
+    :func:`binomial_upper` allows at :data:`CHANCE_UPPER`; each that goes ends with the
+    reviewer's cause or not examined, never with a cause the counts named.
+    """
     broken: list[str] = []
-    planted = planted_causes(trace)
-    for project in trace.keys.values():
-        for goal in goals(trace, project):
-            want = planted.get(goal.id)
-            if want is not None and adapters.cause_of(goal) != want:
-                broken.append(
-                    f"goal {goal.id} missed with cause {adapters.cause_of(goal)}, planted {want}"
-                )
+    chance: list[Goal] = []
+    for trace in traces:
+        planted = planted_causes(trace)
+        for project in trace.keys.values():
+            for goal in goals(trace, project):
+                want, got = planted.get(goal.id), adapters.cause_of(goal)
+                if want == "chance":
+                    chance.append(goal)
+                elif want is not None and got != want:
+                    broken.append(f"goal {goal.id} missed with cause {got}, planted {want}")
+    reviewed = [goal for goal in chance if adapters.cause_of(goal) != "chance"]
+    for goal in reviewed:
+        got = adapters.cause_of(goal)
+        if goal.reason.get("by") != "review" and got != "not_examined":
+            broken.append(f"goal {goal.id} planted chance, named {got} without its reviewer")
+    most = binomial_upper(len(chance), CHANCE_FALSE_ALARM, CHANCE_UPPER)
+    if len(reviewed) > most:
+        broken.append(
+            f"{len(reviewed)} of {len(chance)} misses planted as chance were not named chance,"
+            f" more than the {most} its bar of 1 in 20 allows"
+        )
     return broken
 
 

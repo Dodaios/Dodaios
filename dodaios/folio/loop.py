@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 import time
 from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
@@ -65,6 +66,7 @@ from .store import (
     Project,
     Proposal,
     Run,
+    end_key,
     new_id,
     now_ms,
 )
@@ -126,6 +128,10 @@ class Folio:
         #: The missed goals the last :meth:`learn` left for their reviewer, by goal id, each
         #: with the numbers it ends with and its case (:meth:`autopsies`).
         self._waiting: dict[str, tuple[Goal, dict[str, Any], autopsy.Case]] = {}
+        #: Held, in a worker thread only, while goals are reviewed or a missed one ends: a
+        #: discard's review and the pass's, or an autopsy's follow-up, never open two goals
+        #: of one kind, and a waiting goal is left for its reviewer once.
+        self._judging = threading.Lock()
         #: ``(folder, last moved, title)`` of the coding threads the app knows.
         self._chat_threads = chat_threads
         self._publish = publish
@@ -231,11 +237,6 @@ class Folio:
                 return run_id
         return ""
 
-    def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
-        """One project's runs and proposals, as far back as the record reads."""
-        runs = self.store.runs(project=project, limit=record.RUNS_READ)
-        return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
-
     def _level(self, project: str) -> dict[str, Any]:
         """Blocking: the project's level, read from ``folio.db`` as the goals read it."""
         return capability.level(capability.last_runs(self.store, project))
@@ -269,18 +270,18 @@ class Folio:
 
     def _learn(self, project: Project, stamp: int) -> bool:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
-        proposals = self.store.proposals(project=project.key, limit=record.PROPOSALS_READ)
-        rested = record.sync_rests(self.store, project.key, proposals, stamp)
+        rested = record.sync_rests(self.store, project.key, stamp)
         # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
         waiting: list[goals.Waiting] | None = [] if self.deps.examine is not None else None
-        changed = goals.review(self.store, project.key, stamp, waiting=waiting)
-        for goal, result, window in waiting or ():
-            if goal.id not in self._waiting:  # reviewed once, however often it was learned
-                self._waiting[goal.id] = (
-                    goal,
-                    result,
-                    autopsy.case(self.store, goal, result, window),
-                )
+        with self._judging:
+            changed = goals.review(self.store, project.key, stamp, waiting=waiting)
+            for goal, result, window in waiting or ():
+                if goal.id not in self._waiting:  # reviewed once, however often it was learned
+                    self._waiting[goal.id] = (
+                        goal,
+                        result,
+                        autopsy.case(self.store, goal, result, window),
+                    )
         return changed or rested
 
     def learn(self) -> bool:
@@ -299,7 +300,8 @@ class Folio:
 
     def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> bool:
         """Blocking: end a missed goal with the cause its autopsy found. True when it ended."""
-        goals.settle_missed(self.store, goal, finding, now_ms(), result=result)
+        with self._judging:
+            goals.settle_missed(self.store, goal, finding, now_ms(), result=result)
         return goal.state == "missed"
 
     async def autopsies(self) -> bool:
@@ -672,18 +674,22 @@ class Folio:
             return []
         if store.runs_since(stamp - _DAY_MS, project=project.key) >= MAX_AUTO_RUNS_PER_DAY:
             return []
-        runs, proposals = self._facts(project.key)
-        by_id = {p.id: p for p in proposals}
+        # Everything it decides by is read from folio.db, bounded by what each rule reads:
+        # every proposal waiting now, the level's last runs, the rests, and of each kind of
+        # work among them its counts and newest runs (record.cells).
+        waiting = [
+            p
+            for p in store.proposals(project=project.key, states=("proposed",), limit=None)
+            if not p.dedupe.startswith("idea:")
+        ]
         level_now = int(self._level(project.key)["now"])
         rested = record.resting(store, project.key, stamp)
-        cells = record.cells(runs, by_id)
+        cells = record.cells(store, project.key, {record.cell_of(p) for p in waiting})
         resting_cells = record.resting_cells(cells, stamp)
         return [
             Candidate(p, project, cells.get(record.cell_of(p)), place)
-            for p in proposals
-            if p.state == "proposed"
-            and not p.dedupe.startswith("idea:")
-            and not self.needs_seal(p, project, level_now, rested, resting_cells)
+            for p in waiting
+            if not self.needs_seal(p, project, level_now, rested, resting_cells)
         ]
 
     def _next(self) -> Choice | None:
@@ -691,10 +697,14 @@ class Folio:
         needs, else what Folio learns the most from (:mod:`.choice`)."""
         store = self.store
         projects = {p.key: p for p in store.projects() if p.enabled and not p.blocked}
-        for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
-            project = projects.get(proposal.project)
-            if project is not None:
-                return Choice(proposal, project, "sealed")
+        sealed = [
+            proposal
+            for key in projects
+            for proposal in store.proposals(project=key, states=("queued",), limit=None)
+        ]
+        if sealed:
+            first = min(sealed, key=end_key)
+            return Choice(first, projects[first.project], "sealed")
         stamp = now_ms()
         free = [
             candidate
@@ -828,7 +838,8 @@ class Folio:
             await self.scout(min(due, key=lambda p: p.scouted_ms))
         if self._busy():
             return {"note": "a run is working", "key": ""}
-        chosen = self._next()
+        # Its reads are bounded by what each rule reads, and off the loop all the same.
+        chosen = await asyncio.to_thread(self._next)
         if chosen is None:
             self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}
@@ -918,9 +929,6 @@ class Folio:
             # The coding CLI's id ("codex", "claude-code"), so the page can draw its mark.
             "agent_id": str(data.get("provider") or ""),
             "nudges": int(data.get("nudges") or 0),
-            # The level it opened at: where the record and the level count it, whatever its
-            # proposal says since.
-            "level": run.level,
             "summary": str(data.get("summary") or ""),
             "started_ms": run.started_ms,
             "updated_ms": run.updated_ms,
@@ -965,20 +973,28 @@ class Folio:
 
     def _learned(self, project: Project, stamp: int) -> dict[str, Any]:
         """What Folio knows about its work in one project, read for the page."""
-        runs, proposals = self._facts(project.key)
-        rests = record.resting(self.store, project.key, stamp)
-        known = record.to_json(runs, proposals, rests, stamp)
-        by_id = {p.id: p for p in proposals}
+        store = self.store
+        proposals = store.proposals(project=project.key, limit=record.PROPOSALS_READ)
+        rests = record.resting(store, project.key, stamp)
+        # The kinds of work as the choice reads them (record.cells), so what the page marks
+        # (mastered, losing, resting, which proposal waits) is what Folio decides by.
+        cells = record.cells(store, project.key)
+        known = record.to_json(cells, proposals, rests, stamp)
         # The runs a kind of work names as its last ones: the page names and opens each of
         # them, however far back in the history it lies, by the title of its work.
-        named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        named = {run for cell in cells.values() for run in cell.runs[: record.LAST_RUNS]}
+        runs = store.runs(project=project.key, ids=named, limit=len(named)) if named else []
+        works = {run.proposal for run in runs}
+        titles = {
+            p.id: p.title for p in store.proposals(project=project.key, ids=works, limit=len(works))
+        }
         return {
             "level": int(self._level(project.key)["now"]),
             "rested": frozenset(rests),
-            "resting_cells": record.resting_cells(record.cells(runs, by_id), stamp),
+            "resting_cells": record.resting_cells(cells, stamp),
             "record": {"project": project.key, **known},
-            "goals": goals.page(self.store, project.key),
-            "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
+            "goals": goals.page(store, project.key),
+            "named_runs": [(run, titles.get(run.proposal, "")) for run in runs],
         }
 
     def _overview(self) -> dict[str, Any]:

@@ -148,7 +148,7 @@ def standing(candidate: Candidate, now: int) -> str:
         return "losing"
     if cell.mastered:
         return "due" if _waited(cell, now) >= LOOK_AGAIN_MS else "mastered"
-    if all(outcome == "declined" for outcome in cell.outcomes):
+    if cell.count("declined") == cell.settled:
         return "flat"
     gained, _span = cell.change()
     # In either direction (#2346): a fall in clean merges is progress to learn from too.

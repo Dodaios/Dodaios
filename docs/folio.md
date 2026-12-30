@@ -344,8 +344,13 @@ wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
 `_adopt_declined` and `_adopt_crashed`). A run from before runs held their
-level gets the level of its proposal, else the one it kept, else 1, once
-(`_add_run_level`). Lessons written before there were two kinds are warnings;
+cell and level gets the cell of its proposal and that cell's level; one whose
+proposal is gone keeps no cell and gets the level it kept, else 1; and each
+run's `corrected` and follow-up orders are read from its data into columns
+(`_add_run_cells`, `_add_run_level`, `_add_run_ends`). Each is done once, in
+one transaction with the column it fills, so a file whose opening was stopped
+midway (a crash, a full disk, a locked file) is brought up to date the next
+time it opens. Lessons written before there were two kinds are warnings;
 nothing is derived for runs that ended before.
 
 ## The level
@@ -355,17 +360,21 @@ claimed: 1 an isolated fix, test or clean-up; 2 a small feature; 3 a prototype
 or a change across modules; 4 an architecture change. A project rises past a
 level once 3 of its last 5 settled runs at that level were merged as built and
 at most 1 of them failed or was closed. A run the person changed before
-merging is not "as built". A declined run is not counted at all. A run is at
-the level its proposal had when the run opened, recorded on the run
-(`runs.level`) and never moved: a critic's answer that changes the proposal's
-level afterwards changes the proposal, not the run. Everything that files a run
-by level reads that one fact: the project's level, the goals, the record's
-kinds of work and the page (`GET /api/folio` gives each run its `level`). So a
-run that failed before anything else was written about it, or whose proposal
-lies past the 800 the page reads, is counted at its level all the same. The
-level is decided from `folio.db` itself, from the last 5 counted runs of each
-level however far back they lie (`capability.last_runs`, read by level and end
-time over an index), never from the page the overview lists. The page shows it
+merging is not "as built". A declined run is not counted at all. A run is in
+the cell its proposal had when the run opened (source, kind and level) and at
+that cell's level, both recorded on the run from the same proposal
+(`runs.cell`, `runs.level`) and never moved: a critic's answer that changes the
+proposal's level afterwards changes the proposal, not the run. Everything that
+files a run by level or kind of work reads those facts: the project's level
+and the goals read `runs.level`, the record's kinds of work and the choice of
+the next run read `runs.cell`, whose level is the same. A run from before runs
+kept their cell, whose proposal was gone, has none: it is counted at the level
+it was read at then, and in no kind of work. So a run that failed before
+anything else was written about it, or whose proposal lies however far back,
+is counted at its level all the same. The level is decided from `folio.db`
+itself, from the last 5 counted runs of each level however far back they lie
+(`capability.last_runs`, read by level and end time over an index), never from
+a page of them. The page shows it
 with the counts it was decided from, never a bare percentage: of the last 5
 runs of each level up to the project's, how many were merged and how many
 merged unchanged.
@@ -379,10 +388,17 @@ is not an end (its proposal is offered again) and is never counted.
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
-level of a proposal; a run is in the cell of its proposal's source and kind at
-the level it opened at. Per cell the record counts the runs that came to an end:
-merged unchanged ("clean"), merged after the person changed it, closed or
-rejected, failed, declined, and the median number of follow-up orders.
+level of a proposal; a run is in the cell it was started in (`runs.cell`).
+Per cell the record counts all the runs that came to an end, however far back
+they lie: merged unchanged ("clean"), merged after the person changed it,
+closed or rejected, failed, declined, and the median number of follow-up
+orders. They are counted over an index that holds how each run ended
+(`runs.corrected`, `runs.nudges`, kept as each run is saved), so no run itself
+is read; the newest 10 settled runs of a cell are read one by one (`NEWEST`),
+as many as its longest rule below looks at (losing ground: the 5 before each
+of the last 5). The choice of the next run and the page read each cell through
+the same function (`record.cells`), so what the page marks (mastered, losing
+ground, resting) is what Folio decides by.
 
 **Learning progress** of a cell compares how many of its last 4 settled runs
 were merged unchanged with the 4 before. With fewer than 8 settled runs the
@@ -417,7 +433,9 @@ runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 from it, as `named_runs`, come the runs a cell names that the window lacks,
 however old, each with the title of its work, so each of a cell's last runs
 can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
+cell, read from `folio.db` by their ids. A source's counts are an overview
+over the project's 800 newest proposals (`record.PROPOSALS_READ`); its rest
+comes from the rest's own row. A settled
 run, in either list, is an entry of the history: it comes without its journal
 and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
 `loop.py`), which only the detail of work in hand or in review shows, and its
@@ -484,7 +502,9 @@ the newest. The page works neither out by itself.
 ### A source rests
 
 A source whose last 3 decided proposals were all declined or discarded is
-**rested**: for 14 days Folio starts none of its proposals by itself. They
+**rested**: for 14 days Folio starts none of its proposals by itself. Both
+the 3 and a merge that ends the rest are read from `folio.db` however far back
+they lie, the 3 by the read a source's goal makes (`record.decided`). They
 still show, with that sentence, and the person can seal them. "Decided" means
 the proposal reached an end: merged, closed, rejected, failed, declined or
 discarded. A merge of one of the source's proposals ends the rest at once;
@@ -588,7 +608,11 @@ different reaction:
    declined or discarded for a source goal, a run with at most the target of
    follow-up orders for a nudges goal. `counts.window` and `counts.before` are
    "x of n" that went the goal's way; `counts.too_few` says when there were too
-   few to compare.
+   few to compare. The window and the runs before the goal are taken in the
+   order runs end. A run that fails ends at once, while one that will merge
+   waits for the person, so while merges wait a window can hold more failures
+   than the runs opened in it would give. The bar of once in twenty assumes
+   that the order runs end in does not depend on how they end.
 
 **Otherwise a reviewer** (`by: "review"`). The goal stays open, in its place
 among the 2: `Folio.learn` leaves it with its case, and right after, in the
@@ -609,7 +633,8 @@ closing summary (each cut at 600); five runs of plain text come to under
 26,000 characters. It names one of the four causes other than chance with
 quotes: `{"run", "quote"}`. Python keeps the cause only when every quote, at
 least 12 characters, is in what Folio recorded of that run, every line of its
-journal and its note (case, spacing and surrounding quote marks aside), the
+journal and its note (case, spacing, and quote marks and the punctuation
+`. , ! ?` at its ends aside), the
 evidence rule of the learning notebook: every quote the reviewer gives is
 checked, and one that is not there refuses the cause. The closing summary is
 the coding agent's own account of the work being judged, so it is read but
@@ -629,28 +654,57 @@ cause the reviewer may not name (`no_cause`), without a quote (`no_quote`),
 with a quote of a run outside the window (`run_not_in_window`) or not in what
 Folio recorded (`quote_not_found`), or with a window that holds nothing to
 quote (`nothing_to_quote`), the cause is `not_examined`. A Folio that asks no
-model (a test, the command line) ends such a goal at once with `no_reviewer`,
+model (as in a test) ends such a goal at once with `no_reviewer`,
 and so does a project switched off or gone while its goal waited. A blocked
 project is not learned from, so its waiting goal is not reviewed either: it
 stays open while the project is blocked.
 
-Two things the reviewer's choice reads lie outside the kernel: which seats
-exist (`brain.seats` follows `dodaios/brain/background_policy.py`) and which
-the person is using (`capacity.occupied` asks the chat service). Both can only
-take seats away from the reviewer or offer it one. The seats that built the
-window's runs come from what the runs recorded and are passed over in kernel
-code before any seat is asked, an answer from one is refused, and the cause is
-the one Python accepts from the quotes. So whatever those two say, a miss ends
-not examined at worst; its builder never reviews it and its cause never
-changes. Which coding CLI a provider runs on (`resolve_runner` in the chat
-service) is read once, when the run starts and records its seat: it is the
-same answer that decides which CLI runs and what it bills.
+What a verdict reads is kernel code: all of `dodaios/folio/`, the secret mask
+every note and journal line is stored through (`dodaios/core/redact.py`), the
+seat that may be asked (`dodaios/self_build/brain.py`) and the seat a run
+bills (`dodaios/self_build/code/seat.py`). The modules these import from
+outside the kernel, and what each can change:
+
+- Which background seats exist and how one answers: `brain/background_policy.py`,
+  `brain/resolver.py`, `brain/streaming.py`, `brain/task_seats.py`,
+  `core/protocols.py`, `providers/catalog.py`, `providers/families.py` and
+  `agent_chat/permissions.py`. They can offer the reviewer a seat, take one
+  away, or change what a seat replies.
+- Which seats the person is using (`capacity.occupied`) and which coding CLI a
+  provider runs on (`resolve_runner`): `agent_chat/service.py` and
+  `agent_chat/catalog.py`. They can make a seat look busy or free. Which CLI
+  runs is read once, when the run starts and records its seat: the same answer
+  decides which CLI runs and what it bills.
+- What a coding seat is signed in to and has left (read by `seat.py` when it
+  picks the seat a run is started on): `agent_accounts.py`, `agent_usage.py`,
+  `claude_auth_state.py`, `claude_quota_state.py`, `codex_auth_state.py`,
+  `codex_quota_state.py`, `workspace/agents.py` and `self_build/code/runner.py`.
+  They can change which seat a run starts on, not which seat it records.
+- The coding thread the supervisor drives: `agent_chat/events.py`,
+  `agent_chat/runner_cli/`, `society/coding_threads.py` (and
+  `self_build/code/runner.py`). They can change what a coding turn does and
+  reports, and so how a run goes, never how its end is counted.
+- `core/trigger_context.py`, the base class of `capacity.ForegroundActive`,
+  which `capacity.answer` never raises, and `i18n/`, the language of the
+  reviewer's `why`.
+
+None of them can change a cause: the seats that built the window's runs come
+from what the runs recorded and are passed over in kernel code before any seat
+is asked, an answer from one is refused, and the cause is the one Python
+accepts from the quotes in what kernel code stored. So whatever they say, a
+miss ends not examined at worst; its builder never reviews it and its cause
+never changes. A test walks every import of the verdict's modules, inside
+functions too, and fails on a module outside the kernel this list does not
+name.
 
 `Folio.learn` leaves each waiting goal with its case, once, however often the
 project is learned before `Folio.autopsies` runs (a discard learns it again):
-the goal is reviewed once. With no goal waiting, `Folio.autopsies` reads
-nothing and a pass costs nothing more. Ending a waiting goal reads nothing of
-the page Folio lists either: only an execution's follow-up reads anything, from
+the goal is reviewed once. A review of a project's goals and the end of a
+missed goal never run at once: both take one lock, in the worker threads they
+run in, so a discard's review waits while a follow-up opens, and one goal of a
+kind is open at a time. With no goal waiting, `Folio.autopsies` reads
+nothing and a pass costs nothing more. Ending a waiting goal reads nothing more
+either: only an execution's follow-up reads anything, from
 `folio.db`, what a new goal reads when it opens (the newest moment the record
 knows, its prediction, and the missed window's ids for its trigger).
 
@@ -672,9 +726,16 @@ What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
 how the metric is counted.
 
 Every decision about Folio's own work is read from `folio.db` itself, never
-from the page Folio reads for its lists (its newest 400 runs and 800
-proposals, `record.RUNS_READ` and `PROPOSALS_READ`), which only the overview's
-lists read. The project's level comes from the last 5 counted runs of each
+from a page of it. A page is read only for the overview's lists: its
+*History* (the newest 120 runs and 300 proposals) and the counts of each
+source (the project's 800 newest proposals, `record.PROPOSALS_READ`). Which
+run starts next reads every proposal waiting in its project (by state, over
+an index), the project's level, the rests, and for each kind of work among
+the waiting proposals its counts and its newest 10 runs (`record.cells`); it
+runs in a worker thread, and each of these reads costs what its rule reads
+(the counts of 20,000 runs of one kind are read over their index in about 2
+ms), never the event loop's time. A source's rest reads the source's last 3
+decided proposals and a merge after the rest began. The project's level comes from the last 5 counted runs of each
 level; which goal the record asks for from the last runs or proposals each
 rule looks at (the last 5 of the level, the last 4 decided proposals of each
 source, the last 5 settled runs), all of them up to the moment a new goal
@@ -698,7 +759,8 @@ counts, never the whole record. A number the page shows about a decision (the
 level, a goal's progress, its prediction) comes from the same read as the
 decision. Rows are read in one order everywhere, in every read of the store as
 in Python: by the moment they ended, then by their id among those that ended
-in the same millisecond (`store.end_key`).
+in the same millisecond (`store.end_key`); the newest first is the same order
+turned round, and the overview's lists keep it among rows of one millisecond.
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as

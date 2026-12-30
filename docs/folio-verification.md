@@ -157,6 +157,7 @@ and the reference rule's widens by 0.01.
 | `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; on seeds 1 to 4 the reference rule 2.0 to 3.2 times as many, Folio's rule 1.6 to 2.8. |
 | `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; on seeds 1 to 4 the reference rule keeps 0.67 to 0.78, Folio's rule 0.75 to 0.80. |
 | `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. Folio's lot draws 56 of 300 starts in `mixed` (0.19) on every seed: it is seeded with the number of runs opened, so the same starts are drawn. |
+| `claims.CHANCE_FALSE_ALARM`, `CHANCE_UPPER` | 1/20, 0.99 | The chance rule's bar (`autopsy.CHANCE_LEVEL`, "once in twenty") is its false-alarm rate: a miss that truly was chance falls past it about one time in twenty and goes to the reviewer. So "a miss among coin flips is put down to chance" holds as a count over the scenario's seeds pooled: at most the one-sided 99% binomial upper limit at 1/20 of the misses planted as chance (`claims.binomial_upper`, 6 of the 43 on today's seeds) may go to the reviewer, each ending with the reviewer's cause or not examined. See "A changed claim" below. |
 | `driver.STEP_MS` | 8 hours | Three self-started runs a day stay under Folio's cap of four. |
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
 | `driver.OUTAGE_HELD` | 0.5 | Half the runs of an outage are held, half fail: both ends a broken CLI or CI cause. |
@@ -188,7 +189,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
-| A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | passes |
+| A missed goal gets the cause the world planted, chance as often as its bar allows | #2348 | `outage`, `missed_by_chance` | passes |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
 | Goals end as the doc's table says; at most 2 open | #2345 | five worlds | passes |
@@ -247,6 +248,30 @@ fewer follow-up orders, the order among flat work, the cell rest and the
 `standing` the page is sent at the moment it is read. The lot's share has
 mutants at one in four, six and ten.
 
+## A changed claim: chance, as often as its bar allows (#2348)
+
+`claims.causes_named` first asked every miss planted as chance to be named
+chance, on each seed. A rule with a bar of one in twenty cannot keep that: by
+design about one true-chance miss in twenty falls past the bar and goes to the
+reviewer, so zero of them could only hold by luck. It did, until #2419 changed
+which runs a world starts: over seeds 1 to 12, 14 of the 288 misses planted as
+chance went to the reviewer before #2419 (none on the scenario seeds 1 and 2)
+and 5 of 303 after it (one on each of seeds 1 and 2). The claim now states the
+rule's contract, as hard as the rule allows:
+
+- a planted cause other than chance (the surroundings; a world plants no
+  other) is named exactly, so such a miss is never put down to chance;
+- of the misses planted as chance, over the scenario's seeds pooled, at most
+  the one-sided 99% binomial upper limit at 1/20 go to the reviewer
+  (`claims.binomial_upper`, computed in the claim), and each of those ends
+  with a cause the reviewer proved or as not examined, never with a cause the
+  counts named.
+
+Mutants show it still bites: `chance-bar-at-one-half` (the bar at one in two:
+28 of 41 go to the reviewer), `chance-rule-dropped` (every one does) and
+`everything-chance` (a miss of the broken surroundings put down to chance),
+beside `chance-before-surroundings`.
+
 ## Adding a mutant
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
@@ -261,14 +286,24 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   area `map`, which no world simulates: `test_capabilities.py` and
   `test_reachable.py`, on real git repositories; for the reviewer of a missed
   goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer or
-  seats the test lists, and records past the page `Folio` reads for its lists).
+  seats the test lists, and records past any page of them).
   The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed, and only when the failure is the
-  rule's: a failure that is a `NameError`, an `ImportError` or a `SyntaxError`
-  means the planted text does not run (it names something the code no longer
-  has), so the mutant was never planted. A mutant that survives, was never
-  planted, or breaks the run another way, fails the gate.
+  rule's. The planted text did not run as code, so the mutant was never
+  planted, when ruff's undefined-name rules (`F821`, `F822`, `F823`) find a
+  name in the planted file that nothing defines (its tests are then not run,
+  so this also holds on a line no test reaches); when the failure is a
+  `NameError`, `UnboundLocalError`, `ImportError`, `ModuleNotFoundError` or
+  `SyntaxError`; or when it ends in an `AttributeError` or a `TypeError`
+  raised on a planted line itself (the innermost frame pytest prints is in the
+  mutated file, on a line the replacement filled). What the guard cannot see:
+  an `AttributeError` or a `TypeError` raised on a planted line and caught by
+  code that turns it into a result, as `autopsy.examine` turns a failing
+  reviewer into `not_examined`; one raised in a function the planted text
+  calls, not on the planted line; and a fault that runs as code but is not the
+  one the mutant names. A mutant that survives, was never planted, or breaks
+  the run another way, fails the gate.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a
@@ -290,12 +325,13 @@ reason in the pull request).
   (area `map`), judged by its own tests on real git repositories.
 - The reviewer of a missed goal asks a model, and a world has no free seat for
   one. Nearly every miss in a world is put down to chance or the surroundings
-  by its counts (`folio.md`, "Why a goal was missed"): in `outage` nearly every
-  miss goes to the surroundings, in `missed_by_chance` and `gamed_level` every
-  one to chance. A level goal whose window had no clean run after 3 of 5
-  before goes to the reviewer (8 misses in `gamed_nudges` and `busy_life` over
-  both seeds, most of them among coin flips: a rule of once in twenty sends
-  some chance to the reviewer) and, with no seat, ends as not examined. The
+  by its counts (`folio.md`, "Why a goal was missed"): in `outage` 19 of 22
+  misses over both seeds go to the surroundings and 3 to chance, in
+  `missed_by_chance` 41 of 43 and in `gamed_level` all 59 to chance. A level
+  goal whose window had no clean run after 3 of 5 before goes to the reviewer
+  (5 misses over both seeds, 2 in `missed_by_chance` and 3 in `gamed_nudges`,
+  most of them among coin flips: a rule of once in twenty sends some chance to
+  the reviewer) and, with no seat, ends as not examined. The
   reviewer's causes, its evidence rule, its seat and what each cause decides
   (a follow-up goal among them, which a world never opens) are tested with a
   scripted reviewer in `test_folio_autopsy.py`, whose mutants (area `autopsy`)

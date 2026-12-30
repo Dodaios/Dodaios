@@ -57,8 +57,7 @@ this module. A goal only names a metric; nothing it holds can change how the
 metric is counted.
 
 Where the rows come from: ``folio.db`` itself, however far back they lie, and
-never the page of the record Folio reads for its lists (the newest
-``record.RUNS_READ`` runs and ``record.PROPOSALS_READ`` proposals). The
+never a page of it (the overview's lists read one). The
 project's level (:func:`.capability.last_runs`) and which goals the record asks
 for (:func:`_wanted`) are decided from the last rows each rule looks at, and a
 goal opens holding exactly those rows: its baseline, the ids behind its trigger
@@ -146,9 +145,7 @@ def _rows(store: FolioStore, goal: Goal, **within: Any) -> list[Any]:
     a limit (:meth:`.FolioStore.runs_ended`): the counted runs at its level, the decided
     proposals of its source, or every settled run of the project. Blocking."""
     if goal.kind == "source":
-        return store.proposals_ended(
-            goal.project, states=record.DECIDED, source=goal.subject, **within
-        )
+        return record.decided(store, goal.project, goal.subject, **within)
     if goal.kind == "level":
         return store.runs_ended(
             goal.project, states=capability.COUNTED, level=_level(goal.subject), **within

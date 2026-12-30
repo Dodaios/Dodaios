@@ -8,6 +8,7 @@ import math
 import random
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -114,10 +115,11 @@ def history(of: str, states: str, *, start: int = 1) -> list[Run]:
 def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Proposal] = ()) -> None:
     """Write ``runs`` and ``proposals`` into ``folio.db`` as they are: the table then holds the
     page of the record a test passes, as it does in Folio. A run of one of ``proposals`` is
-    at that proposal's level, as ``FolioStore.open_run`` records it."""
+    in that proposal's cell and at its level, as ``FolioStore.open_run`` records it."""
     for rows in (runs, proposals):
         assert len({row.id for row in rows}) == len(rows), "a page holds each row once"
     levels = {p.id: p.level for p in proposals}
+    cells = {p.id: store_mod.scope(p.source, p.kind, p.level) for p in proposals}
     conn, lock = store.database()
     with lock, conn:
         for p in proposals:
@@ -133,14 +135,36 @@ def keep(store: FolioStore, runs: Sequence[Run] = (), proposals: Sequence[Propos
             )
         for run in runs:
             run.level = levels.get(run.proposal, run.level)
+            run.cell = cells.get(run.proposal, run.cell)
             conn.execute(
-                f"INSERT OR REPLACE INTO runs ({store_mod._RUN_COLS})"  # noqa: S608 - fixed columns
-                f" VALUES ({', '.join('?' * 11)})",
+                f"INSERT OR REPLACE INTO runs ({store_mod._RUN_COLS}, corrected, nudges)"  # noqa: S608 - fixed columns
+                f" VALUES ({', '.join('?' * 14)})",
                 (
                     *(run.id, run.proposal, run.project, run.mode, run.state, run.stage),
-                    *(json.dumps(run.data), run.note, run.started_ms, run.updated_ms, run.level),
+                    *(json.dumps(run.data), run.note, run.started_ms, run.updated_ms),
+                    *(run.cell, run.level),
+                    *(int(store_mod.corrected(run.data)), store_mod.nudges(run.data)),
                 ),
             )
+
+
+def kept(runs: Sequence[Run] = (), proposals: Sequence[Proposal] = ()) -> FolioStore:
+    """A ``folio.db`` in memory that holds ``runs`` and ``proposals`` (:func:`keep`)."""
+    store = FolioStore(Path(":memory:"))
+    keep(store, runs, proposals)
+    return store
+
+
+def cells_of(runs: Sequence[Run], proposals: Sequence[Proposal]) -> dict[Any, record.Cell]:
+    """The kinds of work of project ``k`` as ``record.cells`` reads them from ``folio.db``
+    once it holds ``runs`` and ``proposals``."""
+    return record.cells(kept(runs, proposals), "k")
+
+
+def shown_of(runs: Sequence[Run], proposals: Sequence[Proposal], now: int) -> dict[str, Any]:
+    """Project ``k``'s record as the page draws it once ``folio.db`` holds ``runs`` and
+    ``proposals``."""
+    return record.to_json(cells_of(runs, proposals), list(proposals), {}, now)
 
 
 def reviewed(
@@ -321,7 +345,7 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         ended("gone", "nobody", "merged", 23),
     ]
     runs[0].data["nudges"], runs[1].data["nudges"], runs[2].data["nudges"] = 3, 1, 2
-    known = record.to_json(runs, proposals, {}, 30)
+    known = shown_of(runs, proposals, 30)
     fix, idea = known["cells"]
     assert (fix["source"], fix["kind"], fix["level"]) == ("scout", "fix", 1)
     assert {name: fix[name] for name in record.OUTCOMES} == {
@@ -349,10 +373,10 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
 
 
 def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
-    proposals = {"p": proposal("p")}
+    proposals = [proposal("p")]
 
     def progress(states: str) -> dict[str, Any]:
-        return record.cells(history("p", states), proposals)[("scout", "fix", 1)].progress()
+        return cells_of(history("p", states), proposals)[("scout", "fix", 1)].progress()
 
     assert progress("ccfcc") == {"verdict": "too_few", "settled": 5, "needed": 8}
     better = progress("fcffcccx")  # oldest first: 1 of 4 clean, then 3 of 4
@@ -371,10 +395,10 @@ def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
 
 
 def test_a_kind_of_work_is_mastered_after_four_clean_runs_of_the_last_five() -> None:
-    proposals = {"p": proposal("p")}
+    proposals = [proposal("p")]
 
     def cell(states: str) -> record.Cell:
-        return record.cells(history("p", states), proposals)[("scout", "fix", 1)]
+        return cells_of(history("p", states), proposals)[("scout", "fix", 1)]
 
     assert cell("cccc").mastered is False, "four runs are too few"
     assert cell("fcccc").mastered is True
@@ -387,13 +411,14 @@ def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests(
     proposals = [proposal("p")]
 
     def shown(states: str, now: int = 100) -> dict[str, Any]:
-        (cell,) = record.to_json(history("p", states), proposals, {}, now)["cells"]
+        (cell,) = shown_of(history("p", states), proposals, now)["cells"]
         return cell
 
     # Oldest first. Mastered after five clean runs; one failed run since, then two more.
     assert (shown("ccccc")["mastered"], shown("ccccc")["standing"]) == (True, "")
     assert (shown("cccccf")["mastered"], shown("cccccf")["standing"]) == (False, "losing")
     assert shown("cccccfff")["standing"] == "losing"
+    assert shown("cccccfffff")["standing"] == "losing", "mastered just before the fifth since"
     assert shown("ccccf")["standing"] == "", "four clean runs were never mastered"
     assert shown("cccccfffff" + "c")["standing"] == "", "six runs since it was mastered"
     assert shown("cfcfcfcf")["standing"] == ""
@@ -405,16 +430,81 @@ def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests(
     assert shown("xfffrd", 6 + record.REST_MS)["standing"] == "", "fourteen days later"
     assert shown("xfffrdc")["standing"] == ""
     assert shown("cccccffffff")["standing"] == "resting", "a rest goes before losing ground"
-    found = record.cells(history("p", "ffffff"), {"p": proposals[0]})
+    found = cells_of(history("p", "ffffff"), proposals)
     assert record.resting_cells(found, 100) == {("scout", "fix", 1)}
     assert record.resting_cells(found, 6 + record.REST_MS) == frozenset()
+
+
+def test_a_kind_of_work_counts_every_run_and_reads_its_newest_ten() -> None:
+    """Fifteen old runs that failed after 3 follow-up orders each, then ten clean runs without
+    one: folio.db gives the kind of work its newest 10 one by one, and counts all 25, the
+    median of their follow-up orders too (3, as 15 of 25 needed 3)."""
+    runs = [ended(f"o{n:02d}", "p", "failed", 1 + n, nudges=3) for n in range(15)]
+    runs += [ended(f"n{n:02d}", "p", "merged", 100 + n) for n in range(10)]
+    ((key, cell),) = cells_of(runs, [proposal("p")]).items()
+    assert key == ("scout", "fix", 1) and record.NEWEST == 10
+    assert cell.outcomes == ("clean",) * 10 and cell.runs[0] == "n09"
+    assert (cell.settled, cell.clean, cell.count("failed"), cell.nudges) == (25, 10, 15, 3.0)
+    assert cell.older == (0, 0, 0, 15, 0)
+
+
+def test_how_a_run_ended_is_counted_as_it_was_saved(tmp_path: Path) -> None:
+    """``save_run`` keeps whether the person changed a merge and how many follow-up orders
+    the run needed where a kind of work's runs are counted, so its counts say what its runs
+    say."""
+    store = FolioStore(tmp_path / "f.db")
+    work = store.add_proposal(replace(proposal("p"), dedupe="p"))
+    assert work is not None
+    for corrected, nudges in ((True, 2), (False, 4), (False, 0)):
+        store.save_run(store.open_run(work, 1), state="merged", corrected=corrected, nudges=nudges)
+    (cell,) = record.cells(store, "k").values()
+    assert (cell.count("clean"), cell.count("corrected"), cell.nudges) == (2, 1, 2.0)
+    assert cell.outcomes.count("corrected") == 1
+
+
+def test_a_cell_is_read_from_folio_db_as_the_choice_tests_build_it() -> None:
+    """The choice's tests build each kind of work without a file (:func:`_cell`); folio.db
+    gives the same for the same runs, also past the newest it reads one by one."""
+    for states in ("", "c", "cfx", "ccccfcccc", "fdrxc" * 4):
+        runs = history("p", states)
+        built = _cell(runs, proposal("p"))
+        read = cells_of(runs, [proposal("p")]).get(("scout", "fix", 1))
+        assert (built is None) == (read is None), states
+        if built is not None and read is not None:
+            assert (built.outcomes, built.runs, built.ended_ms) == (
+                read.outcomes,
+                read.runs,
+                read.ended_ms,
+            )
+            assert [built.count(n) for n in record.OUTCOMES] == [
+                read.count(n) for n in record.OUTCOMES
+            ]
+
+
+async def test_what_the_person_sealed_starts_oldest_first_and_by_id_in_one_millisecond(
+    world: World, tmp_path: Path
+) -> None:
+    """Two proposals sealed in the same millisecond: the one whose id comes first starts
+    first, the order every read of the store gives (``store.end_key``)."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    (work,) = store.proposals(project=key)
+    for ident in ("b-sealed", "a-sealed"):
+        store.add_proposal(replace(work, id=ident, dedupe=ident, title=ident))
+    conn, lock = store.database()
+    with lock, conn:
+        conn.execute(
+            "UPDATE proposals SET state = 'queued', updated_ms = 5 WHERE id LIKE '%-sealed'"
+        )
+    chosen = world.folio._next()
+    assert chosen is not None and (chosen.proposal.id, chosen.reason) == ("a-sealed", "sealed")
 
 
 def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     proposals = [proposal("p")]
 
     def last(states: str) -> list[dict[str, object]]:
-        (cell,) = record.to_json(history("p", states), proposals, {}, 10)["cells"]
+        (cell,) = shown_of(history("p", states), proposals, 10)["cells"]
         return cell["last"]
 
     # Oldest first: clean, corrected, failed, closed, declined, clean, clean.
@@ -431,7 +521,7 @@ def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     ]
     assert len(last("c" * 9)) == record.LAST_RUNS == 5
     held = [*history("p", "c"), ended("held", "p", "stopped", 9)]
-    (cell,) = record.to_json(held, proposals, {}, 10)["cells"]
+    (cell,) = shown_of(held, proposals, 10)["cells"]
     assert cell["last"] == [{"id": "p-1", "outcome": "clean", "at_ms": 1}], (
         "a stopped run is no end"
     )
@@ -560,51 +650,55 @@ def _three_unwanted(source: str = "scout") -> list[Proposal]:
 
 def test_a_source_rests_after_three_unwanted_proposals_in_a_row(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    two = _three_unwanted()[:2]
-    assert record.sync_rests(store, "k", two, 250) is False
+    keep(store, proposals=_three_unwanted()[:2])
+    assert record.sync_rests(store, "k", 250) is False
     assert record.resting(store, "k", 250) == {}
 
     proposals = _three_unwanted()
-    assert record.sync_rests(store, "k", proposals, 400) is True
+    keep(store, proposals=proposals)
+    assert record.sync_rests(store, "k", 400) is True
     rest = record.resting(store, "k", 400)["scout"]
     assert (rest.since_ms, rest.until_ms) == (300, 300 + 14 * DAY)
     assert (rest.declined, rest.discarded) == (2, 1)
-    shown = record.to_json([], proposals, record.resting(store, "k", 400), 400)["sources"][0]
+    shown = record.to_json({}, proposals, record.resting(store, "k", 400), 400)["sources"][0]
     assert shown["rest"] == {
         "since_ms": 300,
         "until_ms": 300 + 14 * DAY,
         "declined": 2,
         "discarded": 1,
     }
-    assert record.sync_rests(store, "k", proposals, 500) is False, "the same three count once"
+    assert record.sync_rests(store, "k", 500) is False, "the same three count once"
 
     # A failed run in between breaks the row: three in a row are needed.
     other = FolioStore(tmp_path / "g.db")
     broken = [*_three_unwanted()[:2], proposal("f", state="failed", at=250), _three_unwanted()[2]]
-    assert record.sync_rests(other, "k", broken, 400) is False
+    keep(other, proposals=broken)
+    assert record.sync_rests(other, "k", 400) is False
 
     # The person's own ideas are never rested.
-    assert record.sync_rests(other, "k", _three_unwanted("person"), 400) is False
+    mine = FolioStore(tmp_path / "h.db")
+    keep(mine, proposals=_three_unwanted("person"))
+    assert record.sync_rests(mine, "k", 400) is False
 
 
 def test_a_rest_ends_with_a_merge_or_after_fourteen_days(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
-    proposals = _three_unwanted()
-    record.sync_rests(store, "k", proposals, 400)
+    keep(store, proposals=_three_unwanted())
+    record.sync_rests(store, "k", 400)
 
     late = 300 + 14 * DAY + 1
     assert record.resting(store, "k", late - 2) != {}
     assert record.resting(store, "k", late) == {}, "fourteen days are over"
-    assert record.sync_rests(store, "k", proposals, late) is False, "and no second rest begins"
+    assert record.sync_rests(store, "k", late) is False, "and no second rest begins"
     assert record.resting(store, "k", late) == {}
 
-    merged = [*proposals, proposal("d", state="merged", at=500, run="rd")]
-    assert record.sync_rests(store, "k", merged, 600) is True
+    keep(store, proposals=[proposal("d", state="merged", at=500, run="rd")])
+    assert record.sync_rests(store, "k", 600) is True
     assert record.resting(store, "k", 600) == {} and store.rests("k") == []
 
     # Three more unwanted ones after the merge begin a new rest.
-    again = [*merged, *(proposal(f"n{n}", state="discarded", at=700 + n) for n in range(3))]
-    assert record.sync_rests(store, "k", again, 800) is True
+    keep(store, proposals=[proposal(f"n{n}", state="discarded", at=700 + n) for n in range(3)])
+    assert record.sync_rests(store, "k", 800) is True
     assert record.resting(store, "k", 800)["scout"].discarded == 3
 
 
@@ -888,9 +982,28 @@ def _candidate(
     kind = kind or ident
     offered = proposal(ident, source=source, kind=kind, at=at, level=level, project=project)
     done = proposal(f"{ident}-done", source=source, kind=kind, level=level, project=project)
-    cells = record.cells(history(done.id, states or "", start=since), {done.id: done})
-    return choice.Candidate(
-        offered, SimpleNamespace(key=project), cells.get(record.cell_of(offered)), place
+    runs = history(done.id, states or "", start=since)
+    return choice.Candidate(offered, SimpleNamespace(key=project), _cell(runs, done), place)
+
+
+def _cell(runs: list[Run], done: Proposal) -> record.Cell | None:
+    """The kind of work of ``done`` as ``record.cells`` reads it from ``folio.db`` once it holds
+    ``runs`` (its newest ``record.NEWEST`` settled runs one by one, the rest counted), built
+    without a file: the choice's tests draw thousands of them
+    (:func:`test_a_cell_is_read_from_folio_db_as_the_choice_tests_build_it`)."""
+    ended = sorted(
+        (r for r in runs if r.state in record.SETTLED), key=store_mod.end_key, reverse=True
+    )
+    if not ended:
+        return None
+    newest, every = ended[: record.NEWEST], [record.outcome(run) for run in ended]
+    shown = tuple(record.outcome(run) for run in newest)
+    return record.Cell(
+        *record.cell_of(done),
+        outcomes=shown,
+        runs=tuple(run.id for run in newest),
+        ended_ms=tuple(run.updated_ms for run in newest),
+        older=tuple(every.count(name) - shown.count(name) for name in record.OUTCOMES),
     )
 
 

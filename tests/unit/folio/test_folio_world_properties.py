@@ -96,18 +96,23 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
     for project in trace.keys.values():
         runs, by_id = claims.facts(trace, project)
         proposals = list(by_id.values())
-        rests = record.resting(claims.store_of(trace), project, trace.moments[-1])
-        shown = record.to_json(runs, proposals, rests, trace.moments[-1])
+        store = claims.store_of(trace)
+        rests = record.resting(store, project, trace.moments[-1])
+        cells = record.cells(store, project)
+        shown = record.to_json(cells, proposals, rests, trace.moments[-1])
         assert all(number >= 0 for number in _numbers(shown))
         for cell in shown["cells"]:
             assert sum(cell[name] for name in record.OUTCOMES) == cell["settled"]
         for source in shown["sources"]:
             assert source["proposed"] >= source["started"]
             assert source["proposed"] >= source["declined"] + source["discarded"] + source["merged"]
-        cells = record.cells(runs, by_id)
-        assert {key: cell.outcomes for key, cell in cells.items()} == _outcomes_by_cell(
-            trace, project
-        )
+        ended = _outcomes_by_cell(trace, project)
+        assert {key: cell.outcomes for key, cell in cells.items()} == {
+            key: ends[: record.NEWEST] for key, ends in ended.items()
+        }, "the newest of each kind of work one by one"
+        assert {
+            key: [cell.count(name) for name in record.OUTCOMES] for key, cell in cells.items()
+        } == {key: [ends.count(name) for name in record.OUTCOMES] for key, ends in ended.items()}
         for goal in claims.goals(trace, project):
             measured = goals.measure(goal, goals.window(claims.store_of(trace), goal))
             assert 0 <= measured["counted"] <= goal.span and measured["value"] >= 0
@@ -118,11 +123,11 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
 def test_a_cell_is_mastered_only_with_4_of_its_last_5(plan: Plan) -> None:
     trace = World(plan).run()
     for project in trace.keys.values():
-        runs, by_id = claims.facts(trace, project)
-        for cell in record.cells(runs, by_id).values():
-            assert cell.mastered == oracles.mastered(cell.outcomes)
-            assert cell.losing == oracles.losing(cell.outcomes)
-            assert cell.progress()["verdict"] == oracles.progress(cell.outcomes)
+        ended = _outcomes_by_cell(trace, project)
+        for key, cell in record.cells(claims.store_of(trace), project).items():
+            assert cell.mastered == oracles.mastered(ended[key])
+            assert cell.losing == oracles.losing(ended[key])
+            assert cell.progress()["verdict"] == oracles.progress(ended[key])
 
 
 @WORLDS
