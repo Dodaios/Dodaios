@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS checks (
     kept_ms    INTEGER NOT NULL DEFAULT 0,
     UNIQUE (project, command)
 );
+CREATE TABLE IF NOT EXISTS merges (
+    run   TEXT NOT NULL,
+    head  TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    PRIMARY KEY (run, head)
+);
 CREATE TABLE IF NOT EXISTS lessons (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     project TEXT NOT NULL,
@@ -1075,23 +1081,31 @@ class FolioStore:
             self._conn.execute("UPDATE checks SET state = ? WHERE id = ?", (state, check_id))
             self._conn.commit()
 
-    def promote_checks(
+    def keep_merged(
         self,
         run_id: str,
+        head: str,
         *,
         project: str = "",
         commands: Sequence[str] | None = None,
         trigger: str | None = None,
-    ) -> None:
-        """The run's change was merged: the checks that passed on it are kept for reuse.
+    ) -> bool:
+        """A merge of ``head``, a commit of the run, was seen: settle it, once.
+
+        The merge is written down (``merges``) in the transaction that keeps its checks, so
+        a later pass, or another process that sees the same merge, keeps nothing again; two
+        that see it at the same moment wait for each other (``BEGIN IMMEDIATE``) and the
+        second finds it written down. Returns whether this call settled it. A run merged
+        twice (its pull request while a follow-up was built, then the follow-up's) is
+        settled once for each commit (``review.settle_merge``, the only caller).
 
         ``commands`` are the ``CHECK:`` commands that passed on the merged commit (the
-        judgement of that very commit, ``checks.proved``; none when another commit was
-        merged, ``review.settle``), stored for ``project`` by whichever run named them
-        first. Only those: a command the run named for an earlier version of its change,
-        which that version passed and a later one failed or left out, proved nothing about
-        the change that was merged. ``None`` (a run judged before Folio wrote them down)
-        keeps the candidates the run itself named, as Folio did then.
+        judgements of that very commit, ``checks.proved``; none when the judge never passed
+        it, ``review._kept``), stored for ``project`` by whichever run named them first.
+        Only those: a command the run named for an earlier version of its change, which
+        that version passed and a later one failed or left out, proved nothing about the
+        change that was merged. ``None`` (a run judged before Folio wrote them down) keeps
+        the candidates the run itself named, as Folio did then.
 
         ``trigger`` is the folder the merged change lived in (``checks.area``; ``""`` is
         the project's root); every check kept here guards that folder from then on. A
@@ -1102,12 +1116,9 @@ class FolioStore:
         archived. Each check kept here is dated now (``kept_ms``): it is in effect from the
         merge on, not from when it was noted.
         """
-        if commands is None:
-            where, args = "origin = ?", [run_id]
-        else:
+        where, args = "origin = ?", [run_id]
+        if commands is not None:
             named = list(dict.fromkeys(commands)) if project else []
-            if not named:
-                return
             where = f"project = ? AND command IN ({', '.join('?' for _ in named)})"
             args = [project, *named]
         # In effect from this merge on: the Learning Book dates the check from here.
@@ -1117,11 +1128,30 @@ class FolioStore:
             kept += ", trigger = ?"
             values.append(trigger)
         with self._lock:
-            self._conn.execute(
-                f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
-                [*values, *args],
-            )
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                settled = self._conn.execute(
+                    "INSERT OR IGNORE INTO merges (run, head, at_ms) VALUES (?, ?, ?)",
+                    (run_id, head, now_ms()),
+                ).rowcount
+                if settled:
+                    self._conn.execute(
+                        f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                        [*values, *args],
+                    )
+            except BaseException:
+                self._conn.rollback()  # nothing of it is written: the next look settles it
+                raise
             self._conn.commit()
+        return bool(settled)
+
+    def merges(self, run_id: str) -> list[str]:
+        """The commits of the run whose merge was settled, in the order they were."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT head FROM merges WHERE run = ? ORDER BY at_ms, rowid", (run_id,)
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     # ------------------------------------------------------------ rests
 

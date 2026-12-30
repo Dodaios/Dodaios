@@ -78,6 +78,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_runs.py",
     "tests/unit/folio/test_folio_parts.py",
     "tests/unit/folio/test_folio_decisions.py",
+    "tests/unit/folio/test_folio_merges.py",
     "scripts/ci/folio_mutation_check.py",
     # What the static-gates job installs for the gate (GATE_STEP): the step's list, its pins,
     # the action the step uses, the script that action runs and what that script imports.
@@ -230,6 +231,14 @@ _LATER = "test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_p
 #: somebody pushed after the judgement (mode 2).
 _ON_GITHUB = "test_a_pull_request_the_person_changed_and_merged_on_github_keeps_no_check"
 _APPROVED = "test_an_approved_commit_pushed_after_the_judgement_keeps_no_check_at_its_merge"
+#: Every merge of a run's commit is settled once, against that commit: the lives of one run,
+#: generated, through Folio's builder and review (#2376).
+_MERGES = "tests/unit/folio/test_folio_merges.py"
+_SETTLED = f"{_MERGES}::test_every_merge_is_settled_once_against_its_own_commit"
+#: The person merged the run's change while a follow-up was built, on GitHub or locally.
+_MEANWHILE = "test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed"
+#: Follow-ups that never reached the pull request, which merges at the first version.
+_UNPUBLISHED = "test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks"
 #: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
 _DECISIONS = "tests/unit/folio/test_folio_decisions.py"
 #: A rule that draws the logged lot again is judged without the seed (#2347).
@@ -1100,9 +1109,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "merged-check-not-kept",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project,"
-        " commands=passed, trigger=area)\n",
-        "",
+        "        settle_merge(deps, run, head)\n"
+        '        store.update_proposal(run.proposal, state="merged")\n',
+        '        store.update_proposal(run.proposal, state="merged")\n',
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "when a change a candidate check passed is merged, the check becomes active",
     ),
@@ -1110,9 +1119,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "candidate-waits-for-its-first-run",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project,"
-        " commands=passed, trigger=area)\n",
-        "        store.promote_checks(run.id, trigger=area)\n",
+        "store.keep_merged(run.id, head, project=run.project, commands=passed, trigger=area)",
+        "store.keep_merged(run.id, head, trigger=area)",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check is kept when a change it passed is merged, whichever run first named it",
     ),
@@ -1168,13 +1176,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "check-kept-on-close",
         "judge",
         "review.py",
-        '    if state == "merged":\n'
-        "        passed, area = _kept(run, head)\n"
-        "        store.promote_checks(run.id, project=run.project, commands=passed,"
-        " trigger=area)\n",
-        "    passed, area = _kept(run, head or handed)\n"
-        "    store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)\n"
-        '    if state == "merged":\n',
+        '    if state == "merged":\n        settle_merge(deps, run, head)\n',
+        '    settle_merge(deps, run, head or handed)\n    if state == "merged":\n',
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check becomes active when a change it passed is merged; a closed one keeps nothing",
     ),
@@ -1184,7 +1187,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "builder.py",
         '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n',
         '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n'
-        "    store.promote_checks(run.id)\n",
+        '    store.keep_merged(run.id, "")\n',
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check becomes active when a change it passed is merged; a failed run keeps nothing",
     ),
@@ -1233,8 +1236,6 @@ MUTANTS: tuple[Mutant, ...] = (
         "check-kept-for-an-earlier-version",
         "judge",
         "store.py",
-        "            if not named:\n"
-        "                return\n"
         "            where = f\"project = ? AND command IN ({', '.join('?' for _ in named)})\"\n"
         "            args = [project, *named]\n",
         '            where = f"origin = ? OR (project = ? AND command IN'
@@ -1697,6 +1698,138 @@ MUTANTS: tuple[Mutant, ...] = (
             f"{_PROPERTIES}::test_counts_are_never_negative_and_are_what_happened",
         ),
         "a merge the person changed first is corrected, not as built, and leaves a lesson",
+    ),
+    Mutant(
+        "merge-meanwhile-on-github-not-settled",
+        "judge",
+        "builder.py",
+        "        settle_merge(deps, run, found.head_oid)\n",
+        "        pass\n",
+        (f"{_RUNS}::{_MEANWHILE}", _SETTLED),
+        "every merge of a run's commit is settled against that commit: its pull request merged"
+        " while a follow-up was built, when the follow-up gets one of its own",
+    ),
+    Mutant(
+        "merge-meanwhile-locally-not-settled",
+        "judge",
+        "review.py",
+        "    if merged:  # the person merged an earlier version while a follow-up was built\n"
+        "        settle_merge(deps, run, merged)\n",
+        "",
+        (f"{_RUNS}::{_MEANWHILE}", _SETTLED),
+        "every merge of a run's commit is settled against that commit: its local branch merged"
+        " while a follow-up was built, once the branch moved on past it",
+    ),
+    Mutant(
+        "merge-meanwhile-left-at-a-local-merge",
+        "judge",
+        "review.py",
+        "    if earlier and earlier != head:\n        settle_merge(deps, run, earlier)\n",
+        "",
+        (
+            f"{_RUNS}::test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it_is"
+            "_approved",
+        ),
+        "every merge of a run's commit is settled against that commit: one made while a"
+        " follow-up was built, before Folio merges the follow-up",
+    ),
+    Mutant(
+        "unjudged-merge-meanwhile-not-written-down",
+        "judge",
+        "review.py",
+        "    if merged:  # the person merged an earlier version while a follow-up was built\n",
+        '    if merged in (run.data.get("proofs") or {}):  # (a judged one)\n',
+        (_SETTLED,),
+        "every merge of a run's commit is settled, once: also one of a commit the judge never"
+        " passed, which keeps nothing",
+    ),
+    Mutant(
+        "second-merge-meanwhile-not-settled",
+        "judge",
+        "builder.py",
+        'found.state == "MERGED" and not _older(run, found):',
+        'found.state == "MERGED" and not _older(run, found) and not deps.store.merges(run.id):',
+        (_SETTLED,),
+        "each merge of a run is settled against its own commit, a second pull request merged"
+        " while a later follow-up was built too",
+    ),
+    Mutant(
+        "older-pull-request-read-as-a-merge-of-the-run",
+        "judge",
+        "builder.py",
+        'found.state == "MERGED" and not _older(run, found):',
+        'found.state == "MERGED":',
+        (f"{_RUNS}::test_an_older_pull_request_of_the_branch_is_not_read_as_a_merge_of_the_run",),
+        "a merged pull request older than the run is not a merge of the run",
+    ),
+    Mutant(
+        "moved-back-base-read-as-a-merge",
+        "judge",
+        "review.py",
+        '        if not own.ok:\n            return ""\n',
+        "",
+        (f"{_RUNS}::test_a_default_branch_moved_back_is_not_read_as_a_merge",),
+        "a merge is a commit of the run's branch that the default branch holds, not a commit"
+        " both share because the default branch was moved back",
+    ),
+    Mutant(
+        "merge-settled-past-settle-merge",
+        "judge",
+        "review.py",
+        "        settle_merge(deps, run, head)\n"
+        '        store.update_proposal(run.proposal, state="merged")\n',
+        "        passed, area = _kept(run, head)\n"
+        "        store.keep_merged(run.id, head, project=run.project, commands=passed,"
+        " trigger=area)\n"
+        '        store.update_proposal(run.proposal, state="merged")\n',
+        (
+            f"{_RUNS}::test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request",
+            _SETTLED,
+        ),
+        "one function settles every merge (review.settle_merge); no path keeps a check past it",
+    ),
+    Mutant(
+        "merge-settled-again",
+        "judge",
+        "store.py",
+        "    at_ms INTEGER NOT NULL,\n    PRIMARY KEY (run, head)\n",
+        "    at_ms INTEGER NOT NULL\n",
+        (
+            f"{_PARTS}::test_a_merge_seen_again_is_settled_once",
+            f"{_PARTS}::test_two_processes_that_see_one_merge_at_the_same_moment_settle_it_once",
+            _SETTLED,
+        ),
+        "a merge seen again, by a later pass or another process, is settled once",
+    ),
+    Mutant(
+        "merge-written-down-before-its-checks-are-kept",
+        "judge",
+        "store.py",
+        "                ).rowcount\n",
+        "                ).rowcount\n                self._conn.commit()\n",
+        (f"{_PARTS}::test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look",),
+        "a merge is written down in the transaction that keeps its checks",
+    ),
+    Mutant(
+        "judge-keeps-only-the-newest-earlier-commit",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        '    proofs = dict(list((run.data.get("proofs") or {}).items())[-1:])\n',
+        (f"{_RUNS}::{_UNPUBLISHED}", _SETTLED),
+        "a merge keeps what the judge passed on the commit it merged, however many later"
+        " versions passed the judge and never reached the pull request",
+    ),
+    Mutant(
+        "judge-keeps-only-the-last-judged-commit",
+        "judge",
+        "builder.py",
+        '    proofs = dict(run.data.get("proofs") or {})\n',
+        '    proofs = {k: v for k, v in (run.data.get("proofs") or {}).items()'
+        ' if k == run.data.get("judged")}\n',
+        (f"{_RUNS}::{_UNPUBLISHED}",),
+        "a merge keeps what the judge passed on the commit it merged, however many later"
+        " versions passed the judge and never reached the pull request",
     ),
     # ------------------------------------------------------------ the decision log (#2347)
     Mutant(

@@ -109,7 +109,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     store.set_meta(META_CONFIRMED, "1")
     store.add_lesson("p1", "Run the migration test before a schema change.")
     store.note_check("p1", "pytest tests/db", trigger="db/", origin="run")
-    store.promote_checks("run", project="p1", commands=["pytest tests/db"], trigger="db/")
+    store.keep_merged("run", "c1", project="p1", commands=["pytest tests/db"], trigger="db/")
     # Passed by a change that was never merged: it judges nothing, so the book leaves it out.
     store.note_check("p1", "pytest tests/extra", trigger="extra/", origin="closed-run")
     app.state.folio = FakeFolio(store)

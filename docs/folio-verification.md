@@ -43,7 +43,9 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 capability map's tests, `tests/unit/folio/test_folio_learning.py` (it judges
 the mutants of what the page carries), `tests/unit/folio/test_folio_runs.py`
 and `tests/unit/folio/test_folio_parts.py` (they judge mutants of the judge's
-checks too, on real git repositories), `tests/unit/folio/test_folio_decisions.py`
+checks too, on real git repositories), `tests/unit/folio/test_folio_merges.py`
+(the lives of one run, generated, that judge the mutants of how merges are
+settled), `tests/unit/folio/test_folio_decisions.py`
 (it judges the mutants of the decision log that no world reaches) or the check
 itself changed since the merge base (`origin/main` without `--base`). It runs
 too when a file those tests load in the gate's environment changed: their
@@ -57,9 +59,16 @@ those tests where the gate runs them and holds the list to what they load. A
 module imported only while a test runs, inside a function, is not followed:
 about 150 more files at the moment, among them the coding threads' store
 (`dodaios/society/store.py`, which imports `aiosqlite`) and
-`dodaios/agentic_ide/git_ops.py`. A change there that turns the gate red
-passes its own pull request and is found by the next pull request that runs
-the gate. It runs too when anything that
+`dodaios/agentic_ide/git_ops.py`. A change there does not run the gate. When
+it makes a test a mutant names need what the gate does not install, its own
+pull request fails all the same: the Linux test jobs run every test a mutant
+names, the world tests aside, with only what the gate installs
+(`test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs`),
+and an `import send2trash` planted at the top of `dodaios/society/store.py`
+fails that test. A change there turns the gate red with its own pull request
+green only when no test outside the gate sees it: a module that only the world
+tests load comes to need what the gate does not install, or a mutant lives. The
+next pull request that runs the gate finds it. It runs too when anything that
 decides what the static-gates job installs for it (below) changed, since a
 change there can turn it red: `.github/workflows/ci.yml` (the step's list),
 `uv.lock` (its pins), the action the step uses
@@ -442,8 +451,25 @@ reason in the pull request).
   end-to-end unit test
   `test_folio_runs.py::test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_passed`
   covers that: a follow-up whose push GitHub refused, one that found GitHub
-  not connected, and one that changed nothing and named no check (the same
-  commit, judged again); the merge of the earlier commit keeps what it passed.
+  not connected, and one that changed nothing and named another check (the
+  same commit, judged again); the merge of the earlier commit keeps what it
+  passed. `::test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks`
+  covers three such follow-ups, one after the other.
+- No world merges a run twice, or merges it while a follow-up is built: a
+  world's run ends at its one merge. `tests/unit/folio/test_folio_merges.py`
+  covers it with lives of one run that Hypothesis writes (follow-ups that pass,
+  pass after a refusal, pass naming no check, change nothing or fail; pushes
+  GitHub refuses or never gets; merges on GitHub and on a local branch, also
+  while a follow-up is built, and of a commit of the person's own; approvals
+  with CI running; restarts; two processes that see one merge). After every
+  step the checks Folio keeps are exactly what the judge passed on the merged
+  commits, by a model of its own, and every merge Folio saw is settled exactly
+  once. It runs on real git repositories, so it lives 6 lives written out and
+  20 drawn, the same ones every time (about 25 s); a test holds the generator
+  to writing every kind of life the rule is about. The end-to-end tests of
+  `test_folio_runs.py` cover the merge made while a follow-up was built, on
+  GitHub and locally, the local one approved before Folio looked again, a
+  default branch moved back and a merged pull request older than the run.
 - No world has a run judged before Folio wrote down what each commit passed
   (`proofs`). Such a run is merged on the last judgement it wrote down:
   without what passed (`proved`) it keeps the candidates it named first, as
@@ -540,8 +566,8 @@ like a rise.
   merged changes it passed later: 12 of 21 checks in `mixed`, 7 of 10 in
   `busy_life`. Fixed with the harness: the judge records the `CHECK:` commands
   that passed on the change (`checks.proved`), and a merge keeps them
-  whichever run named them first (`review.settle`,
-  `FolioStore.promote_checks`).
+  whichever run named them first (`review.settle_merge`,
+  `FolioStore.keep_merged`).
 - A check kept that way kept the folder of the run that named it first. That
   run may have failed or been closed with a change in another folder, so the
   check guarded a folder where no change it passed was merged, and not the
@@ -555,8 +581,8 @@ like a rise.
   it. Where it fails on the merged code, it refused the next three changes of
   its folder, unrelated ones too, until it was archived. Fixed with the
   harness: a run judged since
-  Folio writes down what passed keeps only that (`review.settle`,
-  `FolioStore.promote_checks`); a run judged before keeps what it named first.
+  Folio writes down what passed keeps only that (`review.settle_merge`,
+  `FolioStore.keep_merged`); a run judged before keeps what it named first.
   A run whose agent opened its own pull request from a branch of its own has
   nothing written down either, and was read as judged before: its merge kept
   what an earlier, refused version had named. The judge ran none of that
@@ -571,7 +597,7 @@ like a rise.
   code, it sent the next change of that folder back three times, and then it
   was archived. Fixed with the harness: the judge writes down the commit it
   passed, and a merge keeps checks only when it merged that commit
-  (`review.settle`). In `busy_life` a corrected merge now merges the
+  (`review.settle_merge`). In `busy_life` a corrected merge now merges the
   person's own commit, so the world exercises it; the end-to-end unit tests
   cover the adopted pull request, mode 3, an approval in mode 2, a merge the
   person made on GitHub and a local branch.
@@ -582,6 +608,15 @@ like a rise.
   the earlier commit had passed. Fixed with the harness: the judge writes down
   what it passed for every commit it passed (`proofs`, in `builder._check`),
   and a merge keeps what its own commit passed.
+- Folio settled only the merge that ended a run. The person merged the run's
+  pull request, or its local branch, while a follow-up was built, and the
+  follow-up became a change of its own (a second pull request, or the branch
+  moved on past the merged commit): that merge was never settled, and the
+  checks its commit passed stayed candidates for good. Fixed with the harness:
+  one function settles every merge, once, against the commit it merged
+  (`review.settle_merge`), and writes it down in the store (`merges`) in the
+  transaction that keeps its checks; every path that sees a merge hands it the
+  merged commit.
 - A change's folder lost a leading dot (`checks.area` stripped `./`): a check
   kept for `.storybook/` guarded `storybook/` and never judged a change in
   `.storybook/` again. Fixed with the harness.

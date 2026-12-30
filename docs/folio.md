@@ -294,6 +294,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
+| `merges` | every merge of a run's commit Folio settled: the run, the commit, when |
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
@@ -309,7 +310,24 @@ lived in: every later change in that folder is judged with it first. What the
 judge passed belongs to the commit it judged (`proofs`: for every commit it
 passed, its checks and its change's folder): a merge keeps a check only when the
 commit it merged is the very commit the judge passed it on, and then keeps every
-candidate that commit passed, in any of its judgements. A later version that
+candidate that commit passed, in any of its judgements. Every merge is settled
+once, against the commit it merged (`review.settle_merge`, the one place a check
+is kept). A run can be merged more than once: the person merges its pull request,
+or its local branch, while a follow-up is being built, and the follow-up becomes
+a change of its own, a second pull request or the branch that moved on past the
+merged commit. Folio settles that merge when it hands the follow-up over on
+GitHub (before it pushes it and opens its pull request), at its next look at a
+local branch, or before it merges the follow-up's local branch on an approval;
+a merge no follow-up moved past ends the run at the next look, and is settled
+then, as the run's last merge is when the run ends. Each
+settled merge is written down (`merges`: the run and the commit) in the
+transaction that keeps its checks, so a merge seen again, by a later pass, after
+a restart or by a second process over the same file, keeps nothing again. Of a
+local branch Folio sees at each look the newest of its commits that the default
+branch holds: two merges between two looks are one to it (it looks again as soon
+as a follow-up ends). A merged pull request of a branch of the same name that is
+older than the run is not a merge of the run, and neither is a commit the
+default branch shares with the branch because it was moved back. A later version that
 passed the judge and never reached the pull request (its push was refused, or
 GitHub was not connected) takes nothing from the commit that did. The check is in
 effect from that merge on (`kept_ms`; the Learning Book dates it then). An
@@ -372,7 +390,7 @@ stopped: its proposal is offered again and its lesson is dropped (`store.py`,
 `_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
 kinds are warnings; nothing is derived for runs that ended before. A run judged
 before Folio wrote down what each commit passed (`proofs`) is merged on the last
-judgement it wrote down (`review.settle`). One judged before Folio wrote down
+judgement it wrote down (`review.settle_merge`), each merge once. One judged before Folio wrote down
 what passed on its change (`proved`) keeps the checks it named first when it is
 merged, as Folio did then: which version passed them cannot be told. One judged
 before Folio wrote down its change's folder (`area`) leaves the folder each

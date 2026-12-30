@@ -668,6 +668,12 @@ async def _pull_for(
         if found.head_oid != head:
             head = await _push(deps, run, head)
         return found, True, head
+    if found is not None and found.state == "MERGED" and not _older(run, found):
+        from .review import settle_merge
+
+        # The person merged the run's pull request while this follow-up was built: that
+        # merge keeps what its own commit passed, before the follow-up gets one of its own.
+        settle_merge(deps, run, found.head_oid)
     head = await _push(deps, run, head)
     worktree = str(run.data["worktree"])
     summary = str(run.data.get("summary") or "")

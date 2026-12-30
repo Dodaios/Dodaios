@@ -17,6 +17,11 @@ For every run in ``review`` the loop looks again on each pass:
   cannot push to): merged once it is an ancestor of the default branch,
   closed when the branch is gone.
 
+Every merge of a run's commit is settled once, against that commit, by
+:func:`settle_merge`, whichever path sees it: a run can be merged more than once,
+when the person merges its pull request or its branch while a follow-up is being
+built and the follow-up becomes a change of its own.
+
 The person's actions on the page are here too: :func:`approve`,
 :func:`reject` and :func:`diff`. A request for changes is a follow-up order
 the loop starts (``Folio.changes``).
@@ -80,8 +85,7 @@ async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
     corrected = state == "merged" and bool(handed) and head != handed
     store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
-        passed, area = _kept(run, head)
-        store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)
+        settle_merge(deps, run, head)
         store.update_proposal(run.proposal, state="merged")
         if corrected and proposal is not None:
             store.add_lesson(
@@ -98,6 +102,24 @@ async def settle(deps: Deps, run: Run, state: str, *, head: str = "") -> None:
             established.record(store, run, proposal, end="closed")
         builder._note(deps, run, "review", deps.say("journal.closed"))
     await builder.cleanup(deps, run, force=state != "merged", remote=state != "merged")
+
+
+def settle_merge(deps: Deps, run: Run, head: str) -> bool:
+    """A merge of ``head``, a commit of ``run``, was seen: keep the checks the judge passed
+    on that very commit (:func:`_kept`), once. The only place a check is kept; every path
+    that sees a commit of a run merged comes here: the run's end (:func:`settle`), and a
+    merge the person made while a follow-up was built, which the follow-up's own pull
+    request (``builder._pull_for``) or the branch that moved on past the merged commit
+    (:func:`_look_local`, :func:`merge_local`) shows. The store writes the merge down in
+    the transaction that keeps its checks, so a run merged twice keeps what each merged
+    commit passed, and a merge seen again, by a later pass or another process, keeps
+    nothing again. True when this call settled it."""
+    passed, area = _kept(run, head)
+    store = deps.store
+    settled = store.keep_merged(run.id, head, project=run.project, commands=passed, trigger=area)
+    if settled:
+        logger.info("folio: run {} merged at {}: merge settled", run.id, head[:12])
+    return settled
 
 
 def _kept(run: Run, head: str) -> tuple[list[str] | None, str | None]:
@@ -287,8 +309,7 @@ async def _look_pull(deps: Deps, run: Run) -> str:
 
 
 async def _look_local(deps: Deps, run: Run) -> None:
-    folder = str(run.data.get("folder") or "")
-    branch, base = str(run.data.get("branch") or ""), str(run.data.get("base") or "")
+    folder, branch = str(run.data.get("folder") or ""), str(run.data.get("branch") or "")
     if not folder or not branch:
         return
     tip = await asyncio.to_thread(
@@ -297,13 +318,31 @@ async def _look_local(deps: Deps, run: Run) -> None:
     if not tip:
         await settle(deps, run, "closed")
         return
-    merged = await asyncio.to_thread(
-        gitcmd.git, ["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder
-    )
-    if merged.ok and tip != str(run.data.get("base_sha") or ""):
+    merged = await _merged_at(run, tip)
+    if merged == tip:
         await settle(deps, run, "merged", head=tip)
-    elif run.mode >= 3:
+        return
+    if merged:  # the person merged an earlier version while a follow-up was built
+        settle_merge(deps, run, merged)
+    if run.mode >= 3:
         await land_local(deps, run)
+
+
+async def _merged_at(run: Run, tip: str) -> str:
+    """The newest commit of the run's local branch, up to ``tip``, that the default branch
+    holds (``tip`` itself once the branch is merged); ``""`` when it holds none of them."""
+    folder, base = str(run.data.get("folder") or ""), str(run.data.get("base") or "")
+    start = str(run.data.get("base_sha") or "")
+    found = await asyncio.to_thread(gitcmd.out, ["merge-base", tip, f"refs/heads/{base}"], folder)
+    if not found or found == start:
+        return ""
+    if found != tip:  # below the tip: a commit of the branch, unless the base was rewritten
+        own = await asyncio.to_thread(
+            gitcmd.git, ["merge-base", "--is-ancestor", start, found], folder
+        )
+        if not own.ok:
+            return ""
+    return found
 
 
 async def hold_building(deps: Deps, run: Run) -> None:
@@ -335,12 +374,16 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     """Merge the run's local branch into the default branch; False when git refused."""
     from dodaios.agentic_ide import git_ops
 
-    worktree = str(run.data.get("worktree") or "")
+    worktree, head = str(run.data.get("worktree") or ""), str(run.data.get("head") or "")
+    # An earlier version the person merged while a follow-up was built is settled first.
+    earlier = await _merged_at(run, head) if head else ""
+    if earlier and earlier != head:
+        settle_merge(deps, run, earlier)
 
     def merge() -> None:
         if not worktree or not Path(worktree).is_dir():
             raise git_ops.GitError("the run's worktree is gone")
-        if gitcmd.out(["rev-parse", "HEAD"], worktree) != run.data.get("head"):
+        if gitcmd.out(["rev-parse", "HEAD"], worktree) != head:
             raise git_ops.GitError(deps.say("unmerged.not_shown"))
         git_ops.merge_back(worktree, into=str(run.data.get("base") or ""))
 
@@ -349,7 +392,7 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     except git_ops.GitError as exc:  # said on the page; the branch waits as it is
         _note_refusal(deps, run, exc)
         return False
-    await settle(deps, run, "merged", head=str(run.data.get("head") or ""))
+    await settle(deps, run, "merged", head=head)
     return True
 
 

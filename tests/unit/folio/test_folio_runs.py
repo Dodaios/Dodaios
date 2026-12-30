@@ -10,12 +10,16 @@ import pytest
 
 from dodaios.folio import checks, supervisor
 from dodaios.folio import store as folio_store
+from dodaios.folio.github import Pull
 from dodaios.folio.store import Proposal
 from dodaios.learning_book import build as learning_book_page
 from dodaios.ui.web import learning_book_routes
 from tests.unit.self_build.code_sandbox import git, sandbox
 
-from .world import FakeThread, World, make_world
+from .world import FakeThread, World, make_world, settled_by_settle_merge
+
+#: Every test here also holds Folio to it: a merge is settled only by review.settle_merge.
+pytestmark = pytest.mark.usefixtures(settled_by_settle_merge.__name__)
 
 MUL = "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"
 MUL_TEST = "from calc import mul\n\n\ndef test_mul():\n    assert mul(2, 3) == 6\n"
@@ -34,9 +38,12 @@ def build_mul(thread: FakeThread, sid: str, turn: str) -> None:
     thread.say(sid, turn, "Added mul with a test.\n\nCHECK: python -m pytest -q tests/test_mul.py")
 
 
-async def ready(world: World, tmp_path: Path, *, mode: int = 1, local: bool = False) -> str:
-    """One confirmed project with one proposal; returns the project key."""
-    work = sandbox(tmp_path)
+async def ready(
+    world: World, tmp_path: Path, *, mode: int = 1, local: bool = False, work: Path | None = None
+) -> str:
+    """One confirmed project with one proposal (in ``work``, a sandbox made beforehand, or a
+    new one); returns the project key."""
+    work = work or sandbox(tmp_path)
     if local:
         git(work, "remote", "remove", "origin")
     key = world.add(work, threads=3)
@@ -1041,6 +1048,196 @@ async def test_a_merge_keeps_what_its_commit_passed_whatever_a_later_judgement_p
     kept = {(c.command, c.state) for c in world.store.checks(key)}
     later = {(again, "active")} if follow_up == "it-changes-nothing" else {(command, "candidate")}
     assert kept == {(MUL_CHECK, "active")} | later, "what the merged commit passed, only that"
+
+
+@pytest.mark.parametrize("why", ["its-push-is-refused", "github-is-not-connected"])
+async def test_follow_ups_that_never_reached_the_pull_request_leave_its_commit_its_checks(
+    world: World, tmp_path: Path, why: str
+) -> None:
+    """Mode 2. The first version passed its check and is the pull request's head. Three
+    follow-ups, one after the other, passed the judge with a check each and never reached
+    the pull request. The pull request merges at the first version's commit: the judge
+    still holds what it passed on that commit, three judgements later, and the merge keeps
+    exactly that."""
+    key = await ready(world, tmp_path, mode=2)
+    one = "python -m pytest -q extra/test_extra.py"
+    two = "python -m pytest -q extra/test_more.py"
+    three = "python -m pytest -q extra/test_most.py"
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first = run.data["head"]
+    assert run.state == "review" and world.host.pulls[1].head_oid == first
+    if why == "its-push-is-refused":
+        hook = tmp_path / "github.com" / "me" / "proj.git" / "hooks" / "pre-receive"
+        refuse = "#!/bin/sh\necho 'refused for now' >&2\nexit 1\n"
+        hook.write_text(refuse, encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+    judged = [first]
+    for path, command in (
+        ("extra/test_extra.py", one),
+        ("extra/test_more.py", two),
+        ("extra/test_most.py", three),
+    ):
+        world.thread.script = [build_in({path: EXTRA_OK}, command)]
+        if why == "github-is-not-connected":
+            world.deps.host = lambda: None
+        await world.folio.changes(run.id, "Also add a test in extra/.")
+        await world.finish_runs()
+        world.deps.host = lambda: world.host
+        run = world.store.run(run.id)
+        assert run.state == "review" and world.host.pulls[1].head_oid == first, run.note
+        judged.append(run.data["judged"])
+    assert len(set(judged)) == 4 and list(run.data["proofs"]) == judged
+
+    world.host.set(1, state="MERGED", head_oid=first)
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is False
+    assert world.store.merges(run.id) == [first]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active")} | {(c, "candidate") for c in (one, two, three)}
+
+
+def merge_meanwhile(world: World, run: Any, host: str) -> Any:
+    """The person merges the run's change as it stands, while the agent works on more: on
+    GitHub its pull request, else its branch into the default branch."""
+
+    def person(thread: FakeThread, sid: str, turn: str) -> None:
+        if host == "github":
+            world.host.set(1, state="MERGED", head_oid=str(run.data["head"]))
+        else:
+            folder, branch = Path(run.data["folder"]), str(run.data["branch"])
+            git(folder, "-c", "user.email=p@x", "-c", "user.name=p", "merge", "-q", branch)
+        build_in({"extra/test_extra.py": EXTRA_OK}, EXTRA_CHECK)(thread, sid, turn)
+
+    return person
+
+
+EXTRA_CHECK = "python -m pytest -q extra/test_extra.py"
+
+
+@pytest.mark.parametrize("host", ["github", "local"], ids=["on-github", "locally"])
+async def test_a_merge_the_person_made_while_a_follow_up_was_built_keeps_what_its_commit_passed(
+    world: World, tmp_path: Path, host: str
+) -> None:
+    """Mode 2. The first version (C1) passed its check and is in review. The person asks for
+    more, and while the agent works merges C1 themselves: its pull request on GitHub, or its
+    branch locally. The follow-up (C2) passes the judge with a check of its own and becomes
+    a change of its own: a second pull request, or the branch that moved on past the merged
+    commit. Folio settles the merge of C1 against C1 then: C1's check is kept and C2's is
+    not, yet. When C2 merges too, its check is kept as well. Each merge is settled once."""
+    key = await ready(world, tmp_path, mode=2, local=host == "local")
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first = run.data["head"]
+    assert run.state == "review" and run.data["host"] == host
+
+    world.thread.script = [merge_meanwhile(world, run, host)]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    await world.folio.tick()
+    run = world.store.run(run.id)
+    second = run.data["head"]
+    assert run.state == "review" and second != first, run.note
+    if host == "github":
+        assert [(p.state, p.head_oid) for p in world.host.pulls.values()] == [
+            ("MERGED", first),
+            ("OPEN", second),
+        ]
+    assert world.store.merges(run.id) == [first]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "candidate")}, "C1's, not C2's"
+
+    if host == "github":
+        world.host.set(2, state="MERGED", head_oid=second)
+    else:
+        folder, branch = Path(run.data["folder"]), str(run.data["branch"])
+        git(folder, "-c", "user.email=p@x", "-c", "user.name=p", "merge", "-q", branch)
+    await world.folio.tick()
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "merged" and after.data["corrected"] is False
+    assert world.store.merges(run.id) == [first, second]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "active")}
+
+
+async def test_a_local_merge_made_while_a_follow_up_was_built_is_settled_when_it_is_approved(
+    world: World, tmp_path: Path
+) -> None:
+    """A local review. The person merged the first version's branch while the follow-up was
+    built, and approves the follow-up before Folio looked again: Folio settles the earlier
+    merge against its own commit before it merges the follow-up's."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first = run.data["head"]
+
+    world.thread.script = [merge_meanwhile(world, run, "local")]
+    await world.folio.changes(run.id, "Also add a test in extra/.")
+    await world.finish_runs()
+    second = world.store.run(run.id).data["head"]
+    assert world.store.merges(run.id) == [], "no look yet"
+    assert await world.folio.approve(run.id) == ""
+    assert world.store.run(run.id).state == "merged"
+    assert world.store.merges(run.id) == [first, second]
+    kept = {(c.command, c.state) for c in world.store.checks(key)}
+    assert kept == {(MUL_CHECK, "active"), (EXTRA_CHECK, "active")}
+
+
+async def test_a_default_branch_moved_back_is_not_read_as_a_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """A local review. The default branch is moved back past the commit the run started
+    from: the commit both now share is not a commit of the run's branch, and no merge is
+    read into it. When the person merges the branch, that merge is settled."""
+    key = await ready(world, tmp_path, mode=2, local=True)
+    folder = next(Path(p.folder) for p in world.store.projects() if p.key == key)
+    (folder / "NOTES.md").write_text("notes\n", encoding="utf-8")
+    git(folder, "add", "NOTES.md")
+    git(folder, "-c", "user.email=p@x", "-c", "user.name=p", "commit", "-qm", "notes")
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    git(folder, "reset", "-q", "--hard", "HEAD~1")
+    await world.folio.tick()
+    assert world.store.run(run.id).state == "review"
+    assert world.store.merges(run.id) == []
+    assert [c.state for c in world.store.checks(key)] == ["candidate"]
+
+    git(folder, "-c", "user.email=p@x", "-c", "user.name=p", "merge", "-q", str(run.data["branch"]))
+    await world.folio.tick()
+    assert world.store.merges(run.id) == [run.data["head"]]
+    assert [c.state for c in world.store.checks(key)] == ["active"]
+
+
+async def test_an_older_pull_request_of_the_branch_is_not_read_as_a_merge_of_the_run(
+    world: World, tmp_path: Path
+) -> None:
+    """A merged pull request older than the run, from a branch of the same name, is not a
+    merge of the run: Folio opens the run's own pull request and settles nothing."""
+    await ready(world, tmp_path, mode=2)
+
+    def build_beside_an_old_one(thread: FakeThread, sid: str, turn: str) -> None:
+        branch = git(Path(thread.folders[sid]), "rev-parse", "--abbrev-ref", "HEAD")
+        world.host.pulls[1] = Pull(
+            id="PR1", number=1, url=f"https://x/1#{branch}", state="MERGED", head_oid="0" * 40
+        )
+        build_mul(thread, sid, turn)
+
+    world.thread.script = [build_beside_an_old_one]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["pr"]["number"] == 2, run.note
+    assert world.store.merges(run.id) == []
 
 
 async def test_a_local_branch_the_person_added_a_commit_to_keeps_no_check_at_its_merge(

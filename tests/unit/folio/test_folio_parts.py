@@ -512,7 +512,7 @@ def test_a_failing_stored_check_stops_the_change(tmp_path: Path) -> None:
     work = sandbox(tmp_path)
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "python -m pytest -q tests/test_calc.py", trigger="", origin="r0")
-    store.promote_checks("r0")
+    store.keep_merged("r0", "r0-c1")
     (work / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
     passed, detail = checks.judge_change(
         store,
@@ -549,9 +549,9 @@ def test_a_check_is_kept_when_a_change_it_passed_is_merged(tmp_path: Path) -> No
     )
     assert passed, detail
     assert checks.proved(summary, detail) == [command]
-    store.promote_checks("r1")
+    store.keep_merged("r1", "r1-c1")
     assert [c.state for c in store.checks("k")] == ["candidate"]  # r1 did not name it first
-    store.promote_checks("r1", project="k", commands=checks.proved(summary, detail))
+    store.keep_merged("r1", "r1-c2", project="k", commands=checks.proved(summary, detail))
     assert [c.state for c in store.checks("k")] == ["active"]
     assert [c.state for c in store.checks("other")] == ["candidate"]
 
@@ -563,13 +563,13 @@ def test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge(tmp_path:
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "npm test", trigger=checks.area(["docs/guide.md"]), origin="r_failed")
     merged = checks.area(["src/api/a.ts", "src/api/b.ts"])
-    store.promote_checks("r_merged", project="k", commands=["npm test"], trigger=merged)
+    store.keep_merged("r_merged", "r_merged-c1", project="k", commands=["npm test"], trigger=merged)
     kept = store.checks("k")[0]
     assert (kept.state, kept.trigger) == ("active", "src/api/")
     assert checks.applies(kept, ["src/api/a.ts", "src/api/b.ts"])
     assert not checks.applies(kept, ["docs/other.md"])
 
-    store.promote_checks("r_later", project="k", commands=["npm test"], trigger="docs/")
+    store.keep_merged("r_later", "r_later-c1", project="k", commands=["npm test"], trigger="docs/")
     assert store.checks("k")[0].trigger == "src/api/"
 
 
@@ -580,17 +580,17 @@ def test_a_merge_keeps_only_what_passed_on_the_merged_change(tmp_path: Path) -> 
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "pytest tests/draft.py", trigger="src/", origin="r1")
     store.note_check("k", "pytest tests/final.py", trigger="src/", origin="r0")
-    store.promote_checks("r1", project="k", commands=[], trigger="")
+    store.keep_merged("r1", "r1-c3", project="k", commands=[], trigger="")
     assert {c.command: c.state for c in store.checks("k")} == {
         "pytest tests/draft.py": "candidate",
         "pytest tests/final.py": "candidate",
     }
-    store.promote_checks("r1", project="k", commands=["pytest tests/final.py"], trigger="")
+    store.keep_merged("r1", "r1-c4", project="k", commands=["pytest tests/final.py"], trigger="")
     assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
         "pytest tests/draft.py": ("candidate", "src/"),
         "pytest tests/final.py": ("active", ""),
     }
-    store.promote_checks("r1")
+    store.keep_merged("r1", "r1-c5")
     assert {c.command: c.state for c in store.checks("k")} == {
         "pytest tests/draft.py": "active",
         "pytest tests/final.py": "active",
@@ -604,7 +604,7 @@ def test_a_merge_keeps_every_check_the_merged_change_passed(tmp_path: Path) -> N
     store.note_check("k", "pytest tests/a.py", trigger="src/", origin="r0")
     store.note_check("k", "pytest tests/b.py", trigger="lib/", origin="r1")
     both = ["pytest tests/a.py", "pytest tests/b.py"]
-    store.promote_checks("r1", project="k", commands=both, trigger="")
+    store.keep_merged("r1", "r1-c6", project="k", commands=both, trigger="")
     assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
         "pytest tests/a.py": ("active", ""),
         "pytest tests/b.py": ("active", ""),
@@ -616,7 +616,7 @@ def test_a_merge_at_the_root_hands_the_root_to_the_checks_it_keeps(tmp_path: Pat
     down) leaves the noted folder."""
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "pytest tests/a.py", trigger="src/api/", origin="r0")
-    store.promote_checks("r1", project="k", commands=["pytest tests/a.py"], trigger="")
+    store.keep_merged("r1", "r1-c7", project="k", commands=["pytest tests/a.py"], trigger="")
     assert (store.checks("k")[0].state, store.checks("k")[0].trigger) == ("active", "")
 
 
@@ -625,7 +625,7 @@ def test_a_run_judged_before_folders_were_written_down_keeps_the_noted_folder(
 ) -> None:
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "npm test", trigger="src/", origin="r1")
-    store.promote_checks("r1", project="k", commands=["npm test"], trigger=None)
+    store.keep_merged("r1", "r1-c8", project="k", commands=["npm test"], trigger=None)
     assert (store.checks("k")[0].state, store.checks("k")[0].trigger) == ("active", "src/")
 
 
@@ -636,13 +636,87 @@ def test_an_archived_check_stays_archived_when_a_merged_change_passes_it_again(
     command again adds no row, and the merge leaves it archived, with its folder and date."""
     store = FolioStore(tmp_path / "f.db")
     store.note_check("k", "npm test", trigger="src/", origin="r0")
-    store.promote_checks("r0", project="k", commands=["npm test"], trigger="src/")
+    store.keep_merged("r0", "r0-c2", project="k", commands=["npm test"], trigger="src/")
     (kept,) = store.checks("k")
     store.set_check_state(kept.id, "archived")
     store.note_check("k", "npm test", trigger="docs/", origin="r1")
-    store.promote_checks("r1", project="k", commands=["npm test"], trigger="docs/")
+    store.keep_merged("r1", "r1-c9", project="k", commands=["npm test"], trigger="docs/")
     after = [(c.id, c.state, c.trigger, c.kept_ms) for c in store.checks("k")]
     assert after == [(kept.id, "archived", "src/", kept.kept_ms)]
+
+
+def test_a_merge_seen_again_is_settled_once(tmp_path: Path) -> None:
+    """A later pass, or another process over the same file, that sees a merge Folio settled
+    already keeps nothing again: not a check that a candidate became since, not a folder.
+    Each merged commit of a run is settled once; another commit of the run is a merge of
+    its own."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "pytest a", trigger="src/", origin="r1")
+    assert store.keep_merged("r1", "c1", project="k", commands=["pytest a"], trigger="")
+    store.note_check("k", "pytest b", trigger="src/", origin="r1")
+    other = FolioStore(tmp_path / "f.db")
+    for again in (store, other):
+        assert not again.keep_merged("r1", "c1", project="k", commands=["pytest b"], trigger="x/")
+    assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
+        "pytest a": ("active", ""),
+        "pytest b": ("candidate", "src/"),
+    }
+    assert other.keep_merged("r1", "c2", project="k", commands=["pytest b"], trigger="lib/")
+    assert store.merges("r1") == ["c1", "c2"] and store.merges("r2") == []
+    assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
+        "pytest a": ("active", ""),
+        "pytest b": ("active", "lib/"),
+    }
+
+
+def test_two_processes_that_see_one_merge_at_the_same_moment_settle_it_once(
+    tmp_path: Path,
+) -> None:
+    """Two processes over one file see the same merge at the same moment: one settles it and
+    keeps its check, the other waits for it and keeps nothing."""
+    import threading
+
+    stores = [FolioStore(tmp_path / "f.db"), FolioStore(tmp_path / "f.db")]
+    stores[0].note_check("k", "pytest a", trigger="", origin="r1")
+    start, settled = threading.Barrier(2), []
+
+    def settle(store: FolioStore) -> None:
+        start.wait()
+        settled.append(store.keep_merged("r1", "c1", project="k", commands=["pytest a"]))
+
+    threads = [threading.Thread(target=settle, args=(store,)) for store in stores]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(settled) == [False, True]
+    assert stores[1].merges("r1") == ["c1"]
+    assert [c.state for c in stores[1].checks("k")] == ["active"]
+
+
+def test_a_merge_whose_checks_could_not_be_kept_is_settled_at_the_next_look(
+    tmp_path: Path,
+) -> None:
+    """Keeping the checks of a merge failed (the disk was full): the merge is not written
+    down either, so the next look settles it and keeps them."""
+    path = tmp_path / "f.db"
+    store = FolioStore(path)
+    store.note_check("k", "pytest a", trigger="", origin="r1")
+    raw = sqlite3.connect(path)
+    raw.execute(
+        "CREATE TRIGGER full BEFORE UPDATE OF state ON checks"
+        " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    )
+    raw.commit()
+    with pytest.raises(sqlite3.DatabaseError):
+        store.keep_merged("r1", "c1", project="k", commands=["pytest a"], trigger="")
+    assert store.merges("r1") == []
+    raw.execute("DROP TRIGGER full")
+    raw.commit()
+    raw.close()
+    assert store.keep_merged("r1", "c1", project="k", commands=["pytest a"], trigger="")
+    assert store.merges("r1") == ["c1"]
+    assert [c.state for c in store.checks("k")] == ["active"]
 
 
 #: The ``checks`` table as Folio wrote it before a merge dated the checks it keeps.
@@ -687,7 +761,7 @@ def test_a_folio_db_from_before_kept_checks_were_dated_dates_them_when_noted(
     store = FolioStore(path)
     dated = {c.id: (c.state, c.kept_ms) for c in store.checks("k")}
     assert dated == {"a": ("active", 100), "b": ("archived", 200), "c": ("candidate", 0)}
-    store.promote_checks("r", project="k", commands=["pytest c"], trigger="")
+    store.keep_merged("r", "r-c1", project="k", commands=["pytest c"], trigger="")
     merged = {c.id: c.kept_ms for c in store.checks("k")}["c"]
     assert merged > 300
     store.close()
@@ -715,7 +789,7 @@ def test_a_check_kept_without_a_date_is_dated_at_the_next_open(tmp_path: Path) -
     back = tmp_path / "back.db"
     store = FolioStore(back)
     store.note_check("k", "pytest a", trigger="", origin="r1")
-    store.promote_checks("r1", project="k", commands=["pytest a"], trigger="")
+    store.keep_merged("r1", "r1-c10", project="k", commands=["pytest a"], trigger="")
     merged = store.checks("k")[0].kept_ms
     store.close()
     raw = sqlite3.connect(back)  # what origin/main's store.py writes when a merge keeps one
