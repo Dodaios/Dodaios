@@ -76,18 +76,15 @@ class Job:
 def run_git(
     args: list[str], cwd: Path, *, timeout: float = _GIT_TIMEOUT_S, stdin: str | None = None
 ):
-    """One git call that never prompts; None when git is missing or hangs."""
-    env = dict(os.environ)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    # Reading must never take the index lock away from the person's own git.
-    env["GIT_OPTIONAL_LOCKS"] = "0"
+    """One :func:`passive_git` call that never prompts; None when git does not answer."""
     # Work that runs while the person is away (a learning round) starts git at
     # low priority (``process_utils.background_children``); everyone else as before.
-    from dodaios.core.git_safe import safe_git_prefix
+    from dodaios.core.git_safe import passive_git
 
     try:
+        argv, env = passive_git(cwd, args)
         return subprocess.run(
-            child_argv([*safe_git_prefix(allow_network=False), *args]),
+            child_argv(argv),
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -103,6 +100,9 @@ def run_git(
         return None
     except subprocess.TimeoutExpired:
         logger.info("Git: `git {}` did not answer in time in {}", args[0] if args else "", cwd)
+        return None
+    except subprocess.SubprocessError as exc:
+        logger.info("Git: `git {}` gave no answer in {}: {}", args[0] if args else "", cwd, exc)
         return None
 
 
@@ -481,8 +481,11 @@ def _read_branches(paths: RepoPaths, current: str, fingerprint: tuple) -> _Branc
 # ------------------------------------------------------------------ checkout
 
 
-def _parse_status(text: str, checkout: Checkout) -> None:
-    """Fill ``checkout`` from ``git status --porcelain=v2 --branch``."""
+def _parse_status(text: str, checkout: Checkout, unchecked: set[str]) -> None:
+    """Fill ``checkout`` from ``git status --porcelain=v2 --branch``.
+
+    Git cannot tell whether a file in ``unchecked`` was edited, so none counts as that.
+    """
     for line in text.splitlines():
         if line.startswith("# branch.oid "):
             oid = line[len("# branch.oid ") :].strip()
@@ -500,6 +503,8 @@ def _parse_status(text: str, checkout: Checkout) -> None:
                 checkout.ahead, checkout.behind = int(ahead[1:]), int(behind[1:])
         elif line.startswith(("1 ", "2 ")):
             xy = line[2:4]
+            if xy == ".M" and line.split(" ", 8)[8] in unchecked:
+                continue
             checkout.files += 1
             if xy[:1] != ".":
                 checkout.staged += 1
@@ -544,11 +549,13 @@ def _has_remote(common_dir: Path) -> bool:
 
 def _read_checkout(paths: RepoPaths) -> Checkout | None:
     """The checkout's state; None when git did not answer."""
+    from dodaios.agentic_ide.git_changes import _unchecked
+
     checkout = Checkout()
     text = git_out(["status", "--porcelain=v2", "--branch", "--untracked-files=normal"], paths.root)
     if text is None:
         return None
-    _parse_status(text, checkout)
+    _parse_status(text, checkout, _unchecked(paths.root))
     checkout.operation = _operation(paths.git_dir)
     checkout.stashes = _count_lines(paths.common_dir / "logs" / "refs" / "stash")
     checkout.last_fetch = _stamp(paths.common_dir / "FETCH_HEAD")[0] // 1_000_000_000

@@ -53,6 +53,7 @@ from rich.theme import Theme
 
 from dodaios.cli.command_name import main_command
 from dodaios.core import config as cfg
+from dodaios.core.redact import public_slot
 from dodaios.hardware import detection
 
 # Brand palette (Charcoal + Gold) — identical to install/installer.py so the
@@ -112,6 +113,12 @@ class SecretSpec:
     # brain, one voice, one STT — I only need ONE per group, not all of them".
     # Non-prompted / advanced slots keep the default and are never rendered.
     section: str = "other"
+    #: False for a file path or a client id: it stays readable in logs and mails.
+    secret: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.secret:
+            public_slot(self.key)
 
 
 SECRETS: list[SecretSpec] = [
@@ -346,6 +353,8 @@ SECRETS: list[SecretSpec] = [
         label="Path to the Google Cloud service-account JSON (for TTS)",
         help_url="https://console.cloud.google.com/apis/credentials",
         required_for="TTS (Google Neural2 — high-quality voice output)",
+        section="tts",
+        secret=False,
         prompt=False,
     ),
     SecretSpec(
@@ -469,6 +478,7 @@ SECRETS: list[SecretSpec] = [
         required_for="Marketplace plugins (Google family) — your own OAuth client",
         optional=True,
         prompt=False,
+        secret=False,
     ),
     SecretSpec(
         key="google_oauth_client_secret",
@@ -487,6 +497,7 @@ SECRETS: list[SecretSpec] = [
         required_for="Marketplace plugin (Slack) — your own OAuth client",
         optional=True,
         prompt=False,
+        secret=False,
     ),
     SecretSpec(
         key="slack_oauth_client_secret",
@@ -505,6 +516,7 @@ SECRETS: list[SecretSpec] = [
         required_for="Marketplace plugin (Asana) — your own OAuth client",
         optional=True,
         prompt=False,
+        secret=False,
     ),
     SecretSpec(
         key="asana_oauth_client_secret",
@@ -528,6 +540,7 @@ SECRETS: list[SecretSpec] = [
         required_for="Marketplace plugin (Spotify) — your own OAuth client",
         optional=True,
         prompt=False,
+        secret=False,
     ),
     *[
         SecretSpec(
@@ -538,6 +551,7 @@ SECRETS: list[SecretSpec] = [
             required_for=f"Marketplace plugins ({label}) — your own OAuth client",
             optional=True,
             prompt=False,
+            secret=suffix != "id",
         )
         for family, label, url in (
             ("microsoft", "Microsoft", "https://entra.microsoft.com/"),
@@ -573,6 +587,7 @@ SECRETS: list[SecretSpec] = [
             required_for=f"Marketplace plugins ({label}) — publisher-provisioned shared client",
             optional=True,
             prompt=False,
+            secret=suffix != "id",
         )
         for family, label, url in (
             ("google", "Google", "https://console.cloud.google.com/auth/clients"),
@@ -600,6 +615,7 @@ SECRETS: list[SecretSpec] = [
             required_for=f"Marketplace plugins ({label}) — {kind} OAuth client",
             optional=True,
             prompt=False,
+            secret=suffix != "id",
         )
         for family, label, url in (
             ("github", "GitHub", "https://github.com/settings/applications/new"),

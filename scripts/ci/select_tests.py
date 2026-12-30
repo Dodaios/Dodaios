@@ -63,6 +63,7 @@ _EVERYTHING_FILES = {
     "tests/unit/conftest.py",
     "pyproject.toml",
     "requirements.txt",
+    "requirements-full.txt",
     "uv.lock",
     "dodaios/__init__.py",
 }

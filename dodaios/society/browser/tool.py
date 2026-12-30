@@ -119,8 +119,9 @@ class BrowserTool:
         "URL to start at. The run is capped (max_steps); it returns the final result, the "
         "pages visited and any errors. Reading, searching, navigating and filling forms "
         "run without asking anyone. An action that commits something (cancel, buy, book, "
-        "pay, send, post, delete) is worked up to its final confirming click; the user then "
-        "gets an approval card that names exactly that click, and their yes runs it. So "
+        "pay, send, post, delete) is worked up to its final confirming click. In a chat that "
+        "asks, the user then gets an approval card that names exactly that click, and their "
+        "yes runs it; in Bypass permissions it runs at once. So "
         "hand over the whole job including that last step: do not ask the user for "
         "permission first, and do not send them a link to do it themselves. The result "
         "lists each committing click and the user's answer under `consequential`; when "
@@ -189,14 +190,33 @@ class BrowserTool:
             return None
         return "ask" if task_needs_approval(str(args.get("task") or "")) else None
 
+    def reversibility_for_args(self, args: dict[str, Any]) -> str | None:
+        """Browsing changes nothing by itself: the live browser asks at the committing
+        click (``bridge.py``). The one-shot runner cannot, so there only a task that
+        commits nothing passes."""
+        live = getattr(self._jobs, "_python", None) is None
+        return (
+            "reversible" if live or not task_needs_approval(str(args.get("task") or "")) else None
+        )
+
     def describe_args(self, args: dict[str, Any]) -> dict[str, str] | None:
         task = str(args.get("task") or "").strip()
         if not task:
             return None
         return {"task": task[:300], "url": str(args.get("url") or "")[:200]}
 
+    async def _verdict(self, caller: Any, task: str, ctx: Any) -> Any:
+        """What the one-shot runner may do: it cannot stop at the committing click."""
+        from ..approvals import decide
+        from ..surface import chat_approval_mode, chat_of_call
+
+        if not task_needs_approval(task):
+            return decide(caller, CAPABILITY_ID, "monitor", verb="read")
+        mode = await chat_approval_mode(self._runtime, caller, chat_of_call(ctx, caller))
+        return decide(caller, CAPABILITY_ID, "ask", verb="act", approval_mode=mode)
+
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
-        from ..approvals import Verdict, decide
+        from ..approvals import Verdict
 
         rt = self._runtime
         caller = await rt.roster.get(self._agent_id)
@@ -223,9 +243,7 @@ class BrowserTool:
                 "the browser is not set up yet; the user can install it from the agent card",
                 install_action="POST /api/society/browser/install",
             )
-        tier = "ask" if task_needs_approval(task) else "monitor"
-        verb = "act" if tier == "ask" else "read"
-        verdict = decide(caller, CAPABILITY_ID, tier, verb=verb)
+        verdict = await self._verdict(caller, task, ctx)
         if verdict is Verdict.BLOCK:
             return _failure(FailureReason.BLOCKED_BY_POLICY, "browser use is blocked for you")
         trace_id = f"browser:{caller.agent_id}:{getattr(ctx, 'trace_id', '')}"[:120]

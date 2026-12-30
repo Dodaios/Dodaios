@@ -110,14 +110,27 @@ class McpToken:
 
 @dataclass
 class TokenStore:
-    """The token file, read and written whole. It is small by nature."""
+    """The token file, read and written whole. It is small by nature.
+
+    The file decides, not this process's copy of it: whatever another process
+    or the owner changed there, a revocation above all, holds from the next
+    call on, and a write here starts from it.
+    """
 
     path: Path
     _tokens: dict[str, McpToken] = field(default_factory=dict)
-    _loaded: bool = False
+    _seen: tuple[int, ...] | None = None
+
+    def _state(self) -> tuple[int, ...]:
+        try:
+            stat = self.path.stat()
+        except OSError:  # no file yet, or no longer: a state of its own
+            return ()
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
 
     def load(self) -> TokenStore:
-        if self._loaded:
+        state = self._state()
+        if self._seen == state:
             return self
         self._tokens = {}
         try:
@@ -136,18 +149,25 @@ class TokenStore:
                 log.warning("agent MCP tokens: skipping a malformed row")
                 continue
             self._tokens[token.token_id] = token
-        self._loaded = True
+        self._seen = state
         return self
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"version": 1, "tokens": [asdict(t) for t in self._tokens.values()]}
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        # Tighten BEFORE the rename so the file is never briefly world-readable.
-        _restrict(tmp)
-        tmp.replace(self.path)
-        _restrict(self.path)
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
+        # What does not reach the file does not hold: read it again after a failure.
+        self._seen = None
+        try:
+            # Created owner-only, so its content is never briefly world-readable.
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(payload, indent=2))
+            _restrict(tmp)
+            tmp.replace(self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self._seen = self._state()
 
     # ------------------------------------------------------------ commands
 

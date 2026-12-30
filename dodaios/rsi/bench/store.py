@@ -198,6 +198,7 @@ class BenchStore:
                 [(_now(), task_id) for task_id in task_ids],
             )
             self._db.conn.commit()
+        self._db.erase()
 
     def tasks(
         self,

@@ -202,6 +202,8 @@ async def stop_everything(
     # The hold goes first: from here on nothing that runs without the owner
     # can start, so the steps below only have to end what is already running.
     store.hold("everything", reason=reason or "Stopped by the owner", source=source)
+    if store.save_error:
+        report.errors.append(f"the stop is not saved, a restart lifts it: {store.save_error}")
 
     async def kill() -> None:
         if bus is None:
@@ -260,6 +262,8 @@ async def resume_everything(
     report = ResumeReport(was_held=lifted is not None)
     if lifted is None:
         return report
+    if store.save_error:
+        report.errors.append(f"the stop holds until its record can be read: {store.save_error}")
     for task_id in lifted.meta.get("routines", []) if scheduler is not None else []:
         if store.get("routine", str(task_id)) is not None:
             continue  # the owner paused this one on its own: it stays paused

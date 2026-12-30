@@ -24,8 +24,11 @@ from dodaios.agent_chat.runner_cli import (
 from dodaios.agent_chat.runner_cli import (
     cloud as cloud_mod,
 )
+from dodaios.agent_chat.runner_cli.cloud_prompts import leave_cloud_plan_mode
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.core.tool_read_only import set_chat_read_only
+from dodaios.safety.bypass import ORDER, OUTSIDE, asks_first
 
 
 class _InteractiveControlService:
@@ -803,6 +806,60 @@ async def test_claude_cloud_mid_session_approvals_questions_plan_dialog_elicitat
         assert posted_by_req["req-elicit-url"]["response"] == {"action": "accept", "content": {}}
     finally:
         store.close()
+
+
+@pytest.mark.parametrize(
+    ("ordered", "stance", "goes_on_in"),
+    [
+        ("", "", "bypassPermissions"),
+        (ORDER, "", "default"),
+        (OUTSIDE, "", "default"),
+        ("", "plan", "plan"),  # a turn that only reads
+    ],
+)
+async def test_an_approved_cloud_plan_lifts_no_limit_of_the_turn_that_made_it(
+    tmp_path: Path, ordered: str, stance: str, goes_on_in: str
+) -> None:
+    store = AgentChatStore(":memory:")
+    thread = store.create_session(
+        provider="claude-api", model="", effort="", cwd=str(tmp_path),
+        permission_mode="bypassPermissions",
+    )
+    handle: Any = _InteractiveHandle(store=store)
+    handle.session, handle.stance = thread, stance
+    try:
+        with asks_first(ordered):
+            assert await leave_cloud_plan_mode(handle, "claude-cli") == goes_on_in
+    finally:
+        set_chat_read_only(thread.session_id, False)
+    assert handle.session.permission_mode == goes_on_in
+    assert store.get_session(thread.session_id).permission_mode == "bypassPermissions"
+
+
+async def test_a_cloud_turn_that_only_reads_still_does_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.agent_chat import remote_turn_resume
+    from dodaios.agent_chat.service import _Running
+
+    store = AgentChatStore(":memory:")
+    service = AgentChatService(store)
+    thread = store.create_session(
+        provider="claude-api", model="", effort="", cwd=str(tmp_path),
+        permission_mode="bypassPermissions",
+    )
+    went_on_in: list[str] = []
+
+    async def goes_on(handle: Any, _record: dict[str, Any], **_kwargs: Any) -> None:
+        went_on_in.append(await leave_cloud_plan_mode(handle, "claude-cli"))
+
+    monkeypatch.setattr(remote_turn_resume, "resume_remote_turn", goes_on)
+    run = _Running("t1", asyncio.Event())
+    service._running[thread.session_id] = run  # noqa: SLF001
+    state = {"runner": "claude-cli", "stance": "plan"}
+    service._resume_remote_turn(thread, run, {"state": state}, [])  # noqa: SLF001
+    await asyncio.wait_for(run.task, 10)
+    assert went_on_in == ["plan"]
 
 
 @pytest.mark.asyncio

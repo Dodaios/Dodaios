@@ -760,12 +760,15 @@ class SubprocessCommandRunner:
         return completed.returncode, completed.stdout or "", completed.stderr or ""
 
     def spawn_detached(self, command: Sequence[str]) -> None:
+        from dodaios.core.control_key import with_env_seed
+
         kwargs: dict[str, Any] = {
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
             "close_fds": True,
-            "env": handover_env(),
+            # What is started here starts the new version, which needs the seed again.
+            "env": with_env_seed(handover_env()),
         }
         if sys.platform == "win32":
             detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)

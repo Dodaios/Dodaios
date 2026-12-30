@@ -46,7 +46,7 @@ _MAX_SESSIONS: Final[int] = 64
 #: thread writes an event every second, and each reading is a Git call in a
 #: checkout that may be large and shared with other threads.
 MIN_RESCAN_S: Final[float] = 15.0
-_SHOWN_STATES: Final[frozenset[str]] = frozenset({"modified", "added", "untracked"})
+_SHOWN_STATES: Final[frozenset[str]] = frozenset({"modified", "added", "untracked", "unchecked"})
 
 
 def _relative(name: str, folder: Path) -> str:

@@ -286,6 +286,21 @@ class ChatThreads:
 
     # -------------------------------------------------------------- create
 
+    def only_in_a_terminal(self, groups: list[tuple[Any, int, dict[str, str]]]) -> str:
+        """Why one of these agents can only open as a terminal, ``""`` when each can be a thread:
+        the person set it to ask, and it cannot ask in a chat (``agent_own_mode``). Blocking:
+        reads settings files."""
+        from dodaios.agent_own_mode import own_mode
+
+        for row in {row.id: row for row, *_ in groups}.values():
+            own = own_mode(row.runner).own
+            if own is not None and not own.thread:
+                return (
+                    f"{row.label} has to ask before it acts and cannot ask in a chat thread; "
+                    "opened as terminal panes, where it asks."
+                )
+        return ""
+
     def create(
         self,
         *,
@@ -302,22 +317,22 @@ class ChatThreads:
         ``model`` is the resolved catalog id, and ``effort`` is the requested
         level. Speed is the catalog tier ID. An empty pick uses the CLI's default. Nothing runs
         yet: the task follows as a :meth:`send`, so the caller can record the
-        new thread before a slow start can outlive the request.
+        new thread before a slow start can outlive the request. It runs in that coding
+        agent's own default mode (``agent_own_mode``), which is read from a file: call it off
+        the event loop.
         """
         from dodaios.agent_chat.launch_models import coding_runner
-        from dodaios.society.coding_threads import access_mode
+        from dodaios.society.coding_threads import access_label, access_note
 
         service = self._chat()
-        runner = coding_runner(row)
+        coding_runner(row)
         session = service.create_session(
             provider=row.id,
             model=model,
             effort=effort.strip() or None,
             speed=speed,
             cwd=folder,
-            # The app's default access mode, the one a grid pane opens in too
-            # (for Claude Code and Codex that is the mode that never asks).
-            permission_mode=access_mode(runner, "build"),
+            by_agent=True,
             title=_clip(title, 80),
             surface=THREAD_SURFACE,
         )
@@ -331,6 +346,9 @@ class ChatThreads:
             "link": thread_finder.thread_link(session.session_id, title or name),
             "cli": row.agent,
             "mode": VIEW_CHAT,
+            "access": session.permission_mode,
+            "access_name": access_label(session),
+            "access_note": access_note(session),
             **({"model": session.model} if session.model else {}),
             **({"effort": session.effort} if session.effort else {}),
             **({"speed": session.speed} if session.speed else {}),
@@ -392,10 +410,20 @@ class ChatThreads:
         )
 
     @staticmethod
-    def _busy_refusal(can_steer: bool, *, interrupted: bool = False) -> dict[str, Any]:
+    def _busy_refusal(
+        can_steer: bool, *, interrupted: bool = False, asks: bool = False
+    ) -> dict[str, Any]:
+        """``asks``: the running turn does more unasked than the work that writes to it."""
         return {
             "status": "not_accepted",
-            "reason": "The thread is in a turn; nothing was sent.",
+            "reason": "The thread is in a turn; nothing was sent."
+            + (
+                " That turn does more without asking than the work you do here, so it takes no "
+                "message in the middle. Queued, yours starts a turn that asks, if this coding "
+                "agent can."
+                if asks
+                else ""
+            ),
             "busy": True,
             **({"interrupted": True} if interrupted else {}),
             "input_written": False,
@@ -475,7 +503,11 @@ class ChatThreads:
             running = service.is_running(session_id)
             waiting = False
         if running or waiting:
-            return self._busy_refusal(can_steer, interrupted=when_busy == "interrupt")
+            return self._busy_refusal(
+                can_steer,
+                interrupted=when_busy == "interrupt",
+                asks=running and service.taken_mid_turn(session_id) is None,
+            )
         return None
 
     async def prepare_images(
@@ -962,8 +994,8 @@ class ChatThreads:
         if live and asked_under:
             # The turn that asked is still running and goes on with the answer:
             # it stays the job that is followed, and nothing is reported twice.
-            if not await self._answer_card(service, session_id, card, specs, given):
-                return refused("That question is already answered or closed.")
+            if why := await self._answer_card(service, session_id, card, specs, given):
+                return refused(why)
             self._note_question(asked_under)
             return {
                 "status": "answered",
@@ -990,13 +1022,13 @@ class ChatThreads:
         if tracked is not None:
             tracked.ticket = ticket
         self._listen(service)
-        if not await self._answer_card(service, session_id, card, specs, given):
+        if why := await self._answer_card(service, session_id, card, specs, given):
             # Nothing was answered: the turn that asked stays the tracked one.
             if previous is not None:
                 self._tracked[session_id] = previous
             else:
                 self._tracked.pop(session_id, None)
-            return refused("That question is already answered or closed.")
+            return refused(why)
         if tracked is not None:
             tracked.evidence_from_ms = evidence_from
         job_id = self._ledger(
@@ -1021,10 +1053,11 @@ class ChatThreads:
         card: dict[str, Any],
         specs: list[dict[str, Any]],
         given: list[str],
-    ) -> bool:
+    ) -> str:
         """Put one answer per question on the card, marked as the delegator's.
 
-        False when the card was answered or closed in the meantime.
+        Returns why one was not taken: the card was answered or closed in the meantime, or
+        only the person answers it. ``""`` when all were.
         """
         from dodaios.agent_chat.questions import DELEGATOR
         from dodaios.society.coding_threads import _option_index
@@ -1034,19 +1067,22 @@ class ChatThreads:
         for index, (spec, text) in enumerate(zip(specs, given, strict=True)):
             option = _option_index(spec, text)
             typed = None if option is not None else text
-            if card.get("deferred"):
-                ok = await service.answer_turn_question(
-                    session_id, qid, index=index, option_index=option, text=typed,
-                    author=author, source=DELEGATOR,
-                )
-            else:
-                ok = service.resolve_question(
-                    session_id, qid, index=index, option_index=option, text=typed,
-                    source=DELEGATOR,
-                )
+            try:
+                if card.get("deferred"):
+                    ok = await service.answer_turn_question(
+                        session_id, qid, index=index, option_index=option, text=typed,
+                        author=author, source=DELEGATOR,
+                    )
+                else:
+                    ok = service.resolve_question(
+                        session_id, qid, index=index, option_index=option, text=typed,
+                        source=DELEGATOR,
+                    )
+            except ValueError as exc:  # the refusal goes back to the caller with its reason
+                return str(exc)
             if not ok:
-                return False
-        return True
+                return "That question is already answered or closed."
+        return ""
 
     @staticmethod
     def _note_question(job_id: str, *, continued_as: str = "") -> None:

@@ -47,10 +47,19 @@ def test_pending_secret_handshake():
 def test_pending_eviction_of_stale_entries():
     mgr = TelephonyManager(pending_ttl_s=0.0)
     mgr.register_pending("CA_old", "x")
-    time.sleep(0.01)
+    time.sleep(0.05)  # Windows moves this clock in steps of 16 ms
     mgr.register_pending("CA_new", "y")  # triggers eviction of stale ones
     assert mgr.peek_pending("CA_old") is None
     assert mgr.peek_pending("CA_new") is not None
+
+
+def test_a_clock_set_back_keeps_an_old_secret_dead(monkeypatch):
+    mgr = TelephonyManager(pending_ttl_s=0.005)
+    mgr.register_pending("CA_old", "x")
+    earlier = time.time() - 3600
+    monkeypatch.setattr(time, "time", lambda: earlier)
+    time.sleep(0.05)  # Windows moves the steady clock in steps of 16 ms
+    assert mgr.consume_pending("CA_old", "x") is None
 
 
 def test_active_call_count():

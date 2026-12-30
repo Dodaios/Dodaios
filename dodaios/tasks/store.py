@@ -14,6 +14,7 @@ lazy-init so the store instance can be constructed synchronously).
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import json
 import time
@@ -22,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+from dodaios.core.redact import redact_secrets
 
 from .hook_inbox import COUNTER_TRIGGER, HookInbox, migrate_status_check
 from .hook_inbox import SCHEMA as HOOK_SCHEMA
@@ -392,7 +395,7 @@ class TaskStore:
             params.append(now_ns)
         if error is not None:
             sets.append("last_error = ?")
-            params.append(error)
+            params.append(redact_secrets(error))
         elif result is not None:
             sets.append("last_error = NULL")
         if result is not None:
@@ -587,11 +590,24 @@ class TaskStore:
         return TaskSpec.model_validate_json(row["spec_json"])
 
     async def delete(self, task_id: str) -> bool:
-        """Removes the task + steps (via ON DELETE CASCADE). Returns whether a row was hit."""
+        """Removes the task + steps (via ON DELETE CASCADE). Returns whether a row was hit.
+
+        The credentials a webhook or source trigger kept in the secret store go with it.
+        """
         conn = self._require_conn()
+        cur = await conn.execute(
+            "SELECT id, created_at_ns FROM tasks WHERE id = ? "
+            "AND trigger_type IN ('webhook', 'source')", (task_id,),
+        )
+        keyed = await cur.fetchone()
+        await cur.close()
         cur = await conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
         rowcount = cur.rowcount
         await cur.close()
+        if keyed is not None and rowcount > 0:
+            from .source_credentials import forget
+
+            await asyncio.to_thread(forget, dict(keyed))
         return rowcount > 0
 
     async def all_pending_scheduled(self) -> builtins._List[dict[str, Any]]:  # type: ignore[name-defined]

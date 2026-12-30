@@ -45,6 +45,7 @@ async def verify_api_key(
     )
     if action is None or definition.auth.mode == "none":
         return "configured"
+    credential = credential.strip()  # as it is stored
     headers = {"Accept": "application/json"}
     extensions = {}
     if definition.auth.mode == "bearer":

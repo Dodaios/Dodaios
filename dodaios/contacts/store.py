@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -54,7 +55,7 @@ from typing import Any
 from dodaios.core.path_safety import UnsafePathError, contained_path
 from dodaios.core.paths import user_data_dir
 from dodaios.memory.frontmatter import parse_frontmatter, write_frontmatter
-from dodaios.memory.workspace import person_slug
+from dodaios.memory.workspace import fold_umlauts, person_slug
 
 from .notify import notify_contact_changed
 from .schema import normalize_relationship
@@ -69,6 +70,14 @@ from .schema import normalize_relationship
 # dotted input (CodeQL py/polynomial-redos), and vCard files are untrusted.
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+$")
 _NON_DIGIT_RE = re.compile(r"\D")
+
+#: Longest name or alias: both stand in the system prompt of every turn.
+MAX_NAME_CHARS = 200
+#: What :meth:`ContactStore.put` writes; any other key of a file is the person's own.
+_OWN_KEYS = frozenset(
+    "identity relationship favorite birthday organization role urls tags contact "
+    "last_updated".split()
+)
 
 #: The only address sub-keys we persist (anything else is dropped).
 _ADDRESS_KEYS: tuple[str, ...] = ("street", "postal_code", "city", "country")
@@ -95,6 +104,30 @@ def _validate_birthday(raw: str | None) -> str | None:
         return date.fromisoformat(s).isoformat()
     except ValueError as exc:
         raise ValueError(f"Invalid birthday {raw!r} — expected ISO format YYYY-MM-DD.") from exc
+
+
+def _one_line(value: Any) -> str:
+    """A name as one line: a line break in it could start a section of the system prompt."""
+    text = " ".join(str(value or "").split())
+    if len(text) > MAX_NAME_CHARS:
+        raise ValueError(f"A name can have at most {MAX_NAME_CHARS} characters.")
+    return text
+
+
+def _name_key(name: str) -> str:
+    """What two spellings of one name have in common: case, umlauts and punctuation aside.
+
+    Letters of every script stay, and so does the gap an emoji leaves: "Anna" and
+    "Anna" with a pizza are two people. (The file slug keeps Latin letters only, so
+    two people can share a slug.)
+    """
+    text = " ".join(fold_umlauts(unicodedata.normalize("NFKC", name or "")).casefold().split())
+    kept = "".join(
+        " " if ch == "_" else ch
+        for ch in text
+        if ch in "_-" or unicodedata.category(ch)[0] not in "PSC"
+    )
+    return kept if kept.strip() else text
 
 
 def _clean_str_list(values: list[str] | None) -> list[str]:
@@ -138,12 +171,18 @@ class Contact:
     path: Path
     _meta: dict[str, Any] = field(default_factory=dict)
     _body: str = ""
+    #: The file has a header nobody can parse; writing the record would erase it.
+    unreadable: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Contact:
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8-sig")  # an editor may put a byte order mark
+        except UnicodeDecodeError:  # shown under its file name, and never written over
+            return cls(path=path, unreadable=True)
         meta, body = parse_frontmatter(text)
-        return cls(path=path, _meta=meta, _body=body)
+        broken = text.startswith("---") and (not meta or "_raw" in meta)
+        return cls(path=path, _meta=meta, _body=body, unreadable=broken)
 
     # --- identity ------------------------------------------------------
     @property
@@ -151,12 +190,26 @@ class Contact:
         return self.path.stem
 
     @property
+    def _identity(self) -> dict[str, Any]:
+        identity = self._meta.get("identity")
+        return identity if isinstance(identity, dict) else {}
+
+    @property
     def name(self) -> str:
-        return (self._meta.get("identity", {}) or {}).get("name", self.path.stem)
+        name = self._identity.get("name")
+        text = "" if isinstance(name, (dict, list)) else " ".join(str(name or "").split())
+        return text or self.path.stem
 
     @property
     def aliases(self) -> list[str]:
-        return list((self._meta.get("identity", {}) or {}).get("aliases", []) or [])
+        aliases = self._identity.get("aliases")
+        if not isinstance(aliases, list):
+            return []
+        return [" ".join(str(a).split()) for a in aliases if a]
+
+    @property
+    def name_keys(self) -> list[str]:
+        return [_name_key(n) for n in (self.name, *self.aliases)]
 
     @property
     def relationship(self) -> str | None:
@@ -168,7 +221,9 @@ class Contact:
 
     @property
     def birthday(self) -> str | None:
-        return self._meta.get("birthday") or None
+        birthday = self._meta.get("birthday")
+        # YAML reads an unquoted 1990-04-12 as a date.
+        return str(birthday)[:10] if isinstance(birthday, date) else birthday or None
 
     @property
     def organization(self) -> str | None:
@@ -342,20 +397,20 @@ class ContactStore:
             return None
         return Contact.load(path)
 
-    def find_by_alias(self, query: str) -> Contact | None:
-        slug = person_slug(query)
-        direct = self.get(slug)
-        if direct is not None:
-            return direct
-        q_lower = (query or "").strip().lower()
-        if not q_lower:
+    def find_by_alias(self, query: str, index: dict[str, str] | None = None) -> Contact | None:
+        """Whose name or alias is ``query``. A slug alone names nobody: it has lost letters."""
+        wanted = _name_key(query)
+        if not wanted:
             return None
-        for c in self.list_all():
-            if c.name.lower() == q_lower:
-                return c
-            if any(a.lower() == q_lower for a in c.aliases):
-                return c
-        return None
+        direct = self.get(person_slug(query))
+        if direct is not None and wanted in direct.name_keys:
+            return direct
+        slug = (self.name_index() if index is None else index).get(wanted)
+        return None if slug is None else self.get(slug)
+
+    def name_index(self) -> dict[str, str]:
+        """The slug behind every name and alias (:func:`_name_key`), for many lookups in a row."""
+        return {key: c.slug for c in reversed(self.list_all()) for key in c.name_keys}
 
     # ------------------------------------------------------------------
     # Contract 1 — deterministic voice-write (merge one email/phone)
@@ -414,6 +469,15 @@ class ContactStore:
             note=note or "",
         )
 
+    def _foreign_keys(self, slug: str | None) -> dict[str, Any]:
+        """What the person added to the file by hand; ``ValueError`` when it cannot be read."""
+        current = None if slug is None else self.get(slug)
+        if current is None:
+            return {}
+        if current.unreadable:
+            raise ValueError(f"The contact file {slug}.md cannot be read; repair or delete it.")
+        return {k: v for k, v in current._meta.items() if k not in _OWN_KEYS}
+
     # ------------------------------------------------------------------
     # Additive — full-record create/replace (CRUD UI routes use these)
     # ------------------------------------------------------------------
@@ -436,7 +500,7 @@ class ContactStore:
         note: str | None = None,
     ) -> Contact:
         """Create (``slug=None``) or replace-in-place a full contact record."""
-        clean_name = (name or "").strip()
+        clean_name = _one_line(name)
         if not clean_name:
             raise ValueError("A contact requires a non-empty name.")
         rel = normalize_relationship(relationship)
@@ -460,7 +524,7 @@ class ContactStore:
 
         clean_aliases: list[str] = []
         for a in aliases or []:
-            av = (a or "").strip()
+            av = _one_line(a)
             if av and av != clean_name and av not in clean_aliases:
                 clean_aliases.append(av)
 
@@ -471,6 +535,7 @@ class ContactStore:
         }
 
         created = slug is None
+        foreign = self._foreign_keys(slug)
         if slug is None:
             slug = self._unique_slug(clean_name)
 
@@ -493,6 +558,7 @@ class ContactStore:
             meta["tags"] = clean_tags
         meta["contact"] = {"emails": clean_emails, "phones": clean_phones, "address": addr}
         meta["last_updated"] = datetime.now(UTC).isoformat(timespec="seconds")
+        meta |= foreign
 
         body = (note or "").strip()
         body = f"{body}\n" if body else ""

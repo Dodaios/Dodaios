@@ -41,6 +41,9 @@ from dodaios.core.branding import (
     WINDOWS_BRANDED_LAUNCHER_DIR_NAME,
 )
 from dodaios.core.env_prefix import CONFIG_ENV_PREFIX, LEGACY_CONFIG_ENV_PREFIX
+from dodaios.core.git_safe import passive_git, person_git_prefix, safe_git_prefix
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.redact import redact_file, redact_secrets
 from dodaios.core.update_contract import (
     DEFAULT_CONTRACT,
     UpdateContract,
@@ -376,6 +379,11 @@ def fresh_user_env(
     reset for a genuinely new launch chain.
     """
     env = dict(os.environ if base is None else base)
+    # The app took an operator's Control key seed out of its own environment; the
+    # next start needs it. Not imported here: only a process that booted has one.
+    control_key = sys.modules.get("dodaios.core.control_key")
+    if base is None and control_key is not None:
+        env = control_key.with_env_seed(env)
     # This is a one-process loop guard set only on the branded launcher child.
     # An in-app restart starts a genuinely new launch chain, so inheriting the
     # marker would make that chain skip branding and fall back to pythonw.exe's
@@ -854,6 +862,12 @@ def _note_update_log(line: str) -> None:
         pass
 
 
+#: What the install that started this app said about itself. An update is another run.
+_INSTALL_RUN_ENV = frozenset(
+    {"JARVIS_INSTALL_NO_PIP", "JARVIS_PAYLOAD_COMMIT", "JARVIS_AUTHENTICATED_REQUIREMENTS"}
+)
+
+
 def _run_update_command(cmd: list[str], *, root: Path, timeout: float) -> int:
     """Run a windowless update child and collapse every launch failure to -1.
 
@@ -863,17 +877,20 @@ def _run_update_command(cmd: list[str], *, root: Path, timeout: float) -> int:
 
     log_path = _update_log_path
     handle = None
+    start = 0
     if log_path is not None:
         try:
             handle = log_path.open("ab")
-            handle.write(f"\n[{time.strftime('%H:%M:%S')}] $ {' '.join(cmd)}\n".encode())
+            shown = redact_secrets(" ".join(cmd))
+            handle.write(f"\n[{time.strftime('%H:%M:%S')}] $ {shown}\n".encode())
             handle.flush()
+            start = handle.tell()
         except OSError:  # diagnostics only: the command still runs, its output is discarded
             handle = None
     sink: object = handle if handle is not None else subprocess.DEVNULL
     kwargs: dict[str, Any] = {
         "cwd": str(root),
-        "env": {key: value for key, value in os.environ.items() if key != "JARVIS_INSTALL_NO_PIP"},
+        "env": {key: value for key, value in os.environ.items() if key not in _INSTALL_RUN_ENV},
         "stdin": subprocess.DEVNULL,
         "stdout": sink,
         "stderr": subprocess.STDOUT if handle is not None else subprocess.DEVNULL,
@@ -898,6 +915,7 @@ def _run_update_command(cmd: list[str], *, root: Path, timeout: float) -> int:
                 handle.close()
             except OSError:  # diagnostics only: the exit code is already returned
                 pass
+            redact_file(cast(Path, log_path), start=start)
     return code
 
 
@@ -949,7 +967,7 @@ def _ui_bundle_ready(root: Path) -> bool:
     for rel in required:
         if (
             _run_update_command(
-                ["git", "ls-files", "--error-unmatch", "--", rel],
+                [*safe_git_prefix(), "ls-files", "--error-unmatch", "--", rel],
                 root=root,
                 timeout=30.0,
             )
@@ -1006,7 +1024,7 @@ def _run_rollback_hook(root: Path, hook: str, *, previous: str, target: str) -> 
     log = logging.getLogger(__name__)
     script = root.joinpath(*hook.split("/"))
     tracked = _run_update_command(
-        ["git", "ls-files", "--error-unmatch", "--", hook], root=root, timeout=30.0
+        [*safe_git_prefix(), "ls-files", "--error-unmatch", "--", hook], root=root, timeout=30.0
     )
     if tracked != 0 or not script.is_file():
         log.warning("update rollback hook %s is not a tracked file; skipping it", hook)
@@ -1056,6 +1074,10 @@ def snapshot_user_state(root: Path) -> Path | None:
             if not src.exists():
                 continue
             dst = target / item
+            # Closed to other accounts before anything is in it: a copy takes its
+            # source's mode only once it is complete, and never when it fails.
+            base.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(base, 0o700)  # an earlier version left it open
             dst.parent.mkdir(parents=True, exist_ok=True)
             if src.is_dir():
                 shutil.copytree(src, dst, dirs_exist_ok=True)
@@ -1109,6 +1131,24 @@ def finalize_pending_update(cwd: str | Path) -> bool:
         _update_log_path = None
 
 
+def _head_revision(root: Path) -> str | None:
+    """The commit that is checked out, ``None`` when git cannot say."""
+    try:
+        argv, env = passive_git(root, ["rev-parse", "HEAD"])
+        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=30.0,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):  # the reset reports what is wrong with git
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
     """``finalize_pending_update`` once a transaction is known to be staged."""
 
@@ -1119,15 +1159,25 @@ def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
         pending_path.unlink(missing_ok=True)
         return False
 
-    snapshot_user_state(root)
-
     previous = str(payload["previous_revision"])
     target = str(payload["target_revision"])
     profile = str(payload["profile"])
+    if _head_revision(root) not in (None, previous, target):
+        # The installer or git moved the checkout after this was staged. Installing
+        # it now would put an older version back over a newer one.
+        _note_update_log(f"the checkout has moved on — dropping the staged update to {target}")
+        pending_path.unlink(missing_ok=True)
+        return False
+
+    snapshot_user_state(root)
+
     _note_update_log(f"installing {target} over {previous} (profile {profile})")
 
     target_reset_ok = (
-        _run_update_command(["git", "reset", "--hard", target], root=root, timeout=120.0) == 0
+        _run_update_command(
+            [*person_git_prefix(hooks=True), "reset", "--hard", target], root=root, timeout=120.0
+        )
+        == 0
     )
     failure_stage = None
     rollback_hook: str | None = None
@@ -1164,7 +1214,10 @@ def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
     if rollback_hook is not None:
         _run_rollback_hook(root, rollback_hook, previous=previous, target=target)
     rollback_reset_ok = (
-        _run_update_command(["git", "reset", "--hard", previous], root=root, timeout=120.0) == 0
+        _run_update_command(
+            [*person_git_prefix(hooks=True), "reset", "--hard", previous], root=root, timeout=120.0
+        )
+        == 0
     )
     rollback_install_ok = False
     if rollback_reset_ok:

@@ -7,8 +7,11 @@ its own run log; what it wrote for the owner lands in the conversation.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from dodaios.agent_chat.lead import lead_session
 from dodaios.brain.background_policy import BackgroundDeferred
@@ -21,6 +24,7 @@ from dodaios.standing_tasks import service
 from dodaios.standing_tasks.store import StandingStore, set_store
 from dodaios.tasks.scheduler import TaskScheduler
 from dodaios.tasks.store import TaskStore
+from dodaios.ui.web.agent_chat_routes import router
 from tests.contract.test_society_continuity import world as world  # noqa: F401
 
 ADS = {"title": "Meta ads campaign", "goal": "Keep cost per lead under 12 EUR."}
@@ -206,7 +210,7 @@ async def test_a_run_that_must_ask_does_not_start_on_a_seat_that_cannot_ask(
 ) -> None:
     runtime, svc, tasks, conversation, brain = lead_world
     task = await service.take_on(**ADS, autonomy="watch")
-    monkeypatch.setattr(service, "_can_ask", lambda provider, account_id: False)
+    monkeypatch.setattr(service, "can_ask", lambda provider, account_id: False)
     with pytest.raises(RuntimeError, match="cannot ask for an approval"):
         await _run(runtime, tasks, task)
     assert brain.calls == []
@@ -252,3 +256,41 @@ async def test_other_routines_run_as_before(lead_world) -> None:
     assert [n["kind"] for n in posted] == ["routine_run", "society_result"]
     assert posted[1]["session_id"] == link and "standing_id" not in posted[1]
     assert "standing task" not in brain.calls[-1][0]
+
+
+@pytest.mark.parametrize("route", ["accept", "app_action"])
+async def test_an_act_task_never_gets_more_than_the_chat_its_yes_came_from(
+    lead_world, monkeypatch, route: str
+) -> None:
+    """The lead chat asks. Neither one failed read at the click nor the assistant handing
+    itself a task through the panel's route turns that into Bypass."""
+    runtime, svc, tasks, conversation, _ = lead_world
+    svc.store.update_session(conversation.session_id, permission_mode="ask")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.agent_chat = svc
+    proposal = await service.propose(title="Ads", goal="g", autonomy="act", limits="x")
+    read, failed = svc.store.get_session, []
+
+    def once_locked(session_id: str):
+        if not failed:
+            failed.append(session_id)
+            raise sqlite3.OperationalError("database is locked")
+        return read(session_id)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        path = "/api/agent-chat/lead/standing"
+        if route == "accept":
+            monkeypatch.setattr(svc.store, "get_session", once_locked)
+            await client.post(f"{path}/{proposal.id}/accept")
+            assert failed, "the read this test breaks was not made"
+        else:
+            await client.post(
+                path, json={"title": "Ads", "goal": "g", "autonomy": "act", "limits": "x"},
+                headers={"X-Jarvis-Chat-Session": conversation.session_id},
+            )
+    [task] = await service.list_tasks()
+    if task.state == "active":  # else it was refused, and the owner clicks again
+        await _run(runtime, tasks, task)
+        assert (await _run_chat(svc, tasks, task)).permission_mode == "ask"

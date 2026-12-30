@@ -29,6 +29,7 @@ class _ResumeMixin(_HostBase):
 
         Sequential on purpose — resumed missions must not compete for the one
         subscription window that just came back. Returns the resumed ids.
+        A mission stays parked while the owner's stop holds.
         """
         resumed: list[str] = []
         for mission_id, _prompt, state in await self._manager.store.list_non_terminal_missions():
@@ -36,7 +37,10 @@ class _ResumeMixin(_HostBase):
                 continue
             if mission_id in self._running_missions:
                 continue
-            if not await self._capacity_is_back(mission_id):
+            # Looked at again after the probe: the owner can say stop while it runs.
+            if _o.stop_holds().blocking() or not await self._capacity_is_back(mission_id):
+                continue
+            if _o.stop_holds().blocking():
                 continue
             # Its own task, shielded: cancelling the timer loop on shutdown
             # must not tear a resumed mission down half-way. The shutdown path
@@ -60,6 +64,10 @@ class _ResumeMixin(_HostBase):
         claim = await self._claim_resume(mission_id)
         if isinstance(claim, _o.MissionState):
             return claim
+        # The owner can say stop during the claim, when no list of running missions names
+        # this one yet. From the next line on the stop finds it there.
+        if _o.stop_holds().blocking() and await self._repark_on_shutdown(mission_id, "owner_stop"):
+            return _o.MissionState.WAITING_CAPACITY
         return await self._run_claimed_resume(mission_id, claim, paid=None)
 
     async def _claim_resume(self, mission_id: str) -> _ResumeClaim | MissionState:
@@ -199,14 +207,15 @@ class _ResumeMixin(_HostBase):
                 len(claim.done), len(claim.plan.steps), len(claim.restore_dirs),
                 self._resume_attempt[mission_id],
             )
-            return await self._execute_plan(
-                mission_id,
-                claim.prompt,
-                claim.plan,
-                done_task_ids=claim.done,
-                restore_dirs=claim.restore_dirs,
-                review_only_task_ids=claim.review_only,
-            )
+            with _o.as_ordered(checkpoint):
+                return await self._execute_plan(
+                    mission_id,
+                    claim.prompt,
+                    claim.plan,
+                    done_task_ids=claim.done,
+                    restore_dirs=claim.restore_dirs,
+                    review_only_task_ids=claim.review_only,
+                )
         finally:
             if self._running_missions.get(mission_id) is task:
                 self._running_missions.pop(mission_id, None)

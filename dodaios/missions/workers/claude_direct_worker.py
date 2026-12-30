@@ -56,6 +56,9 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from dodaios.agent_own_mode import own_mode
+from dodaios.core.redact import redact_bytes
+
 from .capabilities import WorkerCapabilityInventory
 from .process_utils import create_worker_subprocess
 from .provider_chain import _resolve_provider_chain
@@ -265,6 +268,29 @@ def _build_mcp_config_args(config_dir: Path, mcp_servers: dict[str, Any] | None)
     return ["--mcp-config", str(cfg_path), "--strict-mcp-config"]
 
 
+def _worker_mode(picked: str | None) -> str:
+    """The mode of a worker nobody ``picked`` one for: the one the person set as their default of
+    Claude Code, when it works with nobody there to answer, else Bypass.
+
+    A worker has no way to ask: a mode that asks would only turn every question into a refusal.
+    Blocking: reads a settings file.
+    """
+    if picked:
+        return picked
+    found = own_mode("claude-cli")
+    mode = found.own.thread if found.is_set and found.own is not None else ""
+    return mode if mode in ("auto", "acceptEdits") else "bypassPermissions"
+
+
+def _allowed_tools_args(allowed: str, mode: str, broker_servers: dict[str, Any]) -> list[str]:
+    """The rules for the worker's tools. Outside Bypass a tool without one is declined, and the
+    broker's need none of the CLI's: Dodaios judges each of their calls itself."""
+    if not allowed:
+        return []
+    own = [] if mode == "bypassPermissions" else [f"mcp__{name}" for name in broker_servers]
+    return ["--allowedTools", ",".join([allowed, *own])]
+
+
 class ClaudeDirectWorker:
     """Heavy worker that calls ``claude`` directly without the external ``openclaw`` worker CLI.
 
@@ -308,7 +334,7 @@ class ClaudeDirectWorker:
         log_dir: Path,
         model: str = "",
         allowed_tools: str = "",
-        permission_mode: str = "bypassPermissions",
+        permission_mode: str | None = None,
         max_turns: int = 20,
         resume_session_id: str | None = None,
         extra_args: tuple[str, ...] = (),
@@ -339,7 +365,7 @@ class ClaudeDirectWorker:
                 log_dir=log_dir,
                 model=model,
                 allowed_tools=allowed_tools,
-                permission_mode=permission_mode,
+                permission_mode=await asyncio.to_thread(_worker_mode, permission_mode),
                 max_turns=max_turns,
                 resume_session_id=resume_session_id,
                 extra_args=extra_args,
@@ -353,6 +379,10 @@ class ClaudeDirectWorker:
             ):
                 yield event
         finally:
+            # Also after a cancel or a failed start: it can hold a plugin secret,
+            # and claude reads it only once, at startup (security 2026-05-28).
+            with suppress(OSError):
+                (log_dir / _MCP_CONFIG_FILENAME).unlink(missing_ok=True)
             if issued_here and broker_binding is not None:
                 try:
                     broker_binding.close()
@@ -464,8 +494,7 @@ class ClaudeDirectWorker:
         ]
         if not force_default_model:
             cmd.extend(["--model", claude_model])
-        if allowed_tools:
-            cmd.extend(["--allowedTools", allowed_tools])
+        cmd.extend(_allowed_tools_args(allowed_tools, permission_mode, broker_servers))
         # The CLI sees only the local broker adapter. Connector credentials stay
         # in the supervisor and never enter this config or the worker worktree.
         cmd.extend(_build_mcp_config_args(log_dir, broker_servers))
@@ -513,17 +542,14 @@ class ClaudeDirectWorker:
                 stderr=asyncio.subprocess.PIPE,
                 limit=_STREAM_READLINE_LIMIT,
             )
-        except FileNotFoundError as exc:
-            # The MCP config (with its inlined secret) was already written when
-            # we built the argv — scrub it even though the subprocess never ran.
-            with suppress(OSError):
-                (log_dir / _MCP_CONFIG_FILENAME).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("ClaudeDirectWorker[%s]: claude did not start: %s", worker_id, exc)
             yield ClaudeResult(
                 subtype="error_during_execution",
                 is_error=True,
                 session_id=session_id,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                result=f"ClaudeDirectWorker: claude binary not found: {exc}",
+                result=f"ClaudeDirectWorker: claude could not be started: {exc}",
             )
             return
 
@@ -638,7 +664,7 @@ class ClaudeDirectWorker:
                 # to leak if the generator is cancelled mid-run, and the
                 # forensics file is complete up to the very last line.
                 with stdout_log.open("ab") as stream_fh:
-                    stream_fh.write(raw)
+                    stream_fh.write(redact_bytes(raw, labels=False))
             except OSError as exc:
                 logger.warning("ClaudeDirectWorker: stream.jsonl append failed: %s", exc)
             line = raw.decode("utf-8", errors="replace").strip()
@@ -696,16 +722,9 @@ class ClaudeDirectWorker:
             stderr_bytes = stderr_bytes + joiner + timeout_message.encode("utf-8")
         if stderr_bytes:
             try:
-                stderr_log.write_bytes(stderr_bytes)
+                stderr_log.write_bytes(redact_bytes(stderr_bytes))
             except OSError as exc:
                 logger.warning("ClaudeDirectWorker: stderr.log write failed: %s", exc)
-
-        # Scrub the MCP config now that the subprocess has exited — it inlined a
-        # plaintext plugin secret (e.g. a GitHub PAT) and is not needed post-run
-        # (claude read it at startup). This keeps the token from persisting in
-        # the mission logs as a secret-at-rest (security 2026-05-28).
-        with suppress(OSError):
-            (log_dir / _MCP_CONFIG_FILENAME).unlink(missing_ok=True)
 
         # 5. Build the terminal result when the stream carried no `result` line.
         if final_result is None:

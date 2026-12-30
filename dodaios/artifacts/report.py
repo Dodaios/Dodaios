@@ -144,7 +144,8 @@ class RenderedBody:
 def render_body(markdown: str, language: str = "en") -> RenderedBody:
     """The report body as HTML. Raw HTML in the Markdown is shown as text,
     never run: a report often quotes mails and web pages the person did not
-    write. Charts, metric rows, callouts, steps and source lists become kit
+    write. Nor can the Markdown set a handler, a style, a script link or a
+    picture from the network. Charts, metric rows, callouts, steps and source lists become kit
     blocks (:mod:`.report_blocks`). Falls back to escaped paragraphs when the
     Markdown library is absent."""
     sections: list[tuple[str, str]] = []
@@ -167,7 +168,10 @@ def render_body(markdown: str, language: str = "en") -> RenderedBody:
         )
     body = upgrade_blocks(body, language)
     body = _TABLE_OPEN.sub('<div class="table-wrap"><table class="table" data-sort>', body)
-    return RenderedBody(html=_TABLE_CLOSE.sub("</table></div>", body), sections=tuple(sections))
+    body = _TABLE_CLOSE.sub("</table></div>", body)
+    from dodaios.nodes.kinds.docs import harden  # that module imports this one
+
+    return RenderedBody(html=harden(body), sections=tuple(sections))
 
 
 def markdown_to_html(markdown: str) -> str:

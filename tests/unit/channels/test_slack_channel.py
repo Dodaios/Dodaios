@@ -642,3 +642,29 @@ async def test_a_message_in_a_thread_of_the_direct_message_is_answered_there(
         assert msg.metadata["slack_dm"] is True
     finally:
         await channel.stop()
+
+
+@pytest.mark.parametrize("wrapped", ["slack_bot_token", "slack_app_token"])
+async def test_a_key_with_a_line_break_fails_the_start_and_is_not_shown(
+    slack: SlackStandIn, keys: dict[str, str], wrapped: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    head, tail = keys[wrapped][:-24], keys[wrapped][-24:]
+    keys[wrapped] = f"{head}\n{tail}"
+    channel = _channel(slack)
+    manager = ChannelManager(ChannelContext(bus=EventBus()))
+    manager.get = lambda _name: channel  # type: ignore[method-assign]
+    with pytest.raises(ChannelStartError) as err:
+        await manager.start("slack")
+    await manager.stop_all()
+    shown = [str(manager.start_errors()), caplog.text, str(err.value), str(err.value.__cause__)]
+    assert "line break" in shown[0]
+    assert not [text for text in shown if tail in text]
+
+
+async def test_keys_of_another_workspace_do_not_start_with_the_saved_owner(
+    slack: SlackStandIn, keys: dict[str, str]
+) -> None:
+    channel = _channel(slack, allowed_user_ids=[STRANGER], team_id="T0OLDPLACE")
+    with pytest.raises(ChannelStartError, match="another workspace"):
+        await channel.start()

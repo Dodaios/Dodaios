@@ -409,3 +409,45 @@ def test_memory_relied_is_deterministic() -> None:
 def test_loop_constants_keep_the_notebook_channels() -> None:
     assert {"voice", "chat"} == set(loop._NOTEBOOK_CHANNELS)
     assert Outcome.CORRECTED.value == "corrected"
+
+
+# ------------------------------------------------------------------ who wrote the message
+
+
+@pytest.fixture
+def rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """The chat service's real send path with the hooks the app ships."""
+    from dataclasses import replace
+
+    from dodaios.agent_chat import surface_kits
+    from tests.unit.agent_chat.send_rig import Rig
+
+    made = Rig(monkeypatch, tmp_path)
+    made.cli_installed = True
+    hooks = {
+        "agent": surface_kits._person_chat_completed,
+        "jarvis": surface_kits._jarvis_completed,
+    }
+    for surface, hook in hooks.items():
+        made.kits[surface] = replace(made.kits[surface], turn_completed=hook)
+    yield made
+    made.close()
+
+
+async def test_what_an_agent_or_the_app_writes_into_a_chat_is_not_the_person(
+    world: Any, rig: Any
+) -> None:
+    world.loop._maintained = time.monotonic()
+    author = {"agent_id": "octo", "name": "Octo"}
+    await rig.turn(rig.session("agent"), PROMPT, author=author)
+    await rig.turn(
+        rig.session("jarvis"),
+        "[The person approved ...]",
+        display_text="Send the invoice mail to all customers",
+        background_result=True,
+    )
+    await world.loop.drain()
+    assert world.loop.store.recent_turns(since_ms=0) == []
+    await rig.turn(rig.session("agent"), PROMPT)
+    await world.loop.drain()
+    assert [t.text for t in world.loop.store.recent_turns(since_ms=0)] == [PROMPT]

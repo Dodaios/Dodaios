@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from email.utils import parseaddr
-from typing import Any, Protocol
+from email.utils import getaddresses
+from typing import Any, Final, Protocol
 
 from dodaios.core.branding import HTTP_USER_AGENT
 
@@ -166,7 +167,70 @@ def _retry_after(response: Any) -> float:
         return 60.0
 
 
+_ADDRESS = re.compile(r"[^\s@<>,;()\"]+@[^\s@<>,;()\"]+")
+
+
 def address_of(value: str) -> str:
-    """``Name <a@b.c>`` to ``a@b.c`` (lowercase); the text itself when it has no address."""
-    parsed = parseaddr(value or "")[1]
-    return (parsed or (value or "").strip()).lower()
+    """``Name <a@b.c>`` to ``a@b.c`` (lowercase); empty when it does not name exactly one."""
+    found = [address for _name, address in getaddresses([value or ""])]
+    return found[0].lower() if len(found) == 1 and _ADDRESS.fullmatch(found[0]) else ""
+
+
+def addresses_in(value: str) -> set[str]:
+    """Every address a header such as ``To`` names, lowercase."""
+    return set(_ADDRESS.findall((value or "").lower()))
+
+
+#: Where each check of ``Authentication-Results`` names the domain it vouches for.
+_VOUCHES: Final[dict[str, tuple[str, ...]]] = {
+    "dmarc": ("header.from",), "dkim": ("header.i", "header.d"), "spf": ("smtp.mailfrom",),
+}
+
+
+def _plain(header: str) -> str:
+    """The header without its comments, each quoted text as one opaque word (``??``).
+
+    Empty when it does not read plainly: a quote or a backslash inside a comment, or an end
+    that is missing, could hide where a made-up result stands.
+    """
+    out: list[str] = []
+    depth, quoted = 0, False
+    for char in header:
+        if char == "\\" or (char == '"' and depth) or (char == ")" and not depth and not quoted):
+            return ""
+        if char == '"':
+            quoted = not quoted
+            out.append("?")
+        elif char in "()" and not quoted:
+            depth += 1 if char == "(" else -1
+            out.append(" ")
+        elif not depth and not quoted:
+            out.append(char)
+    return "" if depth or quoted else "".join(out)
+
+
+def sender_verified(authentication_results: str, sender: str) -> bool:
+    """Whether Gmail's own check says that ``sender``'s domain sent the message.
+
+    DMARC decides when it has a result; without one, a passing DKIM or SPF check of the same
+    domain does. Anything that does not read plainly counts as not verified.
+    """
+    domain, plain = sender.rpartition("@")[2], _plain(authentication_results.lower())
+    server, *results = plain.split(";")
+    if not domain or server.split()[:1] != ["mx.google.com"]:
+        return False
+    passed: dict[str, list[bool]] = {}
+    for result in results:
+        method, *properties = result.split() or [""]
+        name, _, verdict = method.partition("=")
+        vouched = [
+            given.rpartition("@")[2]
+            for key, _, given in (entry.partition("=") for entry in properties)
+            if key in _VOUCHES.get(name, ())
+        ]
+        passed.setdefault(name, []).append(verdict == "pass" and any(
+            "." in v and (domain == v or domain.endswith(f".{v}")) for v in vouched
+        ))
+    if "dmarc" in passed:
+        return all(passed["dmarc"])
+    return any(passed.get("dkim", []) + passed.get("spf", []))

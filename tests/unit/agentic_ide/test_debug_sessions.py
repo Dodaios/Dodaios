@@ -8,12 +8,15 @@ what the program holds.
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import psutil
 import pytest
 
 from dodaios.agentic_ide.debugging import manager as debug_manager
@@ -21,6 +24,16 @@ from dodaios.agentic_ide.debugging.manager import DebugManager, describe, resolv
 from dodaios.agentic_ide.debugging.model import Breakpoint, DebugError
 from dodaios.agentic_ide.debugging.python_session import find_python
 from dodaios.agentic_ide.debugging.session import DebugSession
+from dodaios.cli_ctl.client import (
+    ASSISTANT,
+    ASSISTANT_CALLER_ENV,
+    ASSISTANT_IN_BYPASS,
+    FROM_OUTSIDE_ENV,
+    who_calls,
+)
+from dodaios.core import calling_program
+from dodaios.core.app_call import BY_AGENT
+from dodaios.safety.bypass import ORDER, OUTSIDE, asks_first
 
 PY_PROGRAM = """\
 import sys
@@ -132,6 +145,33 @@ def test_python_stops_at_a_breakpoint_with_its_stack_and_variables(manager, proj
     assert any(line["text"] == "args ['a1']" for line in told["output"])
 
 
+def test_a_program_an_agent_debugs_tells_the_app_so(manager, project, monkeypatch) -> None:
+    """What it asks of the app counts as the agent's, not as the person's. The app remembers
+    that (``core.calling_program``), so it also holds for a program that shows nothing of it."""
+    monkeypatch.setattr(subprocess.Popen, "__init__", subprocess.Popen.__init__)
+    monkeypatch.setattr(calling_program, "_TOLD", {})
+    for name in (calling_program.APP_ENV, calling_program.FILES_ENV):
+        monkeypatch.setenv(name, "")
+    calling_program.name_the_app()
+    monkeypatch.setattr(psutil.Process, "environ", lambda _self: {})
+
+    def works_for() -> str:
+        session = start_python(manager, project, "loop.py")
+        above = calling_program.environments(session._process.pid, stop=os.getpid())
+        session.stop()
+        wait_for(session, "exited")
+        return who_calls(above)[0]
+
+    token = BY_AGENT.set(True)
+    try:
+        assert works_for() == ASSISTANT_IN_BYPASS
+        with asks_first():
+            assert works_for() == ASSISTANT
+    finally:
+        BY_AGENT.reset(token)
+    assert works_for() == ""
+
+
 def test_python_steps_then_pauses_on_the_error_nothing_caught(manager, project) -> None:
     spot = Breakpoint(str(project / "blog.py"), PY_BREAK_LINE)
     session = start_python(manager, project, "blog.py", breakpoints=[spot])
@@ -181,6 +221,47 @@ def test_python_module_runs_like_dash_m(manager, project) -> None:
     wait_for(session, "exited")
     assert session.state().exit_code == 0
     assert [line.text for line in session.state().output] == ["module __main__"]
+
+
+@pytest.mark.parametrize(
+    ("work", "told"),
+    [
+        (None, "- -"),  # the person's own click
+        ("", f"{ASSISTANT_IN_BYPASS} -"),
+        (ORDER, f"{ASSISTANT} -"),
+        (OUTSIDE, f"{ASSISTANT} 1"),
+    ],
+)
+def test_a_program_is_told_whose_work_starts_it(
+    manager, project, monkeypatch, work: str | None, told: str
+) -> None:
+    """As a shell line of that work is; the first look at the interpreter as well."""
+    names = (ASSISTANT_CALLER_ENV, FROM_OUTSIDE_ENV)
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    (project / "who.py").write_text(
+        f"import os\nprint(*(os.environ.get(name, '-') for name in {names!r}))\n", encoding="utf-8"
+    )
+    runtime, log = Path(sys.executable), project / "told.txt"
+    if sys.platform != "win32":
+        runtime = project / "python"
+        runtime.write_text(
+            f'#!/bin/sh\necho "${{{names[0]}:--}} ${{{names[1]}:--}}" >> "{log}"\n'
+            f'exec "{sys.executable}" "$@"\n',
+            encoding="utf-8",
+        )
+        runtime.chmod(0o755)
+    by_agent = BY_AGENT.set(work is not None)
+    try:
+        with asks_first(work or ""):
+            session = manager.start(
+                workspace_id="w", root=project, program="who.py", runtime=str(runtime)
+            )
+    finally:
+        BY_AGENT.reset(by_agent)
+    wait_for(session, "exited")
+    assert [line.text for line in session.state().output if line.stream == "stdout"] == [told]
+    assert sys.platform == "win32" or log.read_text(encoding="utf-8").splitlines() == [told, told]
 
 
 def test_python_pause_then_stop_ends_the_program(manager, project) -> None:

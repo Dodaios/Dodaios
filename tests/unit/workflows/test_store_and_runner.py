@@ -645,3 +645,41 @@ async def test_speak_step_follows_ambient_language_unless_pinned(
 
     announcements = [e for e in spoken if e.text == "hello"]
     assert [e.language for e in announcements] == [expected]
+
+
+# ----------------------------------------------------------------------
+# What is recorded as sent, and a flag that means what it says
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(302, None), (200, "<html>Sign in to the network</html>"), (200, {"ok": False}), (200, [])],
+)
+async def test_only_telegrams_own_yes_counts_as_sent(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: object
+) -> None:
+    import httpx
+
+    from dodaios.workflows.schema import TelegramSendStep
+
+    monkeypatch.setattr("dodaios.core.config.get_secret", lambda *_a, **_k: "TESTTOKEN")
+    content = {"json": body} if isinstance(body, (dict, list)) else {"text": body or ""}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, **content))
+    client = httpx.AsyncClient
+    monkeypatch.setattr("httpx.AsyncClient", lambda **kw: client(transport=transport, **kw))
+    runner = WorkflowRunner(store=None, bus=EventBus())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match=f"Telegram HTTP {status}"):
+        await runner._run_telegram_send(TelegramSendStep(text="hi", chat_id="1"), {}, {})
+
+
+async def test_a_step_without_the_grant_never_reaches_the_desktop_harness() -> None:
+    from types import SimpleNamespace
+
+    runner = WorkflowRunner(store=None, bus=EventBus())  # type: ignore[arg-type]
+    dispatched: list[str] = []
+    manager = SimpleNamespace(dispatch=lambda name, _task: dispatched.append(name))
+    runner.attach_harness_manager(manager)  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="allow_computer_use is false"):
+        await runner._run_harness(HarnessDispatchStep(harness="screenshot", prompt="x"), {}, {})
+    assert dispatched == []

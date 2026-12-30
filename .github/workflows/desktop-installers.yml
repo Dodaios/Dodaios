@@ -596,7 +596,7 @@ jobs:
 
       - name: Provision supported Linux browser system dependencies
         run: |
-          python -m pip install playwright==1.62.0
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-playwright.txt
           python -m playwright install-deps chromium
 
       - name: Verify the AppImage browser provisioning and restart

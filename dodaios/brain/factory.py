@@ -830,6 +830,12 @@ def _register_runtime_manager(manager: Any) -> None:
                     orchestrator.publish = bus.publish
                 return await orchestrator.run(args, trace_id=trace_id)
 
+            def asks_before(self, args: dict[str, Any]) -> list[str]:
+                # The executor asks off the event loop (``policy_reads_catalog``).
+                from dodaios.agentic_ide.orchestration import get_orchestrator
+
+                return get_orchestrator().asks_before(args)
+
         async def session_tool(session_id: str) -> Any:
             # Compose the optional society hand lazily; no society import at boot.
             from dodaios.society.surface import coding_tool_for_session
@@ -1203,7 +1209,7 @@ def _phase2_full_brain(
             # Emergency Stop (deep-dive 2026-07-15, C-02): the CU harness
             # already registers its CancelScope token with ctx.kill_switch —
             # but nothing ever provided one, so the advertised global stop
-            # (tray "Emergency stop", hotkey, voice kill phrase) never reached
+            # (tray "Emergency stop") never reached
             # a running mission. Bind the process-wide switch to THIS bus
             # (idempotent) so every KillRequested cancels active CU tokens.
             from dodaios.control import get_kill_switch  # noqa: PLC0415

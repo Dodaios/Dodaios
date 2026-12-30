@@ -212,45 +212,29 @@ def _part_text(archive: zipfile.ZipFile, name: str, path: Path) -> str:
 
 
 class _RefusedEntity(ValueError):
-    """Raised from the parser callback when a document declares an entity."""
+    """Raised from the parser callback when a document declares a DTD."""
+
+
+class _NoDoctype(ET.TreeBuilder):
+    """Builds the usual tree and refuses a DTD, the only place an entity can be declared."""
+
+    def doctype(self, *_args: object) -> None:
+        raise _RefusedEntity("this document declares a DTD")
 
 
 def safe_xml_parser() -> ET.XMLParser:
-    """An ElementTree parser that refuses to declare or fetch any entity.
+    """An ElementTree parser that refuses a document with a DTD.
 
     The stdlib parser expands internal entities, which is the whole mechanism
     behind "billion laughs": a handful of nested declarations expand to
     gigabytes and take the process with them. OOXML has no legitimate use for
-    custom entities, so refusing the DECLARATION removes the class instead of
-    trying to bound the expansion. External references are refused too, so a
-    document can never make this machine fetch a URL.
-
-    Best-effort by construction: ``XMLParser.parser`` is a CPython detail, and
-    on a runtime that does not expose it the byte-level DTD check above is
-    already the blocking guard.
+    a DTD, so refusing it removes the class instead of trying to bound the
+    expansion. The parser itself reports it, so its place in the document and
+    the document's encoding make no difference.
     """
     # noqa S314: this factory IS the hardening the rule asks for. defusedxml is
-    # not a dependency here (it would add one to the universal base install for
-    # a guard the two layers below already give), so the entity handlers are
-    # disarmed directly and a DTD is refused on the bytes before this runs.
-    parser = ET.XMLParser()  # noqa: S314
-    expat = getattr(parser, "parser", None)
-    if expat is None:  # pragma: no cover - non-CPython runtime
-        return parser
-
-    def _refuse(*_args: object, **_kwargs: object) -> None:
-        raise _RefusedEntity("this document declares an XML entity")
-
-    for handler in (
-        "EntityDeclHandler",
-        "UnparsedEntityDeclHandler",
-        "ExternalEntityRefHandler",
-    ):
-        try:
-            setattr(expat, handler, _refuse)
-        except (AttributeError, TypeError):  # pragma: no cover - defensive
-            log.debug("XML hardening: %s could not be installed", handler)
-    return parser
+    # not a dependency here (it would add one to the universal base install).
+    return ET.XMLParser(target=_NoDoctype())  # noqa: S314
 
 
 #: Public alias. ``dodaios.documents.extract`` parses XML out of the same

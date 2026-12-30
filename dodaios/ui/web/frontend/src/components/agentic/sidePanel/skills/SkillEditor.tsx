@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { robustPaste } from "@/lib/clipboard";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MARKDOWN_PICTURES } from "@/components/agentchat/MediaPreview";
 import { SKILL_HUES, SKILL_ICONS, type IdeSkill, type IdeSkillDraft, type SkillHue, type SkillIcon } from "@/lib/ideSkillsApi";
 import {
   SKILL_ICON,
@@ -372,7 +373,7 @@ export function SkillEditor({ seed, onClose, onSave, onPaste, targetPane }: {
               {body.trim() ? (
                 <div className="prose prose-sm prose-neutral max-w-none text-foreground dark:prose-invert prose-headings:font-display prose-headings:tracking-tight prose-h1:text-xl prose-h2:text-base prose-a:text-accent prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-pre:border prose-pre:border-border prose-pre:bg-background/60 prose-li:my-0.5 prose-strong:text-foreground-strong [overflow-wrap:anywhere]">
                   {/* Links stay text here: a preview is read, never navigated away from. */}
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children }) => <span className="text-accent underline underline-offset-2">{children}</span> }}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...MARKDOWN_PICTURES, a: ({ children }) => <span className="text-accent underline underline-offset-2">{children}</span> }}>
                     {body}
                   </ReactMarkdown>
                 </div>

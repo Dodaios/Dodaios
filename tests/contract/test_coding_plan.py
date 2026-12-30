@@ -190,6 +190,26 @@ async def test_no_false_success_or_dependent_start(rig, project, monkeypatch, pr
         assert tasks[-1]["state"] == "failed"
 
 
+async def test_each_step_runs_in_the_mode_set_for_its_coding_agent(
+    rig, project, monkeypatch, own_settings
+):
+    own_settings(".codex/config.toml", 'approval_policy = "never"')
+    own_settings(".gemini/antigravity-cli/settings.json", '{"toolPermission": "always-proceed"}')
+
+    def choose(session):
+        if session.title == _REVIEW["task"]:
+            return _OK
+        _write(Path(session.cwd), "view.txt")
+        return _DONE
+
+    _script(rig, monkeypatch, choose)
+    jid, work, _ = await _start(rig, project, [_UI, _REVIEW])
+    await _finish(work)
+    modes = {"ui": "skip-permissions", "review": "sandbox-only"}
+    assert {t["id"]: t["access"] for t in jobs.get_ledger().get(jid).meta["tasks"]} == modes
+    assert {s.permission_mode for s in rig.threads()} == set(modes.values())
+
+
 async def test_refuse_unavailable_model_before_creating_any_checkout(rig, project):
     delegate, args, ctx = _call(rig, project, [_UI, dict(_REVIEW, model="Unavailable")])
     token = current_chat_turn.set(ChatTurn("lead", "turn1", "request", True, "trace"))

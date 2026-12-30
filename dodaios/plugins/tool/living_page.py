@@ -214,6 +214,8 @@ class LivingPageTool:
 
     async def _create(self, store: Any, args: dict[str, Any], ctx: Any) -> ToolResult:
         from dodaios.artifacts import living_refresh
+        from dodaios.society.autonomous_routines import origin_of_request
+        from dodaios.society.runtime import current_runtime
 
         page = await asyncio.to_thread(
             store.create,
@@ -223,6 +225,7 @@ class LivingPageTool:
             rows=args.get("rows") or [],
             every_minutes=args.get("every_minutes", 180),
             language=_language(ctx, args),
+            track_origin=origin_of_request(current_runtime()),
         )
         refresh_error = ""
         try:

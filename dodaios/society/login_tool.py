@@ -3,7 +3,8 @@
 The chat shows a small card ("Sign in to Reddit · Opens a secure form"); the
 person opens it, enters the username or email and the password, and saves.
 Both values go from that form into the agent's credential vault
-(credentials.py) and never into the chat, a prompt or this tool's result.
+(credentials.py). The password never reaches the chat, a prompt or this tool's
+result, nor does a username that is private (``credentials.username_is_private``).
 
 The agent uses the login only through its browser (``society_browser``): the
 browser model sees and writes the placeholders ``<secret>reddit_username</secret>``
@@ -30,7 +31,7 @@ from dodaios.agent_chat.credential_requests import (
 from dodaios.core.protocols import ToolResult
 
 from . import credentials
-from .credentials import LoginInfo, login_key, login_site
+from .credentials import LoginInfo, login_key, login_patterns, sign_in_page
 from .routine_runner import is_routine_session
 
 log = logging.getLogger(__name__)
@@ -54,11 +55,15 @@ def username_hint(info: LoginInfo, username: str | None) -> str:
 def login_usage_note(info: LoginInfo, username: str | None = None) -> str:
     """How the agent uses a stored login without ever seeing the password."""
     password = info.placeholders[1]
+    places = ", ".join(
+        f"{place[2:]} and its subdomains" if place.startswith("*.") else place
+        for place in login_patterns(info.domain)
+    )
     return (
         f"Sign in with society_browser on {info.domain}. In the browser task give the "  # noqa: S608
         f"username {username_hint(info, username)} and the password "
         f"<secret>{password}</secret>, written literally. The browser types the secret "
-        f"values only on {info.domain} and its subdomains; you never see them. Use the "
+        f"values only on {places}; you never see them. Use the "
         "page's sign-in form, not a create-account form. The browser result lists the "
         "secret fields it really filled under logins_typed. If the site rejects the login, "
         "ask again with replace only when the sign-in form was used and the password is in "
@@ -134,10 +139,10 @@ class RequestLoginTool:
         try:
             site = str(args.get("site") or "").strip()
             key = login_key(site)
-            url, _domain = login_site(args.get("url"))
+            url, _domain = sign_in_page(args.get("url"))
             spec = CredentialSpec.build(
                 key, site, args.get("description"), "",
-                replace=bool(args.get("replace")), kind=LOGIN, url=url,
+                replace=bool(args.get("replace")), kind=LOGIN, url=url, agent=self._agent_id,
             )
             if not spec.description:
                 raise ValueError("description is required: say why you need to sign in")

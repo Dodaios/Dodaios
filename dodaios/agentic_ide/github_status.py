@@ -219,7 +219,7 @@ def checkout(folder: str | Path, branch: str = "", created_at: float = 0) -> Che
     push = _push_remote(path, branch)
     push = push or _setting(path, "config", "--get", "remote.pushDefault")
     remote = push or upstream or "origin"
-    if remote == ".":
+    if remote == "." or remote.startswith("-"):
         return None
     url = _setting(path, "remote", "get-url", remote)
     repo = _repository(url)

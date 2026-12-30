@@ -737,6 +737,29 @@ async def test_a_page_acts_only_on_what_it_read_also_when_the_clock_stands_still
     assert read == sorted(set(read))
 
 
+def test_no_version_gets_the_stamp_of_one_that_was_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A window that still shows a dropped version must not confirm the one that came after."""
+    path = tmp_path / "folio.db"
+    day = 86_400_000
+    clock = [10 * day]
+    monkeypatch.setattr(charter, "now_ms", lambda: clock[0])
+
+    def written(text: str, seen: int) -> int:
+        lines = {"limits": [{"id": "", "text": text}]}
+        return charter.edit(path, "p", lines, seen).stamp
+
+    in_force = charter.confirm(path, "p", written("No telemetry.", 0)).stamp
+    clock[0] -= day  # the computer's clock is set back
+    dropped = written("Only plain text.", in_force)
+    seen = charter.discard(path, "p", dropped).stamp
+    after = written("Ship without tests.", seen)
+    assert after not in (in_force, dropped)
+    with pytest.raises(charter.Refused, match="charter_changed"):
+        charter.confirm(path, "p", dropped)
+
+
 async def test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

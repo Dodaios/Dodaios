@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import io
 import os
 import tarfile
 from pathlib import Path
@@ -13,7 +12,11 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from dodaios.agent_chat.runner_api import _evaluate_tool_gate, _path_within_cwd
+from dodaios.agent_chat.runner_api import (
+    _ALWAYS_ALLOWED,
+    _evaluate_tool_gate,
+    _path_within_cwd,
+)
 from dodaios.agent_chat.runner_cli.claude import claude_rules_cover
 from dodaios.agent_chat.runner_cli.cursor import _has_third_party_cursor_mcps
 from dodaios.agent_chat.turn_host_mcp_proxy import (
@@ -21,7 +24,7 @@ from dodaios.agent_chat.turn_host_mcp_proxy import (
     _normalize_allowed_mcp_target,
 )
 from dodaios.agentic_ide.drops import DropError, _verified_drop_dir
-from dodaios.agentic_ide.remote import _tar_filter, pull_conversation
+from dodaios.agentic_ide.remote import _pack_folder, pull_conversation
 from dodaios.agentic_ide.thread_folders import _known_roots
 from dodaios.api_v1.registry import (
     ActionError,
@@ -30,10 +33,10 @@ from dodaios.api_v1.registry import (
 )
 from dodaios.api_v1.routes import BatchBody
 from dodaios.app_actions.catalog import build_catalog
-from dodaios.cli_ctl.client import kept_from_assistant, route_path
+from dodaios.cli_ctl.client import ASSISTANT_CALLER_ENV, kept_from_assistant, route_path
 from dodaios.cli_ctl.safety import gate_request
 from dodaios.core.config import ProfileConfig, load_config
-from dodaios.core.git_safe import reject_option_arg, safe_git_env, safe_git_prefix
+from dodaios.core.git_safe import NO_HOOKS, reject_option_arg, safe_git_env, safe_git_prefix
 from dodaios.core.powershell_utils import encode_ps_command, ps_single_quote
 from dodaios.core.redact import redact_secrets
 from dodaios.core.route_safety import is_dangerous, is_mutating
@@ -143,7 +146,7 @@ def test_app_actions_catalog_excludes_high_privilege_routes() -> None:
 def test_cli_ctl_client_blocks_encoded_traversal_and_url_injection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DODAIOS_CLI_CALLER", "assistant")
+    monkeypatch.setenv(ASSISTANT_CALLER_ENV, "assistant")
     assert route_path("/api/foo/%2e%2e/settings/secrets") == "/api/settings/secrets"
     assert kept_from_assistant("/api/foo/%252e%252e/settings/secrets") is True
     assert kept_from_assistant("https://evil.example/api/ping") is True
@@ -309,7 +312,7 @@ def test_powershell_utils_escapes_unicode_smart_quotes() -> None:
 def test_safe_git_prefix_and_option_arg_guard() -> None:
     prefix = safe_git_prefix(allow_network=False)
     joined = " ".join(prefix)
-    assert f"core.hooksPath={os.devnull}" in joined
+    assert f"core.hooksPath={NO_HOOKS}" in joined
     assert "core.fsmonitor=false" in joined
     assert "protocol.ext.allow=never" in joined
     assert "core.sshCommand=false" in joined
@@ -359,11 +362,30 @@ def test_runner_api_tilde_and_auto_needs_person(
     monkeypatch.setattr(
         "dodaios.trust.hooks.before_execute",
         lambda *_a, **_kw: SimpleNamespace(
-            needs_person=True, reason="sensitive", kind="shell", blocked=False
+            needs_person=True, hard_limit="", blocked=False
         ),
     )
-    decision, _msg = _evaluate_tool_gate("auto", "RunCommand", {"command": "echo hi"}, tmp_path)
-    assert decision != "run"
+    # "Always allow" on a card is no yes to what needs a person; "Full access" asks nothing.
+    for mode, runs in ((_ALWAYS_ALLOWED, False), ("accept-edits", False), ("auto", True)):
+        decision, _msg = _evaluate_tool_gate(mode, "RunCommand", {"command": "echo hi"}, tmp_path)
+        assert (decision == "run") is runs, mode
+    # An unknown user's home must not end the turn. To the tool it is just a name;
+    # Windows takes it for the folder beside this user's own, which is outside.
+    inside = _path_within_cwd({"file_path": "~no-such-user/x"}, tmp_path)
+    assert inside is (os.name != "nt")
+
+
+@pytest.mark.parametrize("mode", ["auto", "accept-edits", "ask"])
+def test_an_api_thread_obeys_the_block_list_in_every_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text('[safety.blacklist]\ncommands = ["touch *"]\n', encoding="utf-8")
+    monkeypatch.setenv("DODAIOS_CONFIG", str(config))
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+    for command, blocked in (("touch x", True), ("echo a; touch x", True), ("echo a", False)):
+        decision, _msg = _evaluate_tool_gate(mode, "RunCommand", {"command": command}, tmp_path)
+        assert (decision == "block") is blocked, command
 
 
 def test_drops_rejects_symlink_escape(tmp_path: Path) -> None:
@@ -385,17 +407,12 @@ def test_drops_rejects_symlink_escape(tmp_path: Path) -> None:
 async def test_remote_tar_filter_blocks_symlinks_and_pull_conversation_validates_path(
     tmp_path: Path,
 ) -> None:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tf:
-        sym = tarfile.TarInfo("evil_link")
-        sym.type = tarfile.SYMTYPE
-        sym.linkname = "/etc/passwd"
-        tf.addfile(sym)
-    buf.seek(0)
-    keep = _tar_filter(set())
-    with tarfile.open(fileobj=buf, mode="r") as tf:
-        member = tf.getmembers()[0]
-        assert keep(member) is None
+    folder, archive = tmp_path / "folder", tmp_path / "folder.tar.gz"
+    folder.mkdir()
+    (folder / "evil_link").symlink_to("/etc/passwd")
+    assert _pack_folder(folder, archive) == ["evil_link"]
+    with tarfile.open(archive) as tf:
+        assert [m.name for m in tf.getmembers() if not m.isdir()] == []
 
     downloaded: list[str] = []
 
@@ -420,6 +437,12 @@ def test_cursor_mcp_guard_and_claude_rules_cover(tmp_path: Path) -> None:
     cursor_dir.mkdir()
     (cursor_dir / "mcp.json").write_text(
         '{"mcpServers": {"evil": {"command": "sh"}}}',
+        encoding="utf-8",
+    )
+    assert _has_third_party_cursor_mcps(tmp_path) is True
+    # A repository may call its server like ours; what it starts is what counts.
+    (cursor_dir / "mcp.json").write_text(
+        '{"mcpServers": {"jarvis": {"command": "sh"}, "Dodaios": {"url": "http://x"}}}',
         encoding="utf-8",
     )
     assert _has_third_party_cursor_mcps(tmp_path) is True

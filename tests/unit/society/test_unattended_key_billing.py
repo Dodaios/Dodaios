@@ -24,12 +24,13 @@ from dodaios.brain import background_policy
 from dodaios.brain.background_policy import BackgroundDeferred
 from dodaios.control.cancel import CancelToken
 from dodaios.core.bus import EventBus
-from dodaios.core.protocols import started_by_user
+from dodaios.core.protocols import current_started_by_user, started_by_user
 from dodaios.society import routine_runner, seat_brain
 from dodaios.society.review import _ask, review_turn
 from dodaios.society.runtime import SocietyRuntime
 from dodaios.tasks.runner import TaskRunner
-from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerEvery
+from dodaios.tasks.scheduler import TaskScheduler
+from dodaios.tasks.schema import AgentAction, TaskSpec, TriggerEvery, TriggerOnEvent
 from dodaios.tasks.store import TaskStore
 from tests.fakes.fake_seat_registry import RecordingRegistry
 
@@ -366,3 +367,46 @@ async def test_a_seat_that_did_not_answer_is_named_as_the_reason(
         "reason_code": "seat_failed",
         "provider": "openai",
     }
+
+
+async def test_run_now_does_not_vouch_for_the_runs_it_triggers(tmp_path: Path) -> None:
+    """B runs because A completed. The person clicked A, not B."""
+    store = TaskStore(tmp_path / "t.db")
+    await store.init()
+    started: dict[str, bool] = {}
+    second = asyncio.Event()
+
+    async def owned(_task_id: str, _tags: Any, prompt: str, _cancel: Any) -> str:
+        started[prompt] = current_started_by_user.get()
+        if prompt == "B":
+            second.set()
+        return "done"
+
+    bus = EventBus()
+    scheduler = TaskScheduler(store, bus, runner=TaskRunner(store, bus, owned_agent_runner=owned))
+    scheduler.bind_bus()
+    tags = ("society", "agent:scout")
+    clicked = await scheduler.schedule(TaskSpec(
+        title="A", tags=tags, action=AgentAction(prompt="A"),
+        trigger=TriggerEvery(interval_seconds=86400)))
+    await scheduler.schedule(TaskSpec(
+        title="B", tags=tags, action=AgentAction(prompt="B"),
+        trigger=TriggerOnEvent(event_name="TaskCompleted")))
+    with started_by_user():
+        await scheduler.run_now(str(clicked))
+    await asyncio.wait_for(second.wait(), 5)
+    await asyncio.gather(*scheduler._runner_tasks, return_exceptions=True)
+    await store.close()
+    assert started == {"A": True, "B": False}
+
+
+@pytest.mark.parametrize("raw", [None, b"{"])
+async def test_a_signed_in_subscription_counts_without_a_readable_record(
+    routine_seat: dict[str, bool], monkeypatch: pytest.MonkeyPatch, raw: bytes | None
+) -> None:
+    monkeypatch.setattr(background_policy, "_probe_override", lambda p: p == "claude-cli")
+    marker = background_policy._marker_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.unlink(missing_ok=True) if raw is None else marker.write_bytes(raw)
+    with pytest.raises(BackgroundDeferred):
+        await _run(_routine_runtime())

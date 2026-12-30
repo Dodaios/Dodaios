@@ -13,6 +13,8 @@ def _isolate_dirs(monkeypatch, tmp_path):
     # discovery tests override this with their own path.
     monkeypatch.setenv("JARVIS_CLI_SESSION_FILE", str(tmp_path / "no-session.json"))
     monkeypatch.delenv("JARVIS_CLI_ASSUME_YES", raising=False)
+    # Whoever runs the suite, an agent's shell included, the tests start as the person's.
+    monkeypatch.setattr("dodaios.cli_ctl.client._above", tuple)
     for k in ("JARVISCTL_BASE_URL", "JARVISCTL_CONTROL_KEY"):
         monkeypatch.delenv(k, raising=False)
     # Prevent the local control_key fallback from finding a real key in tests.

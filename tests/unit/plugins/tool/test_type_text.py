@@ -14,6 +14,7 @@ import types
 
 import pytest
 
+from dodaios.platform import self_input
 from dodaios.plugins.tool import type_text as tt
 from dodaios.plugins.tool.type_text import TypeTextTool
 
@@ -34,6 +35,7 @@ def _install_fake_pyautogui(monkeypatch, calls):
 
     def _typewrite(text, interval=0.0):
         calls["pyautogui_text"] = text
+        calls["marked_as_own"] = self_input.synthetic_input_recent(window_ms=0)
 
     fake.typewrite = _typewrite
     monkeypatch.setitem(sys.modules, "pyautogui", fake)
@@ -67,10 +69,13 @@ async def test_windows_falls_back_to_pyautogui_when_native_fails(monkeypatch):
     monkeypatch.setattr(tt, "_send_text_windows", _boom)
     _install_fake_pyautogui(monkeypatch, calls)
 
+    self_input.reset()
     res = await TypeTextTool().execute({"text": "abc"}, _Ctx())
+    self_input.reset()
 
     assert res.success is True
     assert calls["pyautogui_text"] == "abc"
+    assert calls["marked_as_own"], "typed text must not start a dictation"
 
 
 async def test_empty_text_is_rejected(monkeypatch):

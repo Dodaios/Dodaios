@@ -261,7 +261,7 @@ async def test_tool_executor_mirrors_outbound_mail_in_voice_call_and_google_subs
 
     bus = EventBus()
     executor = ToolExecutor(
-        bus, RiskTierEvaluator(SafetyConfig(permission_mode="ask")), ApprovalWorkflow(bus)
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")), ApprovalWorkflow(bus)
     )
     mail_args = {
         "action": "send_message",

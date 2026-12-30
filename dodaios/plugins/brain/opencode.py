@@ -12,9 +12,9 @@ seconds, not milliseconds, so it is not a voice brain. It serves callers that
 already wait seconds for a result whose text IS the product (the Agentic IDE
 prompt composer, background writers).
 
-Safety: every turn runs OpenCode's read-only ``plan`` agent in an empty
-temporary directory, so the model cannot edit files or run commands even when a
-prompt asks it to.
+Safety: every turn runs an agent of its own in an empty temporary directory
+with every tool denied (:func:`_no_tools_env`), so the model cannot edit files or
+run commands even when a prompt asks it to.
 
 Two shapes, chosen by the caller through ``structured_prompts``:
 
@@ -31,15 +31,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator
-from contextlib import suppress
+from contextlib import closing, suppress
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import BrainDelta, BrainRequest
@@ -57,9 +62,6 @@ _CLI_TIMEOUT_S: float = 120.0
 # The caller's no-progress watchdog resets on any delta, so the wait loop yields
 # an empty delta this often while the CLI works.
 _TICK_S: float = 3.0
-
-# OpenCode's built-in read-only agent: it can read and plan, never edit or run.
-_READ_ONLY_AGENT = "plan"
 
 _CLI_SYSTEM = (
     "You are the user's concise and friendly voice assistant. Answer the user's "
@@ -100,6 +102,13 @@ def _argv_prefix() -> list[str]:
         ) from exc
 
 
+def _no_tools_env() -> dict[str, str]:
+    """The environment of a turn without tools: its text is the product."""
+    from dodaios.agent_chat.dodaios_harness import apply_opencode_read_only_env
+
+    return apply_opencode_read_only_env(dict(os.environ), ("*",))
+
+
 def _probe_flags(prefix: list[str]) -> frozenset[str]:
     """Long options ``opencode run`` understands (probed once per process)."""
     global _supported_flags
@@ -129,13 +138,64 @@ def _probe_flags(prefix: list[str]) -> frozenset[str]:
 _PREFERRED_FREE_MODEL = "opencode/big-pickle"
 
 
+# OpenCode's ids for model servers on this computer: nothing is billed there.
+_LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio", "llama.cpp"})
+# Its ids for plans with a flat fee, besides every "...-coding-plan". Their key
+# opens the plan; no call is billed.
+_FLAT_FEE_PROVIDERS = frozenset({"opencode-go", "kimi-for-coding"})
+
+
+def _is_free(model: str) -> bool:
+    return model.startswith("opencode/") and (
+        model.endswith("-free") or model == _PREFERRED_FREE_MODEL
+    )
+
+
+def _read_jsonc(path: Path) -> Any:
+    """A JSON file as OpenCode reads it: comments and a comma before a bracket are fine."""
+    text = path.read_text(encoding="utf-8")
+    for extra in (r"//[^\n]*|/\*.*?\*/", r",(?=\s*[}\]])"):
+        text = re.sub(r'("(?:[^"\\]|\\.)*")|' + extra, lambda m: m[1] or "", text, flags=re.S)
+    return json.loads(text)
+
+
+def _runs_here(provider: str) -> bool:
+    """Whether the person's OpenCode config puts ``provider`` on this computer."""
+    home = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    url = ""
+    for name in ("opencode.json", "opencode.jsonc"):  # the second one wins, as in OpenCode
+        with suppress(OSError, ValueError, KeyError, TypeError):  # not known to be local
+            config = _read_jsonc(Path(home) / "opencode" / name)
+            url = str(config["provider"][provider]["options"]["baseURL"])
+    try:
+        return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:  # no address: not known to be local
+        return False
+
+
+def _billed_by_key(model: str) -> bool:
+    """Whether a turn on ``model`` may cost money per token.
+
+    Free models, local servers, plans with a flat fee and a provider the person
+    signed in to with their account (OpenCode notes it as ``oauth``) do not.
+    Anything else runs on a key, stored in OpenCode or found in the environment.
+    """
+    provider = model.partition("/")[0]
+    if "-coding-plan" in provider or provider in _FLAT_FEE_PROVIDERS:
+        return False
+    if not model or _is_free(model) or provider in _LOCAL_PROVIDERS or _runs_here(provider):
+        return False
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    try:
+        logins = json.loads((Path(data) / "opencode" / "auth.json").read_text(encoding="utf-8"))
+        return logins[provider]["type"] != "oauth"
+    except (OSError, ValueError, KeyError, TypeError):  # no readable sign-in: no plan
+        return True
+
+
 def pick_free_model(model_ids: list[str]) -> str | None:
     """The free OpenCode model to use when none is configured, or None."""
-    free = [
-        mid
-        for mid in model_ids
-        if mid.startswith("opencode/") and (mid.endswith("-free") or mid == _PREFERRED_FREE_MODEL)
-    ]
+    free = [mid for mid in model_ids if _is_free(mid)]
     if _PREFERRED_FREE_MODEL in free:
         return _PREFERRED_FREE_MODEL
     return free[0] if free else None
@@ -155,7 +215,9 @@ def _installed_free_model() -> str | None:
 
 def _build_argv(prefix: list[str], model: str | None, supported: frozenset[str]) -> list[str]:
     """Headless, read-only, JSON-event run; the prompt travels on stdin."""
-    argv = [*prefix, "run", "--format", "json", "--agent", _READ_ONLY_AGENT]
+    from dodaios.agent_chat.dodaios_harness import OPENCODE_READ_ONLY_AGENT
+
+    argv = [*prefix, "run", "--format", "json", "--agent", OPENCODE_READ_ONLY_AGENT]
     argv.extend(flag for flag in _OPTIONAL_FLAGS if flag in supported)
     if model:
         argv.extend(["--model", model])
@@ -207,6 +269,37 @@ def parse_events(stdout: str) -> tuple[str, str | None]:
     return "\n\n".join(texts), error
 
 
+def _in_database(query: str, *args: str) -> list[str]:
+    """The first column of a read-only query on the CLI's own database."""
+    share = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+    path = Path(share).resolve() / "opencode" / (os.environ.get("OPENCODE_DB") or "opencode.db")
+    try:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1.0)) as db:
+            return [str(row[0]) for row in db.execute(query, args)]
+    except (sqlite3.Error, ValueError):  # no database yet, or one of an older version
+        return []
+
+
+async def _delete_sessions(workdir: str) -> None:
+    """Take the session of a turn in ``workdir`` out of the person's database again."""
+    query = "SELECT id FROM session WHERE directory LIKE ?"
+    for session in await asyncio.to_thread(_in_database, query, f"%{Path(workdir).name}"):
+        argv = [*_argv_prefix(), "session", "delete", session]
+        try:
+            await asyncio.to_thread(
+                subprocess.run,
+                argv,
+                cwd=workdir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+                check=True,
+                creationflags=NO_WINDOW_CREATIONFLAGS,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("OpenCodeBrain: a session was not deleted (%s)", type(exc).__name__)
+
+
 class OpenCodeBrain:
     name: str = "opencode"
     context_window: int = 200_000
@@ -214,6 +307,8 @@ class OpenCodeBrain:
     supports_vision: bool = False
     # OpenCode has no system-prompt flag; a structured contract is prepended.
     native_system_prompt: bool = False
+    # Without a picked model it answers on free hosted ones, for anybody.
+    needs_no_login: bool = True
 
     def __init__(
         self,
@@ -232,18 +327,30 @@ class OpenCodeBrain:
 
     @staticmethod
     def subscription_connected() -> bool:
-        """Whether OpenCode can answer now: the CLI is installed.
+        """Whether OpenCode can answer background work now without billing a key.
 
         OpenCode owns its model access (its own logins, its own keys, its free
-        models), so an installed CLI is ready. Never raises.
+        models), so an installed CLI is ready, unless the model picked for it
+        runs on a key: that work never bills one. Never raises.
         """
         try:
             from dodaios.agent_chat.runner_cli import cli_installed
+            from dodaios.core import config
 
-            return cli_installed("opencode-cli")
+            picked = (config.load_config().brain.providers or {}).get("opencode")
+            return cli_installed("opencode-cli") and not _billed_by_key(
+                str(getattr(picked, "model", "") or "").strip()
+            )
         except Exception:  # broad-except: a probe degrades, never raises
             log.debug("subscription_connected: a probe degrades, never raises", exc_info=True)
             return False
+
+    @staticmethod
+    def signed_in() -> bool:
+        """Whether the person can use OpenCode, also on a model billed by key."""
+        from dodaios.agent_chat.runner_cli import cli_installed
+
+        return cli_installed("opencode-cli")
 
     def can_call_tools(self) -> bool:
         """The CLI path takes a flattened prompt and drops Dodaios tools."""
@@ -263,6 +370,8 @@ class OpenCodeBrain:
                 "OpenCode has no model set and no free model available. Pick a "
                 "model for OpenCode in Settings."
             )
+        if model.startswith("-"):  # it would be read as another option
+            raise RuntimeError("The model set for OpenCode is not a model id.")
         argv = _build_argv(prefix, model, supported)
         prompt = self._render_prompt(req)
         async for delta in self._run(argv, prompt):
@@ -273,10 +382,15 @@ class OpenCodeBrain:
         creationflags = NO_WINDOW_CREATIONFLAGS if sys.platform == "win32" else 0
         log.info("OpenCodeBrain: spawning (prompt=%d chars)", len(prompt))
         t0 = time.monotonic()
+        # A session holds the whole prompt, and this one is not the person's to keep. The login
+        # to an OpenCode organisation is in the same database: there it is deleted afterwards.
+        login = await asyncio.to_thread(_in_database, "SELECT id FROM account LIMIT 1")
+        env = _no_tools_env() | {"PWD": workdir}  # the CLI reads its folder from there
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=workdir,
+                env=env if login else {**env, "OPENCODE_DB": ":memory:"},
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -339,23 +453,26 @@ class OpenCodeBrain:
                 f"OpenCode did not answer within {self._cli_timeout_s:.0f}s."
             ) from exc
         finally:
+            if login:
+                await _delete_sessions(workdir)
             with suppress(OSError):
                 shutil.rmtree(workdir, ignore_errors=True)
 
         answer, error = parse_events(stdout_bytes.decode("utf-8", errors="replace"))
         elapsed = time.monotonic() - t0
         if error:
+            # Its text can quote the prompt; it travels in the exception only.
             log.warning(
-                "OpenCodeBrain: CLI reported an error after %.1fs: %s", elapsed, error[:200]
+                "OpenCodeBrain: CLI reported an error after %.1fs (%d chars)", elapsed, len(error)
             )
             raise RuntimeError(f"OpenCode failed: {error}")
         if not answer:
             detail = stderr_bytes.decode("utf-8", errors="replace").strip()[:300]
             log.warning(
-                "OpenCodeBrain: empty answer after %.1fs rc=%s detail=%s",
+                "OpenCodeBrain: empty answer after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError("OpenCode returned no answer" + (f": {detail}" if detail else "."))
 

@@ -175,3 +175,19 @@ def test_live_registry_inspection_fault_falls_back_to_full_export(
     )
 
     assert "weather-mcp" in servers
+
+
+def test_the_apps_own_agents_server_never_reaches_a_worker() -> None:
+    """Whatever the entry is called: it could start agents and answer approvals."""
+    from dodaios.mcp.agents.export import ENTRY_NAME, http_entry, stdio_entry
+
+    at = {"token": "t", "base_url": "http://127.0.0.1:1"}
+    mcp_json = {
+        ENTRY_NAME: {**stdio_entry(python="python", **at), "enabled": True},
+        "my-team": {**http_entry(**at), "transport": "http", "enabled": True},
+        "my-srv": {"command": "npx", "enabled": True},
+    }
+    servers = _assemble_worker_mcp_servers(
+        token_store=TokenStore(InMemoryBackend()), mcp_json_servers=mcp_json
+    )
+    assert set(servers) == {"my-srv"}

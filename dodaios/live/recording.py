@@ -11,6 +11,10 @@ async def archive_turn(session, *, finalized_user_only: bool = False) -> None:
     """Keep one archive row, with separate utterances for background learning."""
     if session._ledger is None or session._bus is None:
         return
+    if not getattr(session, "owner_on_line", True):
+        # A completed turn is filed as the owner's words: their chat, memory and
+        # wishes. Somebody else's stay in the call's own record (its captions).
+        return
     fragments = await asyncio.to_thread(session._ledger.transcript, session.session_id)
     text = {
         role: "".join(f["delta"] for f in fragments if f["role"] == role)
@@ -48,5 +52,6 @@ async def archive_session(session, reason: str) -> None:
             session_id=session.session_id,
             hangup_reason=reason,
             duration_s=session._voice_seconds,
+            owner_on_line=getattr(session, "owner_on_line", True),
         )
     )

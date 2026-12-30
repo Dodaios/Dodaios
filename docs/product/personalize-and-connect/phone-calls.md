@@ -16,9 +16,10 @@ related: [providers-and-api-keys, credentials-and-secrets, safety-and-approvals]
 ---
 
 Phone Calls connects a Twilio voice number to Dodaios. The numbers you allow can
-call it and talk to your assistant, and you can ask it to call a saved contact
-after you approve the action. Calls run through the realtime voice provider selected
-under **API Keys & Providers > Live calls**, the same one desktop calls use.
+call it and talk to your assistant, and you can ask it to call a saved contact. It
+asks for your approval first, except in Bypass, where nothing asks. Calls run
+through the realtime voice provider selected under
+**API Keys & Providers > Live calls**, the same one desktop calls use.
 The host does not need a microphone or speakers because the audio travels over
 the network.
 
@@ -169,7 +170,7 @@ first test greeting finish before speaking.
 | Direction | What starts it | What Dodaios does | Safety point |
 |---|---|---|---|
 | Inbound | A number on your allowed list dials the connected number; every other caller is hung up on | Validates the Twilio webhook, opens a one-call media connection, and talks through the selected realtime voice provider | Twilio is authenticated, but the human caller is not |
-| Outbound by contact | You ask your assistant to call a saved contact | Resolves the contact's primary phone number, requests approval, places the call, and speaks the requested or default opening | The `call-contact` action uses the `ask` safety tier |
+| Outbound by contact | You ask your assistant to call a saved contact | Resolves the contact's primary phone number, requests approval outside Bypass, places the call, and speaks the requested or default opening | The `call-contact` action uses the `ask` safety tier |
 | Outbound by CLI | You run `dodaios telephony outbound <number> --yes` | Validates an E.164 destination and asks Twilio to place the call | This skips contact lookup but still requires complete, enabled telephony setup |
 
 The desktop app does not provide a general-purpose dial pad. For the normal app
@@ -185,8 +186,8 @@ is declined, or Twilio rejects the destination, Dodaios does not dial.
 | [Credentials and Secrets](credentials-and-secrets) | The Auth Token is saved through the protected credential path and is never shown again. Account identifiers, telephone numbers, and call details are still private data even when they are not passwords. |
 | [Profile and Contacts](profile-and-contacts) | Outbound requests resolve a saved contact by name or alias and use that contact's primary phone number. Telephony does not create missing contacts automatically. |
 | [Languages and Voices](languages-and-voices) | The call uses the selected realtime provider and its voice. The telephony language code controls phone-specific phrases in English, German, Spanish, and Portuguese. |
-| [Safety and Approvals](safety-and-approvals) | A contact-based outbound call requires approval. Actions requested during an inbound call keep their own safety tier and may wait for approval in the app. A telephone call grants no extra permission. |
-| [Transcription](sessions-and-run-inspector) | Each telephone call gets isolated conversational context, separate from desktop chats and voice sessions. The app keeps only a temporary list of recent calls, not a durable transcript. |
+| [Safety and Approvals](safety-and-approvals) | A contact-based outbound call requires approval, except in Bypass, where nothing asks. Actions requested during an inbound call keep their own safety tier and may wait for approval in the app. A telephone call grants no extra permission. Dodaios asks for a spoken approval in fixed words of its own, and only a plain yes after the end of the question counts. On a call Dodaios places, the person who answers can run nothing, approve nothing and is given none of your notes. |
+| [Transcription](sessions-and-run-inspector) | Each telephone call gets isolated conversational context, separate from desktop chats and voice sessions. The app's list of recent calls is temporary. What was said on a call, also by other people, stays on this computer as text. The record of voice sessions drops it when the app starts after 30 days; that is the default and can be changed. The call record `live.sqlite3` in the app user-data folder keeps it without a time limit, and the app has no button to delete it yet. The daily event files of the [Flight Recorder](privacy-and-local-data), in the folder `flight_recorder` of the installation data folder, hold the words as well, also without a time limit and without a button. The chat with your assistant gets a short recap of each call and, when you called Dodaios yourself, the words too; they stay as long as that chat does. |
 
 The phone transport is Twilio-only; there is no automatic fallback to another
 telephony service. If telephony is disabled,
@@ -212,7 +213,7 @@ the integration has already been verified on every host or account.
 4. Place one permitted inbound test call, wait for the greeting, say a short
    request, and listen for a relevant spoken reply.
 5. If you need outbound calling, ask your assistant to call a permitted saved contact,
-   review the confirmation, and approve only the intended call.
+   review the confirmation (in Bypass there is none), and approve only the intended call.
 
 If it succeeds, the final call verifies the public call address and live audio
 connection on your installation. The status alone cannot prove that an outside

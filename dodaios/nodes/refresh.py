@@ -110,13 +110,16 @@ async def start_refresh(
     """Schedule (or re-schedule) the node's refresh routine and mark it live.
 
     ``track`` and ``every_minutes`` replace what the node recorded; left out,
-    the node's own are used (a resume).
+    the node's own are used (a resume). A resume keeps the limits of the work that
+    wrote ``track``: its words are what the routine is told to do, whoever resumes it.
 
     Raises ``NodeError`` for an unknown node or one that does not say what it
     tracks, ``RuntimeError`` when the society runtime or its scheduler is not
     running.
     """
+    from dodaios.society.autonomous_routines import asked_through, origin_of_request
     from dodaios.society.routines import build_task_spec, create_routine
+    from dodaios.society.runtime import current_runtime
 
     node = store.get(node_id)
     if node is None:
@@ -126,7 +129,8 @@ async def start_refresh(
         raise NodeError("'track' must say what the node keeps current and where to read it.")
     cadence = every_minutes if every_minutes is not None else node.every_minutes
     node = store.set_upkeep(
-        node.id, track=wanted_track, every_minutes=cadence or DEFAULT_EVERY_MINUTES
+        node.id, track=wanted_track, every_minutes=cadence or DEFAULT_EVERY_MINUTES,
+        track_origin=None if track is None else origin_of_request(current_runtime()),
     )
     runtime, task_store, scheduler = _services()
     await _delete_routines(runtime, task_store, scheduler, node.id)
@@ -137,7 +141,8 @@ async def start_refresh(
         prompt=refresh_prompt(node),
         schedule={"kind": "every", "interval_seconds": node.every_minutes * 60},
     )
-    spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(node.id))})
+    spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(node.id), *node.track_origin)})
+    spec = asked_through(runtime, None, spec)
     task_id = await create_routine(task_store, scheduler, spec)
     log.info("node %s: refresh every %d min (task %s)", node.id, node.every_minutes, task_id)
     return store.set_upkeep(node.id, refreshing=True, task_id=task_id)

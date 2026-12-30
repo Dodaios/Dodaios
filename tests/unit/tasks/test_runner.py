@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -364,6 +365,43 @@ async def test_cu_dispatch_without_allow_flag_fails_closed(
     assert task["state"] == "failed"
     assert "allow_computer_use" in (task["last_error"] or "")
     assert hm.dispatched == []  # never reached the harness
+
+
+@pytest.mark.parametrize(
+    ("owner_state", "halted", "runs"),
+    [("active", False, True), ("paused", False, False), ("active", True, False)],
+)
+async def test_a_desktop_routine_stops_with_its_owner(
+    store: TaskStore, bus: EventBus, owner_state: str, halted: bool, runs: bool
+) -> None:
+    from dodaios.society.routine_runner import guard_owned_routine
+
+    async def get(_agent_id: str) -> Any:
+        return SimpleNamespace(state=owner_state)
+
+    async def kill_switch() -> bool:
+        return halted
+
+    society = SimpleNamespace(
+        roster=SimpleNamespace(get=get), store=SimpleNamespace(kill_switch=kill_switch)
+    )
+
+    async def guard(tags: tuple[str, ...]) -> None:
+        await guard_owned_routine(society, tags)
+
+    hm = FakeHarnessManager()
+    runner = TaskRunner(store=store, bus=bus, harness_manager=hm, owned_action_guard=guard)
+    tid = await store.insert(TaskSpec(
+        title="Desktop routine",
+        trigger=TriggerAfterDelay(delay_seconds=1.0),
+        action=HarnessDispatchAction(
+            harness="screenshot", prompt="sort the inbox", allow_computer_use=True
+        ),
+        tags=("society", "agent:mailbox"),
+    ))
+    await runner.run(tid)
+    assert bool(hm.dispatched) is runs
+    assert (await store.get(tid))["state"] == ("completed" if runs else "failed")
 
 
 async def test_cu_dispatch_with_allow_flag_runs(

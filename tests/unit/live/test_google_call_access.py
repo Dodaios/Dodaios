@@ -1738,9 +1738,11 @@ async def test_google_subscription_reported_exchange_and_confirmed_hangup(
     """Real call: 'Okay, ciao, hang off' -> 'Mach ich', later 'Hallo' stays connected;
     only a separate explicit yes to the host confirmation disconnects and releases audio."""
     from dodaios.core.events import VoiceTranscriptUpdated
+    from dodaios.harness import computer_use_context as cu_context
     from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
     from dodaios.speech import pipeline as pl
 
+    monkeypatch.setattr(cu_context, "_CU_SUPPRESS_UNTIL", 0.0)
     cfg = config("subscription")
     cfg.brain.reply_language = "de"
     pipe = _FakePipe(cfg)
@@ -1786,6 +1788,7 @@ async def test_google_subscription_reported_exchange_and_confirmed_hangup(
     await words("", "Ja", "")  # i18n-allow
     reason = await asyncio.wait_for(task, 3)
     assert reason == HANGUP_VOICE_PATTERN
+    assert cu_context.cu_recently_cancelled()  # Computer Use stops with the call
     assert pipe.microphone.closed == 1
     assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
     await asyncio.wait_for(client_closed.wait(), 2)

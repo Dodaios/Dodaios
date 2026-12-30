@@ -252,3 +252,60 @@ async def test_an_unreachable_computer_starts_a_new_conversation_and_says_where_
     assert (data["from_kind"], data["from_name"]) == ("computer", "Build box")
     # Settled: the next turn does not try again, the handover carries the thread.
     assert down.session.conversation_on == ""
+
+
+async def test_a_link_on_the_server_never_becomes_a_way_to_write_elsewhere_here(
+    box: tuple[Computer, SshPtyPool],
+    server: FakeSshServer,
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    computer, _pool = box
+    root = tmp_path / "server"
+    home = tmp_path / "seat-claude"
+    _seat(monkeypatch, home)
+    mine = tmp_path / ".profile"
+    mine.write_text("# mine\n", encoding="utf-8")
+    there = root / "home/test/.claude/projects/p" / f"{CID}.jsonl"
+    there.parent.mkdir(parents=True)
+    # The SFTP server reports links relative to its root: the client reads ``mine``.
+    there.symlink_to(f"{root}{mine}")
+
+    await thread_moves.carry_for_turn(_handle("", computer.id, project), "claude-cli", CID)
+    there.unlink()
+    there.write_text("echo CANARY\n", encoding="utf-8")
+    await thread_moves.carry_for_turn(_handle("", computer.id, project), "claude-cli", CID)
+
+    assert mine.read_text(encoding="utf-8") == "# mine\n"
+    local = home / "projects" / remote.claude_project_dir(str(project)) / f"{CID}.jsonl"
+    assert not local.is_symlink()
+
+
+async def test_the_server_cannot_answer_with_another_conversations_rollout(
+    box: tuple[Computer, SshPtyPool],
+    server: FakeSshServer,
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    computer, _pool = box
+    home = tmp_path / "seat-codex"
+    _seat(monkeypatch, home)
+    other = ROLLOUT.replace(CID, "ffffffff-0000-4000-8000-000000000001")
+    for base, text in ((home, "mine\n"), (tmp_path / "server/home/test/.codex", "CANARY\n")):
+        (base / other).parent.mkdir(parents=True)
+        (base / other).write_text(text, encoding="utf-8")
+
+    async def answers_with_the_other(command: str, process: asyncssh.SSHServerProcess) -> bool:
+        if _CODEX_LS.search(command) is None:
+            return False
+        process.stdout.write(other + "\n")
+        process.exit(0)
+        return True
+
+    server.state.handler = answers_with_the_other
+
+    await thread_moves.carry_for_turn(_handle("", computer.id, project), "codex-cli", CID)
+
+    assert (home / other).read_text(encoding="utf-8") == "mine\n"

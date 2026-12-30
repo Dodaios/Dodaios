@@ -199,6 +199,14 @@ class BrainHostState:
     async def _honest_failure_readback(self, result: Any, *, user_text: str, situation: str, generic_key: str, reason_key: str, lang: str | None=...) -> str:
         raise NotImplementedError
 
+    def _only_reading_tools_on_a_look(self, tools: Any, user_text: str, has_image: bool) -> Any:
+        raise NotImplementedError
+
+    def _held_to_reading(
+        self, kwargs: dict[str, Any], user_text: str, has_image: bool
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
     def _image_turn_tool_override(self) -> dict[str, Tool]:
         raise NotImplementedError
 
@@ -219,6 +227,9 @@ class BrainHostState:
         raise NotImplementedError
 
     def _live_tool_names(self) -> tuple[str, ...]:
+        raise NotImplementedError
+
+    def _shortcut_allowed(self, tool_name: str | None = None, *, changes: bool = True) -> bool:
         raise NotImplementedError
 
     def _localize_direct_ack(self, call: LocalToolCall, raw_output: str, lang: str) -> str:

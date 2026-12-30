@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Pause, Plus, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
+import { useModeText } from "@/components/agentchat/useModeText";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
@@ -376,6 +377,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
   onPlan?: (on: boolean) => void;
 }) {
   const t = useT();
+  const modeText = useModeText();
   const all = provider?.permission_modes ?? [];
   const modes = all.filter((mode) => mode.id !== "plan");
   const cloudModeUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_permission_mode === false;
@@ -392,8 +394,8 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
     options: modes.map((mode) => ({
       value: mode.id,
       label: mode.label,
-      searchText: mode.description,
-      description: mode.description,
+      searchText: modeText(mode),
+      description: modeText(mode),
     })),
   }];
   if (hasPlan) {
@@ -415,7 +417,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
         if (!option.startsWith(PLAN)) onPick(option);
         else if ((option === PLAN + "on") !== planOn) onPlan?.(!planOn);
       }}
-      fallbackLabel={value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
+      fallbackLabel={provider?.other_modes?.find((mode) => mode.id === value)?.label || value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
       triggerPrefix={hasPlan && planOn ? <PlanMark testId="thread-plan-mark" /> : undefined}
       className={TRIGGER} />
   </>;

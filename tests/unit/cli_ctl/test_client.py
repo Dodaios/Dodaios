@@ -42,3 +42,16 @@ def test_connect_error_raises_apierror_unreachable():
         _client(handler).request("GET", "/api/tasks")
     assert ei.value.status_code is None  # transport failure, not an HTTP status
     assert "unreachable" in ei.value.message.lower()
+
+
+def test_an_agents_shell_names_its_chat(monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-jarvis-chat-session"))
+        return httpx.Response(200, json={})
+
+    _client(handler).request("GET", "/api/society/agents")
+    monkeypatch.setenv("JARVIS_CHAT_SESSION", "society:ada")
+    _client(handler).request("GET", "/api/society/agents")
+    assert seen == [None, "society:ada"]

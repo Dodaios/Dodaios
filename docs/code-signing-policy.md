@@ -62,9 +62,13 @@ All team members use multi-factor authentication for GitHub and SignPath.
 
 This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating
-it. Dodaios contacts a service only when you connect and use it, for
-example a model provider, a speech provider or a plugin you configured. Those
-services handle data under their own privacy policies. Details are in
+it. Dodaios sends your content to a service only when you connect and use it,
+for example a model provider, a speech provider or a plugin you configured. Those
+services handle data under their own privacy policies. Two requests to GitHub
+start on their own and carry none of your content: while its window is open,
+Dodaios asks for the newest release to offer the update, and the first desktop
+start downloads the Electron runtime its window uses
+(`DODAIOS_NO_AUTO_ELECTRON=1` in the environment prevents that one). Details are in
 [Privacy and Local Data](product/privacy-safety-and-support/privacy-and-local-data.md).
 
 ## Report a problem
