@@ -145,3 +145,30 @@ async def test_ask_seat_is_none_when_building_the_seat_raises(monkeypatch) -> No
 
     monkeypatch.setattr(brain, "_instantiate", boom)
     assert await brain.ask_seat(SEAT, "s", "p") is None
+
+
+@pytest.mark.parametrize(
+    ("signed_in", "expected"),
+    [
+        (["claude-cli"], "claude-api"),
+        (["codex"], "openai-codex"),
+        (["antigravity"], ""),
+        (["grok-build"], ""),
+        (["opencode"], ""),
+        (["ollama"], "ollama"),
+        (["antigravity", "opencode", "codex", "ollama"], "openai-codex"),
+    ],
+)
+def test_a_self_built_routine_gets_a_seat_that_can_ask(
+    monkeypatch: pytest.MonkeyPatch, signed_in: list[str], expected: str
+) -> None:
+    """Its run may only look, so a seat that cannot ask would refuse every run."""
+    from dodaios.agent_chat.permissions import society_mode_supported
+    from dodaios.agent_chat.service import resolve_runner
+
+    seats = [brain.Seat(name, None, "subscription") for name in signed_in]
+    monkeypatch.setattr(brain, "seats", lambda _config: seats)
+    provider = brain.provider_for_runs(object())
+    assert provider == expected
+    if provider:
+        assert society_mode_supported(resolve_runner(provider, surface="society"), "ask")

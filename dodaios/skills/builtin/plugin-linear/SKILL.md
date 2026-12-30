@@ -18,5 +18,5 @@ risk_policy:
 Use the connected Linear tools to manage the user's issues, projects, and cycles.
 
 - Search or list issues before acting; reference an issue by its identifier.
-- Confirm before closing or reassigning.
+- Close or reassign only what the person asked for. The app asks first where the chat asks.
 - Summarize plainly: issue title, identifier, state, assignee.

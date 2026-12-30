@@ -45,9 +45,15 @@ _CODE = set(
 )
 _TEXT = {".md", ".mdx", ".json", ".toml", ".yml", ".yaml", ".xml", ".txt", ".cmake", ".svg"}
 _PRIVATE_NAME = re.compile(
-    r"(?i)(?:^|[._ -])(?:env|auth|keys?|wallet|keychain|keyring|credentials?|secrets?|tokens?|"
-    r"private|login|vault|passwd|netrc|service[ _-]?account|cookies?|settings\.local)(?:$|[._ -])"
+    r"(?i)(?:^|[._ -])(?:env|auth|(?:api)?keys?|wallet|keychain|keyring|credentials?|secrets?|"
+    r"tokens?|private|login|vault|passwords?|passwd|pwd|netrc|service[ _-]?account|cookies?|"
+    r"id[ _-](?:rsa|dsa|ecdsa|ed25519)|settings\.local)(?:$|[._ -])"
 )
+# A source file that is called nothing else holds the values themselves.
+_PRIVATE_SOURCE = re.compile(
+    r"(?i)^(?:credentials?|secrets?|passwords?|passwd|(?:api|private)[ _-]?keys?)\.\w+$"
+)
+_WORDS = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)")
 
 _SENSITIVE = (
     r"[\w.-]*(?:api[ _-]?key|secret|passw(?:or)?d|passphrase|pwd|token|credential|bearer|cookie|"
@@ -107,7 +113,8 @@ def file_name(path: str) -> str:
         or name.endswith((".", " "))
         or suffix not in _CODE | _TEXT
         # Source code named after a login page is fine. Data files are not.
-        or (suffix not in _CODE and _PRIVATE_NAME.search(name))
+        or (suffix not in _CODE and _PRIVATE_NAME.search(_WORDS.sub("_", name)))
+        or _PRIVATE_SOURCE.match(name)
     ):
         return ""
     return name

@@ -40,7 +40,7 @@ import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
 import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
-import { compactTitle, isThreadTitlePending, projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
+import { compactTitle, isThreadTitlePending, projectIdFor, startingSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
 import { IdeEmptyState } from "../IdeEmptyState";
@@ -217,16 +217,10 @@ export function ThreadView({ onScreen, column }: {
     if (!isDraft) return;
     setCheckout("current");
     setBase("");
-    // Never picked here yet: the seat of the newest thread is the last choice made.
-    const store = chatStore.getState();
-    const cli = new Set((store.catalog?.providers ?? []).filter((row) => row.agent || row.harness).map((row) => row.id));
-    const newest = [...store.sessions].filter((row) => cli.has(row.provider)).sort((x, y) => y.created_ms - x.created_ms)[0];
-    const seat = rememberedSeat() ?? (newest
-      ? { provider: newest.provider, model: newest.model, effort: newest.effort, permissionMode: newest.permission_mode }
-      : null);
     const draftNow = chatStore.getState().draft;
-    if (seat && (seat.provider !== draftNow.provider || seat.model !== draftNow.model
-      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode)) {
+    const seat = startingSeat(chatStore.getState());
+    if (seat.provider !== draftNow.provider || seat.model !== draftNow.model
+      || seat.effort !== draftNow.effort || seat.permissionMode !== draftNow.permissionMode) {
       void chatStore.getState().setDraft(seat);
     }
   }, [isDraft, selection.projectId, sessions.length > 0, Boolean(catalog)]);

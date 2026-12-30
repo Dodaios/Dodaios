@@ -117,6 +117,16 @@ Resolution order (highest first): explicit `--url` / `--key` → `DODAIOSCTL_BAS
 / `DODAIOSCTL_CONTROL_KEY` env → saved profile (`dodaios auth login`) → the live
 session file → the local control key + default `127.0.0.1:47821`.
 
+A saved key goes only to its own server: the key of `dodaios auth login` to the
+address it was saved with, this machine's control key to this machine, and there
+to no program of another account that holds the port. With `--url` naming another
+server, pass its key (`DODAIOSCTL_CONTROL_KEY`), or none is sent.
+
+The key opens no route that copies, stores or deletes a login or key of yours
+(`AT_THE_WINDOW` in `dodaios/app_actions/route_classes.py`): the vault, the
+credential section, a browser import and a login for another computer answer only
+at the app's window, also to your own terminal.
+
 **Environment variables: set either prefix.** Every variable the CLI and the app
 read may be written as `DODAIOS_…` or `JARVIS_…`: `DODAIOSCTL_BASE_URL` or
 `JARVISCTL_BASE_URL`, `DODAIOS_CLI_ASSUME_YES` or `JARVIS_CLI_ASSUME_YES`,
@@ -132,8 +142,8 @@ the app starts reads `JARVIS_…`.
 ssh -L 47821:127.0.0.1:47821 <host>
 ```
 
-Or save a remote profile (the key is read from a hidden prompt — never an inline
-argument that would land in shell history):
+Or save a remote profile (without `--key` the key is read from a hidden prompt, so it
+does not land in the shell's history):
 
 ```bash
 dodaios auth login --url https://dodaios.example:47821
@@ -159,12 +169,14 @@ echo '{"session_id": "this_chat"}' | dodaios actions run <action-id> --params -
 ```
 
 `actions` runs through the app's permission gate: the person's choice per action,
-the risk tier, the log. `dodaios api` does not ask that gate. In a coding thread
-the app sets `JARVIS_CHAT_SESSION` and `JARVIS_APP_TOOLS_URL` for the agent's CLI;
-an action that asks first then waits for that thread's approval card, and
-`this_chat` names the thread. Anywhere else no card can be answered, so `run`
-needs `--yes`. The assistant's own CLI tool cannot use this group; it has the
-same two tools itself.
+the action's class ([risky-actions.md](risky-actions.md)), the log. `dodaios api` does
+not ask that gate. In a coding thread the app sets `JARVIS_TURN_KEY` and
+`JARVIS_APP_TOOLS_URL` for the agent's CLI. The key names the thread, opens these two
+tools alone and ends with the turn; an action that asks first waits for that thread's
+approval card, and `this_chat` names the thread. Anywhere else no card can be answered,
+so `run` needs `--yes`. Without such a key no program of the assistant or another agent
+gets an answer, also not one that calls the app's tool server itself: the assistant has the
+same two tools, a team agent has none on purpose.
 
 ## Installing from the marketplace
 
@@ -190,7 +202,7 @@ The same install is reachable by just asking for it — "install the skill
 three-bullet-brief" — because both the browse and the install are Command-Registry
 entries (`marketplace-browse`, `marketplace-install`), so the assistant can look
 the name up and then install it. Installing pulls somebody else's published
-content onto your machine, so that path asks you to confirm out loud first.
+content onto your machine, so outside Bypass that path asks you to confirm first.
 
 ## Local models from the terminal
 
@@ -213,7 +225,7 @@ dodaios local-models options suggest qwen3:32b     # an advisory profile for thi
 dodaios local-models catalog search "vision" --capability vision
 dodaios local-models catalog tags qwen3
 dodaios local-models catalog recommended
-dodaios local-models hf enable on                   # off by default; nothing calls huggingface.co until then
+dodaios local-models hf enable on                   # off by default; browsing only, speech models may still load from there
 dodaios local-models hf search "llama 3.1 gguf"
 dodaios local-models hf files bartowski Llama-3.1-8B-Instruct-GGUF
 dodaios local-models hf pull bartowski Llama-3.1-8B-Instruct-GGUF --quant Q4_K_M
@@ -285,34 +297,117 @@ the genuinely consequential:
 - **Destructive** actions — every `DELETE`, plus `config set`, `missions dispatch`,
   `telephony outbound`, `local-models models unload` and `local-models server
   stop` — refuse unless you pass `--yes` (or set
-  `DODAIOS_CLI_ASSUME_YES=1`). A prompt is not an accepted substitute.
+  `DODAIOS_CLI_ASSUME_YES=1`). A prompt is not an accepted substitute. The one
+  exception is `local-models options clear`: it removes an option profile you
+  can set again.
 - **Desktop restart is UI-only.** Control/API clients, including
   `dodaios system restart`, cannot restart the app even with `--yes --force`;
   the maintainer must click Restart in the desktop UI. This preserves live
   Agentic-IDE terminals and makes human presence explicit.
 - `--dry-run` on any command prints the exact request (method, path, body, whether
   auth is attached) and sends nothing — the safe way to inspect before acting.
-- Secrets are never accepted as inline arguments; they are read from a hidden
-  prompt or stdin and stored in the OS credential store.
-- **Assistant CLI access boundaries.** When the assistant invokes a CLI through
-  its CLI tool (`dodaios/clis/tool.py::CliTool`), it sets
-  `DODAIOS_CLI_CALLER=assistant` (`ASSISTANT_CALLER_ENV` in
-  `dodaios/cli_ctl/client.py`) in the child environment. Under that marker,
-  `JarvisClient` normalizes the path (`route_path()`) and refuses every route
+- A secret is read from a hidden prompt, or from stdin (`auth login --key -`), and stored
+  in the OS credential store. `--key` and `--token` also take it on the line itself; there it
+  stays in the shell's history, and other programs of your account can see it while the
+  command runs.
+- **Assistant CLI access boundaries.** Whatever the app starts for the assistant or
+  another agent carries `JARVIS_CLI_CALLER=assistant` (`as_assistant` in
+  `dodaios/cli_ctl/client.py`) in its environment and hands it on: its CLI tool
+  (`dodaios/clis/tool.py::CliTool`), `run_shell`, `society_shell`, `RunCommand`,
+  a workflow's shell step an agent wrote, mission workers, an MCP
+  server, a program an agent debugs in the IDE, a hook of a repository that its commit or new
+  worktree runs, and a coding CLI on an agent's seat, in a thread an agent or the app opened
+  or in a terminal an agent opened. The CLI
+  also reads what the programs above it were started with, up to the app itself
+  (`JARVIS_APP_PID`), so a script that drops the marker or the name of the agent's chat
+  (`JARVIS_CHAT_SESSION`) does not lose it. For work that came from outside
+  `JARVIS_WORK_FROM_OUTSIDE` stands beside the marker, and what the program starts keeps
+  those limits, a thread or a terminal it copies too
+  ([`docs/risky-actions.md`](risky-actions.md)). The app looks for itself as
+  well: for a change, a WebSocket, and a read it keeps or the person blocked, it finds the program at
+  the other end of the connection (`dodaios/core/calling_program.py`) and judges the request
+  as if the CLI had sent it, whatever sent it and whatever it says. It remembers by process
+  id and start time what it told each program it started for an agent, as long as that runs:
+  a program that takes the place of the shell there, or drops the marker there, stays that
+  agent's on every system. A connection from another address of this computer is looked at
+  like one from `127.0.0.1`. On Linux a program can hide even from its own account which
+  connections are its own, as `sudo` does: the app then looks which programs of an agent hide
+  and could have made this one, by the account and the control group it was made in. The two
+  processes that hold the app's terminals and the turns of its threads
+  (`dodaios/terminal/pty_host.py`, `dodaios/agent_chat/turn_host.py`) look the same way who
+  connects, and take no program of an agent. The files with the token they are reached with
+  count as secrets of the app, like the file with the control key. Under that marker,
+  `JarvisClient` normalizes the path (`route_path()`) and refuses every operation
   excluded by `dodaios/app_actions/catalog.py::is_excluded` before a request
   is sent: it raises an `ApiError` with status 403 and the message that only
   the person can do this, so the control key cannot bypass the app-action
-  boundary. Excluded routes include credentials, secrets, and auth endpoints,
-  `/api/control/*`, `/api/self-mod*`, `/api/app-actions*`, `/api/brain/switch`,
+  boundary. The CLI's own two reads stay open: is the server there
+  (`/api/control/auth/probe`) and its API schema. Excluded routes include
+  credentials, secrets, and auth endpoints, `/api/control/*`, `/api/self-mod*`, `/api/app-actions*`, `/api/brain/switch`,
   `/api/mission-billing*`, `*/capacity-decision`,
-  `/api/self-build/(settings|pause)`, `/api/trust/resume-everything`,
-  `/api/onboarding/accept-terms`, and the person's learning locks
+  `/api/self-build/(settings|pause)`, the person's learning locks
   (`/api/self-improvement/locks*`, see
-  [`docs/self-improvement.md`](self-improvement.md)). Under the same marker,
-  `dodaios/cli_ctl/dynamic.py::build_api_group` builds no command for an
-  excluded or `x-jarvis-exclude` operation, so `dodaios api` neither lists nor
-  runs one. The person's
-  own terminal (without `DODAIOS_CLI_CALLER=assistant`) is unchanged.
+  [`docs/self-improvement.md`](self-improvement.md)), lifting the owner's stop,
+  and what has a tool of its own that asks outside Bypass: starting an
+  MCP server, a marketplace install, switching on a skill. The WebSockets on which the
+  person types, speaks or clicks are excluded as well (the app's terminals, voice and calls, the
+  live browser, the window's own: `PERSONS_SOCKETS` in `dodaios/app_actions/route_classes.py`);
+  one that only shows what the assistant may read stays open. The app then judges
+  the call again by the route it chose
+  (`dodaios/ui/web/control_auth.py::keep_from_assistant`): it answers 403 for
+  every operation kept by `catalog.py::is_kept`, which adds the operations marked
+  `x-jarvis-exclude` and those whose request carries a credential field (editing
+  a skill's text, adding a connector, a token or password), and for an action the
+  person blocked. `dodaios api` neither lists nor runs a kept operation. An
+  operation that asks the person first ([`docs/risky-actions.md`](risky-actions.md))
+  is refused there too outside Bypass, because a command cannot ask:
+  `run-app-action` does, and an action the person set to "allow" runs. The marker says
+  `assistant-bypass` in Bypass, where nothing asks, so it runs. A mission belongs to no chat:
+  there the app's mode counts, as it is when a step starts, except for work that asks anyway
+  and a mission of a team agent. The deny list of the CLI
+  catalog (`dodaios/clis/catalog/seed_catalog.json`) is no question and holds in Bypass too:
+  the connected tool never runs a command that cancels, deletes, dispatches, reruns,
+  restarts, kills or places a call. `run-app-action` does. The marker says
+  `assistant-allowed` for a shell line that is such a call or request itself
+  (`dodaios contacts delete ...`, `curl -X POST ...`), because the person was asked about
+  the line: it runs, and what it starts in the app (a workflow) goes on asking. Where the
+  programs above differ, the strictest marker counts. A shell line that takes the marker
+  off the app's command line, or talks to the app's address itself (`curl`, code), asks
+  outside Bypass as well, and is refused in every mode when what it reaches is the person's alone
+  (`dodaios/safety/app_calls.py`). The person's own terminal, the coding CLIs in it, their
+  own coding threads and a workflow they wrote carry no marker and are unchanged. Two turns of
+  such a thread do: one whose message an agent wrote, in the thread's top mode, and one that
+  work from outside ordered. A terminal an agent opened stays the assistant's, also when the
+  person types there: what asks first is refused unless the terminal itself stands in Bypass.
+  A plain shell has no mode of its own and goes by the chat that opened it. A browser that an
+  agent's shell was the first to start carries the marker as well: the app's page has no live
+  connection there until that browser is closed and the person opens it.
+
+  Limits. The app's own tool server (`/api/control/mcp/`) takes a chat's name as it is sent,
+  because an agent's own tools call there: whoever holds the control key and names a chat
+  gets that chat's tools, in its mode. Behind the process that holds the turns, a program that
+  names no chat counts as an unknown client there.
+  Whoever the app does not recognise counts as the person, and the process that holds
+  the terminals and the one that holds the turns take it like the app itself. That goes for a
+  program that was started without the marker and whose own parent has ended, because nothing
+  leads from it to the shell any more, and for a file handed to `at` or `cron`. It goes for a
+  program that hides on Linux while one of the person's hides under the same account in the
+  same control group, and on macOS for one under another account (`sudo`). Those two processes
+  refuse such a program, any other that the system does not name for the connection, and one
+  they cannot read to the end while they look, unless what they cannot read belongs to another
+  account or to the system; only on a system that lists no connections at all, as they find
+  when they start, do they look at nobody. After a restart the
+  app still knows what runs in its terminals and coding threads. Of any other program that is
+  left from before it sees what that program and those above it show: nothing for a shell
+  without the marker, and nothing for the system's own programs on macOS (`/bin/sh`). A
+  program that has closed its connection before the app looks is refused, except on macOS;
+  those two processes refuse it on every system, and one that ends or lets go of the
+  connection while they look as well. A
+  terminal process that an earlier version of the app started looks at nobody; it goes on until
+  its last terminal is closed. An app that an agent started on the person's settings gets no
+  terminals from a process that was already there; a restart in the app gives them back. A
+  copy of the app that an agent started itself, on settings and data of its own, lets every
+  program in, so that the agent can test it.
 
 ## Driving Dodaios from a Claude Code / Codex session
 

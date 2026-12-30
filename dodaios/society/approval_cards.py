@@ -22,6 +22,8 @@ __all__ = ["BLOCKED_KIND", "NOTICE_KIND", "close_card", "note_blocked", "open_ca
 log = logging.getLogger(__name__)
 
 NOTICE_KIND: Final[str] = "approval_request"
+#: How much of ``detail`` a card carries. A longer one says how much is missing.
+DETAIL_CHARS: Final[int] = 12_000
 #: A card for an action that never runs (``action_policy.Severity.BLOCK``).
 BLOCKED_KIND: Final[str] = "action_blocked"
 
@@ -38,6 +40,7 @@ async def open_card(
     browser: bool = False,
     severity: str = "ask",
     kind: str = "",
+    announce: bool = True,
 ) -> None:
     """Post the card and, when the person is elsewhere, the desktop notification.
 
@@ -47,8 +50,11 @@ async def open_card(
     person's own language ("May I click "Cancel subscription" on ...?").
     ``severity`` is ``ask`` or ``confirm`` (money and accounts, asked in every
     mode: the card says so) and ``kind`` what the step does (``buy``, ``send``).
+    ``announce`` is off for background work: it shows its card and interrupts nobody.
     Posting never fails the work: the browser panel still shows the ask.
     """
+    if len(detail) > DETAIL_CHARS:
+        detail = f"{detail[:DETAIL_CHARS]}\n… ({len(detail) - DETAIL_CHARS} more characters)"
     try:
         await runtime.post_chat_notice(
             agent,
@@ -58,7 +64,7 @@ async def open_card(
                 "approval_id": approval_id,
                 "text": what[:500],
                 "where": where[:200],
-                "detail": detail[:500],
+                "detail": detail,
                 "label": label[:160],
                 "browser": browser,
                 "severity": severity,
@@ -68,6 +74,8 @@ async def open_card(
         )
     except Exception:  # noqa: BLE001 — the panel and the queue still show the ask
         log.warning("approval card: not posted for %s", approval_id, exc_info=True)
+    if not announce:
+        return
     try:
         from dodaios.notify.notifier import current_notifier
         from dodaios.notify.reminders import notification_language, phrase

@@ -91,8 +91,9 @@ request, merge queue, and again on the push of the same commit).
 
 | Stage | What it does | Script |
 | --- | --- | --- |
-| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
-| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, bash 3.2; on a pull request also no new German, documentation that follows the code and unrelated history, and the Folio mutation check `folio-mutants` when Folio or its harness changed, about 3 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
+| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on; the Folio lane follows the mutation check's `WATCHED` list alone, so a pipeline change turns it on only when that list names the file. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
+| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, git calls, bash 3.2; on a pull request also no new German, documentation that follows the code and unrelated history, about 3 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. The Folio mutation check runs in a job of its own (next row); `run_gates.py` without `--skip folio-mutants` still runs it, as locally. | `scripts/ci/run_gates.py` |
+| `folio-mutants (1..4)` | The Folio mutation check (`docs/folio-verification.md`) when the Folio lane is on: a change to a file its `WATCHED` list names, the nightly or a full manual run. Every mutant is planted in exactly one of four shards, split by name (`--shard I/4`); each shard first proves the harness deterministic and its own guarding tests green on the unmutated copy, then fails on any mutant it does not kill. In `static gates` the check took 600 to 776 s of the job's 20 minutes with about 180 mutants; here each shard has 20 minutes of its own, more than one mutant's limit in the check (15 minutes). The CI gate requires the job whenever the lane is on: a red or cancelled shard fails it, and so does the job skipped. | `scripts/ci/folio_mutation_check.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
@@ -233,6 +234,12 @@ lowers the baseline by hand, because `ratchet-baselines.yml` does not run this g
 `tests/unit/ci/test_core_imports_nothing_higher.py` fails on any import of a higher
 package from core. To fix a violation, move the shared name down into the lower
 layer, or let the lower layer publish an event that the higher one subscribes to.
+
+`git-calls` (`check_git_calls.py`) keeps the programs that a folder's own git config names
+from starting. Product code runs git through `passive_git` in `dodaios/core/git_safe.py`;
+every other start of git needs its function in `ALLOWED` in the script, with the reason.
+There is no baseline and no `--update`, and an entry whose function starts no git any more
+fails too.
 
 ### Code split out of a file
 
@@ -658,10 +665,21 @@ A release happens **only** when the maintainer asks for one.
   lost write access fails here, before a version is computed; the first cut
   of v4.2.0 failed on exactly that), main's `CI gate`, and the version and
   notes the cut would write, shown in the run summary.
+  The `audit` job beside it runs the dependency audit (next entry).
   `gh workflow run release-cut.yml -f bump=minor -f dry_run=true` runs only
-  the preflight. It does not check the signing keys, which no run on main may
+  these two. The preflight does not check the signing keys, which no run on main may
   read (see **Release environments**); the signing jobs check them on the tag,
   and a publisher that stops leaves the release a draft.
+* **Dependency audit.** `scripts/ci/audit_requirements.py` runs
+  `pip-audit --strict` over `requirements.txt` and blocks on every known
+  vulnerability. The signing workflow runs it on the tag; the cut runs it
+  first, because a finding on the tag strands the version (v7.4.0 stopped on
+  Pillow and pypdf advisories published after the last green release). An
+  advisory without a fixed release passes only under an entry in
+  `osv-scanner.toml` beside the lock, with a reason and an `ignoreUntil` date.
+  The entry stops counting on that date, as soon as the advisory lists a fixed
+  release, or when the product starts to use the code it was accepted as not
+  using (`MUST_STAY_UNUSED` in the script).
 * **`release-gate.yml`** is the first job of `release.yml` (PyPI),
   `desktop-installers.yml` and `sign-installer.yml`. It admits a tag only
   when tag, versions and CHANGELOG agree, the commit is on main, and
@@ -907,7 +925,8 @@ CodeQL's default setup, and none is part of the required `CI gate`:
   weekly. It reports and never blocks. Every tracked hash-pinned lock is on
   its list (`tests/unit/ci/test_security_scan_scope.py`), the browser helper's
   two included; exceptions sit beside the lock they belong to, in an
-  `osv-scanner.toml` that gives each one its reason and an end date.
+  `osv-scanner.toml` that gives each one its reason and an end date. The one
+  for `requirements.txt` also counts in the release audit (section 3).
 * **OpenSSF Scorecard** publishes a weekly repository security score.
 
 ### Frontend bundle

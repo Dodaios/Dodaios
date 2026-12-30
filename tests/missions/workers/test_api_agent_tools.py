@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -585,3 +586,177 @@ async def test_posix_assignment_failure_never_opens_target_gate(tmp_path: Path) 
     assert err is True
     assert "assignment failed" in out.lower()
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("program", "args"),
+    [
+        ("python3.12", ["-c", "print(1)"]),
+        ("python", ["-Sc", "print(1)"]),
+        ("python", ["-W", "ignore", "-cprint(1)"]),
+        ("node", ["--eval=1"]),
+        ("node", ["--require", "./x.js", "-pe", "1"]),
+        ("perl", ["-we", "1"]),
+        ("timeout", ["5", "sh", "-c", "true"]),
+        ("nohup", ["sh", "-c", "true"]),
+        ("uv", ["run", "python", "-c", "1"]),
+        ("uv", ["run", "sh", "-c", "true"]),
+        ("npm", ["--offline", "exec", "-c", "true"]),
+        ("npm", ["--prefix", "web", "x", "vite"]),
+        ("pnpm", ["dlx", "vite"]),
+        ("git", ["ls-remote", "--upload-pack=true;", "."]),
+        ("git", ["ls-remote", "--upload-p=true;", "."]),
+        ("git", ["clone", "ext::sh -c true", "x"]),
+        ("git", ["rebase", "-x", "true", "HEAD~1"]),
+        ("git", ["grep", "-Otrue", "x"]),
+        ("git", ["submodule", "foreach", "true"]),
+        ("dd", ["if={outside}", "of=copy"]),
+        ("make", ["PREFIX={outside_dir}", "install"]),
+        ("sort", ["-T{outside_dir}", "a.txt"]),
+        ("curl", ["-T{outside}", "http://localhost:9/"]),
+        ("osascript", ["-e", "beep"]),
+        ("deno", ["eval", "1"]),
+        ("tar", ["-cf", "copy", "-C{outside_dir}", "outside.txt"]),
+        ("tar", ["-xf{outside}"]),
+        ("make", ["-C../x"]),
+        ("tar", ["-xvzf{outside}"]),
+        ("tar", ["-xzvUf{outside}"]),
+        ("tar", ["-C/", "-xf", "a.tar"]),
+        ("tar", ["-xC//", "-f", "a.tar"]),
+        ("docker", ["run", "-itv/:/h", "image"]),
+        ("curl", ["-sSLo{outside}", "http://localhost/a"]),
+        ("docker", ["run", "-v/:/h", "img"]),
+    ],
+)
+def test_command_policy_refuses_other_spellings(
+    tmp_path: Path, program: str, args: list[str]
+) -> None:
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    argv = [a.replace("{outside}", str(outside)).replace("{outside_dir}", str(tmp_path))
+            for a in args]
+    with pytest.raises((aat.CommandPolicyError, aat.WorktreeEscapeError)):
+        aat._validated_command(program, argv, worktree=worktree)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "python -m pytest -c pytest.ini tests",
+        "python script.py -c config.json",
+        "python -Werror -m unittest discover",
+        "node -r ./setup.js index.js -p 3000",
+        "npm --prefix web run build",
+        "npm run exec-tests",
+        "yarn test",
+        "uv run pytest -q",
+        "git clone --recurse-submodules https://example.com/a.git sub",
+        "git diff --no-ext-diff --exclude-standard",
+        "git push -u origin feature",
+        "git grep --extended-regexp foo",
+        "make PREFIX=build install",
+        "sed -n s/a/b/ a.txt",
+        'grep -rn "href=/" src',
+        "tar -xzf in.tgz -C out",
+        "cut -d/ -f2 a.txt",
+        "sort -t/ -k2 a.txt",
+        "awk -F/ '{print $2}' a.txt",
+        "curl -d next=/dashboard http://localhost:3000/login",
+        "python script.py base=/api",
+        "git grep -n foreach src",
+        "grep -rn href=/about src",
+        "poetry add bash",
+        "pip install -rrequirements/dev.txt",
+        "pip install -ihttps://example.com/simple x",
+        "python -m pytest -ctests/pytest.ini",
+        "make -Csub/dir test",
+        "pytest -ka/b",
+        "rg -e..x src",
+        "tar -xfdist/app.tar",
+        "sed -es/a/b/ a.txt",
+        "docker run -e A=/x img",
+        "docker run -vdata:/data img",
+        "sed -es/:/-/ a.txt",
+        "pip install -rconf/dev",
+    ],
+)
+def test_command_policy_keeps_ordinary_work(tmp_path: Path, line: str) -> None:
+    program, *args = shlex.split(line)
+    assert aat._validated_command(program, args, worktree=tmp_path) == (program, tuple(args))
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.parametrize(
+    ("output", "own", "then", "answer"),
+    [
+        ("subprocess.DEVNULL", "process_group=0", "", ("done", False)),
+        # A child that holds the output keeps the command open.
+        ("None", "process_group=0", "", ("Command timed out after 5s", True)),
+        # Its own session: found only below its parent, which still runs.
+        (
+            "subprocess.DEVNULL",
+            "start_new_session=True",
+            "child.wait()",
+            ("Command timed out after 5s", True),
+        ),
+    ],
+    ids=["finished", "timed-out", "own-session"],
+)
+async def test_command_reaps_a_child_that_left_its_process_group(
+    tmp_path: Path, output: str, own: str, then: str, answer: tuple[str, bool]
+) -> None:
+    psutil = pytest.importorskip("psutil")
+    # process_group=0 is what coreutils `timeout` and shell job control do.
+    (tmp_path / "leader.py").write_text(
+        "import subprocess\nfrom pathlib import Path\n"
+        f"child = subprocess.Popen(['sleep', '60'], {own}, "
+        f"stdout={output}, stderr={output})\n"
+        f"Path('child.pid').write_text(str(child.pid))\nprint('done')\n{then}\n",
+        encoding="utf-8",
+    )
+    call = {"program": "python", "args": ["leader.py"], "timeout_s": 5}
+    got = await asyncio.wait_for(
+        execute_worker_tool_async("RunCommand", call, worktree=tmp_path), timeout=20
+    )
+    await asyncio.sleep(0.3)
+    try:
+        child = psutil.Process(int((tmp_path / "child.pid").read_text()))
+        running = child.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        running = False
+    if running:
+        child.kill()
+    assert not running, "the child outlived its command"
+    assert got == answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX launcher")
+async def test_a_command_never_writes_over_what_an_earlier_one_left(tmp_path: Path) -> None:
+    runtime, victim = tmp_path / "rt", tmp_path / "mine.txt"
+    victim.write_text("mine", encoding="utf-8")
+    (tmp_path / "ok.py").write_text("print('ok')", encoding="utf-8")
+    call = {"program": "python", "args": ["ok.py"]}
+    for _ in range(2):
+        out, err = await execute_worker_tool_async(
+            "RunCommand", call, worktree=tmp_path, runtime_dir=runtime
+        )
+        assert (out, err) == ("ok", False)
+        for script in (runtime / "posix-launch").glob("*.sh"):
+            script.unlink()
+            script.symlink_to(victim)
+    assert victim.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["a\x00b", "loop/x"])
+async def test_an_unusable_path_is_a_tool_error_the_model_can_correct(
+    tmp_path: Path, path: str
+) -> None:
+    if sys.platform != "win32":
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    _out, err = await execute_worker_tool_async("Read", {"file_path": path}, worktree=tmp_path)
+    assert err is True

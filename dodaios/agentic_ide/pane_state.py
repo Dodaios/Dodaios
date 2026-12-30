@@ -175,6 +175,9 @@ class Terminal:
     model: str = ""
     effort: str = ""
     permission_mode: str = ""
+    #: What its programs tell the app about who they work for, when an agent opened the pane
+    #: (``pane_launch.opened_for``). Empty for the person's own.
+    told: dict[str, str] = field(default_factory=dict)
     #: When `apply_picks` last changed each of the three (epoch seconds), so
     #: the timeline can tell a pick the chat just typed in from the older
     #: value the CLI's record still carries until its next reply.
@@ -698,6 +701,7 @@ class Terminal:
             model=self.model,
             effort=self.effort,
             permission_mode=self.permission_mode,
+            told=self.told,
             folder=self.folder,
             branch=self.branch,
             fork_from=self.fork_from,

@@ -67,6 +67,10 @@ def _validate_prompt_slot(template: str) -> None:
             "Use {prompt} only once as a command argument, "
             "or omit it to read the message on stdin."
         )
+    try:
+        custom_clis.check_prompt_slot(template)
+    except custom_clis.CustomCliError as exc:  # stored before the wizard checked for it
+        raise CliUnavailable(str(exc)) from exc
 
 
 def plan_custom_cli(

@@ -22,14 +22,17 @@ reads "Build it", and the list of settled runs is the "History".
 
 Folio also learns from its own work, by counting: it keeps a record of how
 its runs ended, rests a source of proposals that keeps being turned down,
-sets itself goals that can be measured, and starts next the kind of work it
-knows least about. See "What Folio learns from its own work" below.
+sets itself goals that can be measured, and starts next what an open goal
+needs, else the kind of work it learns the most from, one start in five by
+lot. See "What Folio learns from its own work" below.
 
 ## Nothing runs before the first visit
 
 Until the person opened the Folio page once and confirmed which projects it
-looks after, Folio makes no git call, no GitHub read and no model call. Opening
-the page reads the IDE's project library and shows every project with a switch.
+looks after, Folio makes no GitHub read and no model call; a scan or an idea
+asked for before that is refused. Opening the page reads the IDE's project
+library, with a few local git calls per project, and shows every project with a
+switch.
 
 ## Which projects
 
@@ -59,10 +62,10 @@ Set per project. Every project starts in mode 1.
 In modes 2 and 3 a proposal still waits for the person's seal when it is above
 the project's level (below), estimated as large, typed in by the person (so
 they see the objection first), taken from team talk, from a source that is
-rested (below), or when the project has no test command yet and
-the proposal is not the one that sets one up. Folio starts at most four runs a
-day per project by itself, and one run at a time. Which of the free proposals
-starts is described under "Which run starts next".
+rested (below), of a kind of work that rests (below), or when the project has
+no test command yet and the proposal is not the one that sets one up. Folio
+starts at most four runs a day per project by itself, and one run at a time.
+Which of the free proposals starts is described under "Which run starts next".
 
 ### Nothing merges unseen (modes 1 and 2)
 
@@ -74,8 +77,26 @@ approval. This also holds for a pull request the coding agent opened by itself
 because the repository's own instructions told it to land its work: Folio
 finds it by its branch, also while the agent is still working, adopts it and
 holds it; a draft the agent opened is marked ready for review once the work is
-checked. The person merges it in the IDE's Pull request tab, which its row opens;
-an approval through `POST /api/folio/runs/{id}/approve` merges it once its checks pass.
+checked. An agent that landed its work from a branch of its own names the pull
+request in its closing text. Folio adopts that one only when the person's
+account opened it during the run, in this repository and not from a fork, with
+a commit made during the run; the judge reads the files of its commits as well.
+Folio also switches auto-merge off on every other open pull request of the
+account that holds a commit made in the run's worktree, whatever its branch is
+called and whether or not the agent named it, and names it in the run's journal.
+It looks on every pass while the agent works and once more when the run ends.
+
+A pull request the text names that was not made in the run's worktree is left
+alone, and a run without a change of its own is declined. When the person's
+account opened that one during the run, the journal says that nobody holds it
+back. In mode 3 it says the same of any other pull request of the run's commits.
+
+The person merges it in the IDE's Pull request tab, which its row opens; an
+approval through `POST /api/folio/runs/{id}/approve` merges it once its checks
+pass. An approval covers the commit the page showed when it was given. When another one follows (a fix for a
+failing check, a change the person asked for, a push by somebody else), Folio
+holds the pull request again, writes that down, shows the new files and waits
+for a new approval. While it cannot read the new commit, it takes none.
 A repository rule that merges every open pull request by itself (a bot that
 enqueues all of them, for example) is outside this hold: switch such a
 project to a local review or exclude Folio's `dodaios/` branches from the rule.
@@ -94,6 +115,15 @@ of them, and words the result as one of five outcomes:
 | pending | a check waits to start, was cancelled or is stale, or the checks ran on an older commit than the head |
 | none | the pull request has no check at all |
 
+A project has CI of its own when the commit the run started from holds a GitHub
+workflow, or when a check once ran on the pull request. A project Folio cannot
+tell about counts as one that has CI. The configuration of another CI service
+(`judge.CI_FILES`) may be left over from years ago. With nothing but that, mode 3
+does not merge by itself while no check has started, and the page says so. The
+person's approval merges the change; only when GitHub shows checks on the base
+branch does it wait for one here, at most until fifteen minutes after the pull
+request was opened.
+
 Only *passing* counts as a pass. A failing check goes back to the coding agent
 as a follow-up order. An approval while the checks are not passing waits, and
 the pull request is merged on a later pass once they pass.
@@ -102,10 +132,18 @@ the pull request is merged on a later pass once they pass.
 
 A merge is asked for only when the checks on the pull request's head passed.
 A project without CI of its own has no checks to wait for: there the change is
-merged on its local proof once fifteen minutes showed that no check comes. A
-project that has CI never merges on absent checks. When a branch protection
-rule refuses it (a required review, for example), the refusal is written on
-the page and the pull request waits. Folio never uses an administrator bypass.
+merged on its local proof once fifteen minutes showed that no check comes. That
+proof is the project's test command, passed on this computer on that very commit
+(in a project without one, a check the agent named). Without it, because the
+suite takes too long here for example, the pull request waits for the person's
+approval, and so does a local branch. Mode 3 never merges on absent checks in a
+project that has CI, and neither does a pull
+request the agent landed itself, because no local proof covers it. Commits that
+came after the judge are judged by their files before the merge. When a branch
+protection rule refuses it (a required review, for example), the refusal is
+written on the page and the pull request waits. Folio never uses an
+administrator bypass: GitHub would let an administrator's plain merge call past
+a rule, so Folio asks first and sends no call while a rule blocks it.
 
 ### Projects that are not on GitHub
 
@@ -114,8 +152,9 @@ gets the same review without a host: the change stays on a local branch
 `dodaios/<topic>-<id>` in its own worktree, the page shows the file list and
 the unified diff (`GET /api/folio/runs/{id}/diff`), and an approval merges the
 branch into the default branch with a merge commit. The checkout that holds
-the default branch must have no uncommitted changes; otherwise the merge is
-refused with that reason and nothing is touched.
+the default branch must have no uncommitted changes, and the branch must still
+be at the commit the page shows; otherwise the merge is refused with that
+reason and nothing is touched.
 
 ## Where proposals come from
 
@@ -156,14 +195,16 @@ refused with that reason and nothing is touched.
   step also reads the newest messages that name the project (one search call a
   day per project, with the person's own permissions). They are other people's
   words: an idea the model says came from them has the source `signal` and
-  always waits for the person's seal, in every mode. The messages are not
-  stored.
+  always waits for the person's seal, in every mode. A later round without
+  team talk is not shown what came from it. The messages are not stored: an
+  answer that quotes one is dropped.
 - **The person**: an idea typed into the page. The same model call writes the
   objection before the person seals it.
 
 A finding is proposed once (`dedupe`); at most eight proposals wait per
-project. Text from outside (an issue's body) is data: it reaches the coding
-agent in a fenced block, and a stranger's issue alone never starts anything.
+project. Text from outside (an issue's title and body) is data: it reaches the
+coding agent in a fenced block, and a stranger's issue alone never starts
+anything, whatever label an issue form or a bot put on it.
 A prompt states the goal and how success is recognised, not the steps.
 
 ## Looking after the coding agent
@@ -218,14 +259,16 @@ as it was.
 ## Judge and critic
 
 The judge (`checks.py`) is Python and the agent cannot talk past it: nothing
-protected was touched (CI config, deployment, secrets, instruction files); the
-stored checks of the area pass; the repository's own test command, read before
-the run, passes; the commands the agent names as `CHECK:` lines pass when run
-again. Where CI runs the test suite on the pull request and one of those
+protected was touched (CI config, deployment, secrets, instruction files; moved
+and oddly named files count); the stored checks of the area pass; the
+repository's own test command, read before the run, passes; the commands the
+agent names as `CHECK:` lines pass when run again. Where CI runs the test suite on the pull request and one of those
 scoped checks covered the change, the full suite is not run on the person's
 computer as well: CI runs it, and mode 3 merges only when CI is green. A suite
 that does not finish in twenty minutes is remembered as too slow for a local
-run and left to CI from then on.
+run and left to CI from then on, where there is one. What is pushed or merged is the commit the
+judge saw: a check that commits sends the work back. A protected file the agent
+took back leaves the history too (its commits are made into one).
 
 The critic (`critic.py`) is one model call that sees the goal and the diff,
 not the agent's account of it, and looks for real defects: a goal not met, a
@@ -248,18 +291,24 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
-| `runs` | branch, thread, checks, critic verdict, pull request |
+| `runs` | branch, thread, checks, critic verdict, pull request; `explored` when the run was drawn by lot |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `decisions` | every run Folio chose by itself: what it could have chosen, everything the choice read then, why it chose, whether by lot, and how the run ended (`decisions.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
 check becomes active, whichever run named it first: every later change in that
 folder is judged with it first. A stored command runs without a shell, only
-when it starts with a known test or lint runner and holds no shell syntax. A
+when it starts with a known test or lint runner, asks it for a test, a lint, a
+type check or a build, and holds no shell syntax. What a runner may be asked
+for is a list in `checks.py`: an install, a publish, another program or an
+option that names one is not on it, and neither is a path that leads out of the
+project; such a line is skipped, and the run's notes say so. `uv run` gets a fresh environment from the lock file, never the
+project's `.venv`, and `npx` uses only what the project has, also with `-y`. A
 check that keeps failing is archived: the failure that puts its failures 3
 above its passes archives it.
 
@@ -324,10 +373,24 @@ rejected, failed, declined, and the median number of follow-up orders.
 **Learning progress** of a cell compares how many of its last 4 settled runs
 were merged unchanged with the 4 before. With fewer than 8 settled runs the
 answer is "too few runs to say", with the number of runs. Every number on the
-page is "x of n".
+page is "x of n". The choice of the next run reads the same counts in either
+direction, a fall like a rise, and with fewer than 8 runs compares the newest
+half of them with the half before.
 
-A cell is **mastered** once 4 of its last 5 settled runs were merged
-unchanged (and it has 5).
+A cell is **mastered** while 4 of its last 5 settled runs were merged
+unchanged, the newest of them too (and it has 5). A cell that was mastered
+just before one of its last 5 settled runs and is not mastered now is
+**losing ground**: its clean merges fell short of that rule (fewer than 4 of
+the last 5, or not the newest), and the choice of the next run prefers it
+again.
+
+A cell whose last 6 settled runs hold no clean merge (`CELL_REST_AFTER`)
+**rests**, like a source: for 14 days from the newest of them Folio starts
+none of its proposals by itself. They still show, and the person can seal
+them; a clean merge ends the rest at once. Six: a kind of work that merges
+one time in five at first and better with every run fails six times in a
+row about one time in twenty, and a kind that never merges is let go after
+six tries instead of being tried again and again.
 
 Per **source** of proposals (issue, scout, idea, team talk, the person) the
 record counts what was proposed, started, declined by the agent, discarded by
@@ -399,9 +462,10 @@ started"), and when one of them last changed. Its detail has every count
 while it rests, since when, why and until when.
 
 "Losing ground" and "resting" are shown only when the backend reports them
-for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
-not send `standing` yet, so today those two states never appear; the page
-works neither out by itself.
+for a cell, as `standing: "losing"` or `standing: "resting"` (`Cell.standing`
+in `record.py`; `""` otherwise). The two never hold at once: a rest takes six
+runs without a clean merge, losing ground a clean one among the five before
+the newest. The page works neither out by itself.
 
 ### A source rests
 
@@ -482,23 +546,121 @@ metric over the window so far or at the end). A goal from a `folio.db` written
 before this reads with the fields empty; the file is migrated in one step when
 it is opened and loses nothing.
 
-A goal changes nothing by itself. It is a measurement Folio commits to before
-the runs happen.
+A goal is a measurement Folio commits to before the runs happen. What it
+changes is the choice of the next run: a proposal that counts toward an open
+goal of its project starts first (below).
 
 ### Which run starts next (`choice.py`)
 
-What the person sealed always starts first. Among the proposals Folio may
-start by itself, it prefers the kind of work it knows least about:
+What the person sealed always starts first. Folio starts by itself only what
+it may: nothing from a rested source, nothing of a resting kind of work,
+nothing above the project's level. Among those it chooses:
 
-1. nothing from a rested source;
-2. a mastered cell is skipped while any other choice exists;
-3. the cell with the fewest settled runs first;
-4. among equals, the cell whose outcome is the least certain: the share of
-   clean merges nearest to one half;
-5. then the order it always had: the project, the source, the oldest first.
+1. **By lot**, one start in five (`LOT_ONE_IN`): each of them equally likely,
+   so that no kind of work is left out for good, also one the order below
+   would never reach. The run is marked `explored` and its journal says it was
+   drawn. The lot is seeded with the number of runs Folio has opened, so the
+   same record draws the same way; with a single proposal nothing is drawn.
+2. Otherwise a proposal that **counts toward an open goal** of its project
+   goes first: a level goal counts the runs at its level, a source goal the
+   proposals of its source, a goal for fewer follow-up orders every run.
+3. Among those (or among all, when none counts toward a goal), the kind of
+   work Folio **learns the most from**, by where it stands:
+   1. *new*: tried fewer than 2 times (`TRY_FIRST`), the fewest runs first;
+   2. *losing ground* (see the record);
+   3. *due*: mastered, and no run of it ended for 12 days (`LOOK_AGAIN_MS`). A
+      skill left alone can slip, and only a run shows it. The one left alone
+      the longest first;
+   4. *learning*: by a score of three parts added up, the highest first. Its
+      learning progress in either direction, as a share of the runs compared:
+      the clean merges among its newest 4 runs minus those among the 4 before
+      (the newest half against the half before while it has fewer than 8),
+      without its sign, divided by those 4 (or the half). A change of 2 among
+      4 runs is 0.5, one of 2 among 2 runs is 1. Plus a doubt of 1 divided by
+      the square root of its runs (`DOUBT`): 0.71 after 2 runs, 0.5 after 4,
+      0.35 after 8. Plus 0.5 for every 12 days since its newest run ended
+      (`WAIT_WEIGHT`), so a slow one is not left alone for good. Of two with
+      as many runs, a change of 1 among 2 runs (0.5) goes before a wait of 6
+      days (0.25) and after one of 18 days (0.75);
+   5. *mastered*: the one left alone the longest first;
+   6. *flat*: its record moves too little to learn from. Every run of it was
+      declined, or it has 10 runs or more (`FLAT_AFTER`), is not mastered, and
+      the clean merges of its newest 4 runs differ from those of the 4 before
+      by fewer than 2 (`FLAT_GAIN`), up or down: a fall of 2 or more keeps it
+      *learning* like a rise. The one with the largest share of its runs
+      merged unchanged first. While anything else may start, it starts only
+      by lot, or when it counts toward an open goal (2.) and nothing else that
+      does stands higher.
+4. Then the order it always had: the project, the source, the oldest first.
 
 The first line of every run's journal says why it was started ("Chosen
-because no run of this kind of work has finished here yet.").
+because no run of this kind of work has finished here yet.", "Drawn by lot
+among the 3 proposals that may start by themselves right now: ...", "Chosen
+because it counts toward the open goal to reach level 2."). A reason compares
+only with the proposals that may start by themselves right now, and only with
+those of another kind of work: another proposal of the same kind has the same
+record and is no rival. When a rival stands as high (as far up the list above,
+and nothing there puts one of the two first), or every proposal is of one
+kind, the old order decided, and the journal says so; of a kind of work no run
+of which has finished yet it says that instead. For a kind of work still being
+learned it names the part of the score that made the difference against the
+runner-up still being learned, and only while that part is also the highest of
+every such rival: its record moves the most, it has the fewest finished runs,
+or it waited the longest. The only kind still being learned that may start
+says so; otherwise the three parts are named together. What these numbers do
+on a simulated project, against the lot and the old order:
+[folio-verification.md](folio-verification.md).
+
+### The decision log (`decisions.py`)
+
+Every run Folio starts by itself, the ones drawn by lot among them, leaves one
+decision in `decisions` with everything the choice above read and gave:
+
+- the moment of the choice (the waits, a skill due again and a rest are read
+  against it), the proposal chosen and the reason its journal gives with the
+  numbers in it (`lot`, `goal_level`, `learning_waited`, ...), and whether it
+  was drawn by lot, as its run is marked `explored`;
+- every proposal Folio could have started at that moment, in the order the
+  rule was given them, with its project's place, its kind of work, its size
+  and when it was proposed, and the record of that kind of work as counts: how
+  many of its settled runs ended each way, how its newest 10 ended in order,
+  and when the newest ended. That is all the rule reads of a record: the counts
+  give its runs, its clean merges and whether every run was declined; the
+  newest 10 give the two spans its progress compares, mastered, losing ground
+  and a rest;
+- the open goals the rule was given (their kind and subject say what counts
+  toward them);
+- the number the lot was seeded with: how many runs Folio had opened before.
+
+Once the run has ended, the next pass attaches how, whatever has become of its
+project since (switched off, gone, quiet or blocked): merged as built,
+corrected, closed, failed or declined; a run that was stopped or held is
+written down as stopped, which is no end, since its proposal is offered again.
+What the person sealed is not Folio's choice and leaves no decision. The log
+holds ids, kinds of work, counts and times, never a title, prompt or note. A
+choice writes one row and drops its project's oldest beyond the newest 500, so
+the table stays the same size however long Folio runs. A `folio.db` from
+before the log gains the table the first time a pass uses it and loses nothing.
+
+A **replay** gives a choice rule every stored decision as it was and counts
+how often the rule picks what was picked and, where it agrees and the run has
+ended, how those runs ended, as "x of n"; below 10 runs of known end it says
+it has too few to go by. The decisions drawn by lot are counted apart: only
+there was the run picked without any rule, every proposal equally likely, so
+only there can the runs a rule agrees with show without bias how that rule's
+runs would end. A rule agrees with a draw among k proposals one time in k, so
+in the lot's part each of those runs counts k times: its counts stand for
+every decision of the lot, and a decision with few alternatives weighs no more
+than its share. That holds only while the rule's pick does not depend on the
+draw. Folio's own rule draws its lot with the stored seed (`Decision.seed`),
+so it, or any rule with a lot seeded the same, would draw the logged lot again
+and agree with every draw. So a replay judges the choice a rule makes without
+a lot: what it agrees with and how those runs ended are counted with the seed
+withheld, and whether the rule, given the seed, picks what was picked is
+counted apart (`same`). Folio's own rule, replayed on what the log stored,
+makes every choice again with the same reason, given the seed, and picks the
+same on every decision it did not draw by lot without it (`tests/folio_world`,
+#2347).
 
 ## The capability map (`capabilities.py`)
 
@@ -684,9 +846,10 @@ per decision record).
 ## Who may do what
 
 The choice of projects, the mode, a seal, an approval and switching the loop
-back on need the person at the app's window. An agent with the control key can
-read the page, add an idea, ask for changes and pause the loop; it cannot
-approve its own work.
+back on need the person at the app's window. An agent that presents the control
+key can read the page, add an idea, ask for changes and pause the loop; it cannot
+approve its own work. This holds for an agent that follows its instructions: a
+program that signs in like a browser is not told apart from the person.
 
 A charter is the person's word about a project. Writing its lines, confirming
 it and discarding what waits need the person at the app's window, like a seal.
@@ -702,23 +865,24 @@ force for nothing.
   lines are not checked for instruction-like wording either; the person reads
   every line before it counts.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
-  days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
-  lesson and nothing else.
+  days, 4 of 5, 6 without a clean merge, one start in five, the goal targets)
+  are fixed in code; a missed goal leaves a lesson and nothing else. The
+  choice's numbers were set against a simulated project, not measured on real
+  ones.
 - A goal's prediction is stored and shown, but not yet scored: nothing compares
   predictions with results over many goals.
 - No setting switches a single source off. A `source` goal is given up when
   its project is switched off or its source leaves the list Folio answers for.
-- A goal does not steer anything by itself. What acts on the record is the
-  choice of the next run, the rest of a source, and the lessons a later
+- A goal steers only the choice of the next run. What acts on the record is
+  that choice, the rests of sources and kinds of work, and the lessons a later
   coding agent and the idea step read. The scouts are plain Python and do not
   read lessons: a scout that proposes badly is rested, not improved.
 - No proof of improvement beyond the counts shown. "Getting better" compares
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
   changed project).
-- The choice of the next run is a fixed order, not a measured learning
-  progress: it prefers what has few runs and an uncertain outcome. It does not
-  yet prefer the cell where the record is improving fastest.
+- The decision log is written and can be replayed, but nothing replays it on
+  its own and the page does not show it: no other rule is judged on it yet.
 
 ## Tests
 

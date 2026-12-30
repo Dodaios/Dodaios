@@ -15,6 +15,7 @@ False positives on "delete unused imports" must NOT trigger.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
@@ -30,12 +31,25 @@ class DestructiveDetection(BaseModel):
     target_hint: str  # "what gets destroyed" hint extracted from the pattern
 
 
+# The words of one command: up to the end of the clause or line it stands in.
+_GAP = r"(?:[ \t]|\\\n)+"  # a backslash carries a command on to the next line
+_TALK = r"(?:hook|options?|that|which)\b"  # "a git push hook that rejects -f"
+_WORDS = (
+    rf"(?:{_GAP}(?!(?:and|then|und|dann|y|e)\b|{_TALK})[^\s;|&,]+){{0,9}}?{_GAP}"  # i18n-allow
+)
+# "rm supports -r on Windows" is a sentence, "rm build -r" and "rm ./a -r now" are commands.
+_A_SENTENCE = (
+    rf"(?:{_GAP}[a-z]+){{1,3}}{_GAP}-\w+{_GAP}"
+    r"(?!(?:and|then|now|please|und|dann|bitte|y|e)\b)[a-z]+(?:\s|$)"  # i18n-allow
+)
+
 # (pattern_id, regex, target_extraction_group)
 DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "rm_rf",
         re.compile(
-            r"\brm\s+-rf?\s+(?P<target>[/~\.\w\-./\\$:]+)",
+            rf"\brm(?!{_A_SENTENCE})(?=\s+-r|{_WORDS}-(?:\w*r|-recursive))"
+            r"(?:\s+-[\w=-]+){0,9}\s+(?P<target>[^\s-]\S*)",
             re.IGNORECASE,
         ),
         "target",
@@ -43,7 +57,7 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "powershell_remove_recurse",
         re.compile(
-            r"\bRemove-Item\s+(?:-Force\s+)?-Recurse\s+(?P<target>[\w\-./\\:$]+)",
+            r"\bRemove-Item\b(?=[^\n;|]{0,300}\s-r)(?:\s+-\w+)*\s+(?P<target>[^\s;|]+)",
             re.IGNORECASE,
         ),
         "target",
@@ -51,7 +65,7 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "drop_table",
         re.compile(
-            r"\bdrop\s+(?P<target>(table|database|schema|index)\s+\w+)",
+            r"\bdrop\s+(?P<target>(table|database|schema|index)\s+[\"'`\[]?\w+)",
             re.IGNORECASE,
         ),
         "target",
@@ -59,7 +73,7 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "truncate_table",
         re.compile(
-            r"\btruncate\s+table\s+(?P<target>\w+)",
+            r"\btruncate\s+table\s+[\"'`\[]?(?P<target>\w+)",
             re.IGNORECASE,
         ),
         "target",
@@ -67,7 +81,12 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "git_force_push",
         re.compile(
-            r"\bgit\s+push\s+(?:--force|-f)(?:\s+(?P<target>[\w./-]+))?",
+            rf"\bgit(?:{_GAP}-\S+(?:{_GAP}[^\s-]\S*)?){{0,3}}\s+push\b"
+            rf"(?=(?:(?!\s{_TALK})[^\n;|&]){{0,300}}\s--force|\s+-f|{_WORDS}(?:-\w*f|\+\w))"
+            r"(?P<target>[^\n;|&]*)"
+            # As an instruction, not as a topic ("document our force-push policy").
+            r"|(?:^|[.,;:!]\s*|\b(?:and|then|please|und|dann|bitte|y|e)\s+)"  # i18n-allow
+            r"force[- ]push\s+(?!notif|setting|polic|option|alert|message|up\b)\S+",
             re.IGNORECASE,
         ),
         "target",
@@ -83,7 +102,7 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     (
         "git_clean_force",
         re.compile(
-            r"\bgit\s+clean\s+-f[dx]*(?:\s+(?P<target>[\w./-]+))?",
+            r"\bgit\s+clean\b(?=[^\n;|&]{0,300}\s(?:-\w*f|--force))(?P<target>[^\n;|&]*)",
             re.IGNORECASE,
         ),
         "target",
@@ -135,6 +154,9 @@ def is_destructive(prompt: str) -> tuple[bool, DestructiveDetection | None]:
     """
     if not prompt:
         return (False, None)
+    prompt = "".join(
+        char for char in unicodedata.normalize("NFKC", prompt) if unicodedata.category(char) != "Cf"
+    )
     for pattern_id, regex, target_group in DESTRUCTIVE_PATTERNS:
         match = regex.search(prompt)
         if match is None:

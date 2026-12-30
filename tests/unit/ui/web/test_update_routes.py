@@ -576,6 +576,8 @@ def test_windows_managed_update_reports_post_restart_failure(
     def run(cmd, **kwargs):
         nonlocal revision
         assert kwargs["creationflags"] & 0x08000000
+        if cmd[-2:] == ["rev-parse", "HEAD"]:  # still the release it was staged on
+            return SimpleNamespace(returncode=0, stdout="a" * 40 + "\n")
         if cmd[:3] == ["git", "reset", "--hard"]:
             revision = cmd[-1]
             failed = revision == target and stage == "checkout"
@@ -589,6 +591,7 @@ def test_windows_managed_update_reports_post_restart_failure(
 
     with monkeypatch.context() as windows:
         windows.setattr(relauncher.sys, "platform", "win32")
+        windows.setattr(relauncher, "NO_WINDOW_CREATIONFLAGS", 0x08000000)
         windows.setattr(relauncher.subprocess, "run", run)
         windows.setattr(relauncher, "update_log_path", lambda: tmp_path / "update-install.log")
         windows.setattr(

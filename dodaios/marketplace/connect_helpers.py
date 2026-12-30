@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from dodaios.marketplace.auth import AuthHandler, PkceLoopbackConfig
-    from dodaios.marketplace.catalog import OAuthPkceLoopbackAuth
+    from dodaios.marketplace.catalog import OAuthPkceLoopbackAuth, PluginSpec
     from dodaios.marketplace.token_store import TokenStore
 
 log = logging.getLogger(__name__)
@@ -56,12 +56,11 @@ _OAUTH_CLIENT_FAMILY: dict[str, str] = {
 }
 
 
-def oauth_client_family(plugin_id: str) -> str | None:
-    """Return the BYO-OAuth-client secret family for a plugin, or ``None``.
+def shipped_oauth_spec(plugin_id: str) -> PluginSpec | None:
+    """The package's own entry when the plugin signs in exactly as it was shipped.
 
-    Shared secrets belong only to package-owned identities and exact OAuth
-    endpoints. Community metadata and custom endpoints cannot claim a family.
-    The connect, refresh and grant-sharing paths use this same boundary.
+    ``None`` for a community or uploaded plugin and for a built-in one whose
+    OAuth endpoints were edited.
     """
     try:
         from dodaios.marketplace.catalog_data import load_catalog, load_seed_catalog
@@ -85,9 +84,20 @@ def oauth_client_family(plugin_id: str) -> str | None:
         if getattr(spec.auth, field, None) != getattr(trusted.auth, field, None):
             return None
     family = trusted.oauth_client_family or _OAUTH_CLIENT_FAMILY.get(plugin_id)
-    if spec.oauth_client_family not in (None, family):
+    return trusted if spec.oauth_client_family in (None, family) else None
+
+
+def oauth_client_family(plugin_id: str) -> str | None:
+    """Return the BYO-OAuth-client secret family for a plugin, or ``None``.
+
+    Shared secrets belong only to package-owned identities and exact OAuth
+    endpoints. Community metadata and custom endpoints cannot claim a family.
+    The connect, refresh and grant-sharing paths use this same boundary.
+    """
+    trusted = shipped_oauth_spec(plugin_id)
+    if trusted is None:
         return None
-    return family
+    return trusted.oauth_client_family or _OAUTH_CLIENT_FAMILY.get(plugin_id)
 
 
 def is_placeholder_client_id(value: str | None) -> bool:

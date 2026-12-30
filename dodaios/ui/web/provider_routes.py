@@ -38,6 +38,7 @@ from dodaios.brain.gateway_models import gateway_model
 from dodaios.brain.model_catalog import ModelInfo, catalog_spec, classify_model
 from dodaios.codex_auth import CodexAuthService
 from dodaios.core import config as cfg_mod
+from dodaios.core.credential_file import unreadable_copy, why_not_deleted, why_not_saved
 from dodaios.core.events import SecretConfigured
 from dodaios.core.model_selection import GATEWAY_DEFAULTS
 from dodaios.core.swr_cache import SwrCache
@@ -2853,7 +2854,8 @@ class BaseUrlResponse(BaseModel):
     default_base_url: str | None
 
 
-@router.put("/providers/{provider_id}/base-url")
+# The saved key and every prompt go to this address from then on.
+@router.put("/providers/{provider_id}/base-url", openapi_extra={"x-jarvis-dangerous": True})
 async def set_provider_base_url(
     provider_id: str, body: BaseUrlBody, request: Request,
 ) -> BaseUrlResponse:
@@ -2876,10 +2878,9 @@ async def set_provider_base_url(
     cleaned = (body.base_url or "").strip()
     if cleaned:
         if not cleaned.lower().startswith(("http://", "https://")):
-            raise HTTPException(
-                status_code=422,
-                detail="The server URL must start with http:// or https://.",
-            )
+            raise HTTPException(422, "The server URL must start with http:// or https://.")
+        if "@" in cleaned.split("/")[2] and provider_id not in cfg_mod.KEYLESS_SERVERS:
+            raise HTTPException(422, "Save the login in the key field, not in the server URL.")
         # OpenAI-base cards (default ends in /v1) are stored as the client
         # base. Stripping /v1 would send chat to the server root.
         keeps_openai_base = (spec.default_base_url or "").rstrip("/").endswith("/v1")
@@ -4337,7 +4338,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
         }
     for slot in plan.writes:
         if not cfg_mod.set_secret(slot, value):
-            raise HTTPException(status_code=500, detail="Keyring write failed")
+            raise HTTPException(500, why_not_saved("Keyring write failed"))
     for slot in plan.deletes:
         if not cfg_mod.delete_secret(slot, env_fallback=_SECRET_ENV_FALLBACKS.get(slot)):
             # The new key IS saved; a leftover scoped copy only means one
@@ -4369,14 +4370,13 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key]):
-        raise HTTPException(
-            status_code=500,
-            detail="Credential deletion could not be verified.",
-        )
+    verified = cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key])
+    copy = None if verified else unreadable_copy(key)
     await _emit(request, SecretConfigured(key=key, action="delete"))
     _invalidate_section_health_state(request)
-    return {"ok": True, "key": key}
+    if not verified and copy is None:
+        raise HTTPException(500, why_not_deleted(key, "Credential deletion could not be verified."))
+    return {"ok": True, "key": key} | ({"unreadable_copy": copy} if copy else {})
 
 
 # Maps apply_provider_switch error kinds to HTTP statuses. Route-level concern:

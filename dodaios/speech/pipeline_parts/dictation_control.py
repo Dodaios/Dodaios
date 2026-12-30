@@ -1043,14 +1043,24 @@ class DictationControlMixin(_HostBase):
 
         For the callers outside a live dictation (reading a kept recording
         again, a voice note from the phone). It reads through the same
-        recognizers, in the same way, as a dictation does.
+        recognizers, in the same way, as a dictation does. Without one the voice
+        provider reads, unless the person chose an on-device recognizer and that
+        provider would send the recording away: it was built for a missing engine.
         """
         try:
-            if not self._dictation_resolution().recognizers:
-                return None
+            found = bool(self._dictation_resolution().recognizers)
         except Exception as exc:  # noqa: BLE001 — the voice provider can still read
             _pl.log.warning("Dictation recognizers could not be resolved: %s", exc)
-            return getattr(self, "_utterance_stt", None)
+            found = False
+        if not found:
+            from dodaios.plugins.stt import provider_runs_on_device
+
+            voice = getattr(self, "_utterance_stt", None)
+            chosen = getattr(getattr(getattr(self, "_config", None), "stt", None), "provider", "")
+            reads_with = str(getattr(voice, "name", "") or "")
+            if provider_runs_on_device(chosen) and not provider_runs_on_device(reads_with):
+                return None
+            return voice
         from dodaios.dictation.take import RecordingReader
 
         return RecordingReader(

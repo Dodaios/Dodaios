@@ -57,7 +57,7 @@ export function ThreadVoiceButton({ prepareDraft, onDialing, onSessionCreated }:
       if (!id) {
         const cwd = await prepareDraft();
         if (cwd === null || chat.getState().activeSessionId) return;
-        const session = await createAgentChatSession(draftSessionInput({ ...chat.getState().draft, cwd }, "agent"));
+        const session = await createAgentChatSession(draftSessionInput({ ...chat.getState().draft, cwd }, "agent", agent));
         onSessionCreated?.(session);
         id = session.session_id;
         chat.getState().openSession(id);

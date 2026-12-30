@@ -615,7 +615,8 @@ detached through `dodaios.desktop_shell.relauncher.spawn_detached`: on Windows w
 without breakaway when a parent job forbids it), on macOS and Linux with
 `start_new_session`. It owns the ConPTY / POSIX PTYs and their kill-on-close
 containers (Job Object / process group), listens on 127.0.0.1 with a random
-token handed over in the environment, and exits after 60 s with no terminal
+token handed over in the environment, takes no program of an agent
+([`dodaios-cli.md`](dodaios-cli.md)), and exits after 60 s with no terminal
 and no client. Where the probe fails, or the host cannot start, the registry
 keeps the in-process pool: terminals work as before and die with the app. A
 headless `python:3.11-slim` without `ptyprocess` reports the same missing-PTY

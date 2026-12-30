@@ -219,7 +219,7 @@ def _git_standup_telegram() -> WorkflowDef:
         steps=(
             ShellCmdStep(
                 label="Fetch latest commits",
-                command="git log --since=24.hours --pretty=format:%h_%s",
+                command="git log --since=24.hours --format=%h_%s",
                 timeout_s=10.0,
                 max_output_chars=4000,
             ),

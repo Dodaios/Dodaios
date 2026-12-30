@@ -1180,3 +1180,81 @@ def test_use_mcp_base_overrides_every_runner_mcp_config(monkeypatch: pytest.Monk
         assert dodaios_harness.endpoint() == "http://127.0.0.1:47821/api/control/mcp/"
     finally:
         runtime_refs._reset_for_tests()
+
+
+@pytest.mark.parametrize(
+    ("mode", "stance", "runs"),
+    [("ask", "ask", 1), ("plan", "plan", 0), ("ask", "plan", 0)],  # last: a review, a meeting
+)
+async def test_a_reattached_plan_turn_may_only_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, stance: str, runs: int
+) -> None:
+    """Plan stays read-only in the process that carries its turn on after a restart."""
+    import mcp.types as types
+
+    from dodaios.agent_chat import tool_context
+    from dodaios.agent_chat.service import _Running
+    from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
+    from dodaios.core import tool_read_only
+    from dodaios.core.config import SafetyConfig
+    from dodaios.mcp import dodaios_tools_server as tools_server
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+    from tests.fakes.fake_permission_tool import FakePermissionTool
+
+    monkeypatch.setattr(tool_read_only, "_sessions", {})  # a new process knows no chat yet
+    bus = EventBus()
+    tool = FakePermissionTool("monitor")  # not a declared read
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    gateway = BrainSupervisorToolGateway(
+        SimpleNamespace(_tool_executor=executor, _tools={tool.name: tool}, _config=None)
+    )
+    previous = runtime_refs.get_supervisor_tool_gateway()
+    runtime_refs.set_supervisor_tool_gateway(gateway)
+    store = AgentChatStore(":memory:")
+    service = AgentChatService(store, bus=lambda: bus)
+    session = store.create_session(
+        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path),
+        surface="jarvis", permission_mode=mode,
+    )
+    called = asyncio.Event()
+
+    tools_open: list[bool] = []
+
+    async def cli_calls_a_tool(*_a: Any, **_k: Any) -> Any:
+        # The key in a project file of this turn (``control_key.turn_key``) still fits.
+        tools_open.append(tool_context.turn_runs(session.session_id, "t1"))
+        token = tools_server.CHAT_SESSION_REF.set(session.session_id)
+        try:
+            handler = tools_server.build_server().request_handlers[types.CallToolRequest]
+            params = types.CallToolRequestParams(name=tool.name, arguments={})
+            await handler(types.CallToolRequest(method="tools/call", params=params))
+        finally:
+            tools_server.CHAT_SESSION_REF.reset(token)
+            called.set()
+        raise RuntimeError("the turn itself is not under test")
+
+    monkeypatch.setattr(runner_cli, "_drive_cli", cli_calls_a_tool)
+    proc = SimpleNamespace(
+        meta={
+            "session_id": session.session_id, "turn_id": "t1", "surface": "jarvis",
+            "runner": "claude-cli", "shape": "claude", "cwd": str(tmp_path),
+            "started_at": time.time(), "identity": True, "stance": stance,
+            "turn_origin": {"user_text": "Look around", "direct_user": True,
+                            "trace_id": "", "span_id": "t1", "origin": "chat"},
+        },
+        kill=lambda: None, release=lambda: None, returncode=None,
+    )
+    run = _Running("t1", asyncio.Event())
+    service._running[session.session_id] = run
+    try:
+        service._resume_hosted_turn(session.session_id, run, proc)
+        await asyncio.wait_for(called.wait(), 10)
+        assert store.get_session(session.session_id).permission_mode == mode
+        assert len(tool.calls) == runs
+        assert tools_open == [True]
+        await asyncio.wait_for(run.task, 10)
+        assert tool_read_only.chat_is_read_only(session.session_id) is (mode == "plan")
+    finally:
+        await service.cancel_all()
+        store.close()
+        runtime_refs.set_supervisor_tool_gateway(previous)

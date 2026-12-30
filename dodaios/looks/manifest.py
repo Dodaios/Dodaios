@@ -27,6 +27,11 @@ RESERVED_IDS = frozenset({"orb", "none", "default"})
 _SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"
 _REL_PATH_RE = re.compile(rf"^(?:{_SEGMENT}/){{0,4}}{_SEGMENT}$")
 
+#: Names Windows opens as a device, whatever the extension.
+_WINDOWS_DEVICES = frozenset(
+    ["con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10))]
+)
+
 _VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 _SPDX_RE = re.compile(r"^[A-Za-z0-9.+-]{2,40}(?: (?:AND|OR) [A-Za-z0-9.+-]{2,40}){0,3}$")
 
@@ -184,7 +189,10 @@ def is_safe_rel_path(value: object) -> TypeGuard[str]:
     """True for a relative pack path such as ``assets/core.glb``."""
     if not isinstance(value, str) or not _REL_PATH_RE.match(value):
         return False
-    return all(part not in {".", ".."} for part in value.split("/"))
+    return not any(
+        part.endswith(".") or part.split(".")[0].lower() in _WINDOWS_DEVICES
+        for part in value.split("/")
+    )
 
 
 def suffix_of(rel_path: str) -> str:

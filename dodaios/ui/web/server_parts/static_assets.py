@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 import mimetypes
+import os
 import stat
 import threading
 from collections import OrderedDict
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +25,7 @@ try:
 except ImportError:
     _brotli = None  # type: ignore[assignment]
 
-from ..fast_bootstrap import ASSET_SUFFIXES
+from ..fast_bootstrap import ASSET_SUFFIXES, odd_static_name
 from ..spa_build import (
     build_is_complete,
     holding_page_html,
@@ -148,6 +150,21 @@ class _ImmutableAssets(StaticFiles):
             compressed = gzip.compress(raw, compresslevel=1)
         return compressed, _guess_asset_media_type(full_path)
 
+    def get_path(self, scope: Scope) -> str:
+        # Judged as requested: the answer below has this system's separators.
+        if odd_static_name(str(scope["path"])):
+            raise HTTPException(status_code=404)
+        return super().get_path(scope)
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        try:
+            return super().lookup_path(path)
+        except OSError as exc:
+            # No file has a name the system refuses. Windows calls one that is too long invalid.
+            if exc.errno not in (errno.ENAMETOOLONG, errno.EINVAL):
+                raise
+            return "", None
+
     async def get_response(self, path: str, scope: Scope) -> Response:
         method = str(scope.get("method", "GET")).upper()
         if method not in ("GET", "HEAD") or _request_header(scope, b"range"):
@@ -156,7 +173,10 @@ class _ImmutableAssets(StaticFiles):
                 resp.headers.setdefault("Cache-Control", _IMMUTABLE_CACHE_CONTROL)
             return resp
 
-        full_path_str, stat_result = await asyncio.to_thread(self.lookup_path, path)
+        try:
+            full_path_str, stat_result = await asyncio.to_thread(self.lookup_path, path)
+        except OSError:  # a file that cannot be read: the base class answers it
+            return await super().get_response(path, scope)
         if stat_result is None or not stat.S_ISREG(stat_result.st_mode):
             return await super().get_response(path, scope)
 

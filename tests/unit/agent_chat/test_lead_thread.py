@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -248,10 +249,11 @@ def test_learned_memories_appear_in_the_conversation(tmp_path: Path) -> None:
             society_runtime.set_current_runtime(previous)
         notices = [e for e in svc.store.list_events(sid) if e["kind"] == "notice"]
         assert notices[-1]["payload"]["kind"] == "memory_learned"
-        assert "Lisbon" in notices[-1]["payload"]["items"][0]["text"]
-        # The notice links back to the message the memory was learned from.
-        assert notices[-1]["payload"]["items"][0]["message_seq"] == 5
-        assert notices[-1]["payload"]["items"][0]["evidence"] == "wedding is in Lisbon"
+        # The notice names the memory and links back to the message it was learned from.
+        # It does not say it: a forget does not reach this copy.
+        [item] = notices[-1]["payload"]["items"]
+        assert item == {"op": "added", "id": receipts[0]["id"], "message_seq": 5}
+        assert "Lisbon" not in json.dumps(notices[-1]["payload"])
 
     asyncio.run(scenario())
 
@@ -500,7 +502,15 @@ def test_answer_in_lead_reports_why_there_is_no_answer(tmp_path: Path, monkeypat
             return ("notice", {**_SENT[1], "queue_id": queue_id, "turn_id": turn_id})
 
         cases = {
-            "error": [sent("qa", "ta"), ("turn_finished", {"turn_id": "ta", "status": "error"})],
+            "error": [
+                sent("qa", "ta"),
+                # A CLI hands the provider's error text over as the turn's answer.
+                ("assistant_text",
+                 {"turn_id": "ta", "text": "API Error: org acct-7731", "from_error": True}),
+                ("assistant_text", {"turn_id": "ta", "text": "401  org acct-7731"}),
+                ("turn_finished", {"turn_id": "ta", "status": "error", "error": "Refused",
+                                   "error_details": "exit 1: 401 org acct-7731"}),
+            ],
             "empty": [sent("qb", "tb"), ("turn_finished", {"turn_id": "tb", "status": "done"})],
             "not_sent": [
                 ("notice", {"kind": "message_dequeued", "queue_id": "qc", "status": "failed"})
@@ -522,6 +532,38 @@ def test_answer_in_lead_reports_why_there_is_no_answer(tmp_path: Path, monkeypat
         report = lead.LeadReport()
         await lead.answer_in_lead(svc, "hi", source="x", timeout_s=0.2, report=report)
         assert report.status == "timeout"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ("Your flight is LH123.", "A generated image could not be added to the chat."),
+        ("I fixed the error in login.py and all 14 tests pass.", "error"),
+        ("The request had a timeout of 5 s, now 30 s.", "timeout"),
+        ("Sent.", "codex exited with code 1. Last output: Sent."),
+    ],
+)
+def test_an_answer_that_was_complete_before_the_error_still_reaches_the_owner(
+    tmp_path: Path, monkeypatch, answer: str, error: str
+) -> None:
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        svc.store.save_chat_selection(ChatSelection("openai", "m", "low"))
+        svc.lead_session()
+        events = [
+            _SENT,
+            ("assistant_text", {"turn_id": "t1", "text": answer}),
+            ("turn_finished", {"turn_id": "t1", "status": "error", "error": error}),
+        ]
+        monkeypatch.setattr(
+            "dodaios.agent_chat.send_queue.send_or_queue",
+            _fake_queued_send(svc, False, events=events),
+        )
+        report = lead.LeadReport()
+        got = await lead.answer_in_lead(svc, "hi", source="x", timeout_s=5, report=report)
+        assert (got, report.status) == (answer, "error")
 
     asyncio.run(scenario())
 

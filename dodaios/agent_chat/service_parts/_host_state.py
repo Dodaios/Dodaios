@@ -34,6 +34,7 @@ class AgentChatHostState:
 
     _always_allowed: dict[str, set[str]]
     _approval_call: dict[str, tuple[str, dict[str, Any]]]
+    _bypass_may_answer: set[str]
     _approval_choice: dict[str, tuple[str, str, str]]
     _approval_edits: dict[str, dict[str, Any]]
     _approval_feedback: dict[str, str]
@@ -81,6 +82,12 @@ class AgentChatHostState:
         args: dict[str, Any],
         summary: str,
     ) -> str:
+        raise NotImplementedError
+
+    def _bypass_answers(self, session_id: str) -> bool:
+        raise NotImplementedError
+
+    def _settle_in_bypass(self, session_id: str) -> None:
         raise NotImplementedError
 
     async def _await_finishing(self, session_id: str) -> None:
@@ -152,6 +159,9 @@ class AgentChatHostState:
     ) -> None:
         raise NotImplementedError
 
+    def _stance_now(self, session_id: str) -> str:
+        raise NotImplementedError
+
     def _turn_prompt_lock(self) -> asyncio.Lock:
         raise NotImplementedError
 
@@ -176,6 +186,12 @@ class AgentChatHostState:
         raise NotImplementedError
 
     def pending_approvals(self, session_id: str) -> list[str]:
+        raise NotImplementedError
+
+    def turn_order(self, session_id: str, turn_id: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def taken_mid_turn(self, session_id: str) -> str | None:
         raise NotImplementedError
 
     def running_session_ids(self) -> list[str]:

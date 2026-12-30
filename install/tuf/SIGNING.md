@@ -7,11 +7,15 @@
 > ambiguous, the spec at <https://theupdateframework.io/specification/latest/>
 > is authoritative.
 >
-> **Status: design, not enforced.** No workflow re-signs these files and neither
-> `install-verify.sh` nor `install-verify.ps1` reads them. The second axis the
-> verifiers do enforce is the direct Ed25519 signature on each release file
-> (stages `[3/13]` and `[5/13]`). The committed targets, snapshot and timestamp
-> files expired in 2026.
+> **Status: a design draft that no client reads and nothing enforces.** Neither
+> `install-verify.sh` nor `install-verify.ps1` fetches this metadata, and no workflow
+> re-signs or publishes it. The committed targets, snapshot and timestamp files
+> expired in 2026, the timestamp first, on 2026-05-27. Nothing below stops an install
+> today: a release is judged by its signatures and its tag only
+> (`install/TRUST_ROOT.md`), and an older release that is still published installs. The
+> second axis the verifiers do enforce is the direct Ed25519 signature on each release
+> file (stages `[3/13]` and `[5/13]`). What follows describes how the four roles are
+> meant to work once a verifier checks them.
 
 ---
 
@@ -97,7 +101,7 @@ root, but with a deliberate division of labour:
    actual binary blobs (`install.sh`, `installer.py`, …) out-of-band via
    `cosign verify-blob`, gated by `.github/workflows/sign-installer.yml`.
 
-The verifier therefore demands **both**:
+A verifier built on this demands **both**:
 
 - a valid TUF metadata chain (root → timestamp → snapshot → targets → file
   hash + length match), signed by `offline_ceremony`; **AND**
@@ -185,7 +189,7 @@ Record: date, what changed (e.g. "offline-ceremony key rotated
 
 ---
 
-## 5. What each role protects against — threat coverage
+## 5. What each role is meant to protect against
 
 | Role | Attack defeated |
 |---|---|
@@ -194,15 +198,14 @@ Record: date, what changed (e.g. "offline-ceremony key rotated
 | `snapshot` | Mix-and-match attack. An attacker who serves `1.targets.json` (which lists, say, a known-vulnerable older `install.sh` that has since been yanked) cannot also serve a current `snapshot.json` — the snapshot pins which version of targets is current. |
 | `timestamp` | Freeze attack. An attacker who blocks the client from seeing new metadata so the client keeps trusting an old (now compromised) targets list. The 24-hour timestamp expiry caps the freeze window. |
 
-All four roles must validate. A client that finds an expired timestamp
-refuses to install. A client whose snapshot points at a targets version
-the targets file does not match refuses to install. A client whose
-targets file does not match the hash + length the client computed of the
-downloaded artifact refuses to install. Each layer fails closed.
+In a client that reads this metadata all four roles have to validate: an
+expired timestamp, a snapshot that points at another targets version, and a
+targets file that does not match the downloaded artifact each end the
+install. No client does so yet (see the status at the top).
 
 ---
 
-## 6. CI / release wiring (planned)
+## 6. CI / release wiring (planned, not built)
 
 The metadata files in this directory are committed at version 1 by
 `feat/wave2-tuf` (Wave 2 SA-4). A signing workflow that:
@@ -242,7 +245,8 @@ for name in ("targets", "snapshot", "timestamp"):
 PY
 ```
 
-All three lines must print `VALID`, with expiries in the future (targets ≤ 90 d,
-snapshot ≤ 7 d, timestamp ≤ 24 h from generation time). The committed targets,
-snapshot and timestamp files fail both: they were signed in May 2026, before the
-2026-07-03 key rotation, and have not been re-signed (§4.3).
+All three lines must print `VALID`. In a maintained set the expiries lie in the
+future (targets ≤ 90 d, snapshot ≤ 7 d, timestamp ≤ 24 h from generation time).
+The committed targets, snapshot and timestamp files fail both: they were signed in
+May 2026, before the 2026-07-03 key rotation, have expired and have not been
+re-signed (§4.3).

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -127,14 +127,30 @@ def _release_base_url(env: Mapping[str, str] | None = None) -> str:
 
 
 def _validated_release_url(base_url: str, filename: str) -> str:
-    """Build and validate a download URL (HTTPS or loopback HTTP for local tests)."""
-    url = f"{base_url.rstrip('/')}/{filename.lstrip('/')}"
+    """Build and validate a download URL."""
+    return _secure_url(f"{base_url.rstrip('/')}/{filename.lstrip('/')}")
+
+
+def _secure_url(url: str) -> str:
+    """``url`` when it is HTTPS (or loopback HTTP, for local tests); raises otherwise."""
     parsed = urlparse(url)
     if parsed.scheme == "https" and parsed.netloc:
         return url
     if parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}:
         return url
     raise RuntimeError(f"Refusing insecure Electron download URL: {url}")
+
+
+class _SecureRedirects(HTTPRedirectHandler):
+    """The checksums and the archive come from one place: over plain http, whoever
+    is on the way supplies both."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        return super().redirect_request(req, fp, code, msg, headers, _secure_url(newurl))
+
+
+def urlopen(req: Request, timeout: float) -> Any:
+    return build_opener(_SecureRedirects).open(req, timeout=timeout)
 
 
 def _parse_shasums256(text: str, asset_name: str) -> str:
@@ -324,7 +340,7 @@ def _download_file_with_sha256(url: str, dest: Path, key: str) -> str:
     req = Request(url, headers={"User-Agent": _USER_AGENT})  # noqa: S310 — validated URL
     hasher = hashlib.sha256()
     downloaded = 0
-    with urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp, dest.open("wb") as out:  # noqa: S310
+    with urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp, dest.open("wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         last_pct = 10
         while True:
@@ -376,7 +392,7 @@ def _download_official_electron_zip(
         error="",
     )
     req = Request(shasums_url, headers={"User-Agent": _USER_AGENT})  # noqa: S310
-    with urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310 — validated URL
+    with urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:
         shasums_text = resp.read().decode("utf-8", errors="replace")
     expected_sha = _parse_shasums256(shasums_text, asset_name)
 

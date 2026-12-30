@@ -16,7 +16,6 @@ rather than silently drifting from the TS layer.
 
 from __future__ import annotations
 
-import hmac
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -25,6 +24,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, field_validator
 
 from .constants import CALL_STATUSES, CallStatusLiteral
+from .security import constant_time_equals
 
 if TYPE_CHECKING:
     from .call import PhoneCall
@@ -71,7 +71,7 @@ class _PendingCall:
     secret: str
     from_number: str = ""
     to_number: str = ""
-    created_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=time.monotonic)
 
 
 class TelephonyManager:
@@ -111,15 +111,20 @@ class TelephonyManager:
         pending = self._pending.get(call_sid)
         if pending is None:
             return None
-        if not hmac.compare_digest(pending.secret, secret):
+        if not constant_time_equals(pending.secret, secret):
             return None
         return self._pending.pop(call_sid, None)
+
+    def expects_call(self) -> bool:
+        """Whether a call was announced whose media socket has yet to connect."""
+        self._evict_stale_pending()
+        return bool(self._pending)
 
     def peek_pending(self, call_sid: str) -> _PendingCall | None:
         return self._pending.get(call_sid)
 
     def _evict_stale_pending(self) -> None:
-        now = time.time()
+        now = time.monotonic()
         stale = [
             sid for sid, p in self._pending.items() if now - p.created_at > self._pending_ttl_s
         ]

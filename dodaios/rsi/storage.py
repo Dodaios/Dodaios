@@ -50,6 +50,21 @@ class Db:
     #: The schema version the file has.
     version: int = 0
     lock: threading.RLock = field(default_factory=threading.RLock)
+    path: Path | None = None
+    #: A reader kept :meth:`erase` from finishing: the next write tries again.
+    leftover: bool = False
+
+    def erase(self) -> None:
+        """Overwrite what was just deleted, call it after the commit.
+
+        ``secure_delete`` overwrites the pages of the file, but the journal keeps the
+        deleted text until a checkpoint empties it, and so does the copy a migration made.
+        """
+        with self.lock:
+            busy = self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            self.leftover = bool(busy and busy[0])
+            if self.path is not None:
+                _drop_copies(self.path)
 
     def close(self) -> None:
         with self.lock, contextlib.suppress(sqlite3.Error):
@@ -66,12 +81,16 @@ def _connect(path: str, *, readonly: bool = False) -> sqlite3.Connection:
     return conn
 
 
-def _put_aside(conn: sqlite3.Connection, path: Path, version: int) -> None:
-    """Keep a copy of the file as it was before a migration (the newest migration's only)."""
-    copy = path.with_name(f"{path.name}.before-v{version}")
+def _drop_copies(path: Path) -> None:
     for old in path.parent.glob(f"{path.name}.before-v*"):
         with contextlib.suppress(OSError):
             old.unlink()
+
+
+def _put_aside(conn: sqlite3.Connection, path: Path, version: int) -> None:
+    """Keep a copy of the file as it was before a migration (the newest migration's only)."""
+    copy = path.with_name(f"{path.name}.before-v{version}")
+    _drop_copies(path)
     target = sqlite3.connect(copy)
     try:
         conn.backup(target)
@@ -97,6 +116,7 @@ def open_db(path: Path | str, schema: Schema) -> Db:
         return Db(_connect(str(path), readonly=True), readonly=True, version=have)
     if not memory:
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA secure_delete=ON")
     if have < schema.version:
         holds_data = bool(
             conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
@@ -115,7 +135,7 @@ def open_db(path: Path | str, schema: Schema) -> Db:
                 conn.execute("ROLLBACK")
                 conn.close()
                 raise
-    return Db(conn, version=schema.version)
+    return Db(conn, version=schema.version, path=None if memory else Path(path))
 
 
 def _statements(script: str) -> list[str]:

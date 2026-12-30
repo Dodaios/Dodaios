@@ -1396,6 +1396,7 @@ async def _run_one_action(
 async def act_batch(m: Mission, p: Perception) -> AsyncIterator[HarnessResult]:
     """Run the model's actions in order, stopping at the first reason to re-perceive."""
     b = Batch()
+    previous = ""
     for action in m.actions:
         if eng._is_cancelled(m.cancel_token):
             yield m.final(stderr="[cu] cancelled\n", exit_code=eng._EXIT_CANCEL)
@@ -1417,8 +1418,16 @@ async def act_batch(m: Mission, p: Perception) -> AsyncIterator[HarnessResult]:
             )
             return
 
+        if kind in {"type", "key"} and previous:
+            # The action before can have opened a login: look before typing into it.
+            # The next step then hands it to the person.
+            if (await eng.foreground_ui_snapshot())[2] is not None:
+                break
+
         async for chunk in _run_one_action(m, p, b, action):
             yield chunk
+        # Typing opens nothing, unless a line break in the text sends the form.
+        previous = "" if kind == "type" and "\n" not in action["text"] else kind
         if m.flow == FINISHED:
             return
         if b.halt:

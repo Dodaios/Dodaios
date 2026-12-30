@@ -242,9 +242,10 @@ Remove a host variable at its source; use **Disconnect** for a subscription
 login.
 
 In-app credentials normally go to the operating system's credential store. If
-that is unavailable, the app can use its protected local credential file. Read
-[Credentials and Secrets](credentials-and-secrets) before rotating or deleting
-shared access.
+that is unavailable, the app can use its protected local credential file. When
+saving or removing a key brings a message that names a file or store,
+[Credentials and Secrets](credentials-and-secrets) says what to do. Read it
+before rotating or deleting shared access.
 
 ## How Provider Fallback Works
 

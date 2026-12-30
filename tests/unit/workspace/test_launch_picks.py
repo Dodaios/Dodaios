@@ -195,6 +195,16 @@ def test_the_pane_retells_where_an_approval_is_answered() -> None:
     assert "terminal" in pane["default"]
 
 
+def test_a_grok_terminal_asks_where_its_thread_cannot() -> None:
+    from dodaios.agent_chat.permissions import permission_modes as chat_ladder
+
+    chat = {m.id: m for m in chat_ladder("grok-cli")}["default"]
+    pane = {m["id"]: m for m in launch_picks.permission_modes("grok-build")}["default"]
+    assert chat.label == "Runs without asking" and "cannot ask back" in chat.description
+    assert pane["label"] == "Ask before acting"
+    assert "asks in its own terminal" in pane["description"]
+
+
 def test_offered_answers_in_the_composers_own_shape() -> None:
     """The IDE's picker is the chat's composer; it reads these exact keys."""
     offered = launch_picks.offered("claude")

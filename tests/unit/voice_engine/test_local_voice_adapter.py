@@ -128,6 +128,47 @@ async def test_a_session_round_trip_is_translated_both_ways() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_fixed_line_comes_back_apart_from_the_models_answers() -> None:
+    engine, client = await _running_engine()
+    engine._audio_router.cancel()  # the real client keeps audio and messages in one order
+    session = await engine.open(LocalVoiceProvider(_settings()),
+                                SimpleNamespace(language="en", instructions="", tools=(),
+                                                history=(), turn_pause_ms=None))
+
+    def plays(ok: bool, *lines: str) -> None:
+        for line in lines:
+            for message in ({"type": "say.started", "line": line},
+                            AudioFrame(slot=session.slot, seq=1, pcm=line.encode()),
+                            {"type": "say.done", "line": line, "ok": ok}):
+                client.messages.put_nowait(
+                    {**message, "session": session.session_id}
+                    if isinstance(message, dict) else message)
+
+    async def said(ok: bool) -> list[bytes]:
+        heard = []
+        line = session.say("Yes or no?", language="de")
+        first = asyncio.ensure_future(anext(line))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        sent = client.sent[-1]
+        assert (sent["type"], sent["content"], sent["language"]) == ("say", "Yes or no?", "de")
+        plays(ok, "an older line", sent["line"])
+        heard.append((await first).pcm)
+        heard += [chunk.pcm async for chunk in line]
+        assert heard == [sent["line"].encode()]
+        return heard
+
+    async with asyncio.timeout(2):
+        await said(True)
+        with pytest.raises(RuntimeError):
+            await said(False)
+    assert session._events.empty()  # none of it was taken for an answer
+    client.messages.put_nowait(AudioFrame(slot=session.slot, seq=2, pcm=b"answer"))
+    assert (await asyncio.wait_for(session._events.get(), 2)).audio.pcm == b"answer"
+    await engine.stop()
+
+
+@pytest.mark.asyncio
 async def test_an_engine_exit_ends_the_call_with_an_error() -> None:
     engine, client = await _running_engine()
     session = await engine.open(LocalVoiceProvider(_settings()),

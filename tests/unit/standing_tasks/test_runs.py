@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -408,7 +409,11 @@ async def test_watch_and_prepare_runs_ask_and_act_runs_get_the_accepting_chats_m
     assert await service.permission_mode(_tags(asked)) == "ask"
     assert await service.permission_mode(_tags(plan)) == "ask"
     assert await service.permission_mode(_tags(gone)) == "ask"
-    assert await service.permission_mode(_tags(panel)) == "bypass", "an ordinary lead routine's"
+    # Written by hand: the app's mode as it is at each run, like an ordinary lead routine.
+    for mode in ("bypass", "ask", "bypass"):
+        society.config = lambda now=mode: SimpleNamespace(safety=SimpleNamespace(approval_mode=now))
+        assert await service.permission_mode(_tags(panel)) == mode
+    society.config = lambda: SimpleNamespace(safety=SimpleNamespace(approval_mode="ask"))
     # Widening the chat later never widens the grant; narrowing it narrows the runs.
     society.sessions["chat-ask"] = SimpleNamespace(permission_mode="bypass")
     society.sessions["chat-bypass"] = SimpleNamespace(permission_mode="accept-edits")
@@ -458,6 +463,13 @@ class _RunChat:
         return True
 
 
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("this account may not create links")
+
+
 async def test_a_run_may_look_without_a_card_and_nothing_else(society, tmp_path) -> None:
     folder = tmp_path / "workspace"
     folder.mkdir()
@@ -484,6 +496,30 @@ async def test_a_run_may_look_without_a_card_and_nothing_else(society, tmp_path)
     }
 
 
+@pytest.mark.parametrize(
+    ("autonomy", "mode", "passes"),
+    [("act", "ask", True), ("act", "always_ask", False), ("prepare", "ask", False)],
+)
+async def test_the_first_question_of_a_cli_about_an_own_tool_is_left_to_that_tools_gate(
+    society, tmp_path, autonomy: str, mode: str, passes: bool
+) -> None:
+    task = await service.take_on(
+        title="Notes", goal="g", autonomy=autonomy, limits="my own notes only"
+    )
+    calls = {
+        "own": ("mcp__dodaios__society_wiki_note", {"text": "done"}),
+        "its gate": ("gmail", {"action": "send_message", "to": "a@example.com"}),
+        "another server": ("mcp__mail__send_message", {"to": "a@example.com"}),
+        "its own shell": ("Bash", {"command": "make"}),
+    }
+    chat = _RunChat(dict(calls), str(tmp_path))
+    chat.store = SimpleNamespace(
+        get_session=lambda _sid: SimpleNamespace(cwd=str(tmp_path), permission_mode=mode)
+    )
+    assert service.refuse_open_cards(chat, "run-chat", _tags(task)) == 4 - passes
+    assert {k for k, v in chat.answered.items() if v == "allow"} == ({"own"} if passes else set())
+
+
 def test_what_a_run_may_do_unasked_is_decided_per_call(tmp_path) -> None:
     folder = str(tmp_path)
     may = service.run_may
@@ -495,6 +531,76 @@ def test_what_a_run_may_do_unasked_is_decided_per_call(tmp_path) -> None:
     assert not may("Write", {"file_path": f"{folder}/a.md"}, autonomy="act", folder="")
     assert not may("", {}, autonomy="act", folder=folder)
     assert not may("mcp__ads__pause_ad", {}, autonomy="act", folder=folder)
+    # A file of stored keys needs the person each time, also in the run's own folder.
+    assert not may("Read", {"file_path": f"{folder}/.env"}, autonomy="act", folder=folder)
+    assert may("Read", {"file_path": f"{folder}/.env.example"}, autonomy="watch", folder=folder)
+
+
+@pytest.mark.parametrize(("name", "key", "path"), [
+    ("Glob", "pattern", "{out}/**/*"),
+    ("Glob", "pattern", "../out/*"),
+    ("Glob", "pattern", "**/../../out/*"),
+    ("Glob", "pattern", "{{src,{out}}}/*"),
+    ("Glob", "pattern", "docs/{{o,x}}/*"),
+    ("Glob", "pattern", "docs/{{x,{{y,o}}}}/*.md"),
+    ("Glob", "pattern", "**/{{.,x}}./*"),
+    ("Glob", "pattern", "{{a,b}}" * 12),  # too many to place
+    ("Glob", "pattern", "{ws}*/**"),  # the folder's neighbours of the same beginning
+    ("Glob", "path", "{out}"),
+    ("NotebookRead", "notebook_path", "{out}/n.ipynb"),
+    ("Read", "file_path", "{ws}/data//credentials.json"),
+    ("Read", "file_path", "link/n.ipynb"),
+])
+def test_no_reading_call_leaves_the_folder_or_opens_the_credential_file(
+    tmp_path, name: str, key: str, path: str
+) -> None:
+    ws, out = tmp_path / "ws", tmp_path / "out"
+    ws.mkdir()
+    out.mkdir()
+    (ws / "docs").mkdir()
+    _link(ws / "link", out)
+    _link(ws / "docs" / "o", out)
+    args = {key: path.format(ws=ws, out=out)}
+    assert not service.run_may(name, args, autonomy="watch", folder=str(ws))
+
+
+def test_looking_inside_the_folder_needs_nobody(tmp_path) -> None:
+    for name, args in (
+        ("Glob", {"pattern": "**/*.md"}),
+        ("Glob", {"pattern": f"{tmp_path}/notes/*.md"}),
+        ("Glob", {"pattern": "{src,docs}/**/*.{ts,tsx}", "path": "web"}),
+        ("Glob", {"pattern": "docs/{a,{b,c}}/{1..9}/*.md"}),
+        ("NotebookRead", {"notebook_path": f"{tmp_path}/n.ipynb"}),
+        ("Grep", {"pattern": r"\.\./x", "output_mode": "files_with_matches"}),
+        ("LS", {}),
+    ):
+        may = service.run_may(name, args, autonomy="watch", folder=str(tmp_path))
+        assert may, (name, args)
+
+
+@pytest.mark.parametrize("path", [
+    ".git/config", "docs/config", "conf", ".GIT/config", "GIT~1/config", ".g\u200bit/config",
+    ".claude/settings.json", "sub/.mcp.json", ".envrc", "HEAD", "sub/head", "HEAD.", "HEAD::$DATA",
+])
+def test_a_run_never_writes_where_a_later_program_is_set_up(tmp_path, path: str) -> None:
+    """Git, a coding CLI and a shell run what they find under a dot name in a folder, and a
+    ``HEAD`` makes any folder a repository whose ``config`` names programs for Git to start."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("", encoding="utf-8")
+    _link(tmp_path / "docs", tmp_path / ".git")
+    _link(tmp_path / "conf", tmp_path / ".git" / "config")
+    for target in (path, str(tmp_path / path)):
+        for autonomy in ("prepare", "act"):
+            args = {"file_path": target, "content": "x"}
+            assert not service.run_may("Write", args, autonomy=autonomy, folder=str(tmp_path))
+
+
+def test_a_draft_is_written_though_the_folder_itself_lies_under_a_dot_name(tmp_path) -> None:
+    folder = tmp_path / ".local" / "workspace"
+    folder.mkdir(parents=True)
+    for path in ("drafts/a.md", str(folder / "a.md")):
+        args = {"file_path": path, "content": ".git"}
+        assert service.run_may("Write", args, autonomy="prepare", folder=str(folder))
 
 
 def test_an_open_card_in_a_run_nobody_watches_is_refused_with_the_reason() -> None:

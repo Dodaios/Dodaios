@@ -94,7 +94,9 @@ class MobileDevices:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or user_data_dir() / "mobile" / "devices.json"
         self._lock = threading.RLock()
-        self._codes: dict[str, float] = {}
+        #: Per code when it ends, on both clocks: the monotonic one stands still
+        #: while a Linux or macOS computer sleeps.
+        self._codes: dict[str, tuple[float, float]] = {}
         self._failed = 0
 
     # ------------------------------------------------------------ storage
@@ -123,31 +125,36 @@ class MobileDevices:
 
     # ------------------------------------------------------------- codes
 
-    def _sweep_codes(self, now: float) -> None:
-        for code, expires in list(self._codes.items()):
-            if expires <= now:
+    def _sweep_codes(self) -> None:
+        now, wall = time.monotonic(), time.time()
+        for code, (expires, wall_expires) in list(self._codes.items()):
+            if expires <= now or wall_expires <= wall:
                 self._codes.pop(code, None)
 
     def issue_code(self) -> dict[str, Any]:
         """A fresh five-minute code; older open codes stay valid until they expire."""
         with self._lock:
-            now = time.monotonic()
-            self._sweep_codes(now)
+            self._sweep_codes()
             code = _new_code()
-            self._codes[code] = now + CODE_TTL_S
+            self._codes[code] = (time.monotonic() + CODE_TTL_S, time.time() + CODE_TTL_S)
             return {"code": code, "expires_in": int(CODE_TTL_S)}
 
     def open_codes(self) -> int:
         with self._lock:
-            self._sweep_codes(time.monotonic())
+            self._sweep_codes()
             return len(self._codes)
 
-    def redeem(self, code: str, name: str, *, user_agent: str = "") -> tuple[PairedDevice, str]:
-        """Spend ``code`` for a new device and its token (returned once, never stored)."""
+    def redeem(
+        self, code: str, name: str, *, user_agent: str = "", old_token: str | None = None
+    ) -> tuple[PairedDevice, str]:
+        """Spend ``code`` for a new device and its token (returned once, never stored).
+
+        ``old_token`` is what the phone holds from an earlier pairing; that record
+        goes, or removing the phone would leave it behind.
+        """
         wanted = normalize_code(code)
         with self._lock:
-            now = time.monotonic()
-            self._sweep_codes(now)
+            self._sweep_codes()
             if not wanted or wanted not in self._codes:
                 self._failed += 1
                 if self._failed >= MAX_FAILED_ATTEMPTS:
@@ -155,7 +162,8 @@ class MobileDevices:
                     self._failed = 0
                 raise PairingError("This pairing code is wrong or has expired.", 401)
             self._codes.pop(wanted, None)
-            self._failed = 0
+            if not self._codes:  # guesses against a code that is still open keep counting
+                self._failed = 0
             token = _TOKEN_PREFIX + secrets.token_urlsafe(32)
             device = PairedDevice(
                 id=secrets.token_hex(8),
@@ -166,7 +174,8 @@ class MobileDevices:
                 user_agent=(user_agent or "")[:300],
             )
             state = self._read()
-            state.devices.append(device)
+            old = _digest(old_token or "")
+            state.devices = [d for d in state.devices if d.digest != old] + [device]
             self._write(state)
             return device, token
 
@@ -209,10 +218,11 @@ class MobileDevices:
         """Forget a phone: its token and its push subscription stop working."""
         with self._lock:
             state = self._read()
-            kept = [d for d in state.devices if d.id != device_id]
-            if len(kept) == len(state.devices):
+            gone = next((d for d in state.devices if d.id == device_id), None)
+            if gone is None:
                 return False
-            state.devices = kept
+            state.devices = [d for d in state.devices if d.id != device_id]
+            self._drop_endpoint(state, gone.push)
             self._write(state)
             return True
 
@@ -225,9 +235,17 @@ class MobileDevices:
 
     # -------------------------------------------------------------- push
 
+    @staticmethod
+    def _drop_endpoint(state: DevicesState, subscription: PushSubscription | None) -> None:
+        """One browser has one endpoint: another record that holds it is the same phone."""
+        for device in state.devices:
+            if subscription and device.push and device.push.endpoint == subscription.endpoint:
+                device.push = None
+
     def set_push(self, device_id: str, subscription: PushSubscription | None) -> None:
         with self._lock:
             state = self._read()
+            self._drop_endpoint(state, subscription)
             for device in state.devices:
                 if device.id == device_id:
                     device.push = subscription

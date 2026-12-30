@@ -143,6 +143,10 @@ class WorkspaceAgent:
 
     trust: TrustSpec | None = None
     account: AccountSpec | None = None
+    #: Terminal command that signs this CLI in; empty = starting it asks.
+    login_command: str = ""
+    #: Secret slot of the API key this entry signs in with; empty = its own login.
+    key_slot: str = ""
     #: Session adapter that reopens its conversations; empty = this entry's own.
     #: Another entry's name lets a launch profile (GLM over Claude Code) inherit resume.
     resume_adapter: str = ""
@@ -453,6 +457,13 @@ _GLM_PICKS = LaunchPicks(provider="claude-api", permission_args=_CLAUDE_PICKS.pe
 
 _CLAUDE_RUNTIME = RuntimePicks(model=f"/model {picks_value}", effort=f"/effort {picks_value}")
 
+#: Codex would read these from the file of a trusted project too. "Auto" leaves them to the
+#: person's files, where a project of their own can open the network.
+_CODEX_LIMITS = (
+    "-c", "sandbox_workspace_write.network_access=false",
+    "-c", "sandbox_workspace_write.writable_roots=[]",
+)
+
 _CODEX_PICKS = LaunchPicks(
     provider="openai-codex",
     model_args=("--model", picks_value),
@@ -460,8 +471,12 @@ _CODEX_PICKS = LaunchPicks(
     effort_args=("-c", f"model_reasoning_effort={picks_value}"),
     permission_args=(
         ("read-only", ("--sandbox", "read-only")),
-        ("approve-for-me", ("--approve-for-me",)),
+        ("approve-for-me", ("--approve-for-me", *_CODEX_LIMITS)),
         ("auto", ("--sandbox", "workspace-write")),
+        (
+            "sandbox-only",
+            ("--sandbox", "workspace-write", "--ask-for-approval", "never", *_CODEX_LIMITS),
+        ),
         ("full-access", ("--dangerously-bypass-approvals-and-sandbox",)),
     ),
 )
@@ -487,6 +502,8 @@ _GROK_PICKS = LaunchPicks(
         "default",
         "acceptEdits",
         "plan",
+        "auto",
+        "dontAsk",
         "bypassPermissions",
     ),
 )
@@ -656,6 +673,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         binary="agent",
         homepage="https://cursor.com/docs/cli/overview",
         description="The earlier Cursor CLI. It is now part of Grok Build.",
+        login_command="agent login",
         install=_cursor_cli_install(),
         binary_aliases=("cursor-agent",),
         needs_trust=False,
@@ -685,6 +703,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
             fallback_relative_paths=(("node_modules", "opencode-ai", "bin", "opencode.exe"),),
         ),
         spawn_env=(("OPENCODE_DISABLE_AUTOUPDATE", "1"),),
+        login_command="opencode auth login",
         file_reference="at",
         instruction_filename="AGENTS.md",
         spoken_aliases=("opencode",),
@@ -733,6 +752,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         steers_mid_turn=True,
         instruction_filename="CLAUDE.md",
         spawn_env_factory=glm_spawn_env,
+        key_slot="zai_api_key",
         spawn_env=(("CLAUDE_CODE_DISABLE_MOUSE_CLICKS", "1"),),
         spoken_aliases=("glm", "g l m", "gee ell em", "jlm"),
     ),
@@ -895,6 +915,8 @@ def _custom_agent(entry: Any) -> WorkspaceAgent:
         description=entry.description,
         binary=entry.binary,
         launch_args=() if through_shell else custom_clis.split_command(entry.command)[1:],
+        # Like the plain terminal: typed into by hand only.
+        accepts_typed_prompts=not custom_clis.is_shell(entry.command),
         file_reference=entry.file_reference,
         custom=True,
         logo_url=custom_clis.logo_url(entry),

@@ -128,11 +128,6 @@ async def sync_skill_routines(runtime: Any, skills: Iterable[Any] | None) -> dic
     if lead is None:
         return counts
     wanted = desired_schedules(skills)
-    zone = await _zone(runtime) if wanted else ""
-    if wanted and not zone:
-        log.info("skill schedules: waiting for the person's time zone")
-        return counts
-
     existing: dict[str, dict[str, Any]] = {}
     stale: list[dict[str, Any]] = []
     for row in await task_store.list(limit=1000):
@@ -154,6 +149,12 @@ async def sync_skill_routines(runtime: Any, skills: Iterable[Any] | None) -> dic
             counts["removed"] += 1
         except Exception:  # broad-except: a running routine is retried next pass
             log.info("skill schedules: routine %s not removed yet", row.get("id"), exc_info=True)
+
+    # Only a new schedule needs the zone; a skill switched off stops without it.
+    zone = await _zone(runtime) if wanted else ""
+    if wanted and not zone:
+        log.info("skill schedules: waiting for the person's time zone")
+        return counts
 
     seat: dict[str, str] | None = None
     for tag, (skill, cron) in wanted.items():

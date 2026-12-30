@@ -1397,7 +1397,8 @@ ASGI transport as `app-command`.
   mode from the stored action policy (`allow` → monitor, `ask`, `block`;
   set through `/api/app-actions` since the settings page was retired),
   else the action default (read → safe, change → monitor, dangerous route →
-  ask). `ToolExecutor.execute()` still evaluates and confirms (AP-3); a
+  ask; a change without a class in `dodaios/app_actions/route_classes.py`
+  counts as dangerous). `ToolExecutor.execute()` still evaluates and confirms (AP-3); a
   blocked action is refused by the evaluator. The same policy applies to the
   registry commands that share an endpoint.
 - The catalog never contains credentials, sign-ins, OAuth callbacks,
@@ -1575,7 +1576,11 @@ conversation shows it.
   (`postMessage`, name `dodaios-open-link`), and the frame's owner opens it in
   the person's browser (`useFramedPageLinks`: only `http(s)`, only from that
   frame, at most one per click). Opened on its own in a browser tab, the page
-  goes to the address itself.
+  goes to the address itself. The server adds that handover to every page it
+  serves (`PAGE_LINKS_SCRIPT` in `dodaios/ui/web/artifact_view.py`), because a
+  page a worker wrote freely may not carry the page script. In a Chromium
+  browser the header `Connection-Allowlist` keeps a page's script from every
+  other server, so a clicked link leaves through `/api/outputs/leave`.
 - **The conversation shows the page.** A `report` notice is drawn as a
   preview card: the top of the live page, its name, the word "Page" and a
   download button (`PageCard.tsx`). Several pages made in one turn are drawn
@@ -1603,14 +1608,15 @@ accident of how their CLI mounts tools, without naming their chat: an `ask`
 action then fell under the app-wide default and ran without a card, in Plan mode
 as well.
 
-- The thread is named and its approval card armed in one step
-  (`runner_cli.turn.app_actions_bound`), so its own access mode decides.
+- The thread is named, with a name the app signs, and its approval card armed in one
+  step (`runner_cli.turn.app_actions_bound`), so its own access mode decides. A thread
+  that a team agent opened has as little of them as that agent.
 - An approval is remembered per action, not for `run-app-action` as a whole.
   This also narrows the lead's "Always allow". A rule saved for the whole tool
   before no longer answers a card.
-- Sending a draft card and the control-plane call leave the catalog; writing or
-  rewording a message in a chat asks first, because it arrives as the person's
-  own words.
+- What an action is to its callers stands in one table
+  (`app_actions/route_classes.py`). Writing a message into a chat asks first, because
+  it starts a turn there.
 - Unchanged: both names stay in the worker broker's forbidden list and in
   `NEVER_GRANTED`; terminal panes get no tools. A coding thread gets none of the
   lead's spawn tools; it opens other agents through `create_agent_threads` on a

@@ -1,7 +1,8 @@
 """Per-turn tool hiding, shortlisting and plugin relevance."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import functools
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from dodaios.brain import manager as _m
@@ -39,8 +40,39 @@ else:
     _HostBase = object
 
 
+def shortcut(run: Callable[..., Awaitable[str | None]]) -> Any:
+    """Acts without the model, only where ``_shortcut_allowed``; else the turn goes on."""
+
+    @functools.wraps(run)
+    async def guarded(self: Any, *args: Any, **kwargs: Any) -> str | None:
+        return await run(self, *args, **kwargs) if self._shortcut_allowed() else None
+
+    return guarded
+
+
 class _ToolSurfaceMixin(_HostBase):
     """Per-turn tool hiding, shortlisting and plugin relevance."""
+
+    def _shortcut_allowed(self, tool_name: str | None = None, *, changes: bool = True) -> bool:
+        """Whether a fixed phrase may act this turn without the model (as ``tool_name`` does).
+
+        A shortcut skips the model's tool choice, not the turn's limits. It needs
+        the owner's own words (``turn_origin.is_owners_words``). A team agent never
+        gets one: its grants, denies and sandbox sit on its tools. A Plan-mode chat
+        gets none that ``changes`` something, and a chat's tool filter counts.
+        """
+        state = _m._BRAIN_TURN_STATE.get()
+        if state is not None and not state.owners_words:
+            return False
+        override = _m._TURN_OVERRIDE.get()
+        if override is None:
+            return True
+        context = override.tool_context
+        if context.get("tool_origin") == "society":
+            return False
+        if changes and context.get("chat_read_only"):
+            return False
+        return tool_name is None or tool_name in self._live_tool_names()
 
     def _smalltalk_tool_override(self) -> dict[str, Tool]:
         """Tool set visible on a smalltalk turn: everything but the spawn vehicles.
@@ -117,6 +149,39 @@ class _ToolSurfaceMixin(_HostBase):
             and ("/" not in n or n == keep)
         }
 
+    def _only_reading_tools_on_a_look(self, tools: Any, user_text: str, has_image: bool) -> Any:
+        """A turn that asks for a look and nothing else gets no tool that acts.
+
+        Only text on the screen could ask for one then. A request that goes on ("... and
+        send it to Anna") keeps its tools, and so does a mandated one. A tool that reads and
+        writes (mail, files) is offered too: see :meth:`_held_to_reading`.
+        """
+        from dodaios.core.tool_read_only import allows_read
+        from dodaios.screen_context.intent import only_looks
+
+        if not (has_image and isinstance(tools, dict) and only_looks(user_text)):
+            return tools
+        keep = self._evidence_required_tool
+        return {
+            n: t
+            for n, t in tools.items()
+            if n == keep or (getattr(t, "read_only", False) is True if keep else allows_read(t))
+        }
+
+    def _held_to_reading(
+        self, kwargs: dict[str, Any], user_text: str, has_image: bool
+    ) -> dict[str, Any]:
+        """The dispatcher's ``kwargs``, on a look with the check that plan mode has for every call.
+
+        A mandated tool would not pass it. The surface holds no mixed tool then.
+        """
+        from dodaios.screen_context.intent import only_looks
+
+        if self._evidence_required_tool or not (has_image and only_looks(user_text)):
+            return kwargs
+        context = {**kwargs.get("tool_context", {}), "chat_read_only": True}
+        return {**kwargs, "tool_context": context}
+
     def _gate_screen_tool(
         self,
         tools: dict[str, Tool],
@@ -182,6 +247,29 @@ class _ToolSurfaceMixin(_HostBase):
         )
         return {n: t for n, t in tools.items() if n != "screenshot"}
 
+    def _pinned_tools(
+        self, tools: dict[str, Tool], own_tools: Iterable[str], *, window: int, used: int
+    ) -> set[str]:
+        """The names shown whatever the budget: what this turn mandated and the caller's hands.
+
+        The lead's hands alone are 64,000 characters of schemas. Pinned in a
+        16k window they had every message refused before it was sent, the first
+        "Say hi" included. Where they certainly do not fit (four characters per
+        token, as ``local_context`` counts; ``used`` and ``tool_tokens`` take
+        three) they compete for the room like the other tools.
+        """
+        pinned: set[str] = set()
+        mandated = getattr(self, "_evidence_required_tool", None)
+        if mandated:
+            pinned.add(str(mandated))
+        if getattr(self, "_skill_turn_match", None) is not None:
+            pinned.add("run-skill")
+        hands = {name for name in own_tools if name in tools}
+        needed = used + sum(tool_tokens(name, tools[name]) for name in hands)
+        if window <= 0 or needed * 3 // 4 <= window:
+            pinned |= hands
+        return pinned
+
     def _shortlist_tools(
         self,
         tools: dict[str, Tool],
@@ -224,8 +312,9 @@ class _ToolSurfaceMixin(_HostBase):
           works with; it is shown those and its own hands, on any provider.
 
         The provider's own tool-count cap (``max_tools``) defers the same way.
-        The tool a deterministic gate mandated this turn, ``run-skill`` on a
-        skill match and the caller's own hands are always shown.
+        The tool a deterministic gate mandated this turn and ``run-skill`` on a
+        skill match are always shown, and so are the caller's own hands unless
+        the window certainly cannot hold them.
         """
         nothing: frozenset[str] = frozenset()
         # A real tool of that name leaves no room for the finder: show
@@ -256,17 +345,12 @@ class _ToolSurfaceMixin(_HostBase):
         )
         if window <= 0 and max_tools <= 0 and direct_tools is None and not defer_by_default:
             return tools, nothing
-        keep: set[str] = {name for name in own_tools if name in tools}
-        mandated = getattr(self, "_evidence_required_tool", None)
-        if mandated:
-            keep.add(str(mandated))
-        if getattr(self, "_skill_turn_match", None) is not None:
-            keep.add("run-skill")
         used = (
             _m._approx_tokens(system_prompt)
             + _m._approx_history_tokens(history)
             + _m._CONTEXT_FIT_RESERVE_TOKENS
         )
+        keep = self._pinned_tools(tools, own_tools, window=window, used=used)
         budget = max(window - used, 0) if window > 0 else None
         # One slot of a provider's count cap is held for ``find_tools``.
         limits = [max(max_tools - 1, 1)] if max_tools > 0 else []

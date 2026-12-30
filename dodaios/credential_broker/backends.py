@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from typing import Any, Final, Protocol
 from urllib.parse import parse_qs, urlsplit
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
 from .handles import Handle, slug
 
 __all__ = [
@@ -85,12 +87,16 @@ class HandleInfo:
 class Secrets:
     """The values behind one handle; the repr never shows them."""
 
-    __slots__ = ("password", "totp_seed", "username")
+    __slots__ = ("item", "password", "totp_seed", "username")
 
-    def __init__(self, username: str, password: str, totp_seed: str | None = None) -> None:
+    def __init__(
+        self, username: str, password: str, totp_seed: str | None = None, item: str = ""
+    ) -> None:
         self.username = username
         self.password = password
         self.totp_seed = totp_seed or None
+        #: The manager's own id of the entry: names repeat and move, the id stays.
+        self.item = item
 
     def __repr__(self) -> str:
         return "Secrets(<hidden>)"
@@ -116,13 +122,17 @@ Run = Callable[[Sequence[str], dict[str, str]], tuple[int, str]]
 def _run_cli(argv: Sequence[str], env: dict[str, str]) -> tuple[int, str]:
     try:
         done = subprocess.run(  # noqa: S603 — fixed argv, no shell
-            list(argv), capture_output=True, text=True, timeout=_CLI_TIMEOUT_S,
+            list(argv), capture_output=True, timeout=_CLI_TIMEOUT_S,
             env={**os.environ, **env}, stdin=subprocess.DEVNULL, check=False,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
         )
-    except (OSError, subprocess.TimeoutExpired):  # a safe BackendError; stderr may hold a value
+        # Decoded here: on Windows ``run`` drops an answer it cannot decode and raises nothing.
+        answer = done.stdout.decode("utf-8")
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
+        # A safe BackendError: stderr, or an answer that is no text, may hold a value.
         raise BackendError("the password manager did not answer") from None
     # stderr is dropped on purpose: a manager may echo a value in an error.
-    return done.returncode, done.stdout
+    return done.returncode, answer
 
 
 def _site_of(uri: str) -> str:
@@ -131,7 +141,7 @@ def _site_of(uri: str) -> str:
 
     try:
         return login_site(uri)[1]
-    except CredentialError:  # not a public site: the item is skipped
+    except (CredentialError, ValueError):  # not a public site, or no address: skipped
         return ""
 
 
@@ -141,7 +151,10 @@ def _totp_secret(raw: Any) -> str | None:
     if not text:
         return None
     if text.startswith("otpauth://"):
-        found = parse_qs(urlsplit(text).query).get("secret")
+        try:
+            found = parse_qs(urlsplit(text).query).get("secret")
+        except ValueError:  # its text quotes the entry, seed included
+            raise BackendError("the stored one-time-code entry cannot be read") from None
         return found[0] if found else None
     return text.replace(" ", "")
 
@@ -289,7 +302,7 @@ class BitwardenBackend:
         login = item["login"]
         return Secrets(
             str(login.get("username") or ""), str(login.get("password") or ""),
-            _totp_secret(login.get("totp")),
+            _totp_secret(login.get("totp")), str(item.get("id") or ""),
         )
 
 
@@ -375,4 +388,4 @@ class OnePasswordBackend:
                 password = str(field.get("value") or "")
             elif kind == "OTP":
                 totp = _totp_secret(field.get("value"))
-        return Secrets(username, password, totp)
+        return Secrets(username, password, totp, str(item.get("id") or ""))

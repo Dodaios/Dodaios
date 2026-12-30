@@ -105,23 +105,41 @@ _FETCHING: Final = frozenset(
         "srcdoc", "srcset", "target", "xlink:href",
     }
 )
+#: The tags of the report blocks' own drawings.
+_DRAWN_TAGS: Final = frozenset("circle div i line path rect span svg text".split())
+#: Every tag the Markdown library, the report blocks and this module write.
+#: Another one came through a gap of the library and is shown as text.
+_TAGS: Final = _DRAWN_TAGS | frozenset(
+    "a abbr b blockquote br code dd del dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr img "
+    "input li ol p pre strong sub sup table tbody td tfoot th thead tr ul".split()
+)
 #: The inline styles the pipeline writes itself: a chart mark's value or
 #: series slot, and a table column's alignment.
-_OWN_STYLE_RE: Final = re.compile(
-    r"^(?:--[a-z]{1,8}:[A-Za-z0-9().\- ]{1,40}|text-align: ?(?:left|right|center));?$"
-)
+_MARK_STYLE_RE: Final = re.compile(r"^--[a-z]{1,8}:[A-Za-z0-9().\- ]{1,40};?$")
+_CELL_STYLE_RE: Final = re.compile(r"^text-align: ?(?:left|right|center);?$")
 _HEADING_RE: Final = re.compile(r'<h2(?:\s[^>]*?)?\sid="([^"]+)"[^>]*>(.*?)</h2>', re.DOTALL)
 _STRIP_TAGS_RE: Final = re.compile(r"<[^>]*>")
+
+
+def _own_style(tag: str, value: str) -> bool:
+    """Whether the pipeline writes ``value`` on ``tag``; a Markdown attribute list may not."""
+    if tag in ("td", "th"):
+        return bool(_CELL_STYLE_RE.match(value))
+    return tag in _DRAWN_TAGS and bool(_MARK_STYLE_RE.match(value))
+
+
+def _known(tag: re.Match[str] | None) -> re.Match[str] | None:
+    return tag if tag and tag.group(1).lower() in _TAGS else None
 
 
 def _tag(match: re.Match[str]) -> str:
     """One tag of the body, without what a document must not carry."""
     whole = match.group(0)
-    closing = _CLOSE_TAG_RE.fullmatch(whole)
+    closing = _known(_CLOSE_TAG_RE.fullmatch(whole))
     if closing:
         # The page's only h1 is the node's title.
         return "</h2>" if closing.group(1).lower() == "h1" else whole
-    opening = _OPEN_TAG_RE.fullmatch(whole)
+    opening = _known(_OPEN_TAG_RE.fullmatch(whole))
     if not opening:
         return shell.esc(whole)
     name = opening.group(1)
@@ -135,7 +153,7 @@ def _tag(match: re.Match[str]) -> str:
         value = unescape(raw or "")
         if low.startswith("on") or low in _FETCHING:
             continue
-        if low == "style" and not _OWN_STYLE_RE.match(value):
+        if low == "style" and not _own_style(lowered, value):
             continue
         if low == "href":
             if not (value.startswith("#") or shell.safe_link(value)):
@@ -184,8 +202,8 @@ def _strike_and_tasks(html: str) -> str:
     return _TASK_RE.sub(task, html)
 
 
-def _harden(html: str) -> str:
-    """The rendered body with every tag checked (see the module docstring)."""
+def harden(html: str) -> str:
+    """The rendered body with every tag checked (see the module docstring); reports use it too."""
     return _ANY_TAG_RE.sub(_tag, html)
 
 
@@ -283,7 +301,7 @@ def render(node: Any) -> str:
     language = str(getattr(node, "language", "") or "en")
     summary = _line(spec.get("summary"), MAX_SUMMARY_CHARS)
     markdown = _without_title(str(spec.get("markdown") or ""), str(node.title))
-    body = _harden(_strike_and_tasks(render_body(markdown, language).html))
+    body = harden(_strike_and_tasks(render_body(markdown, language).html))
     # A plot is drawn on a fixed frame; on a narrow window it scrolls inside
     # its card instead of shrinking until its labels cannot be read.
     body = body.replace("<svg ", '<div class="plot"><svg ').replace("</svg>", "</svg></div>")

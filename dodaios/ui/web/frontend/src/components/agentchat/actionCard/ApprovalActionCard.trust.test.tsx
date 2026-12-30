@@ -54,6 +54,18 @@ describe("the approval card and the trust layer", () => {
     expect(screen.getByTestId("action-card-hard-limit").textContent).toBe("This deletes for good. This always asks; no rule skips it.");
   });
 
+  it("says why Dodaios asks: what no rule covers has no Always allow, a terminal in Bypass is named", () => {
+    draw(blockFor({ rule: null, because: { code: "safety_records" } }, "Write", { file_path: "settings.json" }));
+    const buttons = () => [...screen.getByTestId("thread-approval").querySelectorAll("button[data-tone]")].map((b) => b.textContent);
+    expect(buttons()).toEqual(["Allow once", "Deny"]);
+    expect(screen.getByTestId("action-card-because").textContent).toMatch(/^This can change the app's safety records .* This always asks; no rule skips it\.$/);
+    cleanup();
+    draw(blockFor({ because: { code: "terminal_in_bypass", name: "T1" } }, "workspace-orchestrate", { action: "send", terminal_id: "pane:0f3a" }));
+    expect(buttons()).toEqual(["Allow once", "Always allow…", "Deny"]);
+    expect(screen.getByTestId("action-card-because").textContent).toBe("Terminal in Bypass permissions, acts on this without asking: T1");
+    expect(parseApprovalCard({ ...GMAIL, because: { code: "nonsense" } })?.because).toBeUndefined();
+  });
+
   it("keeps Always allow for a first mail to someone, and reads out the outbound findings", () => {
     draw(blockFor({
       hard_limit: "new_recipient",

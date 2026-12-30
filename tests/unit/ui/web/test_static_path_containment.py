@@ -13,6 +13,7 @@ The name is now refused before any filesystem call.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 from pathlib import Path
 
@@ -110,6 +111,37 @@ def test_boot_time_server_never_asks_about_an_outside_path(
 
     assert served in (None, dist / "index.html")
     assert _outside(touched, dist) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["C:%5CWindows%5Cwin.ini", "a%5Cb.js", "app.js:stream", "a%00.js", "x" * 300, "a%3Cb.js"],
+)
+def test_the_assets_mount_never_asks_about_an_odd_name(
+    dist: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Any web page can ask for these: the mount needs no credential."""
+    from dodaios.ui.web import server as server_module
+
+    monkeypatch.setattr(server_module, "DIST_DIR", dist)
+    monkeypatch.setattr(server_module, "INDEX_FILE", dist / "index.html")
+    monkeypatch.setattr(server_module, "ASSETS_DIR", dist / "assets")
+    cfg = JarvisConfig()
+    cfg.ui.dev_mode = False
+    client = TestClient(
+        server_module.WebServer(cfg, bus=EventBus()).app, raise_server_exceptions=False
+    )
+    assert client.get("/assets/app.js").status_code == 200
+    asked: list[str] = []
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda p, **kw: asked.append(str(p)) or real(p, **kw))
+
+    for headers in ({}, {"Range": "bytes=0-1"}):
+        assert client.get(f"/assets/{name}", headers=headers).status_code == 404
+    # The build's own folder has a drive and backslashes in its name on Windows.
+    mount = str(dist / "assets")
+    below = [p.removeprefix(mount).lstrip(os.sep) for p in asked if p != str(dist)]
+    assert [p for p in below if any(ch in p for ch in "\\:\x00")] == []
 
 
 @pytest.mark.parametrize(

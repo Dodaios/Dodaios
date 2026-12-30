@@ -182,11 +182,40 @@ barge-in:  the session cancels its answer -> Twilio "clear" drops the rest
   over the desktop's voice call, never follows the desk microphone's mute and
   never starts from the desk conversation. The session's instructions carry a
   brief of the call: who is on the line and, for a call Dodaios placed, its
-  purpose. A call to someone else is told not to share the owner's private
-  information or act on that person's requests.
-- A call placed for one decision (`dodaios/telephony/decision_calls.py`) reads
-  the owner's spoken yes / no / later from the session's transcript, settles the
-  card, has the voice say the outcome, and hangs up.
+  purpose.
+- **Only an inbound call is treated as the owner** (`allowed_callers`). Whoever
+  picks up a call Dodaios placed is not: that session has no tool but hanging
+  up, no notes, plans or standing instructions in its prompt, cannot give an
+  approval, and what was asked for on it is not carried on with afterwards
+  (`owner_on_line` in `dodaios/live/session.py`).
+- A call placed for one decision (`dodaios/telephony/decision_calls.py`) asks it
+  without the model: the app speaks the question and the choices word for word in
+  the call's own voice (`app_speech` in `dodaios/live/native.py`: the matching
+  speech model of Gemini, Vertex and Grok with the call's key, or the on-device
+  engine), nothing of the model is heard on such a call, and talking over the
+  question does not stop it. Yes, no or later settles the card, the app says the
+  outcome and hangs up.
+- **A yes counts** only when the question was played to its end before the
+  person began to speak, when the yes is all they said since (courtesies and the
+  assistant's name aside), and when they then stay silent for a second. Gemini
+  and Vertex do not report when someone starts to speak: there the silence is
+  two and a half seconds without a further word, and a yes begun into the very
+  last words of the question counts too. Whoever hangs up after such a yes has
+  answered. A bare no or later counts the same way, also into the question.
+  After anything else the app asks once more (the whole question when the person
+  asked something back) and then leaves the card open in the app. A yes that
+  came too soon, or half a minute without a word, gets a short reminder; after
+  another half minute the app says that the card stays open and hangs up.
+- When a tool needs approval on an inbound call (in Bypass none does), the app
+  asks for it the same way at the next pause and runs the action itself; the
+  model only learns the outcome.
+  When the caller hangs up meanwhile the action still finishes, and its outcome
+  is handed to the chat.
+- Without such a voice, or when it breaks off, a yes cannot be taken: on a
+  decision call the model says what it is about and asks to open the app, and an
+  approval of an inbound call stays open.
+- A phone call runs beside the desk's voice call: it has its own record, and the
+  call window, the desk's status lights and the muting of other apps ignore it.
 - The path never imports `sounddevice` or `SpeechPipeline` — it runs headless on
   a VPS with no audio hardware.
 - Modules: `dodaios/telephony/` (audio, call, twiml, security, provisioning,

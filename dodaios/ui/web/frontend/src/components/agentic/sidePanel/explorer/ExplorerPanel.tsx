@@ -33,6 +33,8 @@ import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
 import {
   absoluteWorkspacePath,
+  STATUS_LETTER,
+  STATUS_TONE,
   type ChangeAuthor,
   type ChangeStatus,
   type ChangedFile,
@@ -58,22 +60,6 @@ import {
 /** How often git is asked what changed while the Changes or Folder tab is on screen. */
 const CHANGES_POLL_MS = 6000;
 const CHANGES_JITTER_MS = 1200;
-
-/** Deleted is red; everything an agent added or edited is green. */
-const STATUS_TONE: Record<ChangeStatus, string> = {
-  modified: "text-success",
-  added: "text-success",
-  untracked: "text-success",
-  deleted: "text-destructive",
-  conflicted: "text-warning",
-};
-const STATUS_LETTER: Record<ChangeStatus, string> = {
-  modified: "M",
-  added: "A",
-  untracked: "U",
-  deleted: "D",
-  conflicted: "!",
-};
 
 const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 const parentPath = (path: string) => path.split("/").slice(0, -1).join("/");
@@ -171,9 +157,11 @@ function ChangeCounts({ file }: { file: Pick<ChangedFile, "added" | "removed"> }
 }
 
 function StatusLetter({ status }: { status: ChangeStatus }) {
+  const t = useT();
   return (
     <span
       data-status={status}
+      title={status === "unchecked" ? t("ide_side_panel.explorer.unchecked") : undefined}
       className={cn("w-3 shrink-0 text-center font-mono text-[11px] font-semibold", STATUS_TONE[status])}
     >
       {STATUS_LETTER[status]}

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tomllib
 from pathlib import Path
+
+import pytest
 
 from dodaios.workspace.trust import ensure_trusted
 
@@ -263,3 +267,51 @@ def test_test_mode_ignores_real_codex_home_env(tmp_path: Path, monkeypatch) -> N
     ensure_trusted(repo, ["codex"], home=home)
     assert (home / ".codex" / "config.toml").exists()
     assert not (tmp_path / "REAL_DO_NOT_TOUCH").exists()
+
+
+def _mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture(autouse=True)
+def _usual_umask():
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+def test_marking_a_folder_as_trusted_keeps_the_config_and_its_backup_private(tmp_path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    (tmp_path / ".codex").mkdir()
+    claude, codex = tmp_path / ".claude.json", tmp_path / ".codex" / "config.toml"
+    claude.write_text('{"mcpServers": {"x": {"env": {"TOKEN": "made-up"}}}}', encoding="utf-8")
+    codex.write_text('model = "m"\n', encoding="utf-8")
+    for path in (claude, codex):
+        path.chmod(0o600)
+
+    assert all(result.ok for result in ensure_trusted(project, ["claude", "codex"], home=tmp_path))
+
+    backup = tmp_path / ".claude.json.jarvis-bak"
+    assert str(project) in json.loads(claude.read_text(encoding="utf-8"))["projects"]
+    # Windows has no such modes: a new file takes the access rules of its folder.
+    private = "0o600" if os.name == "posix" else "0o666"
+    assert {p.name: oct(_mode(p)) for p in (claude, backup, codex)} == {
+        claude.name: private,
+        backup.name: private,
+        codex.name: private,
+    }
+
+
+def test_a_symlinked_config_stays_a_symlink(tmp_path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    real = tmp_path / "dotfiles.json"
+    real.write_text("{}", encoding="utf-8")
+    link = tmp_path / ".claude.json"
+    link.symlink_to(real)
+
+    ensure_trusted(project, ["claude"], home=tmp_path)
+
+    assert link.is_symlink()
+    assert str(project) in json.loads(real.read_text(encoding="utf-8"))["projects"]

@@ -698,7 +698,10 @@ def test_a_lock_on_a_cell_holds_the_trainer_off_the_cell_of_a_newer_cli_version(
     assert world.policies.policy(newer, CANDIDATE) is None
 
 
-def test_a_lock_that_lands_during_the_verdict_leaves_the_trial_open_and_frozen(world, monkeypatch):
+@pytest.mark.parametrize("how", ["lock", "stop"])
+def test_a_lock_that_lands_during_the_verdict_leaves_the_trial_open_and_frozen(
+    world, monkeypatch, how
+):
     from dodaios.self_change.surfaces import Surface
 
     _cell_where_follow_ups_never_help(world.runs)
@@ -709,8 +712,11 @@ def test_a_lock_that_lands_during_the_verdict_leaves_the_trial_open_and_frozen(w
         winner = Policy(p_max=0, hold=True)
         record(world.runs, policy=winner, outputs=[{"cost": 0.05}], started_ms=later)
         record(world.runs, policy=HELD, outputs=[{"cost": 0.20}], started_ms=later)
-    _lock(world)
-    # The lock was set after the trainer's own look: only the registry is left to refuse.
+    if how == "lock":
+        _lock(world)
+    else:
+        world.registry.set_stop(lambda: True)
+    # It was set after the trainer's own look: only the registry is left to refuse.
     monkeypatch.setattr(trainer.Trainer, "_locked", lambda self, cell: False)
     assert world.trainer.consider(CELL) == "locked by the person"
     monkeypatch.undo()
@@ -718,6 +724,24 @@ def test_a_lock_that_lands_during_the_verdict_leaves_the_trial_open_and_frozen(w
     assert world.policies.policy(CELL, CANDIDATE) == Policy(p_max=0, hold=True)
     assert world.trainer.claims()[0]["outcome"] == ""  # not closed: nothing is left behind
     assert [r["step"] for r in world.registry.store.evidence(candidate_change.id)] == ["propose"]
-    world.registry.unlock(Surface.CODING_POLICY, target_for(CELL, ACTIVE))
+    if how == "lock":
+        world.registry.unlock(Surface.CODING_POLICY, target_for(CELL, ACTIVE))
+    else:
+        world.registry.set_stop(lambda: False)
     assert world.trainer.consider(CELL) == "trial ended: accept"
     assert world.policies.policy(CELL, ACTIVE) == Policy(p_max=0, hold=True)
+
+
+def test_the_trainer_changes_nothing_while_the_person_has_stopped_the_learning(
+    factory, tmp_path
+) -> None:
+    from dodaios.rsi import night
+
+    service = night.install(tmp_path, factory.registry)
+    service.night.pause(True)
+    _factory_cell(factory.runs, passing=50, withheld=15)
+    factory.trainer.consider(CELL)
+    assert factory.policies.policy(CELL, CANDIDATE) is None
+    service.night.pause(False)
+    factory.trainer.consider(CELL)
+    assert factory.policies.policy(CELL, CANDIDATE) is not None

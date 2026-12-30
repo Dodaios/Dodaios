@@ -6,7 +6,7 @@ rules a user never has to learn:
 * Jarvis logs in with its OWN key by default. A password is used once to plant
   that key and is then forgotten, unless the user explicitly keeps password
   login (it then lives in the keyring, never in the JSON file).
-* The first contact pins the server's identity; later connections refuse a
+* The first successful login pins the server's identity; later connections refuse a
   changed identity until the user confirms it (:meth:`trust_new_host_key`).
 * A local VM is a record that starts in ``provisioning`` and turns into an
   ordinary SSH computer when Multipass reports it running.
@@ -49,6 +49,7 @@ from dodaios.computers.models import (
 )
 from dodaios.computers.probe import PROBE_SCRIPT, WINDOWS_PROBE_SCRIPT, parse_probe
 from dodaios.computers.ssh import (
+    HOST_KEY_CHANGED,
     MAX_COMMAND_TIMEOUT_S,
     CommandResult,
     Session,
@@ -126,13 +127,23 @@ def _passphrase_slot(computer_id: str) -> str:
     return f"computer_key_passphrase_{computer_id}"
 
 
-def _forget_secrets(computer_id: str, *, keep: str | None = None) -> None:
-    """Drop every stored credential of a computer except the ``keep`` kind."""
-    if keep != "password":
-        delete_secret(_password_slot(computer_id))
+def _forget_secrets(computer_id: str, *, keep: str | None = None) -> bool:
+    """Drop every stored credential of a computer except the ``keep`` kind.
+
+    ``False`` when one is still stored. A refused delete alone does not say so: a
+    locked OS keyring refuses for an entry it never had, too.
+    """
+    slots = [_password_slot(computer_id)] if keep != "password" else []
     if keep != "private_key":
-        delete_secret(_private_key_slot(computer_id))
-        delete_secret(_passphrase_slot(computer_id))
+        slots += [_private_key_slot(computer_id), _passphrase_slot(computer_id)]
+    refused = [slot for slot in slots if delete_secret(slot) is False]
+    if refused:
+        log.warning(
+            "computers: the keyring did not confirm the delete of %d logins of %s",
+            len(refused),
+            computer_id,
+        )
+    return not any(get_secret(slot, env_fallback="") for slot in refused)
 
 
 def _bcrypt_kdf_available() -> bool:
@@ -377,6 +388,8 @@ class ComputerService:
         )
 
     def _pin(self, computer_id: str, session: Session) -> None:
+        """Pin the identity of the first login; refuse ``session`` when another one won."""
+
         def change(row: Computer) -> Computer:
             if row.host_key:
                 return row
@@ -384,7 +397,10 @@ class ComputerService:
                 update={"host_key": session.host_key, "host_fingerprint": session.host_fingerprint}
             )
 
-        self._store.update(computer_id, change)
+        pinned = self._store.update(computer_id, change)
+        if pinned and (pinned.host_key or "").split()[:2] != session.host_key.split()[:2]:
+            close(session)
+            raise ComputerError(HOST_KEY_CHANGED, status=502, kind="host_key_changed")
 
     def _ordered_routes(self, computer: Computer, *, every: bool) -> list[ComputerRoute]:
         """The routes to try, preferred first; recently unreachable ones last.
@@ -435,9 +451,9 @@ class ComputerService:
                     exc = first_error or exc
                 raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
             await _refuse_this_computer(opened)
+            self._pin(computer.id, opened)
             self._route_down.pop((computer.id, route.id), None)
             self._note_route(computer, route)
-            self._pin(computer.id, opened)
             return opened
         error = first_error or SshError("unreachable", "The server could not be reached.")
         raise ComputerError(error.message, status=502, kind=error.kind)
@@ -850,15 +866,11 @@ class ComputerService:
                 return await self.install_key(computer_id, password)
             if not set_secret(_password_slot(computer_id), password):
                 raise ComputerError("The password could not be saved to the keyring.", status=500)
-            _forget_secrets(computer_id, keep="password")
         elif auth == "private_key":
             import_private_key(private_key, passphrase)
             self._save_private_key(computer_id, private_key or "", passphrase)
-            _forget_secrets(computer_id, keep="private_key")
-        else:
-            _forget_secrets(computer_id)
         self._store.update(computer_id, lambda row: row.model_copy(update={"auth": auth}))
-        return await self.check(computer_id)
+        return await self._drop_old_login(computer_id, keep=auth)
 
     async def install_key(self, computer_id: str, password: str) -> Computer:
         """Plant Jarvis's key with a one-time password; switch to key login."""
@@ -867,7 +879,6 @@ class ComputerService:
             raise ComputerError("Enter the password for this login.")
         proof = await self._plant_key(self._target(computer, password=password))
         close(proof)
-        _forget_secrets(computer_id)
         self._store.update(
             computer_id,
             lambda row: row.model_copy(
@@ -878,7 +889,19 @@ class ComputerService:
                 }
             ),
         )
-        return await self.check(computer_id)
+        return await self._drop_old_login(computer_id)
+
+    async def _drop_old_login(self, computer_id: str, *, keep: str | None = None) -> Computer:
+        """Check the login just switched to; say so when the one before is still stored."""
+        forgotten = _forget_secrets(computer_id, keep=keep)
+        computer = await self.check(computer_id)
+        if not forgotten:
+            raise ComputerError(
+                "The new login is in use, but the old one could not be removed from the "
+                "keyring. Save the login again to retry.",
+                status=500,
+            )
+        return computer
 
     # -- editing ------------------------------------------------------------
 
@@ -900,8 +923,12 @@ class ComputerService:
                 raise ComputerError("Choose a share from 0 (never) to 3 (more).")
             changes["placement_weight"] = weight
         current = self.get(computer_id)
-        if "host" in changes and changes["host"] != current.host:
-            # A different address is a different machine until proven otherwise.
+        if (
+            "host" in changes and changes["host"] != current.host and len(current.routes) < 2
+        ):
+            # A different address is a different machine until proven otherwise. With
+            # more addresses the identity stays: the others were proven against it,
+            # and the new one must show it too (trust_new_host_key confirms another).
             changes.update(host_key=None, host_fingerprint=None)
 
         def change(row: Computer) -> Computer:

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dodaios.core.events import LatencyTurnComplete
+from dodaios.core.redact import redact_data
 
 if TYPE_CHECKING:
     from dodaios.core.bus import EventBus
@@ -192,7 +193,7 @@ class LatencyLogWriter:
         try:
             with self._log_path.open("a", encoding="utf-8") as fh:
                 for row in rows:
-                    fh.write(json.dumps(row, ensure_ascii=False))
+                    fh.write(json.dumps(redact_data(row), ensure_ascii=False))
                     fh.write("\n")
             with self._lock:
                 self._written += len(rows)

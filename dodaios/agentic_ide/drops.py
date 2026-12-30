@@ -37,13 +37,17 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, TypeAlias
 
 from loguru import logger
+
+from dodaios.core.path_safety import open_new
 
 #: Where copies of pasted/dropped bytes land, relative to the workspace root.
 DROP_DIRNAME = ".jarvis/drops"
@@ -107,6 +111,7 @@ class DropError(RuntimeError):
 
 #: What one dropped file can be: bytes already in memory, a path on disk to
 #: copy from, or an open binary file (an upload the web server spooled to disk).
+#: A path is a resolved one (``Path.resolve``): see :func:`_open_resolved`.
 DropSource: TypeAlias = bytes | Path | BinaryIO
 
 
@@ -130,6 +135,47 @@ def size_of(source: DropSource) -> int:
         return -1
 
 
+def _open_resolved(path: Path) -> BinaryIO:
+    """Open a resolved path for a workspace, a model or the window.
+
+    Refused when a link has taken the place of any part since, and for a key of the app itself.
+    """
+    from dodaios.core.secret_files import is_own_secret_file
+
+    handle = _open_unswapped(path)
+    # Asked of the open file: the name could lead elsewhere a moment later.
+    if is_own_secret_file(handle.fileno()):
+        handle.close()
+        raise PermissionError("This file holds a secret of the app.")
+    return handle
+
+
+def _open_unswapped(path: Path) -> BinaryIO:
+    if sys.platform != "win32":
+        # Folder by folder, each inside the one already open: a swap cannot redirect that.
+        step = os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_PATH", os.O_RDONLY)
+        folder = os.open(path.anchor, step)
+        try:
+            for part in path.parts[1:-1]:
+                inner = os.open(part, step, dir_fd=folder)
+                os.close(folder)
+                folder = inner
+            return os.fdopen(os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb")
+        finally:
+            os.close(folder)
+    # Windows has no such call. The check looks at the file that is open.
+    handle = path.open("rb")
+    try:
+        opened = os.fstat(handle.fileno())
+        if path.resolve(strict=True) == path and os.path.samestat(path.lstat(), opened):
+            return handle
+    except OSError:
+        handle.close()
+        raise
+    handle.close()
+    raise PermissionError(f"{path.name} was replaced while it was being read")
+
+
 def read_for_analysis(source: DropSource, *, limit: int = MAX_ANALYSIS_BYTES) -> bytes | None:
     """The bytes of ``source`` for an analysis, or ``None`` when it is too big.
 
@@ -142,21 +188,26 @@ def read_for_analysis(source: DropSource, *, limit: int = MAX_ANALYSIS_BYTES) ->
     if isinstance(source, (bytes, bytearray)):
         return bytes(source)
     if isinstance(source, Path):
-        return source.read_bytes()
+        with _open_resolved(source) as handle:
+            return handle.read()
     source.seek(0)
     return source.read()
 
 
 def _write(source: DropSource, target: Path) -> None:
-    """Write ``source`` to ``target``, streaming anything not already in memory."""
-    if isinstance(source, (bytes, bytearray)):
-        target.write_bytes(source)
-        return
+    """Write ``source`` to the new file ``target``, streaming anything not already in memory.
+
+    Raises ``FileExistsError`` when the name is taken, also by a link to nowhere.
+    """
     if isinstance(source, Path):
-        shutil.copyfile(source, target)
+        with _open_resolved(source) as handle:
+            _write(handle, target)
         return
-    source.seek(0)
-    with target.open("wb") as out:
+    with open(target, "xb", opener=open_new) as out:
+        if isinstance(source, (bytes, bytearray)):
+            out.write(source)
+            return
+        source.seek(0)
         shutil.copyfileobj(source, out, _COPY_CHUNK)
 
 
@@ -304,11 +355,14 @@ def store(
         suffix = "" if len(files) == 1 else f"-{index + 1}"
         candidate = target / f"{stamp}{suffix}-{base}"
         counter = 2
-        while candidate.exists():
-            candidate = target / f"{stamp}{suffix}-{counter}-{base}"
-            counter += 1
         try:
-            _write(source, candidate)
+            while True:
+                try:
+                    _write(source, candidate)
+                    break
+                except FileExistsError:  # the name is taken, so the next one is tried
+                    candidate = target / f"{stamp}{suffix}-{counter}-{base}"
+                    counter += 1
             written = candidate.stat().st_size
         except OSError as exc:
             # A half-written video is worse than none: the agent would open it.
@@ -354,11 +408,26 @@ def reference(path: str, *, agent: str) -> str:
 
     posix = path.replace("\\", "/")
     spec = workspace_agents.get_agent(agent)
+    if agent == workspace_agents.PLAIN_TERMINAL:
+        return _quoted_for_shell(posix)
     if spec is not None and spec.file_reference == "at":
         # An @reference containing a space would end at the space, so a path
         # that needs quoting is passed plainly instead of half-referenced.
         return f"@{posix}" if " " not in posix else f'"{posix}"'
     return f'"{posix}"'
+
+
+def _quoted_for_shell(path: str) -> str:
+    """A shell runs what a file name holds inside double quotes, like ``$(…)``."""
+    from dodaios.terminal.shells import default_shell
+
+    shell = default_shell()
+    if shell is not None and shell.id in ("pwsh", "powershell"):
+        # It ends a quote at a typographic one as well, and reads any of them twice as one.
+        return "'" + re.sub("(['\u2018-\u201b])", r"\1\1", path) + "'"
+    if shell is not None and shell.id == "cmd":  # knows no other quotes, and runs nothing in them
+        return f'"{path}"'
+    return shlex.quote(path)
 
 
 def dereference(reference: str) -> str:
@@ -411,23 +480,16 @@ def _copy_inside(there: Path, here: Path, path: Path) -> None:
     try:
         if path.as_posix().startswith(f"{DROP_DIRNAME}/"):
             drop_dir(here)  # hides itself from git
-        with (there / path).open("rb") as opened:
-            # Asked of the open file: the name could lead elsewhere a moment later.
-            real = (there / path).resolve()
-            if not real.is_relative_to(there) or not os.path.samestat(
-                os.fstat(opened.fileno()), real.stat()
-            ):
-                raise DropError(f"{path.name} lies outside the folder it was attached in.")
+        real = (there / path).resolve()
+        if not real.is_relative_to(there):
+            raise DropError(f"{path.name} lies outside the folder it was attached in.")
+        with _open_resolved(real) as opened:
             target.parent.mkdir(parents=True, exist_ok=True)
             _ensure_room(target.parent, os.fstat(opened.fileno()).st_size)
             try:
-                copy = target.open("xb")
+                _write(opened, target)
             except FileExistsError:
                 logger.debug("Agentic IDE: {} appeared in the worktree meanwhile", path.name)
-                return
-            try:
-                with copy:
-                    shutil.copyfileobj(opened, copy, _COPY_CHUNK)
             except OSError:
                 target.unlink(missing_ok=True)  # half a file is worse than none
                 raise

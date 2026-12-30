@@ -17,7 +17,8 @@ No embeddings and no vector index: look-ups are by project, by path prefix and
 by words.
 
 The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
-creates and reads it on its own connection.
+creates and reads it on its own connection. So is ``decisions``, Folio's decision
+log, which belongs to :mod:`.decisions` and uses this store's connection.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+
+from dodaios.core.redact import redact_secrets
 
 DB_NAME: Final[str] = "folio.db"
 
@@ -951,7 +954,14 @@ class FolioStore:
             self._conn.execute(
                 "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
                 " WHERE id = ?",
-                (run.state, run.stage, json.dumps(run.data), run.note, run.updated_ms, run.id),
+                (
+                    run.state,
+                    run.stage,
+                    json.dumps(run.data),
+                    redact_secrets(run.note),
+                    run.updated_ms,
+                    run.id,
+                ),
             )
             self._conn.commit()
         return run
@@ -972,7 +982,7 @@ class FolioStore:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO journal (run, ts_ms, kind, text) VALUES (?, ?, ?, ?)",
-                (run_id, now_ms(), kind, text.strip()[:1200]),
+                (run_id, now_ms(), kind, redact_secrets(text.strip())[:1200]),
             )
             self._conn.commit()
 

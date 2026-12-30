@@ -106,7 +106,7 @@ def who_asks(args: dict[str, Any]) -> tuple[str, str, str]:
 
     turn = current_chat_turn.get()
     if turn is not None:
-        words = str(turn.user_text or "") if turn.direct_user else ""
+        words = str(turn.user_text or "") if turn.persons_message else ""
         return WRITER_LEAD, str(turn.session_id or ""), words
     return (
         WRITER_VOICE,

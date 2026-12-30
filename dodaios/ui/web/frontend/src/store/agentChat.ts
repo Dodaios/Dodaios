@@ -1,7 +1,7 @@
 import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { resetSpeedOnChange, clearUnsupportedCloud, draftFromSession, draftKey, draftSessionInput, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { accessAfterSwitch, resetSpeedOnChange, clearUnsupportedCloud, draftFromSession, draftKey, draftSessionInput, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { adoptListedConversation, applySessionPatch, currentPlacementRow, isTitlePatch, mergeSessionRow } from "./agentChatRows";
@@ -329,7 +329,8 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   const offered = (provider?.permission_modes ?? []).map((mode) => mode.id).filter((id) => id !== "plan");
   const picked = draft.buildMode && draft.buildMode !== "plan" ? draft.buildMode : "";
   if (offered.length === 0) return picked;
-  return picked && offered.includes(picked) ? picked : offered[0];
+  const known = [...offered, ...(provider?.other_modes ?? []).map((mode) => mode.id)];
+  return picked && known.includes(picked) ? picked : offered[0];
 }
 
 /**
@@ -822,13 +823,13 @@ export function createAgentChatStore(
               // selection is the person's and stays as saved.
               model: keepThreadSeat || catalog.selection ? draft.model : draft.model || known.default_model,
               effort: onLadder(draft.effort, known.effort_levels, known.default_effort),
-              // A stored mode the row's ladder does not offer (a vendor word
-              // from before the unified ladder, a pick made on another
-              // surface) snaps to the row's default rather than showing a
-              // label the person cannot choose.
+              // A stored mode the row's ladder does not offer (a pick made on
+              // another surface) snaps to the row's default rather than showing
+              // a label the person cannot choose. An open thread really runs
+              // in one of `other_modes`.
               permissionMode: onLadder(
                 draft.permissionMode,
-                known.permission_modes.map((m) => m.id),
+                [...known.permission_modes, ...(keepThreadSeat ? known.other_modes ?? [] : [])].map((m) => m.id),
                 known.default_permission_mode,
               ),
               // No build mode stays none, and one the ladder does not offer
@@ -990,8 +991,7 @@ export function createAgentChatStore(
               accountId: patch.accountId ?? "",
               effort: patch.effort ?? p.default_effort,
               speed: patch.speed ?? "",
-              permissionMode: patch.permissionMode ?? p.default_permission_mode,
-              buildMode: patch.permissionMode ?? p.default_permission_mode,
+              ...accessAfterSwitch(st.draft, patch, p, surface === "jarvis" || Boolean(st.activeSessionId)),
               ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
@@ -1024,7 +1024,7 @@ export function createAgentChatStore(
           if (patch.provider !== undefined || patch.model !== undefined) body.model = draft.model;
           if (patch.provider !== undefined || patch.effort !== undefined) body.effort = draft.effort;
           if (patch.provider !== undefined || patch.speed !== undefined) body.speed = draft.speed ?? "";
-          if (patch.provider !== undefined || patch.permissionMode !== undefined) body.permission_mode = draft.permissionMode;
+          if (patch.permissionMode !== undefined) body.permission_mode = draft.permissionMode;
           if (patch.cwd !== undefined) body.cwd = draft.cwd;
           if (patch.computerId !== undefined) body.computer_id = patch.computerId;
           if (patch.cloudRepo !== undefined) body.cloud_repo = patch.cloudRepo; if (patch.cloudBranch !== undefined) body.cloud_branch = patch.cloudBranch;
@@ -1269,7 +1269,7 @@ export function createAgentChatStore(
           await selectionWrite.catch(() => undefined);
           if (!lane.sessionId) {
             const d = st.draft;
-            const session = await createAgentChatSession(draftSessionInput(d, surface));
+            const session = await createAgentChatSession(draftSessionInput(d, surface, st.providerById(d.provider)));
             const visible = isVisible();
             if (bindComposerDraftTarget(chatStore, lane.draftTarget!, session.session_id)) {
               moveHeldFiles(chatStore, "", session.session_id);

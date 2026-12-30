@@ -86,12 +86,9 @@ def _recognizer() -> Any:
     builder = getattr(pipeline, "_dictation_stt", None)
     if callable(builder):
         try:
-            instance = builder()
+            return builder()
         except Exception as exc:  # noqa: BLE001 - fall through to the voice recognizer
             log.debug("voice note: dictation recognizer unavailable: %s", exc)
-        else:
-            if instance is not None:
-                return instance
     return getattr(pipeline, "_utterance_stt", None)
 
 

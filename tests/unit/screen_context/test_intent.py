@@ -12,12 +12,16 @@ regressions waiting to happen and are pinned deliberately:
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from dodaios.screen_context.intent import (
     SUPPORTED_CLARIFY_LOCALES,
+    agreed_request,
     clarifying_question,
     classify,
+    only_looks,
     requests_screen_operation,
 )
 from dodaios.screen_context.models import VisualIntent
@@ -374,3 +378,161 @@ def test_clarifying_question_accepts_a_full_bcp47_tag() -> None:
     assert clarifying_question("de-DE") == clarifying_question("de")
     assert clarifying_question("es_ES") == clarifying_question("es")
     assert clarifying_question("pt-PT") == clarifying_question("pt") != clarifying_question("en")
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "What do you see on my screen?",
+        "Can you explain what's on my screen?",
+        "Summarize what's on my screen",
+        "Translate the text on my screen",
+        "What does the error on my screen mean?",
+        "Can you help me understand the chart on my screen?",
+        "What does the send button on my screen do?",
+        "Who sent the message on my screen?",
+        "How many tabs are open on my screen?",
+        "Make a screenshot and describe it",
+        "Look at my screen. What should I do?",
+        "Kannst du mir den Text auf meinem Bildschirm vorlesen?",  # i18n-allow: DE input
+        "Was ist auf meinem Bildschirm falsch?",  # i18n-allow: DE input
+        "Was ist auf meinem Display?",  # i18n-allow: DE input
+        "Mach mal einen Screenshot",  # i18n-allow: DE input
+        "Was macht das Programm auf meinem Bildschirm?",  # i18n-allow: DE input
+        "Was steht in der Mail auf meinem Bildschirm?",  # i18n-allow: DE input
+        "Traduce el texto de mi pantalla",
+        "\u00bfQu\u00e9 tengo que hacer en mi pantalla?",
+        "Haz una captura de pantalla",
+        "Explica o erro no meu ecr\u00e3",
+        "O que faz este programa no meu ecr\u00e3?",
+        # What follows the look tells or asks, or it is a second thing to look at.
+        "Look at my screen and quickly suggest a title",
+        "Take a look at my screen and see what's wrong",
+        "Take a screenshot and explain it",
+        "Compare the chart and table on my screen",
+        "What do the red and green lines on my screen mean?",
+        "Nova, what is on my screen and is it safe?",
+        "Schau auf meinen Bildschirm und lies mir das vor",  # i18n-allow: DE input
+        "Kannst du auf meinen Bildschirm schauen und das zusammenfassen?",  # i18n-allow: DE input
+        "Mira mi pantalla y expl\u00edcame el error",
+        "Olha para o meu ecr\u00e3 e resume o artigo",
+        # What is on the screen has the name of something to do.
+        "Summarize the page on my screen",
+        "Is the login page on my screen real?",
+        "Is this update on my screen real?",
+        "Explain the error log on my screen",
+        "What does the sign up form on my screen ask for?",
+        "What time is the call on my screen?",
+        "Was bedeutet die Stelle auf meinem Bildschirm?",  # i18n-allow: DE input
+        "\u00bfQu\u00e9 fecha sale en mi pantalla?",
+        "\u00bfLa reserva en mi pantalla es para dos?",
+        "Mira mi pantalla y me lo explicas",
+        "O que diz a p\u00e1gina no meu ecr\u00e3?",
+        "Qual \u00e9 o n\u00famero de telefone no meu ecr\u00e3?",
+        # A question about what should be, or what the screen says must be done, is no wish.
+        "What should the total on my screen be?",
+        "Do I need the update on my screen?",
+        "The page on my screen says you have to wait, is that real?",
+        "Look at my screen and check in which year this was written",
+        "Look at my screen and give me the total",
+        "Was soll die Meldung auf meinem Bildschirm bedeuten?",  # i18n-allow: DE input
+        "Ich will das auf meinem Bildschirm verstehen",  # i18n-allow: DE input
+        "\u00bfPara qu\u00e9 necesito el archivo en mi pantalla?",
+        "Preciso da atualiza\u00e7\u00e3o no meu ecr\u00e3?",
+    ],
+)
+def test_a_look_stays_a_look_however_it_is_phrased(utterance: str) -> None:
+    assert classify(utterance).intent in (VisualIntent.SCREEN, VisualIntent.WINDOW)
+    assert only_looks(utterance)
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "Look at my screen and do it",
+        "Look at my screen, now do that please",
+        "Look at this and send it to Anna",
+        "Look at my screen and tell Anna what it says",
+        "Look at my screen and add the date to my calendar",
+        "Look at my screen and follow the instructions",
+        "Take a screenshot and email it to Tom",
+        "Schau auf meinen Bildschirm und mach das",  # i18n-allow: DE input
+        "Schau auf meinen Bildschirm und trag das in den Kalender ein",  # i18n-allow: DE input
+        "Mach einen Screenshot und schick ihn Tom",  # i18n-allow: DE input
+        "Pr\u00fcfe und schicke Anna das von meinem Bildschirm",  # i18n-allow: DE input
+        "Mira mi pantalla y a\u00f1\u00e1delo al calendario",
+        "Mira mi pantalla y hazlo",
+        "Olha para o meu ecr\u00e3 e corrige o erro",
+        "Olha para o meu ecr\u00e3 e faz isso",
+        # Verbs that are on no list: their place in the sentence says it.
+        "Look at my screen and take a note",
+        "Look at my screen and archive that mail",
+        "Look at my screen and text Tom",
+        "Look at my screen and then debug this",
+        "Look at my screen. Archive that mail.",
+        "Take a screenshot and crop it",
+        "Can you please rewrite the text on my screen?",
+        "Extract the table on my screen",
+        "Schau auf meinen Bildschirm und pack das in meine Notizen",  # i18n-allow: DE input
+        "Kannst du auf meinen Bildschirm schauen und das archivieren?",  # i18n-allow: DE input
+        "Mira mi pantalla y archiva el correo",
+        "Haz una captura de pantalla y arch\u00edvala",
+        "Olha para o meu ecr\u00e3 e arquiva o email",
+        "Podes arquivar o email no meu ecr\u00e3?",
+        "Update this on my screen",
+        "Do that again on my screen",
+        "Look at my screen and log on to the server",
+        "Kannst du das korrigieren auf meinem Bildschirm?",  # i18n-allow: DE input
+        "Paga la factura de mi pantalla",
+        "Mira mi pantalla y me lo guardas",
+        "Olha para o meu ecr\u00e3 e telefona ao Jo\u00e3o",
+        "What does this dialog say? Send it to Anna",
+        # A wish says what is to be done without a word of doing.
+        "I want this page as a PDF",
+        "I'd like the text on my screen in my notes",
+        "What is this? I need it as CSV",
+        "This button should be green",
+        "The title on this page has to be shorter",
+        "Diese Seite brauche ich als PDF",  # i18n-allow: DE input
+        "Die Schrift auf meinem Bildschirm muss gr\u00f6\u00dfer sein",  # i18n-allow: DE input
+        "Quiero esta p\u00e1gina en PDF",
+        "Este bot\u00e3o no meu ecr\u00e3 deve ser verde",
+        "Preciso do texto no meu ecr\u00e3 em CSV",
+        # Going on with what the screen shows.
+        "Look at my screen and do the next step",
+        "Look at my screen and do what it says",
+        "Look at my screen and just carry on",
+        "Look at my screen and give it to the team",
+        "Look at my screen and check in for the flight",
+        "Schau auf meinen Bildschirm und tu, was da steht",  # i18n-allow: DE input
+        "Mira mi pantalla y contin\u00faa",
+        "Olha para o meu ecr\u00e3 e segue",
+    ],
+)
+def test_a_look_with_something_to_do_is_more_than_a_look(utterance: str) -> None:
+    assert not only_looks(utterance)
+
+
+@pytest.mark.parametrize(
+    ("asked", "reply", "looks"),
+    [
+        ("What does this dialog say?", "yes", True),
+        ("What is that?", "Yes, do it please", True),
+        ("Was ist das?", "ja, mach das", True),  # i18n-allow: DE input
+        ("\u00bfQu\u00e9 es esto?", "s\u00ed, hazlo", True),
+        ("O que \u00e9 isto?", "sim, faz isso", True),
+        ("What does this dialog say? Send it to Anna", "yes", False),
+        ("What is that?", "yes, and send it to Anna", False),
+        ("What is that?", "yes, and then do it", False),
+        ("What is this? I want it in my notes", "yes", False),
+        ("Was ist das?", "ja, mach einen Termin daraus", False),  # i18n-allow: DE input
+    ],
+)
+def test_a_yes_stands_for_the_request_it_answers(asked: str, reply: str, looks: bool) -> None:
+    assert only_looks(agreed_request(asked, reply)) is looks
+
+
+def test_a_long_run_of_filler_words_is_judged_at_once() -> None:
+    started = time.monotonic()
+    only_looks("Look at my screen and " + "kindly " * 24 + "!")
+    assert time.monotonic() - started < 5  # 26 s when two parts of the pattern took each word

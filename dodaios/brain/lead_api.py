@@ -30,7 +30,8 @@ async def call_app_api(
     """``(status, data)`` of one request to the running app; status ``None`` when it is down."""
     from dodaios.plugins.tool.app_action import RunAppActionTool
 
-    return await RunAppActionTool()._request(method, path, query or {}, body)  # noqa: SLF001
+    tool = RunAppActionTool(fixed_routes=True)
+    return await tool._request(method, path, query or {}, body)  # noqa: SLF001
 
 
 def failure(what: str, status: int | None, data: Any) -> ToolResult:

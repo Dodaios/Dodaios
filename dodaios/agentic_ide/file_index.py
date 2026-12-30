@@ -625,20 +625,17 @@ def _git_paths(base: Path) -> list[str] | None:
             return None
     except OSError:  # an unreadable folder is no checkout; the walk decides
         return None
-    git = shutil.which("git")
-    if not git:
+    if not shutil.which("git"):
         return None
-    from dodaios.core.git_safe import safe_git_env, safe_git_prefix
+    from dodaios.core.git_safe import passive_git
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
-    env = safe_git_env()
-    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
-        env.pop(key, None)
     try:
+        argv, env = passive_git(
+            base, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
         proc = subprocess.run(
-            [git, *safe_git_prefix()[1:], "-C", str(base), "ls-files", "-z",
-             "--cached", "--others", "--exclude-standard"],
+            argv,
             env=env,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,

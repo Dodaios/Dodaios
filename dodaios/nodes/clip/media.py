@@ -27,6 +27,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.nodes.pictures import RASTER_FORMATS
+
 log = logging.getLogger(__name__)
 
 MEDIA_DIR: Final[str] = "media"
@@ -42,6 +44,13 @@ WAVE_RATE: Final[int] = 50
 #: The longest side of a converted video (1080p).
 CONVERT_SIDE: Final[int] = 1920
 
+#: The containers a file may be read as (FFmpeg's names). A playlist (HLS, DASH,
+#: a concat list) is none: it would pull other files of this computer into the clip.
+_CONTAINERS: Final[str] = (
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,obu,ivf,"
+    "mjpeg,yuv4mpegpipe,asf,wtv,flv,swf,nut,mxf,gxf,dv,rm,ogg,mp3,aac,loas,ac3,eac3,dts,wav,w64,"
+    "flac,aiff,caf,au,amr,voc,sox,wv,ape,tta,tak,mpc,mpc8,dsf"
+)
 #: Video codecs every Chromium build plays, and containers it reads.
 _PLAYABLE_VIDEO: Final[frozenset[str]] = frozenset({"h264", "vp8", "vp9", "av1"})
 _PLAYABLE_SOUND_IN_VIDEO: Final[frozenset[str]] = frozenset({"aac", "mp3", "opus", "vorbis"})
@@ -213,7 +222,9 @@ def _probe(path: Path) -> dict[str, Any]:
     import av
 
     try:
-        reader = av.open(str(path))
+        # Not ``options``: PyAV hands those to every stream, too, and corrupts memory
+        # when a stream turns up only while reading (MPEG, FLV).
+        reader = av.open(str(path), container_options={"format_whitelist": _CONTAINERS})
     except (av.error.FFmpegError, OSError) as exc:
         raise MediaError("This file is not a video, sound or picture Dodaios can read.") from exc
     with reader:
@@ -382,7 +393,7 @@ def _import_picture(node_dir: Path, media_id: str, source: Path) -> tuple[str, d
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
-        with Image.open(source) as opened:
+        with Image.open(source, formats=RASTER_FORMATS) as opened:
             kind = opened.format or ""
             upright = ImageOps.exif_transpose(opened)
             width, height = upright.size
@@ -420,6 +431,8 @@ def import_media(
     :class:`MediaError` with a sentence for the person when the file is too
     large or not media. Blocking: decodes and may convert the whole file.
     """
+    from PIL import Image
+
     source = Path(source)
     try:
         size = source.stat().st_size
@@ -438,7 +451,7 @@ def import_media(
     suffix = source.suffix.lower()
     made: list[Path] = []
     try:
-        if suffix in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"):
+        if Image.registered_extensions().get(suffix) in RASTER_FORMATS:
             file_name, entry = _import_picture(node_dir, media_id, source)
             made.append(folder / file_name)
             return media_id, {"name": shown, "file": file_name, **entry}

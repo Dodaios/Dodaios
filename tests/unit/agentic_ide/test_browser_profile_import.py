@@ -12,7 +12,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.agentic_ide import browser_profile_import as bpi
+from dodaios.core import control_key
+from dodaios.ui.web import browser_import_routes
 from dodaios.ui.web.browser_import_routes import router as browser_import_router
+from dodaios.ui.web.surface_security import caller_gate
 
 
 def _make_chrome_tree(base: Path) -> Path:
@@ -206,8 +209,14 @@ def test_import_list_and_delete_chrome_and_firefox_profiles(tmp_path: Path) -> N
     assert "bookmarks" in imported_ff.imported_items
     assert "preferences" in imported_ff.imported_items
 
+    # A cookie is a login: counted, never copied, and an earlier version's copy goes.
+    assert not list(data_dir.rglob("*cookies*"))
+    old = Path(imported_ff.profile_dir) / "cookies.json"
+    old.write_text("[]", encoding="utf-8")
+
     listed = bpi.list_imported_profiles(data_dir=data_dir)
     assert {p.id for p in listed} == {imported_chrome.id, imported_ff.id}
+    assert not old.exists()
 
     assert bpi.delete_imported_profile(imported_chrome.id, data_dir=data_dir) is True
     assert bpi.delete_imported_profile(imported_chrome.id, data_dir=data_dir) is False
@@ -215,6 +224,31 @@ def test_import_list_and_delete_chrome_and_firefox_profiles(tmp_path: Path) -> N
 
     with pytest.raises(ValueError):
         bpi.delete_imported_profile("../escape", data_dir=data_dir)
+
+
+def test_an_agent_with_the_control_key_imports_no_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dodaios.app_actions.catalog import build_catalog
+
+    monkeypatch.setattr(control_key, "verify_control_key", lambda key: key == "canary-key")
+    monkeypatch.setattr(
+        browser_import_routes,
+        "discover_external_profiles",
+        lambda: pytest.fail("read the browser's profiles"),
+    )
+    app = FastAPI()
+    app.include_router(browser_import_router)
+    app.add_middleware(caller_gate)
+    client = TestClient(app)
+    client.cookies.clear()  # the suite signs every TestClient in as the person
+    answer = client.post(
+        "/api/agentic-ide/browser/profiles/import",
+        json={"browser": "firefox", "source_path": "/x"},
+        headers={"Authorization": "Bearer canary-key"},
+    )
+    assert answer.status_code == 403
+    offered = {(entry.method, entry.path) for entry in build_catalog(app.openapi()).values()}
+    assert ("POST", "/api/agentic-ide/browser/profiles/import") not in offered
+    assert offered  # control: the other routes are
 
 
 def test_browser_import_routes_roundtrip(

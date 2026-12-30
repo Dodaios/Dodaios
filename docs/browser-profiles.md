@@ -93,7 +93,8 @@ future agents. An individual **Own private profile** override can subsequently
 opt out. **Or choose individual agents** grants exactly the selected existing
 agents access to that profile. Existing agents losing an assignment wait for an explicit new choice;
 they do not silently resume an old account. Changing an assignment stops the
-affected browser turn and disconnects its old viewer.
+affected browser turn and disconnects its old viewer. A profile's websites and
+who uses it are set in this dialog, not by the assistant's app actions or CLI.
 
 A profile has one active owner. Another agent must wait until the current
 task, manual control and open viewer have released it. A profile lock also
@@ -171,6 +172,11 @@ the debugger is detached, captured previews are cleared, and model observations
 stop. Losing the Dodaios viewer does not return control to the agent. Reclaim
 control in the viewer and explicitly return it when finished.
 
+Without manual control, a page the extension takes for a sign-in page (by its
+address, or by a visible password or one-time-code field) returns no text and
+no picture either. That is best effort: a sign-in page can look like any other
+page, and only manual control guarantees that nothing of it is read.
+
 ## Connector boundaries
 
 The extension creates a visible owned tab. It never adopts arbitrary user tabs,
@@ -186,7 +192,14 @@ with single-use pairing and installation-bound credentials. The general Dodaios
 control key is never supplied to the extension. Website grants, owned-tab and
 foreground checks, locked-desktop checks and single-use observations constrain
 actions. On X, a visible account identity is required for clicks and input and
-is rechecked before dispatch. A disconnected operation is never replayed.
+is rechecked before dispatch. A disconnected operation is never replayed. When a
+control says or leads to something else than what was observed, nothing is sent
+to the page: the agent looks again and decides anew. A counter that ran on
+("346 likes") and the hint inside a field are not compared. A clock in the text
+("14:59", "133 s left") costs one more look, for another time can be another
+slot; after that it may tick on. So may a progress in brackets ("(43%)") and an
+audience ("12,301 viewers"). Any other number that changes, such as a price, is
+another thing: after three refusals in a row the task ends and says why.
 
 ## Verification scope
 

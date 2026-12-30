@@ -13,6 +13,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch  # noqa: F401 — used below
 
+import pytest
+from fastapi import HTTPException
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -217,3 +220,24 @@ async def test_delete_mcp_syncs_tools_and_publishes_brain_tools_changed() -> Non
     assert len(changed) == 1
     assert changed[0].reason == "mcp_deleted:tradingview"
 
+
+async def test_an_unreadable_config_is_reported_and_a_server_still_stops(
+    monkeypatch, tmp_path
+) -> None:
+    from dodaios.ui.web import mcp_routes
+
+    config = tmp_path / "mcp.json"
+    config.write_text('{"mcpServers": {"crm": {"command": "x"},}}', encoding="utf-8")
+    monkeypatch.setenv("JARVIS_MCP_CONFIG", str(config))
+    request = _make_request("crm", _FakeBus())
+    registry = request.app.state.mcp_registry
+    client = SimpleNamespace(stop=AsyncMock())
+    registry._clients = {"crm": client}
+    registry.active_clients = lambda: registry._clients
+
+    with pytest.raises(HTTPException) as refused:
+        await mcp_routes.disable_mcp("crm", request)
+
+    assert refused.value.status_code == 409 and "mcp.json" in refused.value.detail
+    client.stop.assert_awaited_once()
+    assert '"crm"' in config.read_text(encoding="utf-8")

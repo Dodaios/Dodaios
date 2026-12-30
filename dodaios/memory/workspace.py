@@ -39,6 +39,10 @@ _UMLAUT_MAP = str.maketrans(
 _NON_SAFE = re.compile(r"[^a-z0-9_-]+")
 
 
+def fold_umlauts(text: str) -> str:
+    return text.translate(_UMLAUT_MAP)
+
+
 def person_slug(name: str) -> str:
     """Normalise a name to a safe filename slug.
 
@@ -47,7 +51,7 @@ def person_slug(name: str) -> str:
         "Dr. Paul O."   -> "dr_paul_o"
         "Anne-Marie"    -> "anne-marie"
     """
-    s = name.strip().translate(_UMLAUT_MAP).lower()
+    s = fold_umlauts(name.strip()).lower()
     s = s.replace(" ", "_")
     s = _NON_SAFE.sub("", s)
     return s or "unknown"

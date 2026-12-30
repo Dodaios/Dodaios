@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 from dodaios.core.secret_slots import KNOWN_SECRET_KEYS, SlotSource
 
@@ -120,6 +122,44 @@ def _plugin_token_keys() -> Iterable[str]:
             log.debug("catalog plugin id %r has no token slot", plugin.id)
 
 
+def _data_root() -> Path:
+    from dodaios.core.config import load_config
+
+    return Path(load_config().memory.data_dir)
+
+
+def _agent_credential_keys() -> Iterable[str]:
+    from dodaios.society.credentials import CredentialVault
+
+    root = _data_root() / "credentials"
+    vault: Any = CredentialVault(root)  # its own ``list`` hides the built-in one from mypy
+    for index in root.glob("*.json"):
+        agent = index.stem
+        for row in vault.list(agent):
+            yield vault._slot(agent, row.env)
+        for login in vault.list_logins(agent):
+            yield vault._login_slot(agent, login.key, "username")
+            yield vault._login_slot(agent, login.key, "password")
+
+
+def _routine_keys() -> Iterable[str]:
+    import sqlite3
+    from contextlib import closing
+
+    from dodaios.tasks import source_credentials, webhook_auth
+
+    path = _data_root() / "jarvis.db"
+    if not path.is_file():
+        return
+    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT id, created_at_ns FROM tasks").fetchall()
+    for task_id, created in rows:
+        row = {"id": task_id, "created_at_ns": created}
+        yield webhook_auth._slot(row)
+        for name in source_credentials.FIELDS:
+            yield source_credentials.slot(row, name)
+
+
 _SOURCES: dict[str, SlotSource] = {
     "dodaios.core.config": SlotSource(
         "provider slots of PROVIDER_SECRET_CANDIDATES", _provider_candidate_keys
@@ -142,6 +182,9 @@ _SOURCES: dict[str, SlotSource] = {
     "dodaios.clis.auth": SlotSource(
         "auth.secret_keys of a CLI catalog entry", _cli_keys
     ),
+    "dodaios.cli_ctl.config": SlotSource(
+        "cli_login_control_key.<folder hash>.<scheme>.<host>.<port>"
+    ),
     "dodaios.ui.web.mcp_routes": SlotSource(
         "required_auth of an MCP server spec", _mcp_keys
     ),
@@ -153,9 +196,12 @@ _SOURCES: dict[str, SlotSource] = {
         "plugin_<id>_tokens, plus chunk entries <head>__<n> / <head>__b<bank>_<n>",
         _plugin_token_keys,
     ),
-    "dodaios.society.credentials": SlotSource("society_credential.<agent>.<ENV_NAME>"),
+    "dodaios.society.credentials": SlotSource(
+        "society_credential.<agent>.<ENV_NAME>, and two slots per website login",
+        _agent_credential_keys,
+    ),
     "dodaios.tasks.source_credentials": SlotSource(
-        "routine_source_<id>_<created_at_ns>_<field>"
+        "routine_source_<id>_<created_at_ns>_<field>", _routine_keys
     ),
     "dodaios.tasks.webhook_auth": SlotSource("routine_webhook_<id>_<created_at_ns>"),
     "dodaios.ui.web.routine_hooks_routes": SlotSource(

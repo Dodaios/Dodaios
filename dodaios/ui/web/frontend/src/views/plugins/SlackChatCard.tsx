@@ -28,6 +28,7 @@ const ERROR_CODES = new Set([
   "different_apps",
   "slack_unreachable",
   "store_failed",
+  "delete_failed",
 ]);
 
 function errorText(err: unknown): string {
@@ -114,6 +115,9 @@ export function SlackChatCard() {
         <div className="flex flex-col gap-4 px-5 py-4">
           {state.isError && (
             <p className="text-sm text-destructive">{translate("slack_chat.err_state")}</p>
+          )}
+          {disconnect.isError && (
+            <p role="alert" className="text-sm text-destructive">{errorText(disconnect.error)}</p>
           )}
           {data && configured ? (
             <ConnectedState

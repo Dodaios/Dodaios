@@ -140,6 +140,8 @@ def _build_argv(
     Antigravity print mode activates on piped input without ``--print``.
     Keeping input out of argv avoids both Windows and POSIX argument limits.
     """
+    if model.startswith("-"):  # it would be read as another option
+        raise RuntimeError("The model set for the Google CLI is not a model id.")
     if cli.kind == "agy":
         return [
             *cli.argv_prefix,
@@ -379,10 +381,10 @@ class AntigravityBrain:
         if not answer:
             detail = stderr_bytes.decode("utf-8", errors="replace").strip()[:300]
             log.warning(
-                "AntigravityBrain: empty answer after %.1fs rc=%s detail=%s",
+                "AntigravityBrain: empty answer after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError(
                 "Antigravity (Google login) returned no answer" + (f": {detail}" if detail else ".")

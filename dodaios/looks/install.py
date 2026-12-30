@@ -26,6 +26,7 @@ import secrets
 import shutil
 import stat
 import zipfile
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -155,6 +156,15 @@ def _extract(data: bytes, target: Path) -> None:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise LookInstallError("The look's archive is not a valid zip file.") from exc
+    try:
+        _unpack(archive, target)
+    except LookInstallError:  # is a RuntimeError, which zipfile raises for an encrypted entry
+        raise
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
+        raise LookInstallError("The look's archive is damaged.") from exc
+
+
+def _unpack(archive: zipfile.ZipFile, target: Path) -> None:
     with archive:
         members = _members(archive)
         folded = {rel.casefold() for _, rel in members}
@@ -165,14 +175,10 @@ def _extract(data: bytes, target: Path) -> None:
         for info, rel in members:
             dest = target.joinpath(*rel.split("/"))
             dest.parent.mkdir(parents=True, exist_ok=True)
-            written = 0
+            # zipfile reads no more than the size the header claims, which _members
+            # limited, and checks the checksum at the end.
             with archive.open(info) as src, open(dest, "xb") as out:
-                while chunk := src.read(64 * 1024):
-                    written += len(chunk)
-                    # The header's size is a claim; the stream is the truth.
-                    if written > info.file_size:
-                        raise LookInstallError("The archive's sizes do not match its contents.")
-                    out.write(chunk)
+                shutil.copyfileobj(src, out, 64 * 1024)
 
 
 def _sweep_staging(root: Path) -> None:

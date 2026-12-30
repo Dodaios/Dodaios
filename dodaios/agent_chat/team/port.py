@@ -13,6 +13,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from dodaios.core.app_call import BY_AGENT
+
 log = logging.getLogger(__name__)
 
 __all__ = ["ChatTurns", "TurnPort", "TurnResult"]
@@ -78,7 +80,7 @@ async def _turn_ended(svc: Any, session_id: str, timeout_s: float | None) -> boo
 
 class TurnPort(Protocol):
     def open(self, *, provider: str, model: str, effort: str, cwd: str, title: str) -> str:
-        """Create the member's session and return its id."""
+        """Create the member's session and return its id. Blocking: off the event loop."""
 
     async def ask(
         self, session_id: str, prompt: str, *, display: str, language: str, timeout_s: float | None
@@ -105,8 +107,9 @@ class ChatTurns:
             model=model,
             effort=effort or None,
             cwd=cwd,
-            # Empty = the runner's default access mode, the same a new thread gets.
-            permission_mode="",
+            # Without a mode: the runner's default, the same a new thread gets. A team an agent
+            # starts has the person's own default of each coding agent.
+            by_agent=BY_AGENT.get(),
             title=title,
             surface="agent",
         )

@@ -8,7 +8,7 @@
  * for Voice & Wake Word or the 30-second tour.
  */
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -23,8 +23,8 @@ import { useChordCapture } from "@/views/settings/useChordCapture";
 import { GuidePetFigure } from "../pet/GuidePet";
 import { TOUR_LAYER_ATTR } from "../tourEvents";
 import { QuietAction } from "../ui";
-import { ConnectStep } from "./ConnectStep";
-import type { FirstSeatPick } from "./firstSeat";
+import { ConnectStep, type ConnectOutcome } from "./ConnectStep";
+import type { FirstSeatPick } from "@/lib/firstSeat";
 import type { WizardStepId } from "./setupSteps";
 
 const OnboardingVoiceProviders = lazy(() => import("@/views/apikeys/VoiceProviderSetup"));
@@ -194,21 +194,20 @@ function ConnectStepFrame({
   onPick: (pick: FirstSeatPick) => void;
 }) {
   const t = useT();
-  const [anything, setAnything] = useState(false);
+  const [outcome, setOutcome] = useState<ConnectOutcome>("checking");
   const [finishing, setFinishing] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const onConnectedChange = useCallback((any: boolean, isChecking?: boolean) => {
-    setAnything(any);
-    setChecking(Boolean(isChecking));
-  }, []);
+  const anything = outcome === "ready" || outcome === "chosen";
 
   return (
     <>
-      <StepHead title={t("first_run.connect.title")} lede={t("first_run.connect.lede")} />
+      <StepHead
+        title={t(outcome === "ready" ? "first_run.connect.title" : "first_run.connect.title_connect")}
+        lede={t("first_run.connect.lede")}
+      />
       <div className="mt-5">
-        <ConnectStep onConnectedChange={onConnectedChange} onPick={onPick} />
+        <ConnectStep onOutcome={setOutcome} onPick={onPick} />
       </div>
-      {!checking && !anything && (
+      {outcome === "nothing" && (
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground" data-testid="setup-connect-nothing">
           {t("first_run.connect.nothing_yet")}
         </p>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 from dodaios.core.protocols import ToolResult
@@ -130,3 +131,46 @@ def test_a_plugin_registers_its_own_inverse() -> None:
     assert inverse_for("my-notes", {}, "n1") is None, (
         "a broken inverse means no undo, never an error"
     )
+
+
+def _archived(ledger: UndoLedger) -> dict[str, Any]:
+    args = {"action": "modify_message", "message_id": "m", "remove_labels": ["INBOX"]}
+    entry = ledger.record("gmail", args, {"id": "m"})
+    assert entry is not None
+    return entry
+
+
+def test_a_cancelled_undo_never_starts_its_inverse_again() -> None:
+    async def scenario() -> None:
+        runs: list[str] = []
+
+        async def runner(tool: str, _args: dict[str, Any], _entry: dict[str, Any]) -> ToolResult:
+            runs.append(tool)
+            await asyncio.sleep(5)
+            return ToolResult(success=True, output="ok")
+
+        ledger = UndoLedger()
+        ledger.set_runner(runner)
+        entry = _archived(ledger)
+        first = asyncio.create_task(ledger.undo(entry["id"]))
+        await asyncio.sleep(0.02)
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        again = await ledger.undo(entry["id"])
+        assert again["state"] == "failed" and "cancelled" in again["error"]
+        assert runs == ["gmail"]
+
+    asyncio.run(scenario())
+
+
+def test_setting_the_clock_back_never_extends_the_window(monkeypatch) -> None:
+    from dodaios.trust import undo
+
+    now = SimpleNamespace(wall=1_000_000.0, steady=5_000.0)
+    clock = SimpleNamespace(time=lambda: now.wall, monotonic=lambda: now.steady)
+    monkeypatch.setattr(undo, "time", clock)
+    ledger = UndoLedger()
+    entry = _archived(ledger)
+    now.steady += 1800
+    now.wall += 1800 - 3600  # half an hour passes while the clock is set back an hour
+    assert asyncio.run(ledger.undo(entry["id"]))["state"] == "expired"

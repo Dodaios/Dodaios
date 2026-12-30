@@ -399,6 +399,7 @@ class _Browser:
                 "--autoplay-policy=no-user-gesture-required",
                 "--disable-background-timer-throttling",
                 "--disable-renderer-backgrounding",
+                *artifact_share.OFFLINE_FLAGS,
                 "--remote-debugging-port=0",
                 f"--user-data-dir={self._profile}",
                 "about:blank",

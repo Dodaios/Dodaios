@@ -7,6 +7,8 @@ export interface PermissionModeOption {
   id: string;
   label: string;
   description: string;
+  /** The description's name in the `access_modes` locale chunk (`useModeText`). */
+  text_key?: string;
 }
 
 export interface ContextHandoverCapability {
@@ -58,6 +60,11 @@ export interface AgentChatProvider {
   default_effort: string;
   /** The ladder this provider's runner offers; a "plan" entry powers the Build | Plan switch. */
   permission_modes: PermissionModeOption[];
+  /**
+   * Modes a thread can stand in that nobody picks here: an agent opened it in
+   * the person's own default mode of this CLI (`dodaios/agent_own_mode.py`).
+   */
+  other_modes?: PermissionModeOption[];
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;

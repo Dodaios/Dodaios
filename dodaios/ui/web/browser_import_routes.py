@@ -55,7 +55,11 @@ def get_imported_browser_profiles() -> dict[str, Any]:
 
 @router.post("/profiles/import", operation_id="import_ide_browser_profile")
 def post_import_browser_profile(body: ImportProfileBody) -> dict[str, Any]:
-    """Import an external browser profile snapshot into an isolated Dodaios folder."""
+    """Import an external browser profile snapshot into an isolated Dodaios folder.
+
+    It copies cookies, so only the person starts it, at the app's window
+    (``route_classes.AT_THE_WINDOW``).
+    """
     profile = next(
         (
             item for item in discover_external_profiles()

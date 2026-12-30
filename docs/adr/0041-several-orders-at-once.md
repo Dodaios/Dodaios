@@ -70,7 +70,22 @@ its turn the same way. An action that reaches its approval question only after
 it was released keeps that question: the task ends as `needs_approval` and the
 report asks the user, instead of the order being withdrawn as overtaken. Such
 an approval cannot be answered before its report was told: a yes the user gave
-to another question in the meantime never approves it.
+to another question in the meantime never approves it. An approval the call
+still waits for is answerable from the moment the model speaks again, and only
+by a yes that is the user's whole next answer, followed by a second of silence.
+Gemini and Vertex do not report that someone starts to speak, so there it is
+two and a half seconds without a further word. Closing the call on such a yes
+ends the wait, not the action. A bare no withdraws the action. Any other words,
+a question back included, speech without words within six seconds, and any
+further turn of the model keep the action but close it: no yes runs it until
+the model proposes it anew by calling the action's own tool again, because what
+the model says in between may be a question about anything. The new proposal
+reuses the open approval and its draft. So nobody has to list what a refusal
+sounds like. GPT-Live does not report where one turn of the model ends, so
+there a second question right behind the first does not close the action. At
+the desk the model words the question, so the app cannot tell whether the first
+thing it says after the proposal really is that question. On a phone call the
+app asks it itself, word for word (docs/telephony.md).
 
 ### 3. Live voice: the receipt is told at a pause, and it may finish what waited
 

@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 log = logging.getLogger(__name__)
 
 #: Nodes one tree read returns; a longer tree says so (``truncated``).
@@ -158,6 +160,7 @@ class TraceStore:
         tokens_in: int | None = None,
         tokens_out: int | None = None,
     ) -> None:
+        error = redact_secrets(error)
         with self._lock:
             self._conn.execute(
                 "UPDATE spans SET status = ?, error = ?, cost_usd = ?, tokens_in = ?, "

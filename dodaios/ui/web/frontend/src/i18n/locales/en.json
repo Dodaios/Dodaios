@@ -870,7 +870,7 @@
     "autonomy_label": "Level",
     "limits_label": "Limits",
     "form_limits_placeholder": "What may be changed without asking, and up to where",
-    "act_needs_limits": "Acting needs limits in your own words: what {name} may change on its own. Everything else is asked first.",
+    "act_needs_limits": "Acting needs limits in your own words: what {name} may change on its own. Outside Bypass, {name} asks first about all else, and about anything that cannot be undone.",
     "pace_label": "Pace",
     "form_note": "{name} takes a first look soon and speaks up only when something matters.",
     "cancel": "Cancel",
@@ -894,7 +894,7 @@
     "autonomy_prepare_hint": "Also gets the next step ready. Changes nothing outside.",
     "autonomy_prepare_does": "Prepares the next step",
     "autonomy_act": "Act",
-    "autonomy_act_hint": "May change things inside the limits you wrote. Asks for everything else.",
+    "autonomy_act_hint": "May change things inside your limits. Outside Bypass, asks for the rest.",
     "autonomy_act_does": "Acts within your limits",
     "pace_minutes": "every {n} minutes",
     "pace_hourly": "hourly",
@@ -1370,7 +1370,9 @@
     "realtime_transport_socket_unreachable": "The subscription transport channel could not be reached. Restart the app, then try again.",
     "resize_hint": "Drag to resize the sidebar — double-click to reset",
     "workspace_options": "Workspace options",
-    "open_conversation_failed": "Could not open conversation"
+    "open_conversation_failed": "Could not open conversation",
+    "status_no_ai": "No AI connected",
+    "status_unverified": "Sign-in not checked"
   },
   "provider_billing": {
     "api": "API, usage-based billing",
@@ -1453,7 +1455,12 @@
     "prompt_mode_failed": "Prompt Mode could not be switched.",
     "theme_to_light": "Switch to light mode",
     "theme_to_dark": "Switch to dark mode",
-    "back_to_assistant": "Back to {name}"
+    "back_to_assistant": "Back to {name}",
+    "connect_title": "Connect an AI to start chatting",
+    "connect_body": "No subscription, API key or local model is ready on this computer yet.",
+    "connect_action": "Connect an AI",
+    "unverified_title": "Dodaios can't check whether {provider} is signed in",
+    "unverified_body": "Send a message to try it, or connect another AI."
   },
   "assistant_chat": {
     "voice_enter": "Voice mode",
@@ -2645,7 +2652,7 @@
   },
   "profile_view": {
     "title": "Profile",
-    "subtitle": "What {name} knows about you, where each detail came from, and what it never keeps.",
+    "subtitle": "What {name} knows about you, where each detail came from, and what it only keeps when you ask.",
     "reload_tooltip": "Reload",
     "no_user_hint": "The profile is not running in this session. It starts with the full assistant.",
     "unavailable_title": "Profile not available",
@@ -2767,7 +2774,7 @@
     "portrait_empty_body": "{name} has not written a portrait of you yet.",
     "portrait_cut_off": "The last portrait was cut off before it was finished.",
     "memory_title": "Memory and privacy",
-    "memory_description": "Where the rest of what {name} knows lives, and what it never keeps.",
+    "memory_description": "Where the rest of what {name} knows lives, and what it only keeps when you ask.",
     "open": "Open",
     "rules_title": "Your standing rules",
     "rules_open": "{0} lines in {1}",
@@ -2791,8 +2798,8 @@
     "file_hint": "USER.md, the file behind this page",
     "file_hint_dated": "USER.md · changed {0}",
     "file_open": "View file",
-    "never_title": "Never recorded",
-    "never_body": "{name} refuses to store these, whatever a conversation contains.",
+    "never_title": "Only when you ask",
+    "never_body": "{name} does not pick these up from your conversations. If you ask it to remember one, the memory keeps it.",
     "back_to_profile": "Back to profile",
     "fields": {
       "name": "Name",
@@ -3283,6 +3290,11 @@
       }
     }
   },
+  "settings_credential_file": {
+    "copy": "Deleted, but Dodaios cannot read or change {file}. That file may still hold a copy, and other keys too.",
+    "delete": "Delete the file",
+    "store": "Dodaios cannot read {file}. Another program may be using it, so try again in a moment. If it stays like this, you can delete the file, and with it every key in it."
+  },
   "settings_hub": {
     "app_recordings": "App recordings",
     "subtitle": "Everything about you, your keys and this app — in one place.",
@@ -3311,7 +3323,6 @@
     },
     "screen_context": {
       "title": "Screen Context",
-      "description": "When you ask about your screen, {name} takes one screenshot, answers that turn with it, and deletes it. A visible border appears first. It never operates your desktop — that stays with Computer-Use, which only runs when you ask for an action.",
       "available": "Ready on {0} monitor(s).",
       "unavailable": "Screen capture is unavailable. Check the system permission and desktop session; headless and Wayland systems degrade safely.",
       "saved": "Screen Context settings saved.",
@@ -3681,7 +3692,7 @@
       "title": "Permission modes",
       "description": "Who has to say yes before an action runs. Each agent can still choose its own mode on its card.",
       "app_title": "App actions",
-      "app_description": "Voice, scheduled tasks, missions and other work the app does on its own. Bypass runs routine actions without asking; Ask asks before anything that changes something.",
+      "app_description": "Voice, scheduled tasks, missions and other work the app does on its own. Bypass asks nothing: it also pays, deletes for good and writes to new people. Ask asks before anything that changes something.",
       "agent_title": "New agents",
       "agent_description": "The mode a new agent starts with. An agent never gets a looser mode than the agent that created it.",
       "apply_all": "Apply to all agents",
@@ -3689,7 +3700,7 @@
       "apply_all_skipped": "{count} agents kept their mode because their runtime cannot ask in this chat.",
       "save_error": "Could not save the permission settings: {detail}",
       "unavailable": "Permission settings are unavailable right now.",
-      "always_on": "Admin operations, marketplace installs and adding or enabling an MCP server always ask, in every mode.",
+      "always_on": "In Ask and Always ask, admin operations, marketplace installs and adding or enabling an MCP server ask every time. In Bypass nothing asks.",
       "reversibles_title": "Confirm reversible changes too",
       "reversibles_description": "Also ask before archiving or trashing mail, creating, updating or deleting calendar events, and creating Drive files. Applies in Ask and Always ask modes.",
       "reversibles_bypass_hint": "Both App actions and New agents are currently on Bypass. Switch a mode to Ask to enforce confirmation.",
@@ -5204,8 +5215,8 @@
       "routines": "Routines",
       "tools": "Tools",
       "tools_value": "{picked} of {total}",
-      "asks_before_one": "Asks you first before {count} kind of action",
-      "asks_before_other": "Asks you first before {count} kinds of action",
+      "asks_before_one": "Outside Bypass, asks you before {count} kind of action",
+      "asks_before_other": "Outside Bypass, asks you before {count} kinds of action",
       "limited_tools": "Uses only the tools its template lists.",
       "tools_title": "Tools it reaches for first",
       "tools_hint": "Every other tool you allow stays available.",
@@ -5281,7 +5292,7 @@
       },
       "scheduler": {
         "name": "Scheduler",
-        "outcome": "Finds free slots and proposes times; changes only after you say yes.",
+        "outcome": "Finds free slots, proposes times and keeps your calendar in order.",
         "first": "Find three free slots next week for a one-hour meeting."
       },
       "follow_up_keeper": {
@@ -5900,6 +5911,7 @@
     "with_mcp": "with an MCP server",
     "no_plugin_detected": "This upload holds no readable plugin.json.",
     "self_badge": "Self-added",
+    "replaces": "This upload replaces “{0}”. The sign-in stored for it is deleted.",
     "unreviewed": "Self-uploaded: nobody reviewed this plugin, and it carries no publisher.",
     "blocker_no_files": "Nothing chosen yet.",
     "ready": "Ready to install."
@@ -5955,8 +5967,8 @@
     "landed_agent": "It is on your team now and runs on your own model. Open Agents to talk to it.",
     "agent_model": "Runs on your own model — nothing of the publisher's accounts or settings comes with it.",
     "agent_focus": "Reaches first for",
-    "agent_asks": "Always asks before",
-    "agent_asks_default": "It asks you before it acts until you change that.",
+    "agent_asks": "Outside Bypass, asks before",
+    "agent_asks_default": "It starts in the mode new agents get. In Bypass it asks nothing.",
     "agent_instructions": "Its standing instructions",
     "import_agent": "Import an agent file",
     "import_failed": "That file could not be imported: {error}",
@@ -6306,7 +6318,7 @@
       "approval_request_taken_over": "You took over, the browser is yours",
       "approval_request_needs_ok": "Needs your OK",
       "approval_request_always": "Always asks",
-      "approval_request_always_note": "Money and your accounts ask in every permission mode, Bypass too.",
+      "approval_request_always_note": "Money and your accounts ask every time, also after “Always allow”. Only Bypass asks nothing.",
       "approval_request_payment": "May I enter your payment details?",
       "approval_request_payment_on": "May I enter your payment details on {where}?",
       "approval_request_live": "Open the browser large",
@@ -6467,7 +6479,7 @@
     "open": "Open",
     "username": "Username or email",
     "password": "Password",
-    "footer": "Stored securely. {agent} never sees it; the browser types it only on {host}.",
+    "footer": "Stored securely. {agent} never sees the password; the browser types it only on {host}.",
     "save": "Save",
     "decline": "Not now",
     "close": "Close",
@@ -7443,6 +7455,7 @@
       "view_changes": "Changes",
       "view_files": "Files",
       "changed_by": "Changed by {who}",
+      "unchecked": "Not checked: filtered by this repository",
       "filter": "Filter files",
       "clear_filter": "Clear filter",
       "loading": "Loading…",
@@ -8004,6 +8017,7 @@
           "intent_to_add": "Intent to Add",
           "intent_to_rename": "Intent to Rename",
           "untracked": "Untracked",
+          "unchecked": "Not Checked: Filtered by This Repository",
           "both_deleted": "Conflict: Both Deleted",
           "added_by_us": "Conflict: Added by Us",
           "deleted_by_them": "Conflict: Deleted by Them",
@@ -8693,7 +8707,7 @@
     "title": "Appshots",
     "subtitle": "Show {name} the window you are working in.",
     "hero_title": "Take an appshot to show {name} your front window",
-    "hero_body": "An appshot captures the window in front, picture and on-screen text, and hands it to the conversation. Your privacy rules still apply. Only the history below stays on this computer, and you can delete it anytime.",
+    "hero_body": "An appshot captures the window in front, picture and on-screen text, and hands it to the conversation. Your privacy rules still apply. On this computer stay the history below, which you can delete anytime, and the picture of an appshot you ask for in the main chat: it is kept in the chat's folder for at least seven days.",
     "enabled_label": "Allow appshots",
     "enabled_hint": "Also covers questions like \"what do you see?\". Off means {name} never looks at your screen.",
     "shortcut_label": "Keyboard shortcut",
@@ -9589,6 +9603,7 @@
     "tag_copied": "copied",
     "tag_conflict": "conflict",
     "tag_new": "new",
+    "tag_unchecked": "not checked",
     "committed": "Committed {sha}.",
     "pushed_to": "Pushed to {upstream}.",
     "fetched": "Fetched every remote.",
@@ -10061,6 +10076,10 @@
     "model_harness": "Coding harness",
     "search_agents_models": "Search agents and models",
     "access_aria": "What the agent may do without asking",
+    "access_lowered": "This agent's default mode is {refused}, but it does not start in it here. The thread runs in {mode}.",
+    "access_raised": "This agent has no access mode like the one you picked. The thread has more access, Dodaios' tools still ask.",
+    "not_restored": "Not restored, behind this repository's own content filter or marked as unchanged in Git: {files}",
+    "not_shown": "Not shown, behind this repository's own content filter or marked as unchanged in Git: {files}",
     "plan_group": "Plan Mode",
     "sub_status_running": "Working",
     "sub_status_done": "Done",
@@ -10961,6 +10980,7 @@
     "preview": {
       "irreversible": "This cannot be undone once it runs.",
       "new_recipient": "new",
+      "anyone": "anyone with the link",
       "edit_field": "Edit {field}",
       "reset_field": "Undo my change",
       "edited": "edited",
@@ -10990,6 +11010,7 @@
         "size": "Size",
         "folder": "Folder",
         "command": "Command",
+        "options": "Also set",
         "action": "Action",
         "amount": "Amount",
         "currency": "Currency",
@@ -11076,6 +11097,12 @@
       "irreversible": "There is no undo for this.",
       "security": "This changes security or access settings.",
       "data_leaves": "Something from this chat will be sent elsewhere."
+    },
+    "because": {
+      "safety_records": "This can change the app's safety records or the settings your coding agents take their access mode from.",
+      "app_control": "This acts on the app itself from a command line, past the app's own tools.",
+      "disk_access": "This gives a whole disk to a program that may write to it.",
+      "terminal_in_bypass": "Terminal in Bypass permissions, acts on this without asking: {terminal}"
     },
     "outcome": {
       "allow": "Allowed once",
@@ -11967,7 +11994,8 @@
     "err_socket_mode_off": "Socket Mode is off for this app. Turn it on under Socket Mode, or create the app again with the button above.",
     "err_different_apps": "The two keys belong to two different Slack apps. Take both from the same app.",
     "err_slack_unreachable": "Slack is not reachable right now. Check the internet connection and try again.",
-    "err_store_failed": "The keys could not be stored on this computer."
+    "err_store_failed": "The keys could not be stored on this computer.",
+    "err_delete_failed": "Slack is switched off, but a key is still saved on this computer. Unlock the credential store and press Disconnect again."
   },
   "draft_card": {
     "copy": {

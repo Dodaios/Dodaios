@@ -64,6 +64,19 @@ def test_put_enable_without_session_mints_a_cookie(_no_toml_writes) -> None:
     missions_auth.reset_tokens()
 
 
+def test_put_enable_with_a_key_hands_out_no_session() -> None:
+    """A session would make the script that holds the key the person at the window."""
+    r = _client().put(
+        "/api/settings/browser-login",
+        json={"enabled": True},
+        headers={"Authorization": "Bearer jctl_any"},
+    )
+
+    assert r.status_code == 200
+    assert r.json()["session_minted"] is False
+    assert "set-cookie" not in r.headers
+
+
 def test_put_enable_with_valid_session_mints_nothing() -> None:
     missions_auth.reset_tokens()
     token = "already-signed-in"  # noqa: S105

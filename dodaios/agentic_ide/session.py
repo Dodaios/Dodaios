@@ -73,6 +73,7 @@ import shutil
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -604,12 +605,23 @@ def _input_line_holds(tail: list[str], needle: str) -> bool:
     return current.lower().startswith(needle[: max(8, len(needle) // 2)])
 
 
+def without_controls(text: str, *, keep: str = "") -> str:
+    """``text`` without control characters: C0, DEL and the eight-bit C1 set.
+
+    A line break or a tab becomes a space, unless ``keep`` names it.
+    """
+    return "".join(
+        ch if ch in keep or unicodedata.category(ch) != "Cc" else " " if ch in "\r\n\t" else ""
+        for ch in text
+    )
+
+
 def sanitize_prompt(text: str, *, keep_newlines: bool = False, strict: bool = False) -> str:
     """Injectable form of ``text``: printable characters only, length-capped.
 
     Escape sequences are removed whole (so ``ESC [ A`` does not leave a stray
-    ``[A`` in the prompt) and every remaining C0 control is dropped — the caller
-    cannot smuggle Ctrl-C, ESC, or EOF into a running agent.
+    ``[A`` in the prompt) and every remaining control is dropped — the caller
+    cannot smuggle Ctrl-C, ESC, EOF or a backspace into a running agent.
 
     With ``keep_newlines`` the line structure of a composed markdown prompt
     survives, which is what makes a structured brief possible at all. ``\\r``
@@ -621,16 +633,7 @@ def sanitize_prompt(text: str, *, keep_newlines: bool = False, strict: bool = Fa
     """
     from .transcript import strip_ansi
 
-    kept: list[str] = []
-    for ch in strip_ansi(text):
-        if keep_newlines and ch == "\n":
-            kept.append(ch)
-        elif ch in "\r\n\t":
-            kept.append(" ")
-        elif ch >= " ":
-            kept.append(ch)
-        # everything else is a C0 control and is dropped outright
-    cleaned = "".join(kept)
+    cleaned = without_controls(strip_ansi(text), keep="\n" if keep_newlines else "")
 
     if keep_newlines:
         lines: list[str] = []
@@ -767,6 +770,10 @@ PARENT_AGENT_SESSION_VARS: frozenset[str] = frozenset(
         # Codex: a pane inside a parent's sandbox refuses work it may do.
         "CODEX_SANDBOX",
         "CODEX_SANDBOX_NETWORK_DISABLED",
+        # This app, started by the shell of another one's assistant: the person's own
+        # terminals are not that assistant's (``cli_ctl.client.ASSISTANT_CALLER_ENV``).
+        "JARVIS_CLI_CALLER",
+        "JARVIS_WORK_FROM_OUTSIDE",
     }
 )
 
@@ -839,20 +846,12 @@ def _spawn_env(term: Terminal) -> dict[str, str] | None:
 
     env: dict[str, str] | None = None
     if _redirected_home(term) is not None:
-        report = agent_config_parity.ensure_parity(term.agent, term.account)  # type: ignore[arg-type]
-        mode_file = agent_accounts.mode_file_name(term.agent)  # type: ignore[arg-type]
-        # Only when the account's settings file IS the user's file does sharing
-        # it carry the mode too. A file the account has partly written itself was
-        # merely filled in with the keys it lacked, and the mode may well be one
-        # of the keys it already had — so the narrow per-key mirror still has
-        # work to do there.
-        if report.shared.get(str(mode_file)) not in {"mirrored", "current"}:
-            agent_accounts.inherit_default_mode(term.agent, term.account)  # type: ignore[arg-type]
+        agent_config_parity.share_user_setup(term.agent, term.account)
         env = agent_accounts.spawn_env(term.agent, term.account)  # type: ignore[arg-type]
 
     overlay = agent_spawn_overlay(term.agent)
     if not overlay:
-        return _without_parent_agent_session(env)
+        return pane_launch.told_env(term, _without_parent_agent_session(env))
     env = dict(os.environ if env is None else env)
     for key, value in overlay.items():
         # An empty value means "remove this variable from the child". A GLM pane
@@ -863,7 +862,7 @@ def _spawn_env(term: Terminal) -> dict[str, str] | None:
             env[key] = value
         else:
             env.pop(key, None)
-    return _without_parent_agent_session(env)
+    return pane_launch.told_env(term, _without_parent_agent_session(env))
 
 
 def agent_spawn_overlay(agent: str) -> dict[str, str]:
@@ -1111,6 +1110,8 @@ class Session:
     created_at: float
     # Durable ownership in the project library, independent of the workspace ID.
     project_id: str = ""
+    # The id of ``folder`` itself when it was opened. A worktree's project has another.
+    folder_id: str = ""
     # WHERE every pane sits and how much room it has — the split tree, the one
     # authority on workspace geometry (see ``layout_tree``). Every structural
     # change (split, close, move, refold, restore) rewrites it and then lets
@@ -1571,7 +1572,7 @@ def _changed_since(top: Path, snapshot: str) -> bool:
     """
     try:
         offload_tree = remote._git(top, "rev-parse", f"{snapshot}^{{tree}}")
-        return remote.working_tree_id(top) != offload_tree
+        return remote.working_tree_id(top, snapshot) != offload_tree
     except (remote.MoveError, OSError) as exc:
         logger.info("Agentic IDE: offload snapshot {} unreadable: {}", snapshot[:12], exc)
         return False
@@ -2543,6 +2544,7 @@ class Registry:
         computer_id: str | None = None,
         on_placed: PlacementListener | None = None,
         later: Callable[..., None] | None = None,
+        by_agent: bool = False,
     ) -> Session:
         """Open ``folder`` as a NEW workspace with one terminal per request entry.
 
@@ -2663,9 +2665,11 @@ class Registry:
                             remote=bool(computer_id),
                         ),
                         effort=launch_picks.normalize_effort(agent, entry.get("effort")),
-                        permission_mode=launch_picks.normalize_permission(
-                            agent, entry.get("permission_mode")
+                        permission_mode=await pane_launch.permission(
+                            agent, entry.get("permission_mode"), by_agent=by_agent,
+                            account=resolved_account, computer_id=computer_id or "",
                         ),
+                        told=pane_launch.opened_for(by_agent),
                         computer_id=computer_id or "",
                         placing=placing,
                         # A thread's own conversation, carried on in a pane.
@@ -2744,6 +2748,7 @@ class Registry:
         name: str | None = None,
         workspace_id: str | None = None,
         project_id: str | None = None,
+        folder_id: str = "",
         grid: bool = False,
         later: Callable[..., None] | None = None,
     ) -> Session:
@@ -2768,6 +2773,7 @@ class Registry:
             terminals=terminals,
             created_at=time.time(),
             project_id=project_id or library.project_id_for(root),
+            folder_id=folder_id or library.project_id_for(root),
             # Both callers prepare panes with legacy (column, slot) positions
             # — the wizard's opening arithmetic, a snapshot's remembered grid
             # — and the columns-of-stacks shape those describe is exactly
@@ -3184,6 +3190,7 @@ class Registry:
                 model=entry.model,
                 effort=entry.effort,
                 permission_mode=entry.permission_mode,
+                told=entry.told,
                 # A worktree deleted in the meantime would leave the agent with
                 # no folder to start in; the pane then falls back to the
                 # workspace folder rather than failing the reopen.
@@ -3226,6 +3233,7 @@ class Registry:
             name=space.name or None,
             workspace_id=space.session_id or None,
             project_id=space.project_id or library.project_id_for(space.folder),
+            folder_id=space.folder_id,
         )
         # Which record this came back from, so a second restore of the same file
         # recognises it rather than opening a duplicate.
@@ -3482,6 +3490,7 @@ class Registry:
                     session_id=session.id,
                     folder=session.folder,
                     project_id=session.project_id or library.project_id_for(session.folder),
+                    folder_id=session.folder_id,
                     name=session.name,
                     terminals=[t.to_snapshot() for t in session.terminals],
                     layout=layout_tree.to_dict(session.layout) if session.layout else None,
@@ -5591,6 +5600,7 @@ class Registry:
         fork_from: ResumeHandle | None = None,
         branch: str = "",
         on_placed: PlacementListener | None = None,
+        by_agent: bool = False,
     ) -> Terminal:
         """Open one more terminal in the running workspace.
 
@@ -5636,6 +5646,7 @@ class Registry:
         (:meth:`fork_terminal`) from the moment it exists, so no viewer can
         spawn it as a fresh chat first. With ``on_placed`` that setup runs in
         the background, as for :meth:`start`, and the pane is returned at once.
+        ``by_agent``: an agent opens it, so ``pane_launch.permission`` picks its mode.
         """
         selected_id = workspace_id or self.active_id
         async with self._lock:
@@ -5728,7 +5739,11 @@ class Registry:
                     remote=bool(target),
                 ),
                 effort=launch_picks.normalize_effort(chosen, effort),
-                permission_mode=launch_picks.normalize_permission(chosen, permission_mode),
+                permission_mode=await pane_launch.permission(
+                    chosen, permission_mode, by_agent=by_agent, account=resolved_account,
+                    computer_id=target,
+                ),
+                told=pane_launch.opened_for(by_agent),
                 folder=folder,
                 branch=branch,
                 fork_from=fork_from,
@@ -6351,6 +6366,8 @@ class Registry:
         worktree: bool = False,
         name: str | None = None,
         direction: str = "right",
+        run_setup: bool = True,
+        by_agent: bool = False,
     ) -> Terminal:
         """Open a new pane that starts from a copy of pane ``wanted``'s chat.
 
@@ -6362,7 +6379,8 @@ class Registry:
 
         ``worktree=True`` first creates a git worktree on a new branch called
         ``name`` (:func:`.fork.create_worktree`) and runs the new pane there,
-        so the two agents can change files without touching each other's work.
+        so the two agents can change files without touching each other's work. The
+        repository's own setup runs in it, unless an agent makes the copy (``by_agent``).
         """
         found = self._locate(wanted, workspace_id)
         if found is None:
@@ -6370,18 +6388,11 @@ class Registry:
         session, source = found
         if not accepts_prompts(source.agent):
             raise SessionError(f"{source.name} is a plain terminal — it has no chat to fork.")
-        folder = ""
-        branch = ""
+        folder = branch = ""
         if worktree:
-            base = source.cwd(session.folder)
-            wanted_name = (name or "").strip() or await asyncio.to_thread(
-                fork.suggest_name, base, source.name, recap_engine.known_headline(source)
+            folder, branch = await pane_launch.forked_worktree(
+                source, source.cwd(session.folder), name, run_setup=run_setup and not by_agent
             )
-            try:
-                created = await asyncio.to_thread(fork.create_worktree, base, wanted_name)
-            except fork.ForkError as exc:
-                raise SessionError(str(exc)) from exc
-            folder, branch = str(created.folder), created.branch
         term = await self.add_terminal(
             workspace_id=session.id,
             agent=source.agent,
@@ -6397,6 +6408,7 @@ class Registry:
             # it inside that await (#254).
             fork_from=source.resume,
             branch=branch,
+            by_agent=by_agent,
         )
         logger.info(
             "Agentic IDE: forked {} into {}{}",
@@ -6413,6 +6425,7 @@ class Registry:
         agent: str | None = None,
         account: str | None = None,
         workspace_id: str | None = None,
+        by_agent: bool = False,
     ) -> tuple[list[Terminal], bool]:
         """Open a batch in one pinned workspace, rejecting oversized requests.
 
@@ -6445,6 +6458,7 @@ class Registry:
                         agent=agent,
                         account=account,
                         workspace_id=selected.id,
+                        by_agent=by_agent,
                     )
                 )
             except SessionError as exc:
@@ -7052,6 +7066,7 @@ class Registry:
         if found is None:
             raise self._unknown_terminal(wanted)
         owner, term = found
+        await pane_launch.check_outside(term)
         identity = "pane:" + term.history_id
         # Refuse before interrupting a running turn or starting follow-through.
         text = sanitize_prompt(text, keep_newlines=True, strict=True)
