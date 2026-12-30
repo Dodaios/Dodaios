@@ -1780,6 +1780,14 @@ def prototype_pull(store: FolioStore, repo: str, number: int, branch: str = "") 
     return False
 
 
+def own_branch(repo: str, pull: Mapping[str, Any]) -> str:
+    """The head branch of a pull request as GitHub has it (``headRefName``), when it lives in
+    ``repo`` itself; ``""`` for a fork's, whose branch of the same name is not a run's. The
+    IDE asks it of the detail it shows and of the revision it merges alike."""
+    head = str((pull.get("headRepository") or {}).get("nameWithOwner") or repo)
+    return str(pull.get("headRefName") or "") if head.casefold() == repo.casefold() else ""
+
+
 def _whole(value: Any) -> int:
     """A number a run's data holds, 0 for anything else (a damaged cell blinds no other run)."""
     return value if isinstance(value, int) and not isinstance(value, bool) else 0

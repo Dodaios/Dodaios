@@ -86,7 +86,7 @@ query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
       id headRefName headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
-      headRef { id } labels(first:30) { nodes { name } }
+      headRef { id } headRepository { nameWithOwner } labels(first:30) { nodes { name } }
     }
   }
 }

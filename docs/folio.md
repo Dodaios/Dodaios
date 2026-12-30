@@ -918,7 +918,8 @@ server marks the pull request `neverMerged` in its detail and answers 409
 knows a prototype's pull request in every state of every run of it, also a
 run stopped for another one: the one Folio opened, the one its coding agent
 opened and Folio adopted, and any opened from the run's branch, also before
-Folio saw it (a fork's branch of the same name is not the run's). It reads
+Folio saw it (a fork's branch of the same name is not the run's, by one test in
+the detail and at the merge: `bets.own_branch`). It reads
 only Folio's runs, never creates a table, and when Folio's file cannot be read
 the IDE logs it once per kind of failure and goes on as if the pull request
 were none: its detail answers and a merge goes through, and a prototype merged

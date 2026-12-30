@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -176,3 +177,49 @@ def test_whether_the_base_branch_has_checks_is_read(rolled: dict[str, Any] | Non
     pull = read(None, baseRef={"target": {"statusCheckRollup": rolled}})
     assert pull.base_checked is bool(rolled) and pull.checks == "none"
     assert read(None, baseRef=None).base_checked is False
+
+
+#: GitHub's own name of the mutation that takes a pull request out of the merge queue, and
+#: the one field of its input (``DequeuePullRequestInput.id``).
+DEQUEUE = re.compile(r"\bdequeuePullRequest\(input:\s*\{id:\s*\$id\}\)")
+
+
+class QueueApi(FakeApi):
+    """GitHub with a merge queue: a pull request in it says so when asked
+    (``isInMergeQueue``, only to a query that asks for it), and leaves it on the mutation
+    GitHub's schema names ``dequeuePullRequest``, never on another."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.queue: set[str] = set()
+        self.state = "OPEN"
+
+    def _q(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        self.queries.append(query)
+        if query.lstrip().startswith("mutation"):
+            if DEQUEUE.search(query):
+                self.queue.discard(str(variables["id"]))
+            return {"data": {}}
+        pull = node(None, state=self.state)
+        if "isInMergeQueue" in query:
+            pull["isInMergeQueue"] = pull["id"] in self.queue
+        return {"data": {"repository": {"pullRequest": pull}}}
+
+
+def test_a_pull_request_in_the_merge_queue_is_taken_out_of_it_on_github() -> None:
+    api = QueueApi()
+    pulls = Pulls(api)
+    assert pulls.get("me/proj", 7).queued is False
+    api.queue.add("PR_1")  # the person put it into the merge queue on github.com
+    queued = pulls.get("me/proj", 7)
+    assert queued.queued is True
+    out = pulls.dequeue(queued)
+    assert out.queued is False and api.queue == set(), "GitHub took it out of its queue"
+    assert pulls.get("me/proj", 7).queued is False
+    sent = [query for query in api.queries if query.lstrip().startswith("mutation")]
+    assert len(sent) == 1 and DEQUEUE.search(sent[0])
+    assert pulls.dequeue(out) is out, "not in the queue: nothing is sent"
+    api.queue.add("PR_1")
+    api.state = "MERGED"
+    assert pulls.dequeue(pulls.get("me/proj", 7)).queued is True, "a merged one is not open"
+    assert len([q for q in api.queries if q.lstrip().startswith("mutation")]) == 1

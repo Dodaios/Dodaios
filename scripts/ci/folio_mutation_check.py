@@ -77,6 +77,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_learning.py",
     "tests/unit/folio/test_bets.py",
     "tests/unit/folio/test_bets_charter.py",
+    "tests/unit/folio/test_folio_github.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -97,6 +98,8 @@ _LEARNING = "tests/unit/folio/test_folio_learning.py"
 _BETS = "tests/unit/folio/test_bets.py"
 #: The charter's word on a service a bet needs: the standard it is read against.
 _BET_CHARTER = "tests/unit/folio/test_bets_charter.py"
+#: Folio's pull requests on GitHub, the merge queue among them.
+_GITHUB = "tests/unit/folio/test_folio_github.py"
 
 
 @dataclass(frozen=True)
@@ -3488,6 +3491,70 @@ MUTANTS: tuple[Mutant, ...] = (
         "            pass\n",
         (f"{_BETS}::test_a_close_that_failed_is_tried_again_until_the_end_is_seen",),
         "a prototype's coding thread is stopped when the person moves on",
+    ),
+    Mutant(
+        "bet-fork-branch-taken-for-the-runs",
+        "bets",
+        "bets.py",
+        '    return str(pull.get("headRefName") or "") if head.casefold() == repo.casefold() else '
+        '""\n',
+        '    return str(pull.get("headRefName") or "")\n',
+        (f"{_BETS}::test_the_ide_refuses_to_merge_a_building_prototypes_own_pull_request",),
+        "a fork's branch of the same name is not the run's: its pull request merges",
+    ),
+    Mutant(
+        "bet-runs-of-any-source",
+        "bets",
+        "store.py",
+        '                f" (SELECT id FROM proposals WHERE source = ? AND kind = ?){among}"\n',
+        "                f\" (SELECT id FROM proposals WHERE ? <> '' AND kind = ?){among}\"\n",
+        (f"{_BETS}::test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked",),
+        "only a bet's prototype is never merged, not another source's work of that kind",
+    ),
+    Mutant(
+        "bet-runs-of-any-kind",
+        "bets",
+        "store.py",
+        '                f" (SELECT id FROM proposals WHERE source = ? AND kind = ?){among}"\n',
+        "                f\" (SELECT id FROM proposals WHERE source = ? AND ? <> ''){among}\"\n",
+        (f"{_BETS}::test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked",),
+        "only a bet's prototype is never merged, never its trial",
+    ),
+    Mutant(
+        "bet-merge-queue-unread",
+        "bets",
+        "github.py",
+        '        queued=bool(node.get("isInMergeQueue")),\n',
+        "        queued=False,\n",
+        (f"{_GITHUB}::test_a_pull_request_in_the_merge_queue_is_taken_out_of_it_on_github",),
+        "GitHub's isInMergeQueue is read",
+    ),
+    Mutant(
+        "bet-merge-queue-unasked",
+        "bets",
+        "github.py",
+        "      author { login } isCrossRepository createdAt isInMergeQueue\n",
+        "      author { login } isCrossRepository createdAt\n",
+        (f"{_GITHUB}::test_a_pull_request_in_the_merge_queue_is_taken_out_of_it_on_github",),
+        "GitHub is asked whether a pull request is in the merge queue",
+    ),
+    Mutant(
+        "bet-dequeue-not-sent",
+        "bets",
+        "github.py",
+        '        self._q(_DEQUEUE, {"id": pull.id})\n',
+        "",
+        (f"{_GITHUB}::test_a_pull_request_in_the_merge_queue_is_taken_out_of_it_on_github",),
+        "the dequeue is sent to GitHub",
+    ),
+    Mutant(
+        "bet-dequeue-misnamed",
+        "bets",
+        "github.py",
+        "  dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } }\n",
+        "  dequeuePullRequests(input: {id: $id}) { mergeQueueEntry { id } }\n",
+        (f"{_GITHUB}::test_a_pull_request_in_the_merge_queue_is_taken_out_of_it_on_github",),
+        "the dequeue is GitHub's dequeuePullRequest mutation",
     ),
     Mutant(
         "bet-git-warning-concludes-nothing",

@@ -2142,6 +2142,15 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
     end_work(store, work_of(store, bet, "trial"), "review", repo="me/proj", pr={"number": 250})
     assert not bets.prototype_pull(store, "me/proj", 250), "a trial merges like any other work"
     assert bets.prototype_pull(store, "me/proj", 240), "its prototype is still never merged"
+    assert bets.prototype_pull(store, "ME/proj", 240), "its repository named in any case"
+    idea = store.add_proposal(
+        Proposal(
+            id="", project=PROJECT, source="person", kind="prototype", title="An idea", prompt="p"
+        )
+    )
+    assert idea is not None
+    end_work(store, idea, "review", repo="me/proj", pr={"number": 300}, branch="dodaios/idea")
+    assert not bets.prototype_pull(store, "me/proj", 300, "dodaios/idea"), "a bet's only"
 
 
 # ------------------------------------------------------------------ the charter, word by word
@@ -3871,8 +3880,11 @@ async def test_the_ide_refuses_to_merge_a_building_prototypes_own_pull_request(
             sent.append(name)
             return {"data": {name: {"clientMutationId": None}}}
         number = int((variables or {}).get("number") or 0)
-        branch = "dodaios/proto-week" if number == 260 else "someone/else"
+        branch = "dodaios/proto-week" if number in (260, 262) else "someone/else"
         pull = {"id": "PR", "state": "OPEN", "headRefOid": head, "baseRefOid": base}
+        if "headRepository" in query:  # GitHub answers only what the query asks for
+            owner = "someone/fork" if number == 262 else "me/proj"
+            pull["headRepository"] = {"nameWithOwner": owner}
         return {"data": {"repository": {"pullRequest": {**pull, "headRefName": branch}}}}
 
     monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("t", "app"))
@@ -3888,6 +3900,10 @@ async def test_the_ide_refuses_to_merge_a_building_prototypes_own_pull_request(
     assert sent == []
     assert client.post(root, json={**ref, "number": 261, "action": "MERGE"}).status_code == 200
     assert sent == ["mergePullRequest"]
+    # A fork's pull request from a branch of the same name is not the run's: it merges, as
+    # the detail says (neverMerged false), by the same test of the branch.
+    assert client.post(root, json={**ref, "number": 262, "action": "MERGE"}).status_code == 200
+    assert sent == ["mergePullRequest", "mergePullRequest"]
 
 
 async def test_a_local_prototype_merged_by_git_unseen_is_never_taken_to_its_trial(
