@@ -36,7 +36,8 @@ byte for byte.
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
 python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
-python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
+python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
+python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
 ```
 
 The scenario, baseline and property tests run in the normal test tier on every
@@ -46,6 +47,17 @@ pull request. The gate runs when anything under `dodaios/folio/`,
 page carries), `tests/unit/folio/test_folio_decisions.py` (it judges the
 mutants of the decision log that no world reaches) or the check itself changed
 since the merge base (`origin/main` without `--base`), and skips otherwise.
+
+In CI the check runs in the `folio-mutants` job, not in the static gates:
+`detect` turns its lane on from the same `WATCHED` list (and for the nightly
+and a full manual run), and four runners each take a quarter of the mutants,
+every fourth in the order of their names (`--shard I/4`), so each mutant is
+judged in exactly one shard whatever order `MUTANTS` lists them in. Each shard
+proves the harness deterministic and the guarding tests of its own mutants
+green on the unmutated copy before it plants anything, and fails on any mutant
+it does not kill; the CI gate needs every shard. An empty shard fails too. On
+main's 134 mutants the whole check took 289 s on four cores with four jobs,
+79 s of it the baseline.
 
 ## The world
 
@@ -285,9 +297,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   choices of any record, goals, moment and seed: `test_folio_decisions.py`; for
   Folio's own rules, area `policy`, their rule tests `test_folio_policy_rules.py`
   and the app's wiring `test_folio_policy_wiring.py`).
-  The gate runs in the static gates' light
+  The gate runs in its CI job's light
   environment, so a test a mutant is judged by imports nothing more than the
-  `gates` job of `ci.yml` installs: no coding run that reaches the coding
+  `folio-mutants` job of `ci.yml` installs: no coding run that reaches the coding
   threads, and no numpy, so no kernel sequential test: the policy's rule tests
   put `tests/fakes/fake_range.py` in its place and run the self-change
   registry with the policy's own check, without the text guard that loads the
