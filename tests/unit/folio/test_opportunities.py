@@ -2690,7 +2690,10 @@ async def test_week_by_week_the_subject_read_longest_ago_comes_next_by_its_last_
         monkeypatch.setattr(opp, "now_ms", lambda week=week: 10**13 + week * opp.ROUND_EVERY_MS)
         assert await run(world, project, threads)
         read.append(opp.last_round(world.store, project.key)["subject"])
-    assert search.asked == read == [first, second, first, second]
+    assert search.asked == read
+    # Each once (research chose them in the same moment: either may come first), then
+    # the same turns again.
+    assert sorted(read[:2]) == [first, second] and read[2:] == read[:2]
 
 
 # ------------------------------------------------------------------ in research and on the page
