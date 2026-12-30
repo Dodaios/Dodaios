@@ -14,7 +14,9 @@ git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
 
 Feature bets (``bets.py``) are judged by their own tests (area ``bets``),
 ``test_bets.py``: the stages on ``folio.db`` and one bet end to end on a project
-that is not on GitHub, with real git and the scripted coding agent.
+that is not on GitHub, with real git and the scripted coding agent; and
+``test_bets_charter.py``, the standard the charter's word on a service is read
+against.
 
 Before the mutants it proves two things about the harness itself:
 
@@ -74,6 +76,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
     "tests/unit/folio/test_bets.py",
+    "tests/unit/folio/test_bets_charter.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -92,6 +95,8 @@ _REACH = "tests/unit/folio/test_reachable.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: Feature bets (``bets.py``): their own tests, on ``folio.db`` and once end to end.
 _BETS = "tests/unit/folio/test_bets.py"
+#: The charter's word on a service a bet needs: the standard it is read against.
+_BET_CHARTER = "tests/unit/folio/test_bets_charter.py"
 
 
 @dataclass(frozen=True)
@@ -1371,8 +1376,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-skipped-at-the-trial",
         "bets",
         "bets.py",
-        "        _charter_check(bet.case, in_force, passed=True, lang=lang)\n        prot"
-        "otype = _prototype_ready",
+        "        _charter_check(bet.case, in_force, passed=True)\n        prototype = _prototype_r"
+        "eady",
         "        prototype = _prototype_ready",
         (f"{_BETS}::test_the_charter_decides_at_every_step_after_the_case",),
         "the charter decides what a bet needs, again at the go before the trial",
@@ -1381,7 +1386,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-skipped-at-an-edit",
         "bets",
         "bets.py",
-        '        _charter_check(case, in_force, passed=bet.stage != "case", lang=lang)\n',
+        '        _charter_check(case, in_force, passed=bet.stage != "case")\n',
         "",
         (f"{_BETS}::test_the_charter_decides_at_every_step_after_the_case",),
         "a case edited after its go is checked against the charter again",
@@ -2134,11 +2139,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-reads-no-prohibition",
         "bets",
         "bets.py",
-        "        if all(charter.may_negate(line, lang, service) for line in naming):\n",
+        "        if any(charter.may_negate(line, service) for line in naming):\n",
         "        if False:\n",
         (
             f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",
-            f"{_BETS}::test_a_line_that_rules_a_service_out_is_no_yes",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
         ),
         "a no outside the limits is never read as a yes",
     ),
@@ -2146,11 +2151,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-reads-no-contraction",
         "bets",
         "charter.py",
-        '    + r")|n[\'’]t\\b"\n',
-        '    + r")"\n',
+        '    if _NOT_CONTRACTED.search(text):\n        found.append("n\'t")\n',
+        "",
         (
             f"{_BETS}::test_a_line_that_rules_a_service_out_is_no_yes",
-            f"{_BETS}::test_the_cues_are_read_by_their_stems_and_across_languages",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
         ),
         '"don\'t" is a cue of a possible no',
     ),
@@ -2158,11 +2163,11 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-reads-no-chinese",
         "bets",
         "charter.py",
-        "    return bool(_CUE.search(text)) or any(mark in text for mark in _MARKS)\n",
-        "    return bool(_CUE.search(text))\n",
+        "    return found + [mark for mark in _ZH_CUES if mark in text]\n",
+        "    return found\n",
         (
             f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",
-            f"{_BETS}::test_a_line_that_rules_a_service_out_is_no_yes",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
         ),
         "a Chinese mark of a no is a cue wherever it stands",
     ),
@@ -2213,8 +2218,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-case-at-the-window-unchecked",
         "bets",
         "bet_steps.py",
-        "            in_force=_in_force(folio, project.key),\n",
-        "            in_force=None,\n",
+        "in_force=_in_force(folio, project.key)\n",
+        "in_force=None\n",
         (f"{_BETS}::test_a_case_written_or_edited_at_the_window_meets_the_projects_charter",),
         "a case written at the window meets the project's charter",
     ),
@@ -2222,10 +2227,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-edit-at-the-window-unchecked",
         "bets",
         "bet_steps.py",
-        '        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force'
-        ", lang=_lang(folio)\n",
-        '        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force={"princi'
-        'ples": list(raw.get("services") or [])}\n',
+        '        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force\n',
+        '        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force={"principles": li'
+        'st(raw.get("services") or [])}\n',
         (f"{_BETS}::test_a_case_written_or_edited_at_the_window_meets_the_projects_charter",),
         "a case edited at the window meets the project's charter",
     ),
@@ -2759,15 +2763,6 @@ MUTANTS: tuple[Mutant, ...] = (
         "a not line that names the service bars it",
     ),
     Mutant(
-        "bet-charter-one-plain-line-not-enough",
-        "bets",
-        "bets.py",
-        "        if all(charter.may_negate(line, lang, service) for line in naming):\n",
-        "        if any(charter.may_negate(line, lang, service) for line in naming):\n",
-        (f"{_BETS}::test_a_plain_permission_is_a_yes_and_never_a_bar",),
-        "a plain line beside a cued one is the yes",
-    ),
-    Mutant(
         "bet-charter-unclear-is-a-bar",
         "bets",
         "bets.py",
@@ -2780,60 +2775,27 @@ MUTANTS: tuple[Mutant, ...] = (
         "an unclear line is never a bar: the case waits for a plain line",
     ),
     Mutant(
-        "bet-charter-read-in-english-only",
-        "bets",
-        "bets.py",
-        "        if all(charter.may_negate(line, lang, service) for line in naming):\n",
-        '        if all(charter.may_negate(line, "en", service) for line in naming):\n',
-        (
-            f"{_BETS}::test_portuguese_no_is_the_contraction_only_in_portuguese",
-            f"{_BETS}::test_a_service_the_charter_does_not_clearly_allow_waits",
-        ),
-        "a charter line is read in its own language, else the person's",
-    ),
-    Mutant(
-        "bet-window-reads-the-charter-in-english",
-        "bets",
-        "bet_steps.py",
-        "    return lang_of(folio.deps.config())\n",
-        '    return "en"\n',
-        (f"{_BETS}::test_the_window_reads_the_charter_in_the_persons_language",),
-        "the window reads the charter in the person's language",
-    ),
-    Mutant(
-        "bet-charter-reads-no-stems",
-        "bets",
-        "charter.py",
-        '    + "|".join(re.escape(stem) for stems, _w in _CUES.values() for stem in stems'
-        ".split())\n",
-        '    + "|".join(re.escape(stem) + r"\\b" for stems, _w in _CUES.values() for stem'
-        " in stems.split())\n",
-        (
-            f"{_BETS}::test_the_cues_are_read_by_their_stems_and_across_languages",
-            f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",
-        ),
-        "a cue is read with its inflections",
-    ),
-    Mutant(
         "bet-charter-cues-of-english-only",
         "bets",
         "charter.py",
-        '        re.escape(word).replace("_", " ") for _s, words in _CUES.values() for wo'
-        "rd in words.split()\n",
-        '        re.escape(word).replace("_", " ") for word in _CUES["en"][1].split()\n',
-        (f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",),
+        "    for families in _CUES.values()\n    for family in families\n",
+        '    for families in (_CUES["en"],)\n    for family in families\n',
+        (
+            f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
+        ),
         "the cues of every language count in every line",
     ),
     Mutant(
         "bet-charter-accents-kept",
         "bets",
         "charter.py",
-        '    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining'
-        "(ch)).split())\n",
+        '    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).spl'
+        "it())\n",
         '    return " ".join(text.casefold().split())\n',
         (
             f"{_BETS}::test_a_line_that_rules_a_service_out_is_no_yes",
-            f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
         ),
         "cues are read without accents",
     ),
@@ -2841,50 +2803,176 @@ MUTANTS: tuple[Mutant, ...] = (
         "bet-charter-contraction-everywhere",
         "bets",
         "charter.py",
-        "    ordinary = _ORDINARY.get(own)\n",
+        "    ordinary = _ORDINARY.get(detect_text_language(line))\n",
         '    ordinary = _ORDINARY["pt"]\n',
-        (f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",),
-        "Portuguese no is the contraction only in Portuguese",
-    ),
-    Mutant(
-        "bet-charter-contraction-at-line-start",
-        "bets",
-        "charter.py",
-        '_ORDINARY: Final[dict[str, str]] = {"pt": r"(?<=\\w )no(?= \\w)", "es": r"\\bmas\\b"}\n',
-        '_ORDINARY: Final[dict[str, str]] = {"pt": r"\\bno\\b", "es": r"\\bmas\\b"}\n',
-        (f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",),
-        "a no at the start of a line is never the Portuguese contraction",
-    ),
-    Mutant(
-        "bet-charter-contraction-beside-anything",
-        "bets",
-        "charter.py",
-        '    if ordinary is not None and own == "pt" and placed != "pt":\n',
-        "    if False:\n",
-        (f"{_BETS}::test_a_no_outside_the_limits_is_never_a_yes",),
-        "in a line the resolver cannot place, Portuguese no is the contraction only befor"
-        "e the service",
+        (
+            f"{_BETS}::test_portuguese_no_is_the_contraction_only_in_a_line_read_as_portuguese",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
+        ),
+        "Portuguese no is the contraction only in a line the resolver reads as Portuguese",
     ),
     Mutant(
         "bet-charter-chinese-plain-words-read-as-no",
         "bets",
         "charter.py",
-        '    for word in _PLAIN_MARKED:\n        text = text.replace(word, " ")\n',
+        '    for word in _ZH_PLAIN:\n        text = text.replace(word, " ")\n',
         "",
         (
             f"{_BETS}::test_a_plain_permission_is_a_yes_and_never_a_bar",
-            f"{_BETS}::test_the_cues_are_read_by_their_stems_and_across_languages",
+            f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",
         ),
         "Chinese words that hold a mark and say no no are no cue",
     ),
     Mutant(
-        "bet-charter-line-language-ignored",
+        "bet-charter-one-plain-line-enough",
+        "bets",
+        "bets.py",
+        "        if any(charter.may_negate(line, service) for line in naming):\n",
+        "        if all(charter.may_negate(line, service) for line in naming):\n",
+        (
+            f"{_BETS}::test_a_plain_permission_is_a_yes_and_never_a_bar",
+            f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",
+        ),
+        "a line with a cue that names the service makes it unclear, a plain line beside it or not",
+    ),
+    Mutant(
+        "bet-charter-reads-the-services-own-name",
         "bets",
         "charter.py",
-        '    own = placed if placed != "unknown" else lang\n',
-        "    own = lang\n",
-        (f"{_BETS}::test_a_plain_permission_is_a_yes_and_never_a_bar",),
-        "a line is read in the language the resolver reads from it",
+        '    if name:\n        text = re.sub(rf"(?<!{_WORDISH}){re.escape(_fold(name))}(?!{_WORDIS'
+        'H})", " ", text)\n',
+        "",
+        (f"{_BET_CHARTER}::test_a_service_is_read_without_its_own_name",),
+        "the service's own name is taken out of the line before its cues are read",
+    ),
+    Mutant(
+        "bet-charter-cue-inside-a-word",
+        "bets",
+        "charter.py",
+        '    + "|".join(re.escape(form) for form in sorted(_FAMILY_OF, key=len, reverse=True))\n  '
+        '  + r")\\b"\n',
+        '    + "|".join(re.escape(form) for form in sorted(_FAMILY_OF, key=len, reverse=True))\n  '
+        '  + r")"\n',
+        (
+            f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",
+            f"{_BET_CHARTER}::test_a_cue_is_a_whole_word_of_one_family_only",
+        ),
+        "a cue is read as a whole word, never inside another word",
+    ),
+    Mutant(
+        "bet-charter-at-least-a-cue",
+        "bets",
+        "charter.py",
+        '    text = _AT_LEAST.sub(" ", text)\n',
+        "",
+        (
+            f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",
+            f"{_BET_CHARTER}::test_at_least_is_no_cue_and_unless_is_one",
+        ),
+        '"at least" (al menos, pelo menos) is no cue',
+    ),
+    Mutant(
+        "bet-charter-contraction-between-words-only",
+        "bets",
+        "charter.py",
+        '    "pt": re.compile(r"\\bno\\b"),\n',
+        '    "pt": re.compile(r"(?<=\\w )no(?= \\w)"),\n',
+        (
+            f"{_BETS}::test_portuguese_no_is_the_contraction_only_in_a_line_read_as_portuguese",
+            f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",
+        ),
+        "Portuguese no is the contraction also at the start of a line read as Portuguese",
+    ),
+    Mutant(
+        "bet-charter-spanish-mas-a-cue",
+        "bets",
+        "charter.py",
+        '    "es": re.compile(r"\\bmas\\b"),\n',
+        '    "es": re.compile(r"\\bmasx\\b"),\n',
+        (f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",),
+        "Spanish más is no cue in a line read as Spanish",
+    ),
+    Mutant(
+        "bet-charter-names-a-suffix",
+        "bets",
+        "charter.py",
+        '    return bool(re.search(rf"(?<!{_WORDISH}){folded}(?!{_WORDISH})", line.casefold()))\n',
+        '    return bool(re.search(rf"{folded}(?!{_WORDISH})", line.casefold()))\n',
+        (f"{_BET_CHARTER}::test_a_line_names_a_service_as_a_whole_name",),
+        "a line names a service as a whole name: PostgreSQL names no SQL",
+    ),
+    Mutant(
+        "bet-charter-cue-but-lost",
+        "bets",
+        "charter.py",
+        '        "but",\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "but is a cue",
+    ),
+    Mutant(
+        "bet-charter-cue-kein-lost",
+        "bets",
+        "charter.py",
+        '        "kein keine keinen keinem keiner keines keinerlei",  # i18n-allow\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "kein is a cue",
+    ),
+    Mutant(
+        "bet-charter-cue-ohne-lost",
+        "bets",
+        "charter.py",
+        '        "ohne",  # i18n-allow\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "ohne is a cue",
+    ),
+    Mutant(
+        "bet-charter-cue-evitar-lost",
+        "bets",
+        "charter.py",
+        '        "evitar evita evitan evitamos evitado evitada evitados evitadas evite eviten evit'
+        'em"\n        " evitando",\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "evitar is a cue",
+    ),
+    Mutant(
+        "bet-charter-cue-sin-lost",
+        "bets",
+        "charter.py",
+        '        "sin",\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "sin is a cue",
+    ),
+    Mutant(
+        "bet-charter-cue-en-lugar-de-lost",
+        "bets",
+        "charter.py",
+        '        "en_lugar_de",\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "en lugar de is a cue",
+    ),
+    Mutant(
+        "bet-charter-mark-mei-lost",
+        "bets",
+        "charter.py",
+        '    "没",\n',
+        "",
+        (f"{_BET_CHARTER}::test_no_prohibition_is_a_yes_beside_a_plain_line_or_alone",),
+        "没 marks a possible no",
+    ),
+    Mutant(
+        "bet-charter-future-read-as-no",
+        "bets",
+        "charter.py",
+        '    "未来",\n',
+        "",
+        (f"{_BET_CHARTER}::test_every_ordinary_permission_is_a_yes",),
+        "未来 (future) says no no",
     ),
     Mutant(
         "bet-charter-names-latin-only",
@@ -3387,8 +3475,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "bets",
         "bets.py",
         '        if bet.stage != "prototype":\n            raise Refused("bet_not_a_prototype")\n '
-        "       _charter_check(bet.case, in_force, passed=True, lang=lang)\n        prototype = ",
-        "        _charter_check(bet.case, in_force, passed=True, lang=lang)\n        prototype = ",
+        "       _charter_check(bet.case, in_force, passed=True)\n        prototype = ",
+        "        _charter_check(bet.case, in_force, passed=True)\n        prototype = ",
         (f"{_BETS}::test_each_decision_belongs_to_its_stage",),
         "the go before the trial belongs to the prototype (bet_not_a_prototype)",
     ),

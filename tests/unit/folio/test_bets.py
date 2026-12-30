@@ -2161,14 +2161,14 @@ def test_a_prototypes_pull_request_is_known_wherever_its_merge_is_asked(store: F
 )
 def test_a_line_that_rules_a_service_out_is_no_yes(line: str) -> None:
     """A no outside the limits and the "not" list is never read as a yes, nor guessed into a
-    bar: the service is not clearly allowed until a plain line allows it. Only a limit or a
-    "not" line bars it, and it wins over any yes (the coordinator's rule, round 2)."""
+    bar: the service is not clearly allowed until a plain line allows it, and no line that
+    names it says no. Only a limit or a "not" line bars it, and it wins over any yes (the
+    coordinator's rules, rounds 2 and 3)."""
     needs = case(services=["Redis"])
-    for lang in ("en", "de", "es", "pt", "zh"):
-        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == "bet_service_unclear"
-    plain = {"principles": ["Redis keeps the job queue.", line]}
-    assert bets.charter_refusal(needs, plain) == "", "a plain line is the yes"
-    assert bets.charter_refusal(needs, {**plain, "limits": [line]}) == "bet_crosses_limit"
+    assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear"
+    beside = {"principles": ["Redis keeps the job queue.", line]}
+    assert bets.charter_refusal(needs, beside) == "bet_service_unclear", "a plain line beside"
+    assert bets.charter_refusal(needs, {**beside, "limits": [line]}) == "bet_crosses_limit"
 
 
 def test_a_line_names_a_service_as_a_word(store: FolioStore) -> None:
@@ -3171,7 +3171,6 @@ def test_an_older_folio_db_gets_the_guard_of_an_ended_bet_anew(tmp_path: Path) -
 
 # ------------------------------------------------------------------ the charter's word on a service
 
-LANGS = ("en", "de", "es", "pt", "zh")
 #: Prohibitions phrased outside the limits: never a yes, in any language of the person.
 NOS = (
     "Redis is to be avoided: everything runs on this computer.",
@@ -3191,7 +3190,6 @@ NOS = (
     "Redis é proibida neste projeto.",  # i18n-allow: a Portuguese line under test
     "Evitamos o Redis.",  # i18n-allow: a Portuguese line under test
     "Sem Redis.",  # i18n-allow: a Portuguese line under test
-    "No Redis em produção, só ficheiros.",  # i18n-allow: a mixed line under test
     "不使用Redis。",
     "禁止使用 Redis。",
     "我们避免用Redis。",
@@ -3216,49 +3214,51 @@ CUED = (
 )
 
 
-@pytest.mark.parametrize("lang", LANGS)
-def test_a_no_outside_the_limits_is_never_a_yes(lang: str) -> None:
+def test_a_no_outside_the_limits_is_never_a_yes() -> None:
     needs = case(services=["Redis"])
     for line in NOS + CUED:
-        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == (
-            "bet_service_unclear"
-        ), line
-        assert bets.charter_refusal(needs, {"limits": [line]}, lang) == "bet_crosses_limit"
-        assert bets.charter_refusal(needs, {"not": [line]}, lang) == "bet_crosses_limit"
+        assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear", line
+        assert bets.charter_refusal(needs, {"limits": [line]}) == "bet_crosses_limit"
+        assert bets.charter_refusal(needs, {"not": [line]}) == "bet_crosses_limit"
 
 
-@pytest.mark.parametrize("lang", LANGS)
-def test_a_plain_permission_is_a_yes_and_never_a_bar(lang: str) -> None:
+def test_a_plain_permission_is_a_yes_and_never_a_bar() -> None:
     needs = case(services=["Redis"])
     for line in YESES:
-        assert bets.charter_refusal(needs, {"principles": [line]}, lang) == "", line
-        assert bets.charter_refusal(needs, {"jobs": [line], "audience": [line]}, lang) == ""
-    for line in CUED:
+        assert bets.charter_refusal(needs, {"principles": [line]}) == "", line
+        assert bets.charter_refusal(needs, {"jobs": [line], "audience": [line]}) == ""
+    for line in CUED:  # a plain line beside a cued one is no yes (round 3, X-F2)
         unclear = {"principles": [line]}
-        assert bets.charter_refusal(needs, {**unclear, "jobs": ["We use Redis."]}, lang) == ""
+        assert bets.charter_refusal(needs, {**unclear, "jobs": ["We use Redis."]}) == (
+            "bet_service_unclear"
+        ), line
 
 
-@pytest.mark.parametrize("lang", LANGS)
-def test_portuguese_no_is_the_contraction_only_in_portuguese(lang: str) -> None:
-    """ "roda no Redis" is "runs on the Redis": in a Portuguese line, or in the charter of a
-    person who speaks Portuguese, no cue; in a Spanish or English reading, "no" is one."""
+def test_portuguese_no_is_the_contraction_only_in_a_line_read_as_portuguese() -> None:
+    """ "roda no Redis" is "runs on the Redis", "No Redis ficam" "in the Redis stay": no cue
+    in a line the one resolver reads as Portuguese, wherever it stands. In a line it cannot
+    place, whoever's charter it is, "no" is a cue (round 3, X-F1)."""
     needs = case(services=["Redis"])
-    line = "A fila de trabalhos roda no Redis."  # i18n-allow: a Portuguese line under test
-    expected = "" if lang == "pt" else "bet_service_unclear"
-    assert bets.charter_refusal(needs, {"principles": [line]}, lang) == expected
-    # A line the resolver cannot place is read in the person's language (docs/folio.md): in
-    # Portuguese, an English "no" between two words reads as the contraction too.
-    english = {"principles": ["Use no Redis anywhere."]}
-    assert bets.charter_refusal(needs, english, lang) == expected
-    assert bets.charter_refusal(needs, {"limits": english["principles"]}, lang) == (
-        "bet_crosses_limit"
-    ), "a limit needs no reading"
-    assert charter.may_negate("No servidor, nada de Redis.", "pt")  # i18n-allow: Portuguese
-    assert charter.may_negate("No Redis.", "pt"), "an English no at the start of a line"
-    assert not charter.may_negate("Redis hace la cola más rápida.", "es")  # i18n-allow
+    for line in (
+        "Os dados ficam no Redis, neste computador.",  # i18n-allow: Portuguese under test
+        "No Redis ficam as sessões.",  # i18n-allow: Portuguese under test
+        "No Redis em produção, só ficheiros.",  # i18n-allow: Portuguese under test
+    ):
+        assert bets.charter_refusal(needs, {"principles": [line]}) == "", line
+    for line in (
+        "A fila de trabalhos roda no Redis.",  # i18n-allow: Portuguese the resolver cannot place
+        "Use no Redis anywhere.",
+        "Run no Redis at all.",
+        "Ship no Redis server.",
+        "No Redis.",
+    ):
+        assert bets.charter_refusal(needs, {"principles": [line]}) == "bet_service_unclear"
+        assert bets.charter_refusal(needs, {"limits": [line]}) == "bet_crosses_limit"
+    assert charter.may_negate("No servidor, nada de Redis.")  # i18n-allow: Portuguese
+    assert not charter.may_negate("Redis hace la cola más rápida.")  # i18n-allow: Spanish
 
 
-def test_the_cues_are_read_by_their_stems_and_across_languages() -> None:
+def test_the_cues_are_read_with_their_inflections_and_across_languages() -> None:
     for line in (
         "Redis is avoided.",
         "Forbidding Redis.",
@@ -3267,8 +3267,7 @@ def test_the_cues_are_read_by_their_stems_and_across_languages() -> None:
         "Redis queda excluido.",  # i18n-allow: a Spanish line under test
         "O Redis foi removido.",  # i18n-allow: a Portuguese line under test
     ):
-        for lang in LANGS:
-            assert charter.may_negate(line, lang), (line, lang)
+        assert charter.may_negate(line, "Redis"), line
     for word in ("非常", "不错", "无论", "免费"):
         assert not charter.may_negate(f"Redis {word}。"), word
     assert charter.may_negate("Redis 非常不好。"), "a no beside a plain word"
@@ -3281,30 +3280,36 @@ def test_a_service_the_charter_does_not_clearly_allow_waits(store: FolioStore) -
     assert bet.stage == "case", "a case may wait for a plain line"
     with pytest.raises(bets.Refused, match="bet_service_unclear"):
         bets.go_prototype(store, bet.id, say=say, in_force=unclear)
-    plain = {**unclear, "jobs": ["The job queue runs on Redis."]}
+    beside = {**unclear, "jobs": ["The job queue runs on Redis."]}
+    with pytest.raises(bets.Refused, match="bet_service_unclear"):
+        bets.go_prototype(store, bet.id, say=say, in_force=beside)  # the cued line still says
+    plain = {"principles": ["Use Redis for the queue."], "jobs": beside["jobs"]}
     assert bets.go_prototype(store, bet.id, say=say, in_force=plain).stage == "prototype"
-    pt_line = {"principles": ["A fila de trabalhos roda no Redis."]}  # i18n-allow: Portuguese
+    unplaced = {"principles": ["A fila de trabalhos roda no Redis."]}  # i18n-allow: Portuguese
     later = bets.open_case(store, "p2", needs["title"], needs)
     with pytest.raises(bets.Refused, match="bet_service_unclear"):
-        bets.go_prototype(store, later.id, say=say, in_force=pt_line, lang="en")
-    assert bets.go_prototype(store, later.id, say=say, in_force=pt_line, lang="pt").stage == (
-        "prototype"
-    )
+        bets.go_prototype(store, later.id, say=say, in_force=unplaced)
+    placed = {"principles": ["Os dados ficam no Redis, neste computador."]}  # i18n-allow
+    assert bets.go_prototype(store, later.id, say=say, in_force=placed).stage == "prototype"
 
 
-async def test_the_window_reads_the_charter_in_the_persons_language(
+async def test_the_window_reads_a_charter_line_in_its_own_language(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Whoever's charter it is: a line the resolver cannot place keeps its "no" as a cue
+    (also for a person who speaks Portuguese), one it reads as Portuguese does not."""
     from types import SimpleNamespace
 
     key = await confirmed(world, tmp_path, mode=2)
+    portuguese = SimpleNamespace(ui=SimpleNamespace(language="pt"))
+    monkeypatch.setattr(world.deps, "config", lambda: portuguese)
     line = "A fila de trabalhos roda no Redis."  # i18n-allow: a Portuguese line under test
     confirm_charter(world, key, {"principles": [line]})
     shown = await bet_steps.write_case(world.folio, key, case(services=["Redis"]))
     with pytest.raises(bets.Refused, match="bet_service_unclear"):
         await bet_steps.decide(world.folio, shown["id"], "prototype")
-    portuguese = SimpleNamespace(ui=SimpleNamespace(language="pt"))
-    monkeypatch.setattr(world.deps, "config", lambda: portuguese)
+    placed = "Os dados ficam no Redis, neste computador."  # i18n-allow: Portuguese under test
+    confirm_charter(world, key, {"principles": [placed]})
     moved = await bet_steps.decide(world.folio, shown["id"], "prototype")
     assert moved["stage"] == "prototype"
 

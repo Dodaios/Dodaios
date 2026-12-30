@@ -835,45 +835,61 @@ misreading costs the person a plain line, never a no read as a yes:
   whose whole meaning is a no: any line of them that names the service refuses
   the case (`bet_crosses_limit`), whatever else it says, and wins over every
   yes.
-- A **yes** comes only from a line of the audience, jobs or principles that
-  names the service and holds no cue of a possible no. A line names a service
-  as a word of its own, in any script ("Redistribution" names no Redis,
-  "Редиска" no "Редис"); Chinese, Japanese and Korean may stand right beside
-  it. The cues are broad on purpose, stems with their inflections and whole
-  words of every language of the interface, read in every line (a charter may
-  hold a line in a language other than the person's), in lower case and
-  without accents: English no, not, never, nor, nothing, without, instead,
-  outside, out, off, but, rather, unless, less, free, "n't" and the stems
-  avoid, forbid, prohibit, disallow, exclude, except, refuse, reject,
-  deprecate, restrict, limit, replace, remove, block, stop, drop, prevent and
-  more; German nicht, kein, nie, ohne, statt, aber, sondern and the stems <!-- i18n-allow: input vocabulary -->
-  of verbieten, untersagen, vermeiden, ausschließen, außer, verzichten, <!-- i18n-allow: input vocabulary -->
-  entfernen, ersetzen, sperren; Spanish no, ni, nada, nunca, jamás, sin, pero,
-  sino, menos, salvo, fuera, "en lugar de", "en vez de", "dejar de" and the
-  stems of evitar, prohibir, excluir, excepto, rechazar, eliminar, reemplazar,
-  sustituir, impedir; Portuguese não, nem, nada, nunca, jamais, sem, mas,
-  menos, fora, "em vez de", "ao invés de", "deixar de" and the stems of evitar,
-  proibir, excluir, exceto, rejeitar, recusar, eliminar, remover, substituir,
-  dispensar; Chinese 不, 没, 无, 非, 别, 勿, 禁, 免, 避, 除, 拒, 弃, 替, 停, 删, 未,
-  否, 莫, 移除, 去掉, 以外, 之外 wherever they stand, except inside 非常, 不错,
-  无论, 不断, 不仅, 不但, 没错, 无疑, 免费 and 不久, which say no no. A word is
-  no cue where it is a plain word of the line's own language: the language the
-  one resolver (`dodaios/core/turn_language.py`) reads from the line, else the
-  person's. So Spanish "más" is no cue in Spanish, and Portuguese "no" (in the)
-  is none between two words of a line read as Portuguese ("Os dados ficam no
-  Redis, neste computador.") and, in a line the resolver cannot place in the
-  charter of a person who speaks Portuguese, right before the service it is
-  asked about ("A fila de trabalhos roda no Redis."); Spanish and English "no"
-  are cues. One reading follows from that: in such a charter, an English "no"
-  right before the service in a line the resolver cannot place ("Use no Redis
-  anywhere.") reads as the Portuguese contraction; a no is said in the limits
-  or the "not" list, where nothing is read.
+- A **yes** comes only from the audience, jobs and principles: at least one
+  line of them names the service, and none of the lines of them that name it
+  holds a cue of a possible no. A line names a service as a word of its own, in
+  any script ("Redistribution" names no Redis, "Редиска" no "Редис", "PostgreSQL"
+  no "SQL"); Chinese, Japanese and Korean may stand right beside it.
+- **The cues** (`charter.cues`) are read after the service's own name is taken
+  out of the line, wherever it is found ("Files sync through Dropbox." holds no
+  "drop", "Images go through Remove.bg." no "remove"), and after "at least"
+  (al menos, por lo menos, pelo menos, ao menos). They are broad on purpose, the
+  cues of every language of the interface read in every line (a charter may
+  hold a line in a language other than the person's), in lower case and without
+  accents, each a whole word with its inflections listed (never a stem that
+  matches inside another word: "dropdown", "exception" and "limiting" hold no
+  cue): English no (Spanish no as well), not, non, none, neither/nor, nothing, nobody, nowhere,
+  never, cannot and the other contractions written with or without their
+  apostrophe ("don't", "dont"), without, instead, outside, out, off, but,
+  rather, unless, except, against, free, less, fewer, minus, zero, away, apart
+  and the families of avoid, forbid, prohibit, disallow, disapprove, exclude,
+  refuse, reject, deprecate, discourage, restrict, replace, remove, abandon,
+  block, stop, drop, ditch, prevent, lack, retire, eliminate, outlaw, ban, deny
+  and veto, with unwanted, unacceptable, unsupported, unapproved, unauthorized
+  and taboo; German nicht, nichts, kein, nie, niemand, nirgends, weder, ohne, <!-- i18n-allow: input vocabulary -->
+  statt, aber, frei, raus, tabu, nein and the families of verbieten, untersagen, <!-- i18n-allow: input vocabulary -->
+  vermeiden, ausschließen, außer, Ausnahme, verzichten, unzulässig, unerwünscht, <!-- i18n-allow: input vocabulary -->
+  ablehnen, entfernen, ersetzen, verwerfen, sperren, abschaffen, weglassen and <!-- i18n-allow: input vocabulary -->
+  verhindern; Spanish ni, nada, nadie, nunca, jamás, ningún, sin, tampoco, pero, <!-- i18n-allow: input vocabulary -->
+  menos, salvo, excepto, fuera, libre, "en lugar de", "en vez de", "dejar de" and
+  the families of evitar, prohibir, excluir, rechazar, eliminar, reemplazar,
+  sustituir, impedir, restringir, prescindir, retirar, abandonar and vetar;
+  Portuguese não, nem, jamais, nenhum, ninguém, sem, tampouco, mas, exceto,
+  fora, livre, "em vez de", "ao invés de", "em lugar de", "deixar de" and the
+  families of proibir, rejeitar, recusar, remover, substituir and dispensar (the
+  families both languages share are listed once); Chinese 不, 没, 沒, 无, 無,
+  非, 别, 別, 勿, 禁, 免, 避, 除, 拒, 弃, 棄, 替, 停, 删, 刪, 未, 否, 莫, 去掉,
+  以外 and 之外 wherever they stand, except inside the common words that hold
+  one and say no no: 非常, 不错, 无论, 不断, 不仅, 不但, 没错, 无疑, 免费, 不久,
+  不同, 不少, 特别, 区别, 分别, 未来, 是否, 别的 and 别人 (each also in its
+  traditional form). The lists are data in `charter.py`, and
+  `tests/unit/folio/test_bets_charter.py` holds the standard they are read
+  against: per language at least 15 ordinary plain permissions that must read
+  as a yes and at least 15 prohibitions that must not, one for every cue that it
+  alone catches.
+- A word is no cue only where it is a plain word of the language the one
+  resolver (`dodaios/core/turn_language.py`) reads from the line itself:
+  Portuguese "no" (in the) anywhere in a line read as Portuguese ("Os dados
+  ficam no Redis, neste computador.", "No Redis ficam as sessões."), Spanish
+  "más" in one read as Spanish. A line the resolver cannot place keeps every
+  cue, whoever's charter it is: "A fila de trabalhos roda no Redis." and "Use
+  no Redis anywhere." are unclear for everyone.
 - A service that no line of the other lists names is not allowed
-  (`bet_service_not_allowed`); one that only lines with a cue name is not
-  clearly allowed (`bet_service_unclear`): the case waits, and the person
-  allows the service with a plain line ("The job queue runs on Redis."). A
-  plain line beside a cued one is the yes ("Use Redis, not Memcached." with
-  "We use Redis.").
+  (`bet_service_not_allowed`); one that a line with a cue names is not clearly
+  allowed (`bet_service_unclear`), even beside a plain line ("Use Redis, not
+  Memcached." with "We use Redis." is unclear): the case waits, and the person
+  allows the service with plain lines only ("The job queue runs on Redis.").
+  When in doubt a line is unclear, never a yes.
 
 A case that waits may wait for its charter, so only `bet_crosses_limit`
 refuses it then; from the go at the case on, the charter is asked again, in
@@ -1188,8 +1204,9 @@ repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 `map`) are judged by those two files. Feature bets are tested on `folio.db` and
 once end to end on a project that is not on GitHub, from the case to the
-removal of an unused trial and back (`test_bets.py`); their mutants (area
-`bets`) are judged by that file.
+removal of an unused trial and back (`test_bets.py`), and the charter's word on
+a service against its standard (`test_bets_charter.py`); their mutants (area
+`bets`) are judged by those files.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

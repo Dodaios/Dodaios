@@ -45,7 +45,6 @@ from .bets import (
 )
 from .context import Deps
 from .store import Project, Run, now_ms
-from .words import lang_of
 
 if TYPE_CHECKING:
     from .loop import Folio
@@ -173,11 +172,6 @@ def _in_force(folio: Folio, project: str) -> dict[str, list[str]] | None:
     return charter.in_force(folio.store.path, project)
 
 
-def _lang(folio: Folio) -> str:
-    """The person's language, in which their charter's lines are read."""
-    return lang_of(folio.deps.config())
-
-
 async def read(folio: Folio, key: str) -> dict[str, Any]:
     def held() -> dict[str, Any]:
         return page(folio.store, _project(folio, key).key)
@@ -191,12 +185,7 @@ async def write_case(folio: Folio, key: str, raw: Mapping[str, Any]) -> dict[str
     def write() -> Bet:
         project = _project(folio, key)
         return open_case(
-            folio.store,
-            project.key,
-            raw.get("title"),
-            raw,
-            in_force=_in_force(folio, project.key),
-            lang=_lang(folio),
+            folio.store, project.key, raw.get("title"), raw, in_force=_in_force(folio, project.key)
         )
 
     bet = await asyncio.to_thread(write)
@@ -208,7 +197,7 @@ async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict
     current = await asyncio.to_thread(_bet_or_refuse, folio.store, bet_id)
     in_force = await asyncio.to_thread(_in_force, folio, current.project)
     bet = await asyncio.to_thread(
-        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force, lang=_lang(folio)
+        edit_case, folio.store, bet_id, raw.get("title"), raw, in_force=in_force
     )
     folio.changed()
     return to_json(bet)
@@ -267,7 +256,7 @@ async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
 
 
 async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirmed: bool) -> Bet:
-    store, say, lang = folio.store, folio.deps.say, _lang(folio)
+    store, say = folio.store, folio.deps.say
     if step == "prototype":
         if not confirmed:
             raise Refused("bet_first_visit")
@@ -280,7 +269,6 @@ async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirme
             bet_id,
             say=say,
             in_force=in_force,
-            lang=lang,
             folder=project.folder,
         )
     if step == "drop":
@@ -288,7 +276,7 @@ async def _step(folio: Folio, bet_id: str, step: str, project: Project, confirme
     if step == "trial":
         in_force = await asyncio.to_thread(_in_force, folio, project.key)
         _held, prototype = await asyncio.to_thread(
-            go_trial, store, bet_id, say=say, in_force=in_force, lang=lang
+            go_trial, store, bet_id, say=say, in_force=in_force
         )
         await close_prototype(folio.deps, prototype)
         # As it is after the close, which may have found the prototype merged meanwhile.

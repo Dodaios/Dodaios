@@ -375,20 +375,19 @@ def check_case(title: Any, raw: Mapping[str, Any]) -> tuple[str, dict[str, Any],
 _BARRING: Final[tuple[str, ...]] = ("limits", "not")
 
 
-def charter_refusal(
-    case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None, lang: str = "en"
-) -> str:
+def charter_refusal(case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None) -> str:
     """Why the charter stops a case that needs a service or server, ``""`` when it does not.
 
     The charter decides, and neither its silence nor a no is a yes; nothing guesses what a
     sentence means. Without a confirmed charter a case that names a service cannot pass its
     case stage (``bet_needs_charter``). A **bar** comes only from a hard limit or a "not"
     line that names the service (``bet_crosses_limit``), whatever else it says. A **yes**
-    comes only from a line of another list that names it and holds no cue of a possible no
-    (:func:`charter.may_negate`, in the line's own language, ``lang`` the person's). A
-    service no other line names is not allowed (``bet_service_not_allowed``); one that only
-    lines with such a cue name is not clearly allowed (``bet_service_unclear``): the person
-    says it plainly ("The job queue runs on Redis.") to allow it.
+    comes only from the other lists, when a line of them names it and none of those that
+    name it holds a cue of a possible no (:func:`charter.may_negate`). A service no other
+    line names is not allowed (``bet_service_not_allowed``); one that a line with such a cue
+    names is not clearly allowed (``bet_service_unclear``), a plain line beside it or not:
+    the person says it plainly, and only plainly ("The job queue runs on Redis."), to allow
+    it.
     """
     services = [str(s) for s in case.get("services") or []]
     if not services:
@@ -403,23 +402,19 @@ def charter_refusal(
         naming = [line for line in others if charter.names(line, service)]
         if not naming:
             return "bet_service_not_allowed"
-        if all(charter.may_negate(line, lang, service) for line in naming):
+        if any(charter.may_negate(line, service) for line in naming):
             return "bet_service_unclear"
     return ""
 
 
 def _charter_check(
-    case: Mapping[str, Any],
-    in_force: Mapping[str, list[str]] | None,
-    *,
-    passed: bool,
-    lang: str = "en",
+    case: Mapping[str, Any], in_force: Mapping[str, list[str]] | None, *, passed: bool
 ) -> None:
     """:class:`Refused` when the charter stops the case. A case that waits may wait for a
     charter, or for a line of it that allows its service plainly; only a limit that bars it
     refuses it. From the go at the case on (``passed``), everything :func:`charter_refusal`
     says."""
-    refusal = charter_refusal(case, in_force, lang)
+    refusal = charter_refusal(case, in_force)
     if refusal and (passed or refusal == "bet_crosses_limit"):
         raise Refused(refusal)
 
@@ -759,14 +754,13 @@ def open_case(
     *,
     opportunity: str = "",
     in_force: Mapping[str, list[str]] | None = None,
-    lang: str = "en",
     stamp: int = 0,
 ) -> Bet:
     """Store a case that waits for the person. Refused when it lacks anything
     (:func:`check_case`), when :data:`MAX_CASES` cases wait already, when its opportunity
     has a bet, or when a confirmed charter's limit names a service it needs."""
     name, case, measure = check_case(title, raw)
-    _charter_check(case, in_force, passed=False, lang=lang)
+    _charter_check(case, in_force, passed=False)
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
@@ -798,7 +792,6 @@ def edit_case(
     raw: Mapping[str, Any],
     *,
     in_force: Mapping[str, list[str]] | None = None,
-    lang: str = "en",
     stamp: int = 0,
 ) -> Bet:
     """The person's own words for a case, its measure included. Only before the trial: once
@@ -814,7 +807,7 @@ def edit_case(
             raise Refused("bet_measure_fixed")
         if bet.stage not in ("case", "prototype"):
             raise Refused("bet_ended")
-        _charter_check(case, in_force, passed=bet.stage != "case", lang=lang)
+        _charter_check(case, in_force, passed=bet.stage != "case")
         with conn:
             moved = conn.execute(
                 "UPDATE bets SET title = ?, case_json = ?, measure = ?, new_place = ?, removal = ?,"
@@ -1042,7 +1035,6 @@ def go_prototype(
     *,
     say: Say,
     in_force: Mapping[str, list[str]] | None,
-    lang: str = "en",
     folder: str = "",
     stamp: int = 0,
 ) -> Bet:
@@ -1058,7 +1050,7 @@ def go_prototype(
         if bet.stage != "case":
             raise Refused("bet_not_a_case")
         _busy(store, bet)
-        _charter_check(bet.case, in_force, passed=True, lang=lang)
+        _charter_check(bet.case, in_force, passed=True)
 
         def change(proposal: Proposal) -> None:
             bet.stage = "prototype"
@@ -1120,7 +1112,6 @@ def go_trial(
     *,
     say: Say,
     in_force: Mapping[str, list[str]] | None = None,
-    lang: str = "en",
     stamp: int = 0,
 ) -> tuple[Bet, Run]:
     """The person's go before the trial. From now on its measure is fixed. The charter
@@ -1134,7 +1125,7 @@ def go_trial(
         bet = _bet_or_refuse(store, bet_id)
         if bet.stage != "prototype":
             raise Refused("bet_not_a_prototype")
-        _charter_check(bet.case, in_force, passed=True, lang=lang)
+        _charter_check(bet.case, in_force, passed=True)
         prototype = _prototype_ready(store, bet)
         if prototype is None:
             raise Refused("bet_prototype_not_ready")
@@ -2067,9 +2058,8 @@ async def draft(
     occupied_seats: Callable[[], set[str]] | None = None,
 ) -> Bet:
     """Turn one opportunity into a case: one model call under the background policy (the
-    path research uses), then the same checks as a case a person writes (the charter read
-    in the person's language). A case the answer cannot fill is refused and nothing is
-    stored."""
+    path research uses), then the same checks as a case a person writes. A case the answer
+    cannot fill is refused and nothing is stored."""
     key = str(opportunity.get("id") or "")
     if not key:
         raise Refused("bet_opportunity_unknown")
@@ -2098,5 +2088,4 @@ async def draft(
         raw,
         opportunity=key,
         in_force=in_force,
-        lang=lang_of(config),
     )

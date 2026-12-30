@@ -322,63 +322,196 @@ def names(line: str, name: str) -> bool:
     return bool(re.search(rf"(?<!{_WORDISH}){folded}(?!{_WORDISH})", line.casefold()))
 
 
-#: What may say no in a line, per language of the interface: stems (a word that starts with
-#: one: "avoid" in "avoided", "vermied" in "vermieden"), then whole words (``_`` joins the
-#: words of a phrase), written in lower case without accents. Input vocabulary read in the
-#: person's charter, never shown.
+#: What may say no in a line, per language of the interface: one family per cue, each the
+#: whole words it is written as (its inflections listed, never a stem that would match inside
+#: another word: "dropdown" holds no "drop"), in lower case and without accents, ``_``
+#: joining the words of a phrase. A form stands in one family only (Spanish and Portuguese
+#: share "nada", "evitar", ...). Input vocabulary read in the person's charter, never shown.
 #: The list is broad on purpose: a cue makes a line no yes, never a bar
 #: (``bets.charter_refusal``), so a word too many costs a plain line, a word too few a no
 #: read as a yes.
-_CUES: Final[dict[str, tuple[str, str]]] = {
+_CUES: Final[dict[str, tuple[str, ...]]] = {
     "en": (
-        "avoid forbid forbad prohibit disallow disapprov exclud exclus except refus reject "
-        "deprecat discourag restrict limit replac remov abandon block stop drop ditch prevent "
-        "lack retir eliminat outlaw unwant unaccept unallow unsupport never",
-        "no not none nor neither nothing nobody nowhere nope cannot cant dont doesnt didnt "
-        "wont isnt arent wasnt werent shouldnt mustnt couldnt wouldnt hasnt havent hadnt "
-        "neednt aint without instead outside out off but rather unless against free less "
-        "fewer minus zero away apart ban bans banned banning deny denies denied denying veto "
-        "vetoed taboo",
+        "no",
+        "not",
+        "non",
+        "none",
+        "neither nor",
+        "nothing",
+        "nobody",
+        "nowhere",
+        "never",
+        "cannot cant dont doesnt didnt wont isnt arent wasnt werent shouldnt mustnt couldnt"
+        " wouldnt hasnt havent hadnt neednt aint",
+        "without",
+        "instead",
+        "outside",
+        "out",
+        "off",
+        "but",
+        "rather",
+        "unless",
+        "except excepted excepting",
+        "against",
+        "free",
+        "less",
+        "fewer",
+        "minus",
+        "zero",
+        "away",
+        "apart",
+        "avoid avoids avoided avoiding avoidance",
+        "forbid forbids forbade forbad forbidden forbidding",
+        "prohibit prohibits prohibited prohibiting prohibition prohibitions",
+        "disallow disallows disallowed disallowing",
+        "disapprove disapproves disapproved disapproving disapproval",
+        "exclude excludes excluded excluding exclusion",
+        "refuse refuses refused refusing refusal",
+        "reject rejects rejected rejecting rejection",
+        "deprecate deprecates deprecated deprecating deprecation",
+        "discourage discourages discouraged discouraging",
+        "restrict restricts restricted restricting restriction restrictions",
+        "replace replaces replaced replacing replacement",
+        "remove removes removed removing removal",
+        "abandon abandons abandoned abandoning",
+        "block blocks blocked blocking",
+        "stop stops stopped stopping",
+        "drop drops dropped dropping",
+        "ditch ditches ditched ditching",
+        "prevent prevents prevented preventing prevention",
+        "lack lacks lacked lacking",
+        "retire retires retired retiring retirement",
+        "eliminate eliminates eliminated eliminating elimination",
+        "outlaw outlaws outlawed",
+        "unwanted",
+        "unacceptable",
+        "unsupported",
+        "unapproved",
+        "unauthorized unauthorised",
+        "ban bans banned banning",
+        "deny denies denied denying denial",
+        "veto vetoes vetoed vetoing",
+        "taboo",
     ),
     "de": (
-        "nicht kein verbot verbiet untersag vermeid vermied ausgeschl "  # i18n-allow: input vocab
-        "ausschl ausser ausnahm verzicht unzulass unerwunscht ablehn "  # i18n-allow: input vocab
-        "abgelehn entfern ersetz verwerf verworf sperr gesperr abschaff "  # i18n-allow: input vocab
-        "abgeschafft weglass weggelass nirgend verhinder",  # i18n-allow: input vocab
-        "nie niemals niemand weder ohne statt anstatt stattdessen aber "  # i18n-allow: input vocab
-        "sondern frei raus tabu nein",  # i18n-allow: input vocab
+        "nicht",  # i18n-allow
+        "nichts",  # i18n-allow
+        "kein keine keinen keinem keiner keines keinerlei",  # i18n-allow
+        "nie niemals",  # i18n-allow
+        "niemand niemanden niemandem",  # i18n-allow
+        "nirgends nirgendwo",  # i18n-allow
+        "weder",  # i18n-allow
+        "ohne",  # i18n-allow
+        "statt anstatt stattdessen",  # i18n-allow
+        "aber",  # i18n-allow
+        "frei",  # i18n-allow
+        "raus",  # i18n-allow
+        "tabu",  # i18n-allow
+        "nein",  # i18n-allow
+        "verbieten verbietet verbiete verbot verbote verboten"  # i18n-allow
+        " verbotene verbotenen verbotener verbotenes",  # i18n-allow
+        "untersagen untersagt untersagte untersagten",  # i18n-allow
+        "vermeiden vermeidet vermeide vermied vermieden vermeidung",  # i18n-allow
+        "ausschliessen ausgeschlossen ausschluss",  # i18n-allow
+        "ausser",  # i18n-allow
+        "ausnahme",  # i18n-allow
+        "verzichten verzichtet verzichte verzicht",  # i18n-allow
+        "unzulassig unzulassige unzulassigen unzulassiger",  # i18n-allow
+        "unerwunscht unerwunschte unerwunschten",  # i18n-allow
+        "ablehnen abgelehnt ablehnung",  # i18n-allow
+        "entfernen entfernt entfernte entfernten entferne",  # i18n-allow
+        "ersetzen ersetzt ersetzte ersetzten ersetze ersatz",  # i18n-allow
+        "verwerfen verwirft verworfen",  # i18n-allow
+        "sperren sperrt gesperrt",  # i18n-allow
+        "abschaffen abgeschafft abschaffung",  # i18n-allow
+        "weglassen weggelassen",  # i18n-allow
+        "verhindern verhindert verhinderung",  # i18n-allow
     ),
     "es": (
-        "ningun evit prohib exclu excep rechaz elimin reemplaz sustitu "  # i18n-allow: input vocab
-        "imped restring prescind retir abandon",  # i18n-allow: input vocab
-        "no ni nada nadie nunca jamas sin tampoco pero sino menos salvo "  # i18n-allow: input vocab
-        "fuera libre en_lugar_de en_vez_de dejar_de deja_de dejamos_de "  # i18n-allow: input vocab
-        "vetar vetado vetada",  # i18n-allow: input vocab
+        "ni",
+        "nada",
+        "nadie",
+        "nunca",
+        "jamas",
+        "ningun ninguna ninguno ningunos ningunas",
+        "sin",
+        "tampoco",
+        "pero",
+        "menos",
+        "salvo",
+        "excepto",
+        "fuera",
+        "libre",
+        "en_lugar_de",
+        "en_vez_de",
+        "dejar_de deja_de dejamos_de dejan_de",
+        "evitar evita evitan evitamos evitado evitada evitados evitadas evite eviten evitem"
+        " evitando",
+        "prohibir prohibe prohiben prohibimos prohibido prohibida prohibidos prohibidas"
+        " prohibicion",
+        "excluir excluye excluyen excluimos excluido excluida excluidos excluidas exclui"
+        " excluem exclusao",
+        "rechazar rechaza rechazan rechazamos rechazado rechazada rechazo",
+        "eliminar elimina eliminan eliminamos eliminado eliminada eliminados eliminadas eliminam",
+        "reemplazar reemplaza reemplazan reemplazamos reemplazado reemplazada reemplazo",
+        "sustituir sustituye sustituyen sustituimos sustituido sustituida",
+        "impedir impide impiden impedimos impedido impedida impede impedem",
+        "restringir restringe restringen restringido restringida restriccion restrito restrita"
+        " restricao",
+        "prescindir prescinde prescindimos prescindido",
+        "retirar retira retiran retiram retiramos retirado retirada",
+        "abandonar abandona abandonan abandonam abandonamos abandonado abandonada",
+        "vetar veta vetamos vetado vetada",
     ),
     "pt": (
-        "nenhum ningu evit proib exclu excet excec rejeit recus elimin "  # i18n-allow: input vocab
-        "remov substitu imped restring dispens abandon retir",  # i18n-allow: input vocab
-        "nao nem nada nunca jamais sem tampouco mas menos salvo fora "  # i18n-allow: input vocab
-        "livre em_vez_de ao_inves_de em_lugar_de deixar_de deixamos_de "  # i18n-allow: input vocab
-        "vetar vetado vetada",  # i18n-allow: input vocab
+        "nao",
+        "nem",
+        "jamais",
+        "nenhum nenhuma nenhuns nenhumas",
+        "ninguem",
+        "sem",
+        "tampouco",
+        "mas",
+        "exceto excecao",
+        "fora",
+        "livre",
+        "em_vez_de",
+        "ao_inves_de",
+        "em_lugar_de",
+        "deixar_de deixa_de deixamos_de deixam_de",
+        "proibir proibe proibem proibimos proibido proibida proibidos proibidas proibicao",
+        "rejeitar rejeita rejeitam rejeitamos rejeitado rejeitada",
+        "recusar recusa recusam recusamos recusado recusada",
+        "remover removem removemos removido removida",
+        "substituir substitui substituem substituimos substituido substituida",
+        "dispensar dispensa dispensamos dispensado dispensada",
     ),
 }
-#: Every language's cues count in every line: a charter may hold a line in a language other
-#: than the person's. A cue that is a plain word of the line's own language is not one there.
+#: English contractions with not, apostrophe and all ("don't", "isn't", "can’t").
+_NOT_CONTRACTED: Final[re.Pattern[str]] = re.compile(r"n['’]t\b")
+#: Every form, as it stands in a folded line, with the family it belongs to (its first form).
+_FAMILY_OF: Final[dict[str, str]] = {
+    form.replace("_", " "): family.split()[0]
+    for families in _CUES.values()
+    for family in families
+    for form in family.split()
+}
 _CUE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:"
-    + "|".join(
-        re.escape(word).replace("_", " ") for _s, words in _CUES.values() for word in words.split()
-    )
-    + r")\b|\b(?:"
-    + "|".join(re.escape(stem) for stems, _w in _CUES.values() for stem in stems.split())
-    + r")|n['’]t\b"
+    + "|".join(re.escape(form) for form in sorted(_FAMILY_OF, key=len, reverse=True))
+    + r")\b"
 )
-#: Words of a language that look like another language's cue: Portuguese "no" (in the: "roda
-#: no Redis") between two words of one clause, Spanish "más" (more) as "mas".
-_ORDINARY: Final[dict[str, str]] = {"pt": r"(?<=\w )no(?= \w)", "es": r"\bmas\b"}
-#: Chinese writes no spaces: these mark a no wherever they stand in a line.
-_MARKS: Final[tuple[str, ...]] = (
+#: Phrases that hold a cue and say no no: "at least".
+_AT_LEAST: Final[re.Pattern[str]] = re.compile(r"\b(?:al menos|por lo menos|pelo menos|ao menos)\b")
+#: A cue that is a plain word of the language the one resolver reads from the line, and only
+#: there: Portuguese "no" (in the: "No Redis ficam as sessões", "roda no Redis"), Spanish
+#: "más" (more), written "mas". A line the resolver cannot place keeps every cue.
+_ORDINARY: Final[dict[str, re.Pattern[str]]] = {
+    "pt": re.compile(r"\bno\b"),
+    "es": re.compile(r"\bmas\b"),
+}
+#: Chinese writes no spaces: these mark a possible no wherever they stand in a line ...
+_ZH_CUES: Final[tuple[str, ...]] = (
     "不",
     "没",
     "沒",
@@ -402,14 +535,14 @@ _MARKS: Final[tuple[str, ...]] = (
     "未",
     "否",
     "莫",
-    "移除",
     "去掉",
     "以外",
     "之外",
 )
-#: Chinese words that hold a mark and say no no: "very", "good", "no matter", "on and on",
-#: "not only", "right", "doubtless", "free of charge", "soon".
-_PLAIN_MARKED: Final[tuple[str, ...]] = (
+#: ... but inside these common words, which hold one and say no no: very, good, no matter,
+#: on and on, not only, right, doubtless, free of charge, soon, different, quite a few,
+#: especially, difference, each, future, whether, other, others.
+_ZH_PLAIN: Final[tuple[str, ...]] = (
     "非常",
     "不错",
     "不錯",
@@ -427,6 +560,21 @@ _PLAIN_MARKED: Final[tuple[str, ...]] = (
     "免费",
     "免費",
     "不久",
+    "不同",
+    "不少",
+    "特别",
+    "特別",
+    "区别",
+    "區別",
+    "分别",
+    "分別",
+    "未来",
+    "未來",
+    "是否",
+    "别的",
+    "別的",
+    "别人",
+    "別人",
 )
 
 
@@ -436,28 +584,39 @@ def _fold(text: str) -> str:
     return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
 
 
-def may_negate(line: str, lang: str = "en", name: str = "") -> bool:
-    """Could this line of the charter say no to ``name``, the service it is asked about?
+def cues(line: str, name: str = "") -> list[str]:
+    """The cues of a possible no that this line of the charter holds when it is asked about
+    ``name``, the service it names: each family by its first form, "n't", and each Chinese
+    mark (``[]`` for a plain line).
 
-    True when it holds a cue of any language of the interface (:data:`_CUES`: "never",
-    "don't", "without", "avoided", "untersagt", "evitamos", "não"), or a Chinese mark of a no
-    (:data:`_MARKS`, not inside a word like 非常). A word is no cue where it is a plain word of
-    the line's own language: the language the one resolver reads from the line, else the
-    person's (``lang``). So Portuguese "no" is none between two words of a line read as
-    Portuguese ("Os dados ficam no Redis, neste computador"), and, in a line the resolver
-    cannot place, right before ``name`` ("roda no Redis"); Spanish or English "no" is one.
-    Built to err towards True: such a line is no yes."""
-    placed = detect_text_language(line)
-    own = placed if placed != "unknown" else lang
+    The service's own name is taken out first, wherever :func:`names` finds it ("Dropbox"
+    holds no "drop", "Remove.bg" no "remove"), and so is "at least" (al menos, pelo menos).
+    Every language's cues count in every line (a charter may hold a line in a language
+    other than the person's), as whole words (:data:`_CUES`: "never", "don't", "avoided",
+    "untersagt", "evitamos", "não"), and a Chinese mark (:data:`_ZH_CUES`) outside a common
+    word that says no no (:data:`_ZH_PLAIN`: 不同, 特别, 未来, ...). A cue is none where it is
+    a plain word of the language the one resolver reads from the line: Portuguese "no" in a
+    line read as Portuguese, Spanish "más" in one read as Spanish; a line it cannot place
+    keeps every cue. Built to err towards a cue: such a line is no yes."""
     text = _fold(line)
-    ordinary = _ORDINARY.get(own)
-    if ordinary is not None and own == "pt" and placed != "pt":
-        ordinary = rf"(?<=\w )no(?= {re.escape(_fold(name))}(?!\w))" if name else None
+    if name:
+        text = re.sub(rf"(?<!{_WORDISH}){re.escape(_fold(name))}(?!{_WORDISH})", " ", text)
+    text = _AT_LEAST.sub(" ", text)
+    ordinary = _ORDINARY.get(detect_text_language(line))
     if ordinary is not None:
-        text = re.sub(ordinary, " ", text)
-    for word in _PLAIN_MARKED:
+        text = ordinary.sub(" ", text)
+    found = list(dict.fromkeys(_FAMILY_OF[hit.group(0)] for hit in _CUE.finditer(text)))
+    if _NOT_CONTRACTED.search(text):
+        found.append("n't")
+    for word in _ZH_PLAIN:
         text = text.replace(word, " ")
-    return bool(_CUE.search(text)) or any(mark in text for mark in _MARKS)
+    return found + [mark for mark in _ZH_CUES if mark in text]
+
+
+def may_negate(line: str, name: str = "") -> bool:
+    """Could this line of the charter say no to ``name``? True when it holds any of
+    :func:`cues`: such a line is no yes."""
+    return bool(cues(line, name))
 
 
 # ------------------------------------------------------------------ the files
