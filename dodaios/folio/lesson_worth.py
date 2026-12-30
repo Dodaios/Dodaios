@@ -3,7 +3,7 @@
 Every lesson in ``folio.db`` (``store.py``, table ``lessons``) carries:
 
 * its **cell**: the kind of work it was learned in, ``"source/kind/level"`` of the
-  proposal whose run taught it (``store.scope``). A lesson no run taught (a
+  run that taught it (``Run.cell``, ``store.scope``). A lesson no run taught (a
   missed goal's) has none and applies to the whole project;
 * the **run** it came from;
 * its **uses**: how many prompts sent to a coding agent held it, and **shown_in**:
@@ -18,40 +18,44 @@ cell does (``FolioStore.offer``). An archived lesson is never offered.
 
 **Where it applies**: its own cell and every cell it was put in front of
 (:func:`applies_in`); every cell of the project for a lesson without one. A run's
-cell is the one it was started in (``Run.cell``): the cell it is offered lessons
-for, the one a lesson it taught is of, and the one it is counted in.
+cell is the one it was started in (``Run.cell``), whatever happens to its
+proposal later: the cell it is offered lessons for, the one a lesson it taught is
+of, and the one it is counted in.
 
-**Worth**, in counts (:func:`worth`). Among the settled runs of the cells it
+**Worth**, in counts (:func:`counts`). Among the settled runs of the cells it
 applies in, leaving out the run it came from:
 
 * *with it*: the runs whose prompt held it;
-* *without it*: the runs that started before it existed, and the later ones
-  whose prompt did not hold it.
+* *without it*: the runs whose prompt was written down without it, and the runs
+  with no record of their prompt that started before it existed.
 
-A run that started after the lesson but before Folio wrote down what prompts
-held is counted on neither side. Each side reads "x of n merged as built", in
-all and cell by cell. With fewer than :data:`MIN_RUNS` on either side the
-answer is "too few runs to say", and nothing is decided. The runs are read from
-``folio.db`` whole, by cell (``FolioStore.settled_runs``), never through the
-newest runs and proposals the overview lists, so no verdict depends on how much
-else the project did since.
+A run that started after the lesson with no record of its prompt is counted on
+neither side. Each side reads "x of n merged as built", in all and cell by cell.
+The counts are kept as runs end (``FolioStore._add_end``: ``cell_ends`` per cell,
+``lesson_ends`` per lesson and cell), over every run however old, so reading
+them costs the cells a lesson applies in, never the history, and no count rests
+on the newest runs and proposals the overview lists.
 
-**Archived** (:func:`review`). A lesson is archived when its runs merged as
-built less often with it than without it, and by more than chance: were the
-lesson no different from its absence, a split this uneven or more would come
-about less than once in 20 (:data:`CHANCE`). The runs with it are compared only
-with runs of their own cell: in one cell this is the one-sided exact test over
-the two counts (Fisher's); over several, the cells' counts are added up exactly
-(:func:`_lower_tail`, the exact form of the Mantel-Haenszel test). So a lesson
-shown mostly where runs seldom merge is not blamed for that, nor one shown
-mostly where they usually do credited for it. The lesson stays in ``folio.db``
-with those counts and is never offered again. In the simulated world
-``planted_lessons`` (``docs/folio-verification.md``) over seeds 1 to 20,
-archiving on any lower share loses the note that lifts its cell from 1 in 2 to
-7 in 10 in 8 worlds; with the chance part in none, and the note that drops its
-cell to 1 in 5 is archived in 19 (in the other, its cell's few runs from before
-the note were unlucky themselves). Adding the cells up instead of comparing
-inside each loses the good note in 3 of the 20.
+**Judged at fixed looks** (:func:`review`). A lesson is judged only when the
+settled runs with it first reach 8, 16, 32, ... (:data:`MIN_RUNS`, doubling;
+:func:`look_at`): a count the outcomes cannot move. Look *k* holds the split to a
+bar of 1 in 20 halved *k* times (:func:`bar`: 1 in 40, 1 in 80, ...), so over a
+lesson's whole life a lesson that makes no difference is archived less than
+once in 20 (:data:`CHANCE`), however long it lives. A look whose *without* side
+has fewer than :data:`MIN_RUNS` runs is spent and reads "too few runs to say".
+Between looks a lesson keeps the verdict of its last look, with the counts it
+was taken on.
+
+**Archived** at a look whose runs merged as built less often with it than
+without it, rarer than the look's bar were the lesson no different from its
+absence. The runs with it are compared only with runs of their own cell: in one
+cell this is the one-sided exact test over the two counts (Fisher's); over
+several, the cells' counts are added up exactly (:func:`_lower_tail`, the exact
+form of the Mantel-Haenszel test). So a lesson shown mostly where runs seldom
+merge is not blamed for that, nor one shown mostly where they usually do
+credited for it. A chance this close to the bar is worked out again in whole
+numbers (:func:`_rarer`): exactly the bar is not rarer than it. The lesson stays
+in ``folio.db`` with those counts and is never offered again.
 
 A missed goal whose cause is ``chance`` or ``surroundings`` leaves no lesson at
 all; that rule belongs to where the cause is found (#2348, ``goals.py``), not here.
@@ -60,34 +64,34 @@ No model is asked. What a lesson is measured with is fixed here, and all of
 ``dodaios/folio/`` is a kernel path (``dodaios/self_change/surfaces.py``,
 ``EVIDENCE_PATHS``): this file, the modules it reads through (``record.py``: what a
 settled and a clean end are; ``capability.py``: what "as built" means; ``store.py``:
-what a prompt held, the cell of a run, the archive) and those that write the facts it
-counts and run the review (``builder.py``, ``review.py``, ``loop.py``). A self-change
-that edits one is refused, so no learner moves the bar it is judged by.
+what a prompt held, the cell of a run, the counts, the archive) and those that write the
+facts it counts and run the review (``builder.py``, ``review.py``, ``loop.py``). A
+self-change that edits one is refused, so no learner moves the bar it is judged by.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from typing import Any, Final
 
-from . import record
-from .store import FolioStore, Lesson, Run
+from .store import LESSON_ACTIVE, FolioStore, Lesson
 
 #: A verdict needs at least this many settled runs on each side: as many as the record
 #: needs before it says whether a kind of work is getting better (twice
-#: ``record.PROGRESS_SPAN``). Written out here, not derived from it, so the bar a lesson is
-#: judged by is in this file and moves with nothing else.
+#: ``record.PROGRESS_SPAN``). The first look is taken at this many runs with the lesson,
+#: each later one at twice the one before. Written out here, not derived, so the bar a
+#: lesson is judged by is in this file and moves with nothing else.
 MIN_RUNS: Final[int] = 8
-#: How rare a split must be, were the lesson no different, to call it worse (or better):
-#: less than once in 20. Rarer would keep a misleading lesson for many more runs; laxer
-#: would archive good lessons that merely started unlucky.
-CHANCE: Final[float] = 1 / 20
-#: The key under which a run keeps the ids of the lessons its prompts held.
-HELD: Final[str] = "lessons"
+#: How often, over a lesson's whole life, a lesson that makes no difference may be
+#: archived: less than once in 20. Look *k* spends ``CHANCE / 2**k`` of it (:func:`bar`).
+CHANCE: Final[Fraction] = Fraction(1, 20)
+#: A chance worked out in floating point this close to a bar, relatively, is worked out
+#: again in whole numbers (:func:`_rarer`). The float sum is off by less than 1e-12.
+_NEAR: Final[float] = 1e-9
 #: ``GET /api/folio`` carries the newest lessons, this many, ...
 LISTED: Final[int] = 40
 #: ... and the lessons archived last, up to this many, however old. A lesson is archived only
@@ -98,6 +102,18 @@ ARCHIVED_LISTED: Final[int] = 20
 
 #: One cell's counts: ``(clean_with, runs_with, clean_without, runs_without)``.
 Counts = tuple[int, int, int, int]
+
+
+def look_at(runs_with: int) -> int:
+    """Which look a lesson with ``runs_with`` settled runs with it is at: 1 from
+    :data:`MIN_RUNS`, 2 from twice that, 3 from four times that; 0 below it."""
+    return (runs_with // MIN_RUNS).bit_length()
+
+
+def bar(look: int) -> Fraction:
+    """How rare a split must be at ``look`` to call a lesson worse (or better): 1 in 40 at
+    the first, 1 in 80 at the second, ...; added up over every look, :data:`CHANCE`."""
+    return CHANCE / 2**look
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,25 +150,22 @@ class Worth:
             return tuple((x, n, y, m) for _, x, n, y, m in self.cells)
         return ((self.clean_with, self.runs_with, self.clean_without, self.runs_without),)
 
-    @property
-    def verdict(self) -> str:
-        """``too_few``, ``worse`` (archived), ``better`` or ``unclear``."""
+    def verdict(self, look: int) -> str:
+        """At ``look``: ``too_few``, ``worse`` (archived), ``better`` or ``unclear``."""
         if self.too_few:
             return "too_few"
-        cells = self.by_cell()
-        if _fewer(cells) and _lower_tail(cells) < CHANCE:
+        cells, against = self.by_cell(), bar(look)
+        if _fewer(cells) and _rarer(cells, against):
             return "worse"
         failed = tuple((n - x, n, m - y, m) for x, n, y, m in cells)
-        if _fewer(failed) and _lower_tail(failed) < CHANCE:
+        if _fewer(failed) and _rarer(failed, against):
             return "better"
         return "unclear"
 
     def to_json(self) -> dict[str, Any]:
         return {
-            "verdict": self.verdict,
             "with": {"clean": self.clean_with, "of": self.runs_with},
             "without": {"clean": self.clean_without, "of": self.runs_without},
-            "needed": MIN_RUNS,
             "cells": [
                 {"cell": cell, "with": {"clean": x, "of": n}, "without": {"clean": y, "of": m}}
                 for cell, x, n, y, m in self.cells
@@ -201,34 +214,36 @@ def _lower_tail(cells: tuple[Counts, ...]) -> float:
     return float(sums.sum())
 
 
-def held(run: Run) -> frozenset[int] | None:
-    """The lessons the prompts of ``run`` held; ``None`` for a run from before Folio wrote
-    that down."""
-    ids = run.data.get(HELD)
-    if not isinstance(ids, list):
-        return None
-    return frozenset(int(x) for x in ids)
+def _exact_lower_tail(cells: tuple[Counts, ...]) -> Fraction:
+    """:func:`_lower_tail` in whole numbers: of all the ways each cell's clean runs can fall
+    on its two sides, the share in which the runs with the lesson hold as few or fewer."""
+    observed = sum(x for x, _, _, _ in cells)
+    sums, least, ways = [1], 0, 1
+    for x, n, y, m in cells:
+        clean = x + y
+        low, high = max(0, clean - m), min(n, clean)
+        least += low
+        size = observed - least + 1
+        one = [
+            math.comb(clean, k) * math.comb(n + m - clean, n - k)
+            for k in range(low, min(high, low + size - 1) + 1)
+        ]
+        summed = [0] * min(size, min(len(sums), size) + len(one) - 1)
+        for i, a in enumerate(sums[:size]):
+            for j, b in enumerate(one[: len(summed) - i]):
+                summed[i + j] += a * b
+        sums, ways = summed, ways * math.comb(n + m, n)
+    return Fraction(sum(sums), ways)
 
 
-def worth(lesson: Lesson, runs: Iterable[Run]) -> Worth:
-    """Count the settled ``runs`` the lesson applies to (:func:`applies_in`), with it and
-    without it, cell by cell. The run it came from is left out: it ended as it did before
-    the lesson."""
-    counts: dict[str, list[int]] = {}
-    for run in runs:
-        if run.id == lesson.run or run.state not in record.SETTLED:
-            continue
-        ids = held(run)
-        if ids is not None and lesson.id in ids:
-            side = 0
-        elif ids is not None or run.started_ms < lesson.ts_ms:
-            side = 2
-        else:
-            continue
-        cell = counts.setdefault(run.cell, [0, 0, 0, 0])
-        cell[side + 1] += 1
-        cell[side] += record.outcome(run) == "clean"
-    return Worth.of(tuple((name, c[0], c[1], c[2], c[3]) for name, c in sorted(counts.items())))
+def _rarer(cells: tuple[Counts, ...], against: Fraction) -> bool:
+    """Is the chance of ``cells`` (:func:`_lower_tail`) below ``against``? Worked out in
+    floating point, and again in whole numbers when it is that close to the bar, so that
+    exactly the bar is not below it."""
+    tail = _lower_tail(cells)
+    if abs(tail - float(against)) > _NEAR * float(against):
+        return tail < against
+    return _exact_lower_tail(cells) < against
 
 
 def applies_in(lesson: Lesson) -> tuple[str, ...]:
@@ -237,64 +252,72 @@ def applies_in(lesson: Lesson) -> tuple[str, ...]:
     return tuple(sorted({lesson.cell, *lesson.shown_in})) if lesson.cell else ()
 
 
-def _settled(store: FolioStore, project: str, lessons: list[Lesson]) -> dict[str, list[Run]]:
-    """By cell, the settled runs ``lessons`` of ``project`` apply to: every one, however
-    old, read from ``folio.db`` in one query (``FolioStore.settled_runs``)."""
-    if not lessons:
-        return {}
-    cells = [applies_in(lesson) for lesson in lessons]
-    wanted = () if not all(cells) else sorted({cell for of in cells for cell in of})
-    by_cell: dict[str, list[Run]] = {}
-    for run in store.settled_runs(project, record.SETTLED, cells=wanted):
-        by_cell.setdefault(run.cell, []).append(run)
-    return by_cell
+def counts(
+    lesson: Lesson,
+    ends: Mapping[str, tuple[int, int, int, int]],
+    kept: Mapping[str, tuple[int, int, int, int, int, int]],
+) -> Worth:
+    """The worth of ``lesson`` as it stands, from the counts kept as runs end: ``ends``, its
+    project's (``FolioStore.cell_ends``), and ``kept``, its own (``FolioStore.lesson_ends``).
+    In each cell it applies in, the runs without it are those whose prompt was written down,
+    less those that held it and the run it came from, and those with no record of their
+    prompt that started before it."""
+    found: list[tuple[str, int, int, int, int]] = []
+    for cell in applies_in(lesson) or tuple(sorted(ends)):
+        _, _, held, held_clean = ends.get(cell, (0, 0, 0, 0))
+        runs, clean, bare, bare_clean, left, left_clean = kept.get(cell, (0, 0, 0, 0, 0, 0))
+        runs_without = bare + held - left - runs
+        if runs or runs_without:
+            found.append(
+                (cell, clean, runs, bare_clean + held_clean - left_clean - clean, runs_without)
+            )
+    return Worth.of(tuple(found))
 
 
-def _applying(lesson: Lesson, by_cell: dict[str, list[Run]]) -> list[Run]:
-    """Of the runs ``by_cell``, those ``lesson`` applies to."""
-    cells = applies_in(lesson) or tuple(by_cell)
-    return [run for cell in cells for run in by_cell.get(cell, ())]
+def _judged(found: Worth, look: int) -> dict[str, Any]:
+    """What a look leaves on the lesson: its verdict, which look it was and at how many runs
+    with the lesson, and the counts it was taken on."""
+    verdict = found.verdict(look) if look else "too_few"
+    return {
+        "verdict": verdict,
+        "look": look,
+        "judged_at": found.runs_with if look else 0,
+        **found.to_json(),
+        "needed": MIN_RUNS,
+    }
 
 
 def review(store: FolioStore, project: str, now: int) -> bool:
-    """Archive every active lesson of ``project`` whose runs ended worse with it than
-    without it, with the counts. A lesson in fewer than :data:`MIN_RUNS` prompts cannot have
-    that many runs with it and is not counted. True when one was archived."""
-    candidates = store.lesson_rows(project, limit=None, state="active", min_uses=MIN_RUNS)
-    by_cell = _settled(store, project, candidates)
-    archived = False
-    for lesson in candidates:
-        found = worth(lesson, _applying(lesson, by_cell))
-        if found.verdict == "worse":
-            archived = store.archive_lesson(lesson.id, found.to_json(), now) or archived
-    return archived
+    """Take the look every active lesson of ``project`` is due (:func:`look_at`), keep its
+    verdict with the counts, and archive a lesson whose runs ended worse with it than
+    without it. True when a look was taken."""
+    due = store.lesson_rows(project, limit=None, state=LESSON_ACTIVE, due=MIN_RUNS)
+    if not due:
+        return False
+    ends = store.cell_ends(project)
+    kept = store.lesson_ends([lesson.id for lesson in due])
+    for lesson in due:
+        look = look_at(lesson.runs_with)
+        judged = _judged(counts(lesson, ends, kept.get(lesson.id, {})), look)
+        worse = judged["verdict"] == "worse"
+        store.judge_lesson(lesson.id, judged, due=MIN_RUNS << look, archive_at=now if worse else 0)
+    return True
 
 
-def page(store: FolioStore, lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The lessons as ``GET /api/folio`` carries them (``FolioStore.lessons`` with
-    :data:`LISTED` and :data:`ARCHIVED_LISTED`): an active one with its worth as it stands,
-    counted over every settled run it applies to; an archived one with the counts it was
-    archived with."""
-    active: dict[str, list[Lesson]] = {}
-    for row in lessons:
-        if row.get("state") == "active":
-            project = str(row.get("project") or "")
-            active.setdefault(project, []).append(
-                Lesson(
-                    id=int(row["id"]),
-                    project=project,
-                    text=str(row.get("text") or ""),
-                    ts_ms=int(row.get("ts_ms") or 0),
-                    run=next(iter(row.get("runs") or ()), ""),
-                    cell=str(row.get("cell") or ""),
-                    shown_in=tuple(row.get("shown_in") or ()),
-                )
-            )
-    counted: dict[str, dict[str, Any]] = {}
-    for project, of_project in active.items():
-        by_cell = _settled(store, project, of_project)
-        for lesson in of_project:
-            counted[str(lesson.id)] = worth(lesson, _applying(lesson, by_cell)).to_json()
-    return [
-        {**row, "worth": counted[row["id"]]} if row["id"] in counted else row for row in lessons
-    ]
+def page(store: FolioStore, lessons: Sequence[Lesson]) -> list[dict[str, Any]]:
+    """The lessons as ``GET /api/folio`` carries them (``FolioStore.lesson_rows`` with
+    :data:`LISTED` and :data:`ARCHIVED_LISTED`): each with the verdict of its last look and
+    the counts it was taken on (``too_few`` and the counts as they stand before the first),
+    its counts as they stand (``now``) and the runs with it its next look waits for
+    (``next``; 0 once archived)."""
+    kept = store.lesson_ends([lesson.id for lesson in lessons])
+    ends = {project: store.cell_ends(project) for project in {lesson.project for lesson in lessons}}
+    shown: list[dict[str, Any]] = []
+    for lesson in lessons:
+        now = counts(lesson, ends[lesson.project], kept.get(lesson.id, {}))
+        last = dict(lesson.worth) or _judged(now, 0)
+        upcoming = max(lesson.due, MIN_RUNS) if lesson.state == LESSON_ACTIVE else 0
+        shown.append(
+            {**lesson.to_json(), "worth": {**last, "now": now.to_json(), "next": upcoming}}
+        )
+    return shown

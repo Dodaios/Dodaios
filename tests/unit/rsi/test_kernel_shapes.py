@@ -258,6 +258,7 @@ def test_the_assistant_can_never_change_its_kernel_or_its_evidence() -> None:
         "dodaios/rsi/gate/evidence.py",
         "dodaios/agent_chat/store.py",
         "dodaios/agent_chat/control_eval.py",
+        "dodaios/core/redact.py",
         "dodaios/folio/lesson_worth.py",
         "dodaios/folio/record.py",
         "dodaios/folio/capability.py",
@@ -274,5 +275,6 @@ def test_the_assistant_can_never_change_its_kernel_or_its_evidence() -> None:
         assert not surfaces.is_kernel_path(path), path
     # The scan of ordinary coding runs keeps its narrower list.
     assert not surfaces.is_core_path("dodaios/agent_chat/store.py")
+    assert not surfaces.is_core_path("dodaios/core/redact.py")
 
 

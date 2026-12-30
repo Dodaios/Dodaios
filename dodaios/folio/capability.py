@@ -8,6 +8,7 @@ claimed. A proposal carries the level its work needs:
 3. a prototype or a change across modules;
 4. an architecture change, or work across repositories.
 
+A run is at the level of the cell it was started in (:attr:`.store.Run.cell`).
 A project starts at 1. It rises past a level once :data:`NEED_CLEAN` of its
 last :data:`WINDOW` settled runs at that level were merged as built and at
 most :data:`MAX_BAD` of them failed or were closed. In the modes that start
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from .store import Proposal, Run
+from .store import Run, cell_parts
 
 TOP: Final[int] = 4
 WINDOW: Final[int] = 5
@@ -38,14 +39,14 @@ def clean(run: Run) -> bool:
     return run.state == "merged" and not run.data.get("corrected")
 
 
-def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
+def level(runs: list[Run]) -> dict[str, Any]:
     """``{"now", "settled", "merged", "clean"}`` for one project's runs."""
     settled = sorted(
         (r for r in runs if r.state in COUNTED), key=lambda r: r.updated_ms, reverse=True
     )
     now = 1
     for step in range(1, TOP):
-        at = [r for r in settled if level_of(r, proposals) == step][:WINDOW]
+        at = [r for r in settled if level_of(r) == step][:WINDOW]
         good = sum(1 for r in at if clean(r))
         bad = sum(1 for r in at if r.state != "merged")
         if good >= NEED_CLEAN and bad <= MAX_BAD:
@@ -60,6 +61,8 @@ def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
     }
 
 
-def level_of(run: Run, proposals: dict[str, Proposal]) -> int:
-    proposal = proposals.get(run.proposal)
-    return proposal.level if proposal is not None else int(run.data.get("level") or 1)
+def level_of(run: Run) -> int:
+    """The level of the cell ``run`` was started in; for a run kept without one (its
+    proposal was gone before runs kept their cell), the one it wrote down, else 1."""
+    cell = cell_parts(run.cell)
+    return cell[2] if cell is not None else int(run.data.get("level") or 1)

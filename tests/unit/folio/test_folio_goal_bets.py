@@ -351,7 +351,11 @@ def test_a_level_goal_is_superseded_when_the_project_falls_below_its_level(
     assert old.subject == "2"
 
     # One level-2 run is in, then three level-1 runs fail: the project is at level 1 again.
-    fallen = [*risen, *history("big", "c", start=200), *history("p", "fff", start=300)]
+    fallen = [
+        *risen,
+        *history("big", "c", start=200, cell="scout/fix/2"),
+        *history("p", "fff", start=300),
+    ]
     assert goals.review(store, "k", fallen, proposals, 400) is True
     new = _open(store, "level")
     assert new.subject == "1" and new.parents == [{"kind": "goal", "id": old.id}]

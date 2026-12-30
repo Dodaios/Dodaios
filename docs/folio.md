@@ -290,10 +290,11 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
-| `runs` | branch, thread, checks, critic verdict, pull request, and the kind of work it was started in (read by an index, `runs_cell`) |
+| `runs` | branch, thread, checks, critic verdict, pull request, and the kind of work it was started in |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says; per lesson the kind of work it was learned in, the run it came from, how many prompts held it and the kinds of work of their runs, and whether it is active or archived (with the counts that archived it) |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says; per lesson the kind of work it was learned in, the run it came from, how many prompts held it and the kinds of work of their runs, how many settled runs held it, the verdict of its last look and when the next one is due, and whether it is active or archived |
+| `cell_ends`, `lesson_ends` | what a lesson is judged by, counted as runs end: per kind of work its settled runs; per lesson and kind of work the runs that held it, the runs from before it with no record of their prompt, and the run it came from (`lesson_worth.py`) |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
@@ -373,7 +374,11 @@ is not an end (its proposal is offered again) and is never counted.
 ### The record (`record.py`)
 
 A **cell** is one kind of work in one project: the source, the kind and the
-level of a proposal. Per cell the record counts the runs that came to an end:
+level of a proposal. A run is of the cell its proposal had when the run opened,
+kept with the run (`runs.cell`): a counter-check that changes the proposal's
+kind or level after that changes the proposal, not the run. The record, the
+choice of the next run, the level and the lessons all file a run by that cell.
+Per cell the record counts the runs that came to an end:
 merged unchanged ("clean"), merged after the person changed it, closed or
 rejected, failed, declined, and the median number of follow-up orders.
 
@@ -571,45 +576,76 @@ in, even when its proposal's kind or level changes later.
 
 **Worth, in counts.** Among the settled runs of the cells it applies in, leaving
 out the run it came from: *with it* are the runs whose prompt held it; *without
-it* are the runs that started before it existed and the later ones whose prompt
-did not hold it. A run that started after the lesson but before Folio wrote down
-what prompts held counts on neither side. Each side reads "x of n merged as
-built", in all and cell by cell. With fewer than 8 runs on either side
-(`MIN_RUNS`, the 8 the record needs for a verdict on learning progress) the
-answer is "too few runs to say". The runs are read from `folio.db` whole, cell
-by cell (`FolioStore.settled_runs`, by the index `runs_cell`), not through the
+it* are the runs whose prompt Folio wrote down without it, and the runs with no
+such record (from an earlier version) that started before it existed. A run
+that started after the lesson with no record of its prompt counts on neither
+side. Each side reads "x of n merged as built", in all and cell by cell. The
+counts are kept as runs end (`cell_ends`, `lesson_ends`): `FolioStore.save_run`
+counts a run when it reaches an end, or no longer when it leaves one, and a new
+lesson takes the runs from before it at once. Reading them costs the cells a
+lesson applies in, never the history: every run however old counts, not the
 newest 400 runs and 800 proposals one reading of the record takes in
-(`record.RUNS_READ`, `record.PROPOSALS_READ`): however much else a project did
-since, a lesson's oldest runs, most of its runs without it, still count.
+(`record.RUNS_READ`, `record.PROPOSALS_READ`), and the review and the page read
+no run at all. A file from before is counted once when it opens, by the same
+rule.
 
-**Archived.** A lesson is archived when its runs merged as built less often
-with it than without it, and by more than chance: were the lesson no different
-from its absence, a split this uneven or more would come about less than once
-in 20 (`CHANCE`). Runs with it are compared only with runs of their own cell: in
-one cell this is Fisher's exact test, one-sided, over the two counts; over
-several, each cell's count is added up exactly (the exact form of the
-Mantel-Haenszel test). "1 of 9 against 6 of 9" in one cell archives a lesson;
-"3 of 8 against 5 of 8" does not. A lesson shown mostly where runs seldom merge,
-and absent mostly where they usually do, is not blamed for that: "6 of 8 against
-16 of 20" in one cell and "3 of 30 against 0 of 2" in another add up to "9 of 38
-against 16 of 22", but in neither cell did it do worse. The chance part keeps a
-good lesson from being archived by an unlucky start: in the simulated world
-(`docs/folio-verification.md`, `planted_lessons`, seeds 1 to 20) archiving on
-any lower share lost the note that helps in 8 worlds; with it, in none, and the
-note that misleads was archived in 19. Adding the cells up instead of comparing
-inside each lost the good note in 3. (#2350 asked for any worse record at the
-stated count; this change to it is recorded on the issue.) An archived lesson
-is never deleted and never offered again, to a coding agent or to the idea
-step. Folio judges its lessons on every pass (`Folio.learn()`); only a lesson
-that was in at least 8 prompts can have 8 runs with it and is counted. What a lesson is measured with is kernel
-(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`: all of
-`dodaios/folio/`, which records and judges Folio's own work): `lesson_worth.py`
-(`MIN_RUNS`, written out there, `CHANCE`, the counts and the review), the
-modules it reads them through (`record.py`, `capability.py`, `store.py`) and
-those that write the facts it counts and run the review (`builder.py`,
-`review.py`, `loop.py`). A self-change that edits one is refused; a coding run
-the person sends may still edit them. A test walks what `lesson_worth.py`
-imports, so that it reads through nothing outside the kernel.
+**Judged at fixed looks.** A lesson is judged only when its settled runs with
+it first reach 8, 16, 32, 64, ... (`MIN_RUNS`, then doubling; `look_at`): a
+count the outcomes cannot move. Look *k* holds the split to 1 in 20 halved *k*
+times (`bar`): 1 in 40 at 8 runs with it, 1 in 80 at 16, 1 in 160 at 32. Added
+up over every look of a life, however long, that is 1 in 20 (`CHANCE`), so a
+lesson that makes no difference is archived less than once in 20 over its
+whole life, not once per look. A look whose *without* side has fewer than 8
+runs is spent: it reads "too few runs to say", and the next look waits for
+twice the runs. Between looks a lesson keeps the verdict of its last look and
+the counts it was taken on; more runs move its counts, not its verdict. Folio's
+pass (`Folio.learn()`) takes the looks that are due, and Folio ends one run at
+a time, so a look is taken on 8, 16 or 32 runs with it.
+
+**Archived.** At a look, a lesson is archived when its runs merged as built
+less often with it than without it, rarer than the look's bar were the lesson
+no different from its absence. Runs with it are compared only with runs of
+their own cell: in one cell this is Fisher's exact test, one-sided, over the two
+counts; over several, each cell's count is added up exactly (the exact form of
+the Mantel-Haenszel test). A chance this close to a bar (within a billionth of
+it) is worked out again in whole numbers, so a chance of exactly the bar is not
+rarer than it. At the first look, "1 of 8 against 7 of 8" archives a lesson
+(about 1 in 200), and so does "1 of 8 against 6 of 8" (about 1 in 49); "1 of 8
+against 5 of 8" (about 1 in 17) and "3 of 8 against 5 of 8" do not. A lesson
+shown mostly where runs seldom merge, and absent mostly where they usually do,
+is not blamed for that: "6 of 8 against 16 of 20" in one cell and "3 of 30
+against 0 of 2" in another add up to "9 of 38 against 16 of 22", but in
+neither cell did it do worse. An archived lesson is never deleted and never
+offered again, to a coding agent or to the idea step.
+
+Measured with the real verdict over lives of one lesson (1000 lives per
+setting; 10 runs of its cell before it, then *L* runs, each holding it with
+chance *q* and merging as built with chance *p*): a lesson that makes no
+difference was archived in at most 23 of 1000 lives, for *L* = 60, 150, 400 and
+1000, *q* = 0.3, 0.6 and 0.9 and *p* = 0.2, 0.5 and 0.8. Judged after every
+run against 1 in 20, as before, it was archived in 43 to 282. Through the store
+and the review after every run (*q* = 0.6, *p* = 0.5, 150 runs) it was archived
+in 4 of 300 lives, against 53 before. A note that drops its cell from 1 in 2 to
+1 in 5 (*q* = 0.6) is archived in 425 of 1000 lives within 60 runs, 763 within
+150, 959 within 400 and all 1000 within 1000, after a median of 27 to 98 runs;
+a lesson that lifts its cell from 1 in 2 to 11 in 20 is archived in at most 9 of
+1000. #2350 asks for a lesson with a worse record "at the stated count" to be
+archived. Read against the counts after every run, that archived a lesson that
+makes no difference 3 to 6 times as often as the 1 in 20 promised for it. So
+the stated count stays 8 runs on each side, the first look, and the later looks
+share the bar: the promise holds for a lesson's whole life.
+
+What a lesson is measured with is kernel (`EVIDENCE_PATHS` in
+`dodaios/self_change/surfaces.py`: all of `dodaios/folio/`, which records and
+judges Folio's own work, and `dodaios/core/redact.py`, the mask a run's record
+is written through): `lesson_worth.py` (`MIN_RUNS`, written out there, `CHANCE`,
+the looks, the counts and the review), the modules it reads them through
+(`record.py`, `capability.py`, `store.py`) and those that write the facts it
+counts and run the review (`builder.py`, `review.py`, `loop.py`). A self-change
+that edits one is refused; a coding run the person sends may still edit them. A
+test walks every import of `lesson_worth.py` and what it reads through, also
+the ones inside a function, so that it reads through nothing outside the
+kernel.
 
 **Never written.** A missed goal whose cause was judged `chance` or
 `surroundings` leaves no lesson: nothing about the work explains it. Not
@@ -621,12 +657,16 @@ for the other causes). Until then every missed goal leaves its lesson.
 archived last however old (`LISTED`, `ARCHIVED_LISTED`): a lesson is archived
 only after 8 prompts and 8 settled runs with it, so by then it is seldom among
 the newest. Each comes with `cell`, `runs` (the run it came from), `uses`,
-`shown_in`, `state`, `archived_ms` and `worth`:
-`{"verdict", "with": {"clean", "of"}, "without": {"clean", "of"}, "needed",
-"cells": [{"cell", "with", "without"}]}`, `verdict` being `too_few`, `worse`,
-`better` (the same rule the other way) or `unclear`. An active lesson's worth
-is counted when the page is read; an archived one keeps the counts it was
-archived with. The page lists only active lessons.
+`shown_in`, `state`, `archived_ms` and `worth`, the verdict of its last look
+and the counts it was taken on: `{"verdict", "look", "judged_at", "with":
+{"clean", "of"}, "without": {"clean", "of"}, "cells": [{"cell", "with",
+"without"}], "needed", "now", "next"}`. `verdict` is `too_few`, `worse`,
+`better` (the same rule the other way) or `unclear`; `look` is which look it
+was (0 before the first, when the verdict is `too_few` and the counts are
+those as they stand) and `judged_at` the runs with it it was taken on, so the
+page can say "judged at 16 runs"; `now` holds `with`, `without` and `cells` as
+they stand; `next` is the runs with it the next look waits for (0 once
+archived). The page lists only active lessons.
 
 ### Which run starts next (`choice.py`)
 
@@ -866,16 +906,16 @@ force for nothing.
   are shown only in `GET /api/folio`, for the 20 lessons archived last: the
   page leaves them out, and the learning book marks them archived without the
   counts (it reads the 50 archived last next to its newest 200).
-- A lesson is judged again on every pass, so "less than once in 20" holds for
-  one look, not for a lesson's life: a lesson that makes no difference, judged
-  after every run of its cell for 60 to 150 runs, was archived in 198 to 334
-  of 2000 simulated lives. And when every later run of its cell is shown the
-  lesson, its *without* side stays the runs from before it: in
-  `planted_lessons` seed 4 the misleading note is never archived for that
-  reason. Counting every cell a lesson was shown in gives it more runs, and so
-  more looks: over seeds 1 to 20 of that world, of the lessons that make no
-  difference there and were in at least 8 prompts, 61 of 468 were archived (12
-  of 432 when only their own cell counted).
+- When every later run of its cell is shown a lesson, its *without* side stays
+  the runs from before it, and a short history cannot outweigh the halving
+  bars: the chance of the split levels off while each look's bar keeps
+  halving. In the world `planted_lessons` (seeds 1 to 20) the misleading note
+  is archived in 9 of the 20 worlds and the good note in none; in the other 11
+  the note's cell had 14 to 46 runs before it (seed 2: 25 of 128 against 8 of
+  17 at the fifth look, about 1 in 60 against a bar of 1 in 640). No rule that
+  keeps a lesson's whole life under 1 in 20 archives it from those counts.
+  Nothing yet holds a lesson back from some runs of its cell to give it runs
+  to be compared with.
 - The choice of the next run is a fixed order, not a measured learning
   progress: it prefers what has few runs and an uncertain outcome. It does not
   yet prefer the cell where the record is improving fastest.

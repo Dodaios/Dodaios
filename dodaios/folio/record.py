@@ -4,7 +4,9 @@ Everything here is read from ``folio.db`` and counted again each time; nothing
 is estimated.
 
 * A **cell** is one kind of work in one project: the ``(source, kind, level)``
-  of a proposal. Per cell the record counts how its runs ended (merged as
+  of a proposal. A run is of the cell its proposal had when the run was opened
+  (``Run.cell``), whatever the proposal's kind or level became after. Per cell
+  the record counts how its runs ended (merged as
   built, merged after the person changed it, closed or rejected, failed,
   declined) and the median number of follow-up orders they needed. Its last
   :data:`LAST_RUNS` settled runs are also named one by one (id, outcome and
@@ -36,7 +38,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from . import capability
-from .store import FolioStore, Proposal, Rest, Run
+from .store import FolioStore, Proposal, Rest, Run, cell_parts
 
 #: How a run can end for good.
 SETTLED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed", "declined"})
@@ -161,13 +163,14 @@ class Cell:
         ]
 
 
-def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
-    """Every kind of work that has a settled run in this project."""
+def cells(runs: list[Run]) -> dict[CellKey, Cell]:
+    """Every kind of work that has a settled run in this project, each run in the cell it
+    was started in."""
     ended: dict[CellKey, list[Run]] = {}
     for run in settled(runs):
-        proposal = proposals.get(run.proposal)
-        if proposal is not None:
-            ended.setdefault(cell_of(proposal), []).append(run)
+        key = cell_parts(run.cell)
+        if key is not None:
+            ended.setdefault(key, []).append(run)
     return {
         key: Cell(
             source=key[0],
@@ -269,6 +272,6 @@ def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str,
 
 def to_json(runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest]) -> dict[str, Any]:
     """One project's record as the page draws it."""
-    found = cells(runs, {p.id: p for p in proposals})
+    found = cells(runs)
     ordered = sorted(found.values(), key=lambda c: (c.level, c.kind, c.source))
     return {"cells": [cell.to_json() for cell in ordered], "sources": sources(proposals, rests)}

@@ -102,7 +102,7 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
         for source in shown["sources"]:
             assert source["proposed"] >= source["started"]
             assert source["proposed"] >= source["declined"] + source["discarded"] + source["merged"]
-        cells = record.cells(runs, by_id)
+        cells = record.cells(runs)
         assert {key: cell.outcomes for key, cell in cells.items()} == _outcomes_by_cell(
             trace, project
         )
@@ -116,8 +116,8 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
 def test_a_cell_is_mastered_only_with_4_of_its_last_5(plan: Plan) -> None:
     trace = World(plan).run()
     for project in trace.keys.values():
-        runs, by_id = claims.facts(trace, project)
-        for cell in record.cells(runs, by_id).values():
+        runs, _ = claims.facts(trace, project)
+        for cell in record.cells(runs).values():
             assert cell.mastered == oracles.mastered(cell.outcomes)
             assert cell.progress()["verdict"] == oracles.progress(cell.outcomes)
 
@@ -184,6 +184,7 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
                 state=state,
                 data=data,
                 updated_ms=stamps[index],
+                cell=f"issue/fix/{level}",
             )
         )
     return runs, proposals
@@ -194,7 +195,7 @@ def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
 def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]]) -> None:
     runs, proposals = history
     levels = {run.id: proposals[run.proposal].level for run in runs}
-    assert capability.level(runs, proposals)["now"] == oracles.level(runs, levels)
+    assert capability.level(runs)["now"] == oracles.level(runs, levels)
 
 
 @RECORDS

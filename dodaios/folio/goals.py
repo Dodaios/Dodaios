@@ -100,10 +100,10 @@ TRIGGERS: Final[dict[str, str]] = {
 }
 
 
-def _level_runs(runs: list[Run], proposals: dict[str, Proposal], level: int) -> list[Run]:
+def _level_runs(runs: list[Run], level: int) -> list[Run]:
     """The runs at ``level`` that count for the level, the newest first."""
     counted = (r for r in runs if r.state in capability.COUNTED)
-    at = [r for r in counted if capability.level_of(r, proposals) == level]
+    at = [r for r in counted if capability.level_of(r) == level]
     return sorted(at, key=lambda r: r.updated_ms, reverse=True)
 
 
@@ -116,7 +116,7 @@ def _history(kind: str, subject: str, runs: list[Run], proposals: list[Proposal]
     if kind == "source":
         return list(record.decided(proposals, subject))
     if kind == "level":
-        return list(_level_runs(runs, {p.id: p for p in proposals}, _level(subject)))
+        return list(_level_runs(runs, _level(subject)))
     return list(record.settled(runs))
 
 
@@ -282,11 +282,10 @@ def _bet(
 
 def _wanted(project: str, runs: list[Run], proposals: list[Proposal]) -> list[Goal]:
     """The goals the record asks for right now, in the order they are opened."""
-    by_id = {p.id: p for p in proposals}
     wanted: list[Goal] = []
-    level_now = int(capability.level(runs, by_id)["now"])
+    level_now = int(capability.level(runs)["now"])
     if level_now < capability.TOP:
-        last = _level_runs(runs, by_id, level_now)[: capability.WINDOW]
+        last = _level_runs(runs, level_now)[: capability.WINDOW]
         wanted.append(
             _bet(
                 project,
@@ -405,7 +404,7 @@ def review(
     True when a goal ended or was opened.
     """
     changed = False
-    level_now = int(capability.level(runs, {p.id: p for p in proposals})["now"])
+    level_now = int(capability.level(runs)["now"])
     still_open: list[Goal] = []
     replaced: list[Goal] = []
     for goal in store.goals(project, states=("open",)):

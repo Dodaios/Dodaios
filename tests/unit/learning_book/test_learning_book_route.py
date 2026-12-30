@@ -568,7 +568,7 @@ def test_a_lesson_folio_archived_stays_listed_however_many_lessons_came_after_it
     archives it (#2350)."""
     (old,) = world.store.lesson_rows("p1")
     world.store.add_lesson("p1", "Keep a schema change and its migration in one commit.")
-    assert world.store.archive_lesson(old.id, {"verdict": "worse"}, 5)
+    assert world.store.judge_lesson(old.id, {"verdict": "worse"}, due=0, archive_at=5)
     monkeypatch.setattr(learning_book_routes, "_LESSON_ROWS", 1)  # the newest lesson alone
     found = {r["what"]: r["state"] for r in book(world.http, loop="folio")["learned"]["entries"]}
     assert found["Run the migration test before a schema change."] == "archived"

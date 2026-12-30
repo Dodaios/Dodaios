@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -76,20 +76,31 @@ def proposal(
     )
 
 
+#: The cell of a run of a :func:`proposal` made with its defaults.
+CELL: Final[str] = "scout/fix/1"
+
+
 def ended(
-    ident: str, of: str, state: str, at: int, *, corrected: bool = False, nudges: int = 0
+    ident: str,
+    of: str,
+    state: str,
+    at: int,
+    *,
+    corrected: bool = False,
+    nudges: int = 0,
+    cell: str = CELL,
 ) -> Run:
-    """A settled run of proposal ``of`` that ended at ``at``."""
+    """A settled run of proposal ``of``, started in ``cell``, that ended at ``at``."""
     data = {"corrected": corrected, "nudges": nudges}
-    return Run(id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at)
+    return Run(id=ident, proposal=of, project="k", state=state, data=data, updated_ms=at, cell=cell)
 
 
-def history(of: str, states: str, *, start: int = 1) -> list[Run]:
-    """Runs of proposal ``of``, the oldest first: ``c`` clean, ``x`` corrected, ``f`` failed,
-    ``r`` closed, ``d`` declined."""
+def history(of: str, states: str, *, start: int = 1, cell: str = CELL) -> list[Run]:
+    """Runs of proposal ``of``, started in ``cell``, the oldest first: ``c`` clean, ``x``
+    corrected, ``f`` failed, ``r`` closed, ``d`` declined."""
     kinds = {"c": "merged", "x": "merged", "f": "failed", "r": "closed", "d": "declined"}
     return [
-        ended(f"{of}-{start + n}", of, kinds[mark], start + n, corrected=mark == "x")
+        ended(f"{of}-{start + n}", of, kinds[mark], start + n, corrected=mark == "x", cell=cell)
         for n, mark in enumerate(states)
     ]
 
@@ -190,13 +201,12 @@ async def test_a_run_the_agent_declines_is_a_result_of_its_own(
 
 
 def test_a_declined_run_does_not_count_for_the_level() -> None:
-    proposals = {"p": proposal("p")}
     clean = history("p", "ccc")
     declined = history("p", "ddddd", start=10)
-    assert capability.level(clean, proposals)["now"] == 2
-    assert capability.level(clean + declined, proposals) == capability.level(clean, proposals)
+    assert capability.level(clean)["now"] == 2
+    assert capability.level(clean + declined) == capability.level(clean)
     nothing = {"now": 1, "settled": 0, "merged": 0, "clean": 0}
-    assert capability.level(declined, proposals) == nothing
+    assert capability.level(declined) == nothing
 
 
 def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
@@ -218,8 +228,7 @@ def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
     assert states["stuck"] == ("failed", "no progress after 2 follow-up orders")
     runs = {r.proposal: (r.state, r.note) for r in again.runs()}
     assert runs == states
-    by_id = {p.id: p for p in again.proposals()}
-    assert capability.level(again.runs(), by_id)["settled"] == 1, "only the real failure counts"
+    assert capability.level(again.runs())["settled"] == 1, "only the real failure counts"
 
 
 def test_a_run_once_failed_because_its_coding_cli_kept_failing_is_offered_again(
@@ -260,10 +269,10 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         proposal("dropped", source="idea", kind="feature", level=2, state="discarded", at=5),
     ]
     runs = history("fix", "cxrfd") + [
-        ended("idea-1", "idea", "declined", 20, nudges=4),
-        ended("idea-2", "idea", "merged", 21, nudges=1),
-        ended("held", "idea", "stopped", 22, nudges=9),
-        ended("gone", "nobody", "merged", 23),
+        ended("idea-1", "idea", "declined", 20, nudges=4, cell="idea/feature/2"),
+        ended("idea-2", "idea", "merged", 21, nudges=1, cell="idea/feature/2"),
+        ended("held", "idea", "stopped", 22, nudges=9, cell="idea/feature/2"),
+        ended("gone", "nobody", "merged", 23, cell=""),  # kept without a cell: not counted
     ]
     runs[0].data["nudges"], runs[1].data["nudges"], runs[2].data["nudges"] = 3, 1, 2
     known = record.to_json(runs, proposals, {})
@@ -294,10 +303,8 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
 
 
 def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
-    proposals = {"p": proposal("p")}
-
     def progress(states: str) -> dict[str, Any]:
-        return record.cells(history("p", states), proposals)[("scout", "fix", 1)].progress()
+        return record.cells(history("p", states))[("scout", "fix", 1)].progress()
 
     assert progress("ccfcc") == {"verdict": "too_few", "settled": 5, "needed": 8}
     better = progress("fcffcccx")  # oldest first: 1 of 4 clean, then 3 of 4
@@ -316,10 +323,8 @@ def test_learning_progress_needs_eight_runs_and_speaks_in_counts() -> None:
 
 
 def test_a_kind_of_work_is_mastered_after_four_clean_runs_of_the_last_five() -> None:
-    proposals = {"p": proposal("p")}
-
     def cell(states: str) -> record.Cell:
-        return record.cells(history("p", states), proposals)[("scout", "fix", 1)]
+        return record.cells(history("p", states))[("scout", "fix", 1)]
 
     assert cell("cccc").mastered is False, "four runs are too few"
     assert cell("fcccc").mastered is True
@@ -617,7 +622,10 @@ def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) ->
 
     # Runs at another level, declined runs and runs from before the goal do not count.
     early = history("p", "cc", start=10)
-    noise = [*history("big", "cc", start=2_000), ended("d", "p", "declined", 2_050)]
+    noise = [
+        *history("big", "cc", start=2_000, cell="scout/fix/2"),
+        ended("d", "p", "declined", 2_050),
+    ]
     four = history("p", "cxfc", start=3_000)
     assert goals.review(store, "k", early + noise + four, proposals, 4_000) is False
     (shown,) = goals.page(store, "k", early + noise + four, proposals)
@@ -776,7 +784,7 @@ def _candidate(ident: str, states: str | None, *, source: str = "scout", at: int
     """A proposal Folio may start; ``states`` is how the runs of its kind of work ended."""
     offered = proposal(ident, source=source, kind=ident, at=at)
     done = proposal(f"{ident}-done", source=source, kind=ident)
-    cells = record.cells(history(done.id, states or ""), {done.id: done})
+    cells = record.cells(history(done.id, states or "", cell=f"{source}/{ident}/1"))
     project = SimpleNamespace(key="k")
     return choice.Candidate(offered, project, cells.get(record.cell_of(offered)))
 

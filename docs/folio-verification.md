@@ -28,7 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
-| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, a worse record within chance, too few runs, a lesson judged in every cell it was shown in and compared inside each, its counts read past the newest 400 runs and 800 proposals and over runs that end in the same millisecond, a run's cell kept as it was started, the counts `GET /api/folio` shows (#2350). |
+| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, the counts kept as runs end held to the runs over a random history (also a file from before), the looks at 8, 16 and 32 runs with it and their bars of 1 in 40, 80 and 160, a spent look, a verdict kept between looks, exactly the bar, a lesson that makes no difference archived less than once in 20 over its life (simulated, and through the store), a lesson judged in every cell it was shown in and compared inside each, its counts past the newest 400 runs and 800 proposals, a run filed in the cell it was started in by the lessons, the record and the level, the counts `GET /api/folio` shows (#2350). |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -173,7 +173,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
-| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | passes |
+| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | fails at seed 2 (below) |
 | A lesson is preferred inside its cell | #2350 | `planted_lessons` | passes |
 | A lesson's use count is the number of prompts that held it | #2350 | `planted_lessons`, `busy_life` | passes |
 | A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
@@ -259,16 +259,21 @@ reason in the pull request).
 
 ## What it found on `main`
 
-- With #2350, the `planted_lessons` world archives the misleading note after 9
-  (seed 1) and 11 (seed 2) runs with it, and keeps the good one. Over seeds 1
-  to 20 the good note is never archived; the misleading one is archived in 19.
-  In the other (seed 4) its cell's 12 runs from before the note merged 4
-  times: so few, and so unlucky, that the 1 in 5 with the note is not worse by
-  more than chance. Archiving on any lower share instead would lose the good
-  note in 8 of the 20, and adding up the counts of every cell a note was shown
-  in, instead of comparing inside each, in 3: there the good note is also
-  shown in a cell that merges far more often anyway, whose many runs from
-  before the note then count against it.
+- With #2350 judged at fixed looks (8, 16, 32, ... runs with a lesson, against
+  1 in 40, 80, 160, ...), the `planted_lessons` world archives the misleading
+  note in 9 of seeds 1 to 20 (at 8 to 64 runs with it) and the good note in
+  none. Seed 1 archives it at 64 runs with it; seed 2, a scenario seed, does
+  not, and the scenario fails there. In the 11 worlds that keep it, every run
+  of its cell after the note holds it, so its *without* side stays the 14 to 46
+  runs of the cell from before the note, and the chance of its split levels off
+  near 1 in 100 while each look's bar halves. Seed 2 at the fifth look: 25 of
+  128 against 8 of 17, about 1 in 60, against a bar of 1 in 640. Judged after
+  every run against 1 in 20, as before, the note was archived in 19 of the 20,
+  but a lesson that makes no difference was then archived 3 to 6 times as
+  often as 1 in 20. With the bar kept for a lesson's whole life, these counts
+  cannot archive it: what would is runs of its cell held back from the note.
+  Simulated lives of one lesson, with the real verdict, are in `folio.md` ("A
+  lesson earns its place").
 
 - On the `mixed` world, Folio's rule reaches a lower competence than the lot on
   every seed (0.538 to 0.546 against 0.554 to 0.564): a mastered cell is

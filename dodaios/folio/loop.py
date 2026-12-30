@@ -230,8 +230,7 @@ class Folio:
         return runs, self.store.proposals(project=project, limit=record.PROPOSALS_READ)
 
     def _level(self, project: str) -> dict[str, Any]:
-        runs, proposals = self._facts(project)
-        return capability.level(runs, {p.id: p for p in proposals})
+        return capability.level(self._facts(project)[0])
 
     @staticmethod
     def needs_seal(
@@ -259,8 +258,8 @@ class Folio:
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
         judged = goals.review(self.store, project.key, runs, proposals, stamp)
-        archived = lesson_worth.review(self.store, project.key, stamp)
-        return judged or rested or archived
+        looked = lesson_worth.review(self.store, project.key, stamp)
+        return judged or rested or looked
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
@@ -626,10 +625,9 @@ class Folio:
         if store.runs_since(stamp - _DAY_MS, project=project.key) >= MAX_AUTO_RUNS_PER_DAY:
             return []
         runs, proposals = self._facts(project.key)
-        by_id = {p.id: p for p in proposals}
-        level_now = int(capability.level(runs, by_id)["now"])
+        level_now = int(capability.level(runs)["now"])
         rested = record.resting(store, project.key, stamp)
-        cells = record.cells(runs, by_id)
+        cells = record.cells(runs)
         return [
             Candidate(p, project, cells.get(record.cell_of(p)), place)
             for p in proposals
@@ -908,12 +906,18 @@ class Folio:
         # them, however far back in the history it lies, by the title of its work.
         named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
         return {
-            "level": int(capability.level(runs, by_id)["now"]),
+            "level": int(capability.level(runs)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
-            "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
+            "named_runs": [(run, self._title(run, by_id)) for run in runs if run.id in named],
         }
+
+    def _title(self, run: Run, proposals: dict[str, Proposal]) -> str:
+        """The title of the work of ``run``: its proposal's, read from the table when it is
+        older than the proposals the record reads."""
+        proposal = proposals.get(run.proposal) or self.store.proposal(run.proposal)
+        return proposal.title if proposal is not None else ""
 
     def _overview(self) -> dict[str, Any]:
         store = self.store
@@ -964,7 +968,7 @@ class Folio:
             "checks": [checks.to_json(c) for c in store.checks()],
             "lessons": lesson_worth.page(
                 store,
-                store.lessons(limit=lesson_worth.LISTED, archived=lesson_worth.ARCHIVED_LISTED),
+                store.lesson_rows(limit=lesson_worth.LISTED, archived=lesson_worth.ARCHIVED_LISTED),
             ),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
