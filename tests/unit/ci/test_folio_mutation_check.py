@@ -139,7 +139,7 @@ def test_a_change_to_what_ci_installs_for_the_gate_runs_it(
 
 def test_every_file_the_gate_step_installs_with_is_watched() -> None:
     """The gate's install step (:data:`GATE_STEP`) uses a local action, the action runs a
-    script, and that script imports another: each decides what the static-gates job
+    script, and that script imports another: each decides what the folio-mutants job
     installs for the gate, so each is watched, and one added to that chain must be too."""
     import yaml
 
@@ -164,7 +164,7 @@ def test_every_file_the_gate_step_installs_with_is_watched() -> None:
 
 
 def test_the_gate_sees_what_the_static_gates_job_installs() -> None:
-    """CI runs the gate with the static-gates job's light list (``ci.yml``) and the project
+    """CI runs the gate with the folio-mutants job's light list (``ci.yml``) and the project
     without its dependencies; the end-to-end tests reach ``dodaios.society``, which imports
     aiosqlite (#2413)."""
     installed = check.gate_distributions().allowed
@@ -344,7 +344,7 @@ def test_what_it_does_not_install_is_missing():
 
 
 def test_a_test_the_gate_runs_cannot_import_what_ci_does_not_install(tmp_path: Path) -> None:
-    """A test a mutant names that needs a package the static-gates job does not install
+    """A test a mutant names that needs a package the folio-mutants job does not install
     fails in the gate here as it fails in CI, however much more is installed."""
     pytest.importorskip("send2trash")
     probe = tmp_path / "test_probe.py"
@@ -374,9 +374,9 @@ def test_the_tests_the_gate_runs_load():
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the gates job runs on ubuntu-latest only")
+@pytest.mark.skipif(sys.platform != "linux", reason="the gate's job runs on ubuntu-latest only")
 def test_every_module_the_gate_loads_is_watched(tmp_path: Path) -> None:
-    """The gate runs the tests its mutants name where only the static-gates job's install
+    """The gate runs the tests its mutants name where only the folio-mutants job's install
     is visible. A change to anything they load there (their conftests, every module they
     and those import when they load, the check itself) can turn it red: say an import of a
     package that install lacks. So every such file is watched, and one a later change adds
@@ -490,14 +490,14 @@ def test_the_gate_hides_a_distribution_by_its_own_files(tmp_path: Path) -> None:
 
 
 def _gate_tools() -> list[str]:
-    """What the ``gates`` job of ci.yml installs for the static gates, folio-mutants among
-    them: a light set, not the app's dependencies."""
+    """What the ``folio-mutants`` job of ci.yml installs for the check: a light set, not
+    the app's dependencies."""
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    for step in workflow["jobs"]["gates"]["steps"]:
+    for step in workflow["jobs"]["folio-mutants"]["steps"]:
         given = step.get("with") or {}
         if str(step.get("uses", "")).endswith("install-locked") and given.get("tools-only"):
             return str(given["with"]).split()
-    raise AssertionError("the gates job installs no light tool set")
+    raise AssertionError("the folio-mutants job installs no light tool set")
 
 
 def _with_requirements(names: list[str]) -> set[str]:
@@ -539,14 +539,14 @@ sys.exit(pytest.main(sys.argv[2:]))
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the gates job runs on ubuntu-latest only")
+@pytest.mark.skipif(sys.platform != "linux", reason="the gate's job runs on ubuntu-latest only")
 def test_the_unit_tests_mutants_are_judged_by_need_only_what_the_gate_installs(
     tmp_path: Path,
 ) -> None:
-    """The gate runs where the gates job installed only its light tools. A test a mutant is
+    """The gate runs where the folio-mutants job installed only its light tools. A test a mutant is
     judged by that imports more (say, an app dependency the light set leaves out, such as
     send2trash) is red there before any mutant, and the gate fails (#2347). So they run here
-    with every module the gates job would not have refused. The world harness is left to
+    with every module the folio-mutants job would not have refused. The world harness is left to
     the gate itself, which runs it in minutes."""
     # The app itself goes in too, as the distribution of its package, but without its
     # requirements: those are what the light set leaves out.

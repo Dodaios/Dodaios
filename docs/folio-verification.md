@@ -34,7 +34,8 @@ byte for byte.
 python -m pytest tests/unit/folio/test_folio_world_*.py          # 115 to 150 s on one core (72 s split in two)
 python scripts/ci/folio_mutation_check.py --always               # 7.5 to 8.5 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
-python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
+python scripts/ci/run_gates.py --only folio-mutants              # as the local gates run it
+python scripts/ci/folio_mutation_check.py --always --shard 2/4   # one of CI's four shards
 ```
 
 The scenario, baseline and property tests run in the normal test tier on every
@@ -69,7 +70,7 @@ fails that test. A change there turns the gate red with its own pull request
 green only when no test outside the gate sees it: a module that only the world
 tests load comes to need what the gate does not install, or a mutant lives. The
 next pull request that runs the gate finds it. It runs too when anything that
-decides what the static-gates job installs for it (below) changed, since a
+decides what the `folio-mutants` job installs for it (below) changed, since a
 change there can turn it red: `.github/workflows/ci.yml` (the step's list),
 `uv.lock` (its pins), the action the step uses
 (`.github/actions/install-locked/action.yml`), the script that action runs
@@ -78,8 +79,8 @@ change there can turn it red: `.github/workflows/ci.yml` (the step's list),
 and holds the gate to it. It skips otherwise. Every file the table above lists
 is watched; a test reads the table and holds the gate to it.
 
-CI runs the gate in its static-gates job, which installs the project without
-its dependencies and the light list of the step "Install the light gate
+CI runs the check in its `folio-mutants` job, which installs the project without
+its dependencies and the light list of the job's step "Install the light gate
 dependencies from uv.lock" in `.github/workflows/ci.yml`, pinned through
 `uv.lock` (`scripts/ci/install_locked.py --tools-only`). A test a mutant names
 may import only what that install holds, and the gate holds it to that
@@ -112,6 +113,17 @@ installs every package there from a wheel. The interpreter's own pip and
 setuptools, and `uv`, which CI installs with pip to read the lock, are hidden
 though CI has them; no test imports them. The end-to-end runs need
 `aiosqlite`: the supervisor reads the coding thread through `dodaios.society`.
+
+In CI the check runs in the `folio-mutants` job, not in the static gates:
+`detect` turns its lane on from the same `WATCHED` list (and for the nightly
+and a full manual run), and four runners each take a quarter of the mutants,
+every fourth in the order of their names (`--shard I/4`), so each mutant is
+judged in exactly one shard whatever order `MUTANTS` lists them in. Each shard
+proves the harness deterministic and the guarding tests of its own mutants
+green on the unmutated copy before it plants anything, and fails on any mutant
+it does not kill; the CI gate needs every shard. An empty shard fails too. On
+main's 134 mutants the whole check took 289 s on four cores with four jobs,
+79 s of it the baseline.
 
 ## The world
 
@@ -401,9 +413,9 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   its run was under way and the record call in `Folio._tick`, which the
   world's driver mirrors, and for the record a decision keeps, over generated
   choices of any record, goals, moment and seed: `test_folio_decisions.py`).
-  The gate runs in the static gates' light
+  The gate runs in its CI job's light
   environment (above), so a test a mutant is judged by imports nothing more
-  than the `gates` job of `ci.yml` installs
+  than the `folio-mutants` job of `ci.yml` installs
   (`tests/unit/ci/test_folio_mutation_check.py` runs the unit tests among them
   that way too). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only

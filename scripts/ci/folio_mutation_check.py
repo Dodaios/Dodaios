@@ -22,7 +22,7 @@ Before the mutants it proves two things about the harness itself:
 The real ``dodaios/folio/`` is never touched: a worker process puts an import
 finder in front of everything else that loads ``dodaios.folio`` from the copy,
 and refuses to run when the copy was not the code under test. A worker also
-hides every installed distribution the static-gates job of CI does not install
+hides every installed distribution the ``folio-mutants`` job of CI does not install
 (:data:`GATE_STEP`), so a test that needs one fails here as it fails there.
 
 Usage::
@@ -30,10 +30,12 @@ Usage::
     python scripts/ci/folio_mutation_check.py                  # when Folio or the harness changed
     python scripts/ci/folio_mutation_check.py --base origin/main
     python scripts/ci/folio_mutation_check.py --always --only met-strictly
+    python scripts/ci/folio_mutation_check.py --always --shard 2/4      # as one CI shard
     python scripts/ci/folio_mutation_check.py --list
 
 Exit 0 when every mutant was killed (or nothing the check guards changed), 1
-otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``.
+otherwise. Registered as the ``folio-mutants`` gate in ``run_gates.py``; CI runs
+it in the ``folio-mutants`` job instead, one ``--shard`` per runner.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 PACKAGE = "dodaios.folio"
 SOURCE = ROOT / "dodaios" / "folio"
 #: What the check guards: a change under one of these runs it. The last two say what the
-#: static-gates job installs for it (:data:`GATE_STEP`): a change there can turn it red too.
+#: folio-mutants job installs for it (:data:`GATE_STEP`): a change there can turn it red too.
 WATCHED: tuple[str, ...] = (
     "dodaios/folio/",
     "tests/folio_world/",
@@ -80,7 +82,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_decisions.py",
     "tests/unit/folio/test_folio_merges.py",
     "scripts/ci/folio_mutation_check.py",
-    # What the static-gates job installs for the gate (GATE_STEP): the step's list, its pins,
+    # What the folio-mutants job installs for the gate (GATE_STEP): the step's list, its pins,
     # the action the step uses, the script that action runs and what that script imports.
     ".github/workflows/ci.yml",
     "uv.lock",
@@ -209,10 +211,10 @@ JOBS = 2
 TIMEOUT_S = 900.0
 #: pytest's exit code for "tests ran and some failed": the only result that kills.
 KILLED = 1
-#: CI runs this gate in the static-gates job, which installs the project without its
+#: CI runs this check in the folio-mutants job, which installs the project without its
 #: dependencies and only the light list of this step. A worker hides every other installed
 #: distribution, so a test that needs one fails here as it fails in CI.
-GATE_JOB = "gates"
+GATE_JOB = "folio-mutants"
 GATE_STEP = "Install the light gate dependencies from uv.lock"
 
 _SCENARIOS = "tests/unit/folio/test_folio_world_scenarios.py"
@@ -2375,7 +2377,7 @@ def gate_distributions(
     environment: dict[str, str] | None = None,
     installed: Callable[[str], tuple[str, list[str]] | None] = _installed,
 ) -> GateSet:
-    """What the static-gates job installs (:data:`GATE_STEP`): the project (without its
+    """What the folio-mutants job installs (:data:`GATE_STEP`): the project (without its
     dependencies) and the closure of the step's light list in ``uv.lock``, read for this
     interpreter (CI's: Linux, Python 3.11). Where an installed version of that closure is not
     the locked one, what that version needs stays allowed too: hiding it would fail a test
@@ -2525,7 +2527,7 @@ def hide(unseen: Unseen) -> None:
 
 def _worker(folder: Path, unseen: Path, pytest_args: list[str]) -> int:
     """Run pytest with ``dodaios.folio`` loaded from ``folder``, and with only what the
-    static-gates job installs: everything ``unseen`` (:func:`save_unseen`) names is hidden."""
+    folio-mutants job installs: everything ``unseen`` (:func:`save_unseen`) names is hidden."""
     if PACKAGE in sys.modules:
         raise SystemExit(f"{PACKAGE} was imported before the redirect")
     hide(load_unseen(unseen))
@@ -2658,6 +2660,13 @@ def watched(paths: Sequence[str]) -> list[str]:
     return [p for p in paths if p.replace("\\", "/").startswith(WATCHED)]
 
 
+def shard(mutants: Sequence[Mutant], index: int, count: int) -> list[Mutant]:
+    """Part ``index`` of ``count`` (from 1): every ``count``-th mutant in the order of their
+    names. Each mutant is in exactly one part, parts differ by one mutant at most, and the
+    split follows the names alone, not the order of :data:`MUTANTS`."""
+    return sorted(mutants, key=lambda mutant: mutant.name)[index - 1 :: count]
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -2684,6 +2693,13 @@ def _report(outcomes: list[Outcome], mutants: Sequence[Mutant]) -> bool:
     return ok
 
 
+def _shard_arg(text: str) -> tuple[int, int]:
+    found = re.fullmatch(r"([0-9]+)/([0-9]+)", text)
+    if not found or not 1 <= int(found[1]) <= int(found[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not I/N with 1 <= I <= N")
+    return int(found[1]), int(found[2])
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--worker" in argv:
@@ -2700,6 +2716,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="Comma-separated mutant names.")
     parser.add_argument("--jobs", type=int, default=JOBS, help="Mutants at once.")
     parser.add_argument("--list", action="store_true", help="List the mutants and exit.")
+    parser.add_argument(
+        "--shard", type=_shard_arg, metavar="I/N", help="Only part I of N, split by name."
+    )
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -2720,6 +2739,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no such mutant: {', '.join(sorted(unknown))}")
         return 1
     chosen = [m for m in MUTANTS if not only or m.name in only]
+    if args.shard:
+        part = shard(chosen, *args.shard)
+        print(f"shard {args.shard[0]}/{args.shard[1]}: {len(part)} of {len(chosen)} mutants")
+        if not part:
+            print("an empty shard proves nothing: run fewer shards")
+            return 1
+        chosen = part
 
     same, detail = fingerprints_agree()
     if not same:
