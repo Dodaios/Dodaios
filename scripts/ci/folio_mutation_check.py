@@ -72,6 +72,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
     "tests/unit/folio/test_lesson_worth.py",
+    "tests/unit/perf/test_folio_lessons_follow_change.py",
     "tests/unit/folio/test_folio_decisions.py",
     "scripts/ci/folio_mutation_check.py",
 )
@@ -1188,7 +1189,10 @@ MUTANTS: tuple[Mutant, ...] = (
         "tables.py",
         "CREATE INDEX IF NOT EXISTS lessons_run ON lessons(run);\n",
         "",
-        ("tests/unit/perf/test_folio_lessons_follow_change.py",),
+        (
+            "tests/unit/perf/test_folio_lessons_follow_change.py::"
+            "test_the_lessons_are_judged_and_shown_at_the_cost_of_the_lessons_not_the_history",
+        ),
         "a run's end reads the lessons it counts for by index",
     ),
     Mutant(
