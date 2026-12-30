@@ -4,7 +4,6 @@ import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip"
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { outboxEntry } from "@/components/agentchat/outbox";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
-import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
@@ -12,7 +11,7 @@ import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, ty
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
-import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
+import { useThreadCommands } from "./useThreadCommands";
 import { usePromptSuggestion } from "@/components/agentchat/usePromptSuggestion";
 import { fill, useT } from "@/i18n";
 import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type ChatAttachment, type PlanDecision, type SendDelivery } from "@/lib/agentChatApi";
@@ -553,13 +552,9 @@ export function ThreadComposer({
   });
   const fileComments = useComposerFileComments(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
   const debugContext = useComposerDebugContext(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
-  const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
-  const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
-    surface: "agent",
-    provider: draft.provider,
-    cwd: draft.cwd,
-    triggers,
-  });
+  const { typeahead, triggers, intercept, menu } = useThreadCommands(
+    textareaRef, cardRef, value, setValue, draft, providers, threadKey, activeSessionId,
+  );
   // "ultrathink" / "ultracode" change how Claude Code runs the turn: the
   // words show in its rainbow. A slash command the agent knows (and a known
   // $skill or a picked @file) shows in the command blue. Both are drawn by a
@@ -687,6 +682,7 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
+    if (intercept(drafts.get(threadKey) ?? value)) return;
     const typedText = prMentionsToLinks(
       fileMentionsToLinks(
         mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
@@ -992,8 +988,6 @@ export function ThreadComposer({
       </div>
     </div>
     {strip}
-    <ComposerTypeahead anchorRef={cardRef} open={typeahead.open} trigger={typeahead.token?.trigger ?? null}
-      items={typeahead.items} loading={typeahead.loading} activeIndex={typeahead.activeIndex}
-      onHover={typeahead.setActiveIndex} onPick={typeahead.pick} />
+    {menu}
   </div>;
 }

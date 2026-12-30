@@ -1884,3 +1884,19 @@ async def resume_hosted_cli_turn(
         )
     )
     return outcome.vendor_session
+
+
+async def run_review_turn(handle: TurnHandle, prompt: str, runner: str) -> None:
+    """Run an isolated review on the chosen provider, without fallback or tools."""
+    from dataclasses import replace
+
+    from dodaios.agent_chat.plain_chat import READ_ONLY_MODE
+    from dodaios.core.coding_plan import planned_session
+
+    session = replace(handle.session, permission_mode=READ_ONLY_MODE.get(runner, "plan"))
+    review = replace(handle, session=session, tools_disabled=True)
+    pin = planned_session.set(session.session_id)
+    try:
+        await _rc.run_cli_turn(review, prompt, runner)
+    finally:
+        planned_session.reset(pin)

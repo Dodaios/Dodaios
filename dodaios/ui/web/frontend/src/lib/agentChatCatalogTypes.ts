@@ -89,6 +89,8 @@ export interface AgentChatProvider {
    * Absent on an older backend: then nothing opens.
    */
   typeahead?: string[];
+  /** Can take a fresh read-only review assignment. */
+  ship_review?: boolean;
   /**
    * Whether this runner writes sub-agent transcripts on disk that the thread
    * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).

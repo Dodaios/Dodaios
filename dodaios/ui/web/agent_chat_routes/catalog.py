@@ -241,6 +241,10 @@ def _apply_coding_harness(
 ) -> None:
     from dodaios.agent_chat.catalog import OLLAMA_IDS
 
+    if surface == "agent":
+        from dodaios.orchestrator.verification.review import READ_ONLY_RUNNERS
+
+        d["ship_review"] = bool(row.agent and runner in READ_ONLY_RUNNERS)
     if surface == "agent" and row.id in OLLAMA_IDS:
         d.update(
             harness="Dodaios" if runner == "api" else row.label,

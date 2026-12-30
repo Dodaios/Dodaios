@@ -226,11 +226,15 @@ class SendMixin(_HostBase):
                 session.session_id, name=_s.thread_clear.clear_name(text) or ""
             )
             return True, session, text, display_text
-        if session.surface != "agent" or attachments or not text.lstrip().startswith("/"):
+        if session.surface != "agent" or not text.lstrip().startswith("/"):
             return False, session, text, display_text
-        from dodaios.agent_chat import thread_commands
+        from dodaios.agent_chat import thread_commands, typeahead
 
         cmd_runner = _s.session_runner(session)
+        if typeahead.SKILL_REF in typeahead.triggers_for(cmd_runner):
+            prompt = await asyncio.to_thread(typeahead.skill_prompt, cmd_runner, session.cwd, text)
+            if prompt is not None:
+                return False, session, prompt, display_text or text
         if not thread_commands.handles(session, cmd_runner, text, attachments):
             return False, session, text, display_text
         outcome = await thread_commands.execute(self, session, cmd_runner, text, attachments)

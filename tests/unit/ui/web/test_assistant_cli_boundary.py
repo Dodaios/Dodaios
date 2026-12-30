@@ -233,6 +233,7 @@ ASKS_FIRST = {
     ("PATCH", "/api/custom-apis/connections/{api_id}"),  # gives every agent the service back
     ("DELETE", f"{_CHATS}/thread-groups/{{group_id}}"),
     ("POST", f"{_IDE}/git/github/review/submit"),  # goes out in the person's name
+    ("POST", f"{_IDE}/git/github/review/ship"),  # can merge the reviewed revision
     ("PUT", "/api/notify/settings"),  # who is rung, where and when
     ("POST", "/api/remote-tunnel/start"),  # anyone with the address reaches the app
 }
