@@ -345,7 +345,7 @@ function ProviderListRow({
 }) {
   const t = useT();
   const family = entry.family;
-  const name = family.local ? t("providers_page.local_title") : displayName(family);
+  const name = family.id === "local" ? t("providers_page.local_title") : displayName(family);
   const label = t("providers_page.agents_use_for").replace("{0}", name);
   return (
     <ListRow
