@@ -404,8 +404,9 @@ jobs:
         with:
           tools-only: "true"
           # pytest, pytest-asyncio, hypothesis, tomlkit and fastapi: the check runs the
-          # Folio harness (tests/folio_world) against each planted mutant.
-          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi
+          # Folio harness (tests/folio_world) against each planted mutant. ruff: before a
+          # mutant runs, its planted text is checked for names nothing defines.
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi ruff
       - name: Plant and judge this shard's mutants
         env:
           SHARD: ${{ matrix.shard }}

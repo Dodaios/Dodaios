@@ -177,6 +177,89 @@ def test_only_changes_to_folio_or_its_harness_run_the_check() -> None:
     assert check.watched(["tests/unit/folio/test_charter.py", "docs/folio.md"]) == []
 
 
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [("missing", "exit 1"), ("failing", "exit 2"), ("absent", "cannot be started")],
+    ids=["ruff-not-installed", "ruff-fails-silently", "no-such-executable"],
+)
+def test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names(
+    case: str, error: str, tmp_path: Path
+) -> None:
+    """Without ruff the guard would find no undefined name in any planted text, and a
+    mutant killed by its own NameError would count as killed. So ruff that is not
+    installed (this interpreter without its site-packages, as in a job that left ruff
+    out), one that fails without a word, or no executable at all stops the check."""
+    planted = tmp_path / "planted.py"
+    planted.write_text("def f():\n    return valuez\n", encoding="utf-8")
+    silent = tmp_path / "ruff_fails.py"
+    silent.write_text("import sys\n\nsys.exit(2)\n", encoding="utf-8")
+    ruff = {
+        "missing": (sys.executable, "-I", "-S", "-m", "ruff"),
+        "failing": (sys.executable, str(silent)),
+        "absent": (str(tmp_path / "no-such-ruff"),),
+    }[case]
+    with pytest.raises(RuntimeError, match="ruff is needed for the planting guard") as stopped:
+        check.undefined_names(planted, ruff)
+    assert error in str(stopped.value)
+
+
+def test_the_planting_guard_runs_in_the_job_that_plants() -> None:
+    """The ``folio-mutants`` job installs ruff, so the guard checks every planted text
+    there before its tests run (``undefined_names`` raises without it)."""
+    assert "ruff" in _gate_tools()
+
+
+_PLANT_IN_CHECK = """
+import json, sys, types
+from pathlib import Path
+
+find, replace, path = json.loads(sys.argv[1])
+text = Path(path).read_text(encoding="utf-8")
+assert text.count(find) == 1, "the check mutant no longer applies"
+import scripts.ci
+name = "scripts.ci.folio_mutation_check"
+module = types.ModuleType(name)
+module.__file__ = path
+sys.modules[name] = module
+exec(compile(text.replace(find, replace), path, "exec"), module.__dict__)
+scripts.ci.folio_mutation_check = module
+import pytest
+
+sys.exit(pytest.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.parametrize("mutant", check.CHECK_MUTANTS, ids=lambda m: m.name)
+def test_each_fault_planted_in_the_check_itself_fails_its_tests(
+    mutant: check.Mutant, tmp_path: Path
+) -> None:
+    """A guard of the check is tested as Folio's rules are: planted in the check, the fault
+    makes a test it names fail on an assertion, not on a name the planted text lacks."""
+    path = ROOT / "scripts" / "ci" / mutant.file
+    done = subprocess.run(  # noqa: S603 - our own interpreter
+        [
+            sys.executable,
+            "-c",
+            _PLANT_IN_CHECK,
+            json.dumps([mutant.find, mutant.replace, str(path)]),
+        ]
+        + ["-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'planted'}", *mutant.tests],
+        cwd=ROOT,
+        env={key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+        check=False,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert done.returncode == 1, done.stdout[-3000:] + done.stderr[-2000:]
+    assert "failed" in done.stdout and not check.NOT_PLANTED.search(done.stdout), done.stdout[
+        -3000:
+    ]
+
+
 def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
     """Weakening a test a mutant is judged by must not slip past the gate."""
     judges = sorted({test.partition("::")[0] for mutant in check.MUTANTS for test in mutant.tests})

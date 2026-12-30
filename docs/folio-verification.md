@@ -333,7 +333,10 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   rule's. The planted text did not run as code, so the mutant was never
   planted, when ruff's undefined-name rules (`F821`, `F822`, `F823`) find a
   name in the planted file that nothing defines (its tests are then not run,
-  so this also holds on a line no test reaches); when the failure is a
+  so this also holds on a line no test reaches; ruff is installed in the
+  `folio-mutants` job for this, and a ruff that cannot be started or fails
+  without naming a finding stops the check, never reads as "no names"); when <!-- rule: check.ruff-runs-or-the-check-stops -->
+  the failure is a
   `NameError`, `UnboundLocalError`, `ImportError`, `ModuleNotFoundError` or
   `SyntaxError`; or when it ends in an `AttributeError` or a `TypeError`
   raised on a planted line itself (the innermost frame pytest prints is in the
@@ -346,6 +349,19 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   calls, not on the planted line; and a fault that runs as code but is not the
   one the mutant names. A mutant that survives, was never planted, or breaks
   the run another way, fails the gate.
+
+Guards of the check itself are tested the same way: each of `CHECK_MUTANTS`
+is planted into the check, and a test of `test_folio_mutation_check.py` it
+names must fail with it (`ruff-failure-reads-as-no-names`: a ruff that did not
+run read as "no undefined names").
+
+`docs/folio.md` maps its rules to their guards: a rule ends with a marker
+(`<!-- rule: <id> -->`), and a table headed `| Rule | Test | Mutant |` names
+the test that shows it and the mutants it kills. `test_folio_rule_map.py`
+fails on a marker without a row or a row without a marker, a test or case that
+is not there, a mutant the check does not have, and a mutant that test does
+not judge; a rule no behaviour can show is allowed only as `none (why)`. A
+change to a rule adds its marker and its row.
 
 Run it alone with `--always --only <name>`. A mutant that survives is a
 finding: either the harness does not check that rule (add a claim, or a

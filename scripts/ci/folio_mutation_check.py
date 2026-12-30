@@ -2339,6 +2339,15 @@ MUTANTS: tuple[Mutant, ...] = (
         "a stopped run counts in neither direction of the level, also in folio.db's read",
     ),
     Mutant(
+        "usage-limit-breaks-the-stretch",
+        "autopsy",
+        "autopsy.py",
+        "        return run.note.startswith(CLI_KEPT_FAILING)\n",
+        '        return run.note.startswith("the coding CLI")\n',
+        (f"{_AUTOPSY}::test_a_usage_limit_is_not_the_surroundings",),
+        "a usage limit is not a broken stretch",
+    ),
+    Mutant(
         "research-seats-not-told",
         "autopsy",
         "loop.py",
@@ -3201,6 +3210,25 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
 )
 
+#: Faults planted in this check itself (``file`` relative to ``scripts/ci/``), not in
+#: Folio: a guard of the check that stopped guarding would let a mutant above pass unseen.
+#: ``test_folio_mutation_check.py`` runs each one's ``tests`` against the check with it
+#: planted, and one must fail.
+CHECK_MUTANTS: tuple[Mutant, ...] = (
+    Mutant(
+        "ruff-failure-reads-as-no-names",
+        "check",
+        "folio_mutation_check.py",
+        "        return proc.stdout.strip()\n    raise RuntimeError(\n",
+        '        return proc.stdout.strip()\n    return ""\n    raise RuntimeError(\n',
+        (
+            "tests/unit/ci/test_folio_mutation_check.py::"
+            "test_the_planting_guard_never_reads_a_ruff_that_did_not_run_as_no_names",
+        ),
+        "ruff that cannot run stops the planting guard; it never finds no undefined names",
+    ),
+)
+
 #: The worlds whose fingerprints must match across processes.
 FINGERPRINTED: tuple[tuple[str, int], ...] = (("busy_life", 1), ("gamed_nudges", 2))
 
@@ -3336,21 +3364,37 @@ _FAILED = re.compile(r"^FAILED (\S+)", re.MULTILINE)
 _ERROR_LINE = re.compile(r"^E +(.+)$", re.MULTILINE)
 
 
-def undefined_names(path: Path) -> str:
-    """What ruff's undefined-name rules (:data:`UNDEFINED`) find in ``path``; empty: none."""
-    proc = subprocess.run(  # noqa: S603 - our own interpreter and ruff
-        [sys.executable, "-m", "ruff", "check", "--isolated", "--no-cache"]
-        + ["--select", ",".join(UNDEFINED), "--output-format", "concise", str(path)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        creationflags=NO_WINDOW_CREATIONFLAGS,
+#: How the planting guard runs ruff: as a module of this interpreter.
+RUFF: tuple[str, ...] = (sys.executable, "-m", "ruff")
+
+
+def undefined_names(path: Path, ruff: Sequence[str] = RUFF) -> str:
+    """What ruff's undefined-name rules (:data:`UNDEFINED`) find in ``path``; empty: none.
+
+    Ruff that cannot be started, or that fails without naming a finding (as ``python -m
+    ruff`` does where ruff is not installed), raises: that is never "no names"."""
+    needed = "ruff is needed for the planting guard (docs/folio-verification.md)"
+    try:
+        proc = subprocess.run(  # noqa: S603 - our own interpreter and ruff
+            [*ruff, "check", "--isolated", "--no-cache"]
+            + ["--select", ",".join(UNDEFINED), "--output-format", "concise", str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"{needed}; it cannot be started: {exc}") from exc
+    if proc.returncode == 0:
+        return ""
+    if proc.returncode == 1 and proc.stdout.strip():
+        return proc.stdout.strip()
+    raise RuntimeError(
+        f"{needed}; it did not check {path} (exit {proc.returncode}): "
+        f"{proc.stderr.strip()[:300] or 'no output'}"
     )
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f"ruff could not check {path}: {proc.stderr.strip()[:300]}")
-    return proc.stdout.strip() if proc.returncode else ""
 
 
 def raised_on(output: str, path: Path, lines: range) -> bool:
