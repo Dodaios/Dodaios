@@ -1461,7 +1461,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "lesson-judged-only-in-its-own-cell",
         "lessons",
-        "store.py",
+        "tables.py",
         "return tuple(sorted({self.cell, *self.shown_in})) if self.cell else ()",
         "return (self.cell,) if self.cell else ()",
         (f"{_WORTH}::test_a_lesson_is_judged_in_every_cell_it_was_put_in_front_of",),

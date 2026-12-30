@@ -99,8 +99,8 @@ No model is asked. What a lesson is measured with is fixed here, and all of
 ``dodaios/folio/`` is a kernel path (``dodaios/self_change/surfaces.py``,
 ``EVIDENCE_PATHS``): this file, the modules it reads through (``record.py``: what a
 settled and a clean end are; ``capability.py``: what "as built" means; ``store.py``:
-what a prompt held, the cell of a run, the counts, the archive; ``old_counts.py``: the
-counts of a file from before) and those that write the
+what a prompt held, the cell of a run, the counts, the archive; ``tables.py``: the
+rows it reads; ``old_counts.py``: the counts of a file from before) and those that write the
 facts it counts and run the review (``builder.py``, ``review.py``, ``loop.py``). A
 self-change that edits one is refused, so no learner moves the bar it is judged by.
 """

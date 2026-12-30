@@ -281,7 +281,9 @@ A failing check on the pull request goes back to the agent too, at most twice.
 
 ## What Folio keeps (`folio.db`)
 
-One SQLite file in the data directory; no embeddings, no vector index.
+One SQLite file in the data directory; no embeddings, no vector index. Its tables
+and the rows read from them are declared in `tables.py`; `store.py` writes and reads
+them.
 
 | Table | Holds |
 | --- | --- |
@@ -715,8 +717,9 @@ What a lesson is measured with is kernel (`EVIDENCE_PATHS` in
 judges Folio's own work, and `dodaios/core/redact.py`, the mask a run's record
 is written through): `lesson_worth.py` (`MIN_RUNS`, written out there, `CHANCE`,
 the looks, the counts and the review), the modules it reads them through
-(`record.py`, `capability.py`, `store.py`, and `old_counts.py`, the counts a
-file from before gets) and those that write the facts it
+(`record.py`, `capability.py`, `store.py`, `tables.py`, the shapes of the
+rows it reads, and `old_counts.py`, the counts a file from before gets) and
+those that write the facts it
 counts and run the review (`builder.py`, `review.py`, `loop.py`). A self-change
 that edits one is refused; a coding run the person sends may still edit them. A
 test walks every import of `lesson_worth.py` and what it reads through, also
