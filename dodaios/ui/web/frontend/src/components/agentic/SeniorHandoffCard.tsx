@@ -10,21 +10,33 @@ function ruleLabel(t: T, rule: string) {
   return /^(C[1-7]|S[12])$/.test(rule) ? `${rule} · ${t(`agentic_senior.rules.${rule}`)}` : rule;
 }
 
-function caught(t: T, step: Intervention) {
+function caught(t: T, step: Intervention, detailed = false) {
   if (step.rules.length) return step.rules.map(r => ruleLabel(t, r)).join(", ");
-  if (step.checks.length) return step.checks.join(", ");
-  if (step.findings.length) return step.findings.map(f => `${f.file}:${f.line} · ${f.problem}`).join(", ");
-  return t(`agentic_senior.${step.template === "T3" ? "review_objected" : "checks_failed"}`);
+  const items = step.checks.length ? step.checks : step.findings.map(f =>
+    [`${f.file}:${f.line}`, f.problem, detailed && f.fix].filter(Boolean).join(" · "));
+  if (!items.length) return t(`agentic_senior.${step.template === "T3" ? "review_objected" : "checks_failed"}`);
+  const text = items.join(", ");
+  if (detailed || text.length <= 140) return text;
+  const first = Array.from(items[0]);
+  const preview = first.length > 120 ? `${first.slice(0, 120).join("")}…` : items[0];
+  return items.length === 1 ? preview : `${preview} ${fill(t("agentic_senior.more"), { count: items.length - 1 })}`;
 }
 
 export function RetryBadge({ step, outcome }: { step: Intervention; outcome: string }) {
   const t = useT();
+  const label = caught(t, step);
+  const details = caught(t, step, true);
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
       <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/10 px-2.5 py-1 font-medium">
         <Undo2 aria-hidden className="shrink-0 text-warning" size={14} />{t("agentic_senior.sent_back")}
       </span>
-      <span>{caught(t, step)}</span>
+      {label === details ? <span>{label}</span> : (
+        <details className="min-w-0 max-w-full">
+          <summary className="cursor-pointer">{label}</summary>
+          <p className="mt-1 text-muted-foreground">{details}</p>
+        </details>
+      )}
       <span className="text-muted-foreground">{outcome
         ? fill(t("agentic_senior.retry"), { result: t(`agentic_senior.verdict.${retryOutcome.parse(outcome)}`) })
         : t("agentic_senior.pending")}</span>
@@ -62,6 +74,8 @@ function evidence(t: T, s: Summary) {
 const causes = new Set([
   "no_evidence", "unattributed", "incomplete_diff", "uncommitted", "ci_running", "ci_failed", "local_failed",
   "review_unavailable", "review_objected", "scan_findings", "turn_failed", "not_confirmed",
+  "review_no_seat", "review_ungrounded", "review_partial", "review_limit", "review_restart",
+  "local_timeout", "local_inconclusive",
 ]);
 
 function remaining(t: T, s: Summary) {
@@ -89,17 +103,23 @@ function Trace({ summary: s }: { summary: Summary }) {
         <code className="block text-muted-foreground">{s.run_id}</code>
         {s.commit && <code className="block">{s.commit}</code>}
         {s.paths.map(path => <code key={path} className="block">{path}</code>)}
+        {s.review_status === "approve" && !!s.reviewed_lines.length && (
+          <p>{t("agentic_senior.reviewed_lines")} · <code>{s.reviewed_lines.join(", ")}</code></p>
+        )}
         {s.decision_refs.map(id => {
           const d = s.decisions.find(entry => entry.id === id);
           return <div key={id} className="border-l-2 border-border pl-2">
             <code>{id} {d?.source_ev}</code>
             {d && <><p>{d.rule}</p><p className="text-muted-foreground">{d.reason}</p></>}
+            {!!d?.paths.length && <p>{t("agentic_senior.applies_to")} · <code>{d.paths.join(", ")}</code></p>}
           </div>;
         })}
         {s.interventions.map((step, index) => (
           <div key={index}>
-            <p>{t("agentic_senior.sent_back")} · {caught(t, step)}</p>
-            <code>{step.scan_findings.length ? locations(t, step).join(" · ") : step.paths.join(" · ")}</code>
+            <p>{t("agentic_senior.sent_back")} · {caught(t, step, true)}</p>
+            {!!(step.scan_findings.length || step.paths.length) && (
+              <code>{step.scan_findings.length ? locations(t, step).join(" · ") : step.paths.join(" · ")}</code>
+            )}
           </div>
         ))}
         {s.local_checks.map((check, i) => {

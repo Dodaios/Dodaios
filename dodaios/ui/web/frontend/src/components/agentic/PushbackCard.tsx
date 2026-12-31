@@ -16,6 +16,7 @@ export function PushbackCard({ warning }: { warning: Warning }) {
         <details key={decision.id} className="rounded-md bg-muted/50 px-2.5 py-1.5">
           <summary className="cursor-pointer">{decision.rule}</summary>
           <p className="my-1 text-muted-foreground">{decision.reason}</p>
+          {!!decision.paths.length && <p className="mb-1 text-xs">{t("agentic_senior.applies_to")} · <code>{decision.paths.join(", ")}</code></p>}
           <q>{evidence}</q>
           <p className="mt-1 font-mono text-xs text-muted-foreground">{decision.id} {decision.source_ev}</p>
         </details>

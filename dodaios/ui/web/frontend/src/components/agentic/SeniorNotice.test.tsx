@@ -19,7 +19,7 @@ let seq = 0;
 const notice = (payload: Record<string, unknown>): AgentChatEvent => ({
   kind: "notice", seq: ++seq, ts_ms: seq * 1000, payload,
 });
-const decision = { id: "D17", rule: "Use UTC", reason: "Stable sorting", source_ev: "ev:9" };
+const decision = { id: "D17", rule: "Use UTC", reason: "Stable sorting", source_ev: "ev:9", paths: ["src/clocks/"] };
 const warning = {
   kind: "pushback_warning", reason: "decision_conflict", question: "Server boilerplate",
   paths: ["clock.py"], conflicts: [{ decision, evidence: "Use local time" }],
@@ -38,6 +38,7 @@ const summary = {
   outcome: "Handled missing keys.", changed: "Server boilerplate", caught_and_verified: ["Server boilerplate"], needs_user_call: ["Server boilerplate"],
   paths: ["clock.py", "test_clock.py"], commit: "abc123", added: 5, deleted: 2,
   interventions: [retry], decisions: [decision], decision_refs: [decision.id],
+  review_status: "approve", reviewed_lines: ["clock.py:18"],
   local_checks: [{ command: "pytest", duration_ms: 52, exit_code: 0, status: "passed" }],
 };
 const timeline = (events: AgentChatEvent[]) => reduceEvents(EMPTY_TIMELINE, events);
@@ -76,8 +77,30 @@ it("keeps the run's intervention visible and replaces the pending result on repl
   expect(handoff.textContent).toContain("Local checks · 1/1 passed");
   fireEvent.click(within(handoff).getByText("Diff & decision history"));
   expect(handoff.querySelector("details")?.open).toBe(true);
-  for (const fact of ["Stable sorting", "D17", "ev:9", "test_clock.py:42", "pytest", "52 ms", "abc123"]) {
+  for (const fact of ["Stable sorting", "D17", "ev:9", "src/clocks/", "clock.py:18", "test_clock.py:42", "pytest", "52 ms", "abc123"]) {
     expect(handoff.textContent).toContain(fact);
+  }
+});
+
+it("keeps a long review compact and preserves every citation and fix on expansion", async () => {
+  const findings = [
+    { file: "clock.py", line: 18, problem: "Missing offset. ".repeat(20), fix: "Include the offset" },
+    { file: "adapter.py", line: 42, problem: "Dropped timestamp", fix: "Keep it" },
+  ];
+  const objection = { ...retry, template: "T3", rules: [], paths: [], scan_findings: [], findings };
+  render(chat(timeline([notice(objection), notice({ ...summary, interventions: [objection] })])));
+  const step = await screen.findByTestId("follow_up_sent");
+  const details = step.querySelector("details")!;
+  const header = details.querySelector("summary")!;
+  expect(details.open).toBe(false);
+  expect(header.textContent).toContain("clock.py:18");
+  expect(header.textContent).toContain("and 1 more");
+  expect(header.textContent!.length).toBeLessThan(160);
+  fireEvent.click(header);
+  expect(details.open).toBe(true);
+  for (const fragment of ["Include the offset", "adapter.py:42", "Keep it"]) {
+    expect(details.textContent).toContain(fragment);
+    expect(screen.getByTestId("senior_handoff").querySelector("details")?.textContent).toContain(fragment);
   }
 });
 
@@ -101,9 +124,13 @@ it.each(["en", "de", "es", "pt", "zh"] as const)("renders persisted structured e
   const locale = (await import(`../../i18n/locales/${lang}.json`)).default.agentic_senior;
   const { container } = render(chat(timeline([notice(warning), notice(drift), notice(retry), notice(summary)])));
   const handoff = await screen.findByTestId("senior_handoff");
-  for (const label of [locale.changed, locale.caught, locale.call, locale.rules.C2, locale.needs.local_verified]) {
+  for (const label of [locale.changed, locale.caught, locale.call, locale.rules.C2, locale.needs.local_verified,
+    locale.applies_to, locale.reviewed_lines]) {
     expect(handoff.textContent).toContain(label);
   }
+  const gate = screen.getByTestId("pushback_warning");
+  expect(gate.textContent).toContain(locale.applies_to);
+  expect(gate.textContent).toContain("src/clocks/");
   expect(container.textContent).toContain(locale.question.decision_conflict);
   expect(container.textContent).not.toContain("Server boilerplate");
   expect(container.textContent).not.toContain("agentic_senior.");
@@ -194,6 +221,20 @@ it("surfaces concrete unresolved evidence and the agent's question without promo
   expect(cards[0].textContent).not.toContain("Verified locally");
   expect(cards[1].textContent).toContain("Which time zone?");
   expect(cards[2].textContent).toContain("clock.py:18 · Missing offset · Include the offset");
+});
+
+it("distinguishes why an independent check is missing without displaying unsupported references", async () => {
+  const causes = ["review_ungrounded", "review_partial", "review_limit", "review_restart", "review_no_seat", "local_timeout", "local_inconclusive"] as const;
+  const { agentic_senior: text } = (await import("../../i18n/locales/en.json")).default;
+  render(chat(timeline(causes.map((reason_code, i) => notice({
+    ...summary, run_id: `job_${i}`, verdict: "unverified", review_status: "none", reason_code,
+  })))));
+  const cards = await screen.findAllByTestId("senior_handoff");
+  expect(cards).toHaveLength(causes.length);
+  cards.forEach((card, i) => {
+    expect(card.textContent).toContain(text[causes[i]]);
+    expect(card.textContent).not.toContain("clock.py:18");
+  });
 });
 
 it("leaves other workers' retries open until the plan verdict", async () => {

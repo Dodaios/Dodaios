@@ -41,7 +41,7 @@ export const seniorNotice = z.discriminatedUnion("kind", [
     outcome: z.string().optional(), verdict: verdict.catch("unverified"), added: z.number().default(0), deleted: z.number().default(0),
     decision_refs: strings, decisions: z.array(decision).default([]),
     interventions: z.array(intervention).default([]), local_checks: z.array(check).default([]),
-    ci_status: z.string().optional(), ci_failing: strings, review_status: z.string().optional(),
+    ci_status: z.string().optional(), ci_failing: strings, review_status: z.string().optional(), reviewed_lines: strings,
     scan_status: z.string().optional(), files: z.number().nullish(), truncated: z.boolean().optional(),
     scan_findings: scan, findings, decision_question: z.string().optional(), reason_code: z.string().optional(),
   }),
