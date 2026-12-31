@@ -152,3 +152,20 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Skipped stages: none
 - Log:
   - 2026-12-30: added.
+
+## BL-009 · Reduce false-positive person detections
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-31
+- Updated: 2026-12-31
+- PR: none
+- Idea: Improve camera person identification so trash and other non-human objects
+  are not recorded as people. The owner's 2026-12-31 garage-camera screenshot of
+  the "People who passed" view shows repeated cards labeled "Person" for stationary
+  trash or objects, polluting the people history. Tighten the detector/tracker or
+  add a confirmation/filtering stage, and cover the failure with regression tests
+  or golden samples so these objects are not labeled as people again.
+- Skipped stages: none
+- Log:
+  - 2026-12-31: added from the owner's garage-camera screenshot and report.
