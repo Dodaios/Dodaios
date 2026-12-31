@@ -67,11 +67,11 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-004 · Make the Devin usage limit useful
 
-- Status: SDD done
+- Status: Implemented
 - Slug: devin-usage-limits
 - Added: 2026-12-19
-- Updated: 2026-12-27
-- PR: none
+- Updated: 2026-12-31
+- PR: #177
 - Idea: The Devin limit display is of almost no use today. It does not show the
   accumulated value of its second limit, and it does not show when the owner has run
   out of quota. Show both limits with their totals and a clear quota-exceeded state.
@@ -80,6 +80,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-19: added.
   - 2026-12-27: inspected live `GetUserStatus` protobuf and `PlanStatus` schema; found proto3 zero-omission hiding exhausted quotas, unlabeled daily window, missing ACU/dollar total windows, and `headlineWindow` masking 100% daily limits behind weekly. SDD artifacts (`spec.md`, `sad.md`, `tasks.json`, `tasks/`), backend/frontend fixes, translations, and unit tests implemented for review.
+  - 2026-12-31: flipped to Implemented by the owner's decision. The fix was already on `main`; the owner restarted Dodaios at 15:13 on `main` 55b78c96a6, and the running app's `/api/agent-accounts/usage` reports both Devin windows, with an exhausted weekly window at 100% and `critical`. `review` and `ship` were not run as separate stages.
 
 ## BL-005 · Configurable number of split thread columns
 
@@ -118,11 +119,11 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-007 · Sidebar thread filters
 
-- Status: SDD done
+- Status: Implemented
 - Slug: sidebar-thread-filters
 - Added: 2026-12-29
-- Updated: 2026-12-29
-- PR: none
+- Updated: 2026-12-31
+- PR: #177
 - Idea: The unified sidebar's project/thread list becomes hard to scan as active
   conversations accumulate. Add filters for the threads shown there: in-progress
   work, flagged threads (using the existing thread-flag kinds), and additional
@@ -136,14 +137,15 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-29: added from the owner's sidebar screenshot and request.
   - 2026-12-29: SDD artifacts (`spec.md`, `ux-flows.md`, `sad.md` with §6 sequences, `screens.md`, `tasks.json`, `tasks/`), sidebar filter store/model/UI, 5-locale translations, and unit/component tests implemented for review.
+  - 2026-12-31: flipped to Implemented by the owner's decision. The owner restarted Dodaios at 15:13 on `main` 55b78c96a6; the running app answers and serves bundle `index-CbRmoXHK.js`, which contains the sidebar filter control ("Filter threads"). `review` and `ship` were not run as separate stages.
 
 ## BL-008 · Preserve bypass mode when failover switches to Devin
 
-- Status: SDD done
+- Status: Implemented
 - Slug: limit-resume-provider-picker
 - Added: 2026-12-30
 - Updated: 2026-12-31
-- PR: #172
+- PR: #172, #177
 - Idea: When a provider quota is exhausted and the owner chooses to switch to Devin,
   the replacement session starts in Code mode even though Bypass mode was selected.
   Fix the failover handoff so the selected permission mode survives the provider
@@ -153,6 +155,7 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Log:
   - 2026-12-30: added.
   - 2026-12-31: implemented inside the existing `limit-resume-provider-picker` SDD artifacts by extending AC-10, mapping and persisting the selected permission mode before failover continuation, and adding regression coverage; PR #172 merged with the owner's explicit waiver of unavailable fork CI/CD. `Implemented` still requires restart and live confirmation.
+  - 2026-12-31: flipped to Implemented by the owner's decision. The owner restarted Dodaios at 15:13 on `main` 55b78c96a6 (contains #172); after the restart, this thread's Bypass mode survived two quota failovers (Claude to Antigravity and back). The Devin target itself was not re-exercised live. `review` and `ship` were not run as separate stages.
 
 ## BL-009 · Reduce false-positive person detections
 
