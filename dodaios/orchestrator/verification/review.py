@@ -468,6 +468,11 @@ async def ask_cli(seat: Seat, prompt: str, *, subscription_only: bool = False) -
                 release_child_env(session.session_id)
     finally:
         await asyncio.to_thread(directory.cleanup)
+    return await asyncio.to_thread(_cli_answer, captured)
+
+
+def _cli_answer(captured: list[dict[str, Any]]) -> str:
+    """Only final text from a complete, tool-free review counts."""
     if not any(e["kind"] == "turn_finished" for e in captured):
         raise ValueError("the reviewer did not finish")
     failed = [

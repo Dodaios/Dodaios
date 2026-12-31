@@ -351,11 +351,13 @@ turn ends -> scan -> GitHub -> eligible local checks -> decide
   `RESULT: fixed | cannot-fix: … | needs-decision: …`. That line only ends a
   run early (`cannot-fix` fails it, `needs-decision` hands the question on);
   `fixed` proves nothing, the next check decides.
-- **Fixed limits**, constants of the code that no prompt or setting raises: at
-  most 2 follow-up orders per run and 16 per request of the person; none after
-  the same finding came back, after a turn that changed nothing, after 400,000
-  output tokens, or after an app restart. Running checks are waited for up to
-  45 minutes after the turn's end.
+- **Fixed limits** allow up to 2 follow-up orders per run and 16 per request.
+  The app stops on a repeated finding, a turn that changed nothing, 400,000
+  output tokens or an app restart. Repeating even one item in a batch counts.
+  For a review, another objection to the same file and line counts as a repeat,
+  as does the same problem in the same file after the line moves. The app
+  compares the first 80 characters after normalizing case and whitespace.
+  It waits up to 45 minutes after the turn ends for running checks.
 - **One way in** (`send.py`). An order is sent only into a thread at rest whose
   last turn ended by itself, where nothing waits for the person and the person
   did not write since. It carries the app as author ("Output check"), so the

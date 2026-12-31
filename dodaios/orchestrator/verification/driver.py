@@ -116,6 +116,16 @@ def _signature(kind: str, parts: list[str]) -> str:
     )
 
 
+def _review_signature(findings: list[dict[str, Any]]) -> str:
+    """A rephrased objection at the same line or the same issue moved by an edit is a repeat."""
+    parts = []
+    for finding in findings:
+        path = finding.get("file")
+        problem = " ".join(str(finding.get("problem") or "").casefold().split())
+        parts.extend((f"{path}:{finding.get('line')}", f"{path}|{problem[:80]}"))
+    return _signature("review", parts)
+
+
 def result_line(text: str) -> tuple[str, str]:
     """``(word, what follows)`` of the closing ``RESULT:`` line of an answer.
 
@@ -288,10 +298,7 @@ def decide(
                 shown = "; ".join(f"{f.get('file')}: {f.get('problem')}" for f in findings[:2])
                 return ask_again(
                     prompts.T3,
-                    _signature(
-                        "review",
-                        [f"{f.get('file')}|{str(f.get('problem'))[:80]}" for f in findings],
-                    ),
+                    _review_signature(findings),
                     prompts.review_findings(findings),
                     f"a review objects ({shown})",
                 )

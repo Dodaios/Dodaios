@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import asdict
 
@@ -39,6 +40,24 @@ def decide(**kwargs):
         review_trigger="audit",
         **kwargs,
     )
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({"problem": "A flush returns before writing the file"}, driver.CLOSE),
+    ({"line": 7}, driver.CLOSE),
+    ({"line": 7, "problem": "The storage mode changed"}, driver.FOLLOW_UP),
+])
+def test_review_retry_remembers_both_the_cited_place_and_the_problem(changes, expected):
+    first = decide(reviewed=review.parse(objection(), PATCH).to_detail())
+    assert first.action == driver.FOLLOW_UP
+    retry = driver.decide(
+        {"turn_status": "done", "follow_ups": 1, "signatures_json": json.dumps([first.signature])},
+        {**SCAN, "tree_id": "fixed"}, GREEN, previous_tree=SCAN["tree_id"], now_ms=2,
+        reviewed=review.parse(objection(**changes), PATCH).to_detail(),
+    )
+    assert retry.action == expected
+    if expected == driver.CLOSE:
+        assert retry.verdict == driver.FAILED and "again" in retry.reason
 
 
 def test_only_actual_citations_reach_the_worker():
@@ -267,6 +286,24 @@ async def test_registered_subscription_is_preferred_and_held_to_read_only(
     runner_cli.apply_child_env_drops(sessions[0], released)
     assert released == inherited
     assert not provider.calls
+
+
+async def test_cancelling_a_review_releases_the_child_environment(monkeypatch):
+    from dodaios.agent_chat import runner_cli
+
+    sessions = []
+    runner = sorted(review.READ_ONLY_RUNNERS)[0]
+    monkeypatch.setattr(review, "_runner", lambda _: runner)
+
+    async def cancel(handle, prompt, selected):
+        sessions.append(handle.session.session_id)
+        assert sessions[0] in runner_cli._CHILD_ENV_DROPS
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(runner_cli, "run_review_turn", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await review.ask_cli(review.Seat("fake", "m", False), "Review", subscription_only=True)
+    assert sessions[0] not in runner_cli._CHILD_ENV_DROPS
 
 
 def test_keyed_worker_may_use_a_subscription_in_the_same_family(monkeypatch, tmp_path, provider):
