@@ -697,7 +697,7 @@ async def _spawn_child(
             cwd=str(cwd),
             env=plan.env,
             stdin=asyncio.subprocess.PIPE
-            if plan.stdin_text is not None or plan.acp is not None
+            if plan.stdin_text is not None or plan.keep_stdin or plan.acp is not None
             else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
