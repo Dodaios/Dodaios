@@ -201,3 +201,55 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
     operation receipts, unit tests); not on `main`, no PR.
   - 2026-12-31: added to the backlog. Stays `Idea` until the SDD is reviewed,
     run through `clarify` and lands on `main`.
+
+## BL-011 · Show which room each phone is in on the "casa viva" 3D view
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-31
+- Updated: 2026-12-31
+- PR: none
+- Idea: Use signal strength, or a better method, to find which room of the home a
+  phone is in and show it on the "casa viva" 3D view in Home Assistant. For the
+  future, not now. The view lives in the owner's smart-home project, not in this
+  repository, so most of the work lands there.
+- Skipped stages: none
+- Log:
+  - 2026-12-31: added with the research below. Nothing was bought, installed or built.
+  - 2026-12-31, conclusion: room level is feasible, an exact point on the plan is
+    not a realistic target. Recommended route: the phone sends a Bluetooth (BLE)
+    beacon and one ESP32 per zone listens.
+  - 2026-12-31, why not the existing Wi-Fi signal: in 902 recorded readings from one
+    phone, the signal moved a median of 10 dB (up to 38 dB) while the phone reported
+    being still. That is roughly a factor of two in estimated distance, more than
+    the width of the rooms. The access point in use gives only a coarse region.
+  - 2026-12-31, options compared:
+    - BLE + ESP32: room level. A thesis measured 1.32 m mean error, 25 s mean zone
+      change latency and 8% false alarms in a 90 m² home
+      (https://webthesis.biblio.polito.it/36562/1/tesi.pdf).
+    - Wi-Fi RTT: 1-2 m with three or more compatible access points; needs a custom
+      app and has background limits
+      (https://developer.android.com/develop/connectivity/wifi/wifi-rtt).
+    - UWB: deviation generally under 25 cm with outliers of metres
+      (https://arxiv.org/pdf/2303.11220); needs anchors and a custom app, and no
+      ready Home Assistant integration was found.
+    - Bluetooth Channel Sounding: promising; support on the owner's phone model
+      was not confirmed.
+    - LD2450 radar: positions up to three people within about 6 m but cannot tell
+      who they are; a complement, not a replacement
+      (https://esp32.co.uk/ld2410-vs-ld2450-vs-ld2420-vs-rd-03d-best-mmwave-sensor/).
+  - 2026-12-31, libraries: Bermuda (https://github.com/agittins/bermuda) first, for
+    room and distance; BLE Trilateration (https://github.com/philbert/ble-trilateration)
+    as a later phase, for x/y/z and per-room calibration; ESPHome Bluetooth Proxy
+    (https://esphome.io/components/bluetooth_proxy/) as the ESP32 firmware.
+    ESPresense is the alternative and was reported harder to tune.
+  - 2026-12-31, suggested plan: pilot with two dedicated ESP32 boards in two distant
+    rooms for a few days, then grow to four zones if the room stays stable. Treat
+    open-plan areas as one zone. Do not reuse the existing sensor node, whose
+    Wi-Fi shares the radio with Bluetooth. The view needs a new marker that moves
+    between rooms and reads "probably in <room>" with a timestamp.
+  - 2026-12-31, limits to design for: it locates the phone, not the person; each
+    phone owner must agree to be tracked; calibration must be done on site, in
+    the rooms the view models.
+  - 2026-12-31, open questions: where the pilot runs, and whether spare ESP32 boards
+    exist.
