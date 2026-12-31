@@ -96,6 +96,49 @@ def stream(request):
     return None
 
 
+async def test_twenty_workers_share_one_listener_but_never_each_others_progress():
+    chat = _Chat()
+    workers = [f"worker-{i}" for i in range(20)]
+    for sid in workers:
+        with live_watch.watching(
+            chat, run_id=f"job-{sid}", session_id=sid, lead_session_id="lead",
+            folder="/project", paths=("src",),
+        ):
+            chat._deliver_event(sid, chat.log.start_turn("t"))
+    watch = chat._live_watch
+    assert len(chat._event_listeners) == 1 and len(watch.active) == 20
+    assert not watch.pending and not watch.tasks
+
+    # Real runners may restart call ids at one in every thread. Replay the
+    # same ids across all workers, long enough to evict the oldest receipts.
+    for i in range(live_watch._MAX_CALLS + 32):
+        call = chat.log.call(str(i), "Read", {"path": f"src/file-{i}.py"})
+        result = chat.log.result(str(i), "read")
+        for sid in workers:
+            chat._deliver_event(sid, call)
+            chat._deliver_event(sid, result)
+    assert all(len(worker.calls) == live_watch._MAX_CALLS for worker in watch.active.values())
+    assert not watch.tasks and not chat.notices
+
+    for i in range(3):
+        key = f"check-{i}"
+        call = chat.log.call(key, "RunCommand", {"command": "pytest"})
+        passed = chat.log.result(key, "passed")
+        failed = chat.log.result(key, "failed", is_error=True)
+        for sid in [*workers, "interactive"]:
+            chat._deliver_event(sid, call)
+            chat._deliver_event(sid, failed if sid in {workers[7], "interactive"} else passed)
+    await chat.drain()
+    [(lead, alert)] = chat.notices
+    assert lead == "lead" and alert["run_id"] == "job-worker-7"
+    assert alert["reason"] == "repeated_failure" and alert["count"] == 3
+    for sid in workers:
+        chat._deliver_event(sid, chat.log.finish())
+    await chat.drain()
+    assert not watch.active and not watch.runs and not watch.pending
+    assert [item["kind"] for _, item in chat.notices] == ["drift_detected", "drift_resolved"]
+
+
 async def test_failure_after_three_only_and_only_for_the_owning_turn(stream):
     chat = _Chat()
     with chat.watch():
