@@ -5,7 +5,7 @@ it("keeps extensionless TypeScript imports unambiguous on case-insensitive drive
   // A .ts helper shadows a .tsx component when only the case of their stems differs.
   const modules = new Map<string, string>();
   const collisions: string[][] = [];
-  for (const path of readdirSync("src", { recursive: true })) {
+  for (const path of readdirSync("src", { encoding: "utf8", recursive: true })) {
     if (!/\.tsx?$/.test(path)) continue;
     const key = path.replace(/\.tsx?$/, "").toLowerCase();
     const previous = modules.get(key);

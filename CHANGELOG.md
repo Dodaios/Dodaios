@@ -21,7 +21,12 @@ versioning per [SemVer](https://semver.org/).
 ### Changed
 
 - Dictation uses nearby words and your vocabulary to distinguish names with similar spellings (#2811).
-- Approval and stop rules follow work across agents and routines. The CLI keeps the Control key in the credential store and sends it only to its saved server. Scripts that access private vault or login settings can now receive HTTP 403. Use the app to change those settings and `memory.search` or `memory.remember` in `/api/v1` for memory access (#2736, #2802).
+- Approval and stop rules follow work across agents and routines. The CLI stores new Control keys in the credential store and sends saved keys only to their own servers (#2736, #2802).
+
+### Compatibility
+
+- API v1 omits protected configuration sections. `system.config_patch` now accepts only allowed settings and no longer returns a file path. Check `patched` and `needs_confirmation` before assuming a write succeeded. Use the returned `pending_id` with `POST /api/control/config/confirm` when confirmation is required (#2736).
+- The old `GET /api/missions/auth/token` route is gone. Use the Control key for API clients. Requests for private vault or login settings can return HTTP 403. Change those settings in the app and use `memory.search` or `memory.remember` in `/api/v1` for memory access (#2736).
 
 ### Fixed
 
