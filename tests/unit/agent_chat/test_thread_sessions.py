@@ -471,3 +471,20 @@ def test_fork_earlier_turn_into_worktree_works_on_unborn_repo_with_checkpoint(
     assert not (wt / "later.md").exists()
     assert (repo / "README.md").read_text(encoding="utf-8") == "v2-running\n"
     assert (repo / "later.md").exists()
+
+
+def test_split_fork():
+    assert thread_sessions.split_fork(None) == (None, None)
+    assert thread_sessions.split_fork("abc") == ("abc", None)
+    assert thread_sessions.split_fork(f"{thread_sessions.FORK_PREFIX}src") == (None, "src")
+    assert thread_sessions.split_fork(thread_sessions.FORK_PREFIX) == (None, None)
+
+
+def test_clean_vendor_session():
+    assert thread_sessions.clean_vendor_session("claude-cli", f" {UUID} ") == UUID
+    assert thread_sessions.clean_vendor_session("codex-cli", f" {UUID} ") == UUID
+    assert thread_sessions.clean_vendor_session("anything", "  ") == ""
+    with pytest.raises(ValueError, match="Claude Code and Codex"):
+        thread_sessions.clean_vendor_session("gemini-cli", UUID)
+    with pytest.raises(ValueError, match="not a valid session id"):
+        thread_sessions.clean_vendor_session("claude-cli", "not-a-uuid")
