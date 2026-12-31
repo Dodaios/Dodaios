@@ -1067,3 +1067,22 @@ def test_all_advertised_efforts_reach_launch(monkeypatch, tmp_path, resume):
         )
         flags = [arg for arg in plan.argv if arg.startswith("model_reasoning_effort=")]
         assert flags == [f"model_reasoning_effort={level}"]
+
+
+@pytest.mark.parametrize(
+    ("level", "ladder", "expected"),
+    [
+        ("xhigh", ("low", "medium", "high"), "high"),
+        ("xhigh", ("low", "medium", "max"), "medium"),
+        ("minimal", ("low", "medium", "high"), "low"),
+        ("bogus", ("low", "medium", "high"), "low"),
+        (" MEDIUM ", ("low", "medium", "high"), "medium"),
+        ("", ("low", "medium", "high"), ""),
+        (None, ("low", "medium", "high"), ""),
+        ("high", (), ""),
+    ],
+)
+def test_snap_to_ladder_folds_a_level_onto_the_offered_ones(level, ladder, expected):
+    from dodaios.agent_chat.effort import snap_to_ladder
+
+    assert snap_to_ladder(level, ladder) == expected
