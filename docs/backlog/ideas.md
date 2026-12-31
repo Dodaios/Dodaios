@@ -213,6 +213,16 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
     operation receipts, unit tests); not on `main`, no PR.
   - 2026-12-31: added to the backlog. Stays `Idea` until the SDD is reviewed,
     run through `clarify` and lands on `main`.
+  - 2026-12-31: draft reviewed against `main` (migration replay, one mermaid
+    diagram and OpenAPI lint fixed) and run through `clarify` with the owner:
+    8 forks resolved in `spec.md` §8 (a voice match selects that speaker's personal
+    memory in the current session; several phones; delivery order foundation,
+    voice, Pilot, Android; click approval on the acting device; discard the rest
+    of a Pilot stream after each mutation; phone input follows desktop provider
+    policy; any speaker can erase their own voice profile; 8 px takeover rule),
+    4 deferred with owner and due task. Stays `Idea`: per-speaker memory and
+    voice erasure are new scope, so `design`, `data-model` and the later stages
+    must be revisited before `SDD done`.
 
 ## BL-011 · Show which room each phone is in on the "casa viva" 3D view
 

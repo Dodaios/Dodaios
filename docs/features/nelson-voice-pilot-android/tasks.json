@@ -1,0 +1,543 @@
+{
+  "slug": "nelson-voice-pilot-android",
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Confirm brownfield integration and baseline",
+      "layer": "backend",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-08",
+        "AC-25",
+        "AC-26"
+      ],
+      "dod": "Re-read pinned anchors/current diff, document concrete symbols, flags, dependency/license inventory and baseline fixture commands; no runtime change.",
+      "files_hint": [
+        "AGENTS.md",
+        "docs/computer-use.md",
+        "docs/adr/0037-dodaios-owned-local-voice-engine.md"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t01.md",
+      "status": "pending"
+    },
+    {
+      "id": "T02",
+      "title": "Implement shared receipt and generation contract",
+      "layer": "backend",
+      "deps": [
+        "T01"
+      ],
+      "acs": [
+        "AC-11",
+        "AC-13",
+        "AC-17",
+        "AC-23"
+      ],
+      "dod": "Typed operation, reservation, terminal uncertainty and cancellation generation; temp-store fault and concurrent duplicate tests.",
+      "files_hint": [
+        "dodaios/cu/ledger.py",
+        "dodaios/mobile/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t02.md",
+      "status": "pending"
+    },
+    {
+      "id": "T03",
+      "title": "Implement encrypted profile persistence and revocation",
+      "layer": "backend",
+      "deps": [
+        "T01"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-03",
+        "AC-24",
+        "AC-25"
+      ],
+      "dod": "Adapt staged migration, secure key adapter, AEAD, revoke/erase and restore tombstone tests; no raw vectors in logs.",
+      "files_hint": [
+        "dodaios/memory/",
+        "docs/features/nelson-voice-pilot-android/migrations/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t03.md",
+      "status": "pending"
+    },
+    {
+      "id": "T04",
+      "title": "Implement optional pinned speaker model worker",
+      "layer": "backend",
+      "deps": [
+        "T01"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-05"
+      ],
+      "dod": "Hash/notice verified setup, lazy CPU inference, bounded queue/deadline, no boot/download when off; corrupt/absent model returns unavailable.",
+      "files_hint": [
+        "dodaios/speech/",
+        "dodaios/plugins/realtime/local_voice.py"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t04.md",
+      "status": "pending"
+    },
+    {
+      "id": "T05",
+      "title": "Implement enrollment and calibrated multi-speaker scorer",
+      "layer": "backend",
+      "deps": [
+        "T03",
+        "T04"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-04",
+        "AC-05"
+      ],
+      "dod": "Finite normalized embeddings, quality checks, threshold and margin, consented profiles; synthetic test vectors and held-out harness.",
+      "files_hint": [
+        "dodaios/speech/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t05.md",
+      "status": "pending"
+    },
+    {
+      "id": "T06",
+      "title": "Bind speaker hint to existing voice session and memory scope",
+      "layer": "backend",
+      "deps": [
+        "T05"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-07"
+      ],
+      "dod": "Turn/device/generation scoped hints, no authority escalation, no private recall on unknown, stop independent; cross-profile tests.",
+      "files_hint": [
+        "dodaios/live/",
+        "dodaios/memory/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t06.md",
+      "status": "pending"
+    },
+    {
+      "id": "T07",
+      "title": "Build voice settings and consent UX",
+      "layer": "ui",
+      "deps": [
+        "T05",
+        "T06"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-05",
+        "AC-07"
+      ],
+      "dod": "SCR-01/02: enroll, progress, cancel, revoke and unknown states; locales and accessibility; e2e UI checks.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/",
+        "dodaios/ui/web/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t07.md",
+      "status": "pending"
+    },
+    {
+      "id": "T08",
+      "title": "Calibrate identity and verify privacy gates",
+      "layer": "tests",
+      "deps": [
+        "T07"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-24",
+        "AC-26"
+      ],
+      "dod": "Record consented held-out FAR/FRR, replay/noise and CPU evidence; no data committed; disable rollout if thresholds unmet.",
+      "files_hint": [
+        "tests/",
+        "docs/features/nelson-voice-pilot-android/test-plan.md"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t08.md",
+      "status": "pending"
+    },
+    {
+      "id": "T09",
+      "title": "Implement bounded Pilot stream parser",
+      "layer": "backend",
+      "deps": [
+        "T01"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-14"
+      ],
+      "dod": "Typed allowlisted commands, complete UTF-8 lines only, strict limits and no eval; fragmentation/injection/property tests.",
+      "files_hint": [
+        "dodaios/cu/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t09.md",
+      "status": "pending"
+    },
+    {
+      "id": "T10",
+      "title": "Integrate Pilot into existing POAV observation/lease",
+      "layer": "backend",
+      "deps": [
+        "T02",
+        "T09"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-10",
+        "AC-11"
+      ],
+      "dod": "Opt-in adapter, single lease, fresh frame, existing geometry, verification and receipt; stale/duplicate tests.",
+      "files_hint": [
+        "dodaios/cu/engine.py",
+        "dodaios/cu/direct.py"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t10.md",
+      "status": "pending"
+    },
+    {
+      "id": "T11",
+      "title": "Enforce exact desktop approvals and protected surfaces",
+      "layer": "backend",
+      "deps": [
+        "T10"
+      ],
+      "acs": [
+        "AC-12",
+        "AC-14"
+      ],
+      "dod": "Existing approval policy rechecked at dispatch; deny protected targets, redaction and hostile UI tests.",
+      "files_hint": [
+        "dodaios/agent_chat/permissions.py",
+        "dodaios/cu/target_guard.py"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t11.md",
+      "status": "pending"
+    },
+    {
+      "id": "T12",
+      "title": "Implement desktop cancellation and human takeover",
+      "layer": "backend",
+      "deps": [
+        "T10"
+      ],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "Esc/stop/mouse/lock/revoke invalidate lease before cleanup; late callback and crash tests.",
+      "files_hint": [
+        "dodaios/cu/",
+        "dodaios/speech/barge_in.py"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t12.md",
+      "status": "pending"
+    },
+    {
+      "id": "T13",
+      "title": "Integrate Pilot mode UX and provider streaming",
+      "layer": "ui",
+      "deps": [
+        "T11",
+        "T12"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-09",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "SCR-03/04, existing indicator/approvals, voice/text routing, unsupported state, no parallel driver; browser proof.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/",
+        "dodaios/brain/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t13.md",
+      "status": "pending"
+    },
+    {
+      "id": "T14",
+      "title": "Benchmark and regression test desktop Pilot",
+      "layer": "tests",
+      "deps": [
+        "T13"
+      ],
+      "acs": [
+        "AC-10",
+        "AC-11",
+        "AC-13",
+        "AC-14",
+        "AC-26"
+      ],
+      "dod": "Same-model fixture comparison, latency/accuracy/stop evidence, mixed DPI and protected surface faults.",
+      "files_hint": [
+        "scripts/cu_test_rig.py",
+        "tests/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t14.md",
+      "status": "pending"
+    },
+    {
+      "id": "T15",
+      "title": "Create isolated native grant and pairing challenge",
+      "layer": "backend",
+      "deps": [
+        "T01",
+        "T02"
+      ],
+      "acs": [
+        "AC-15",
+        "AC-16"
+      ],
+      "dod": "Separate scopes and per-device token hashes, challenge TTL/one use, rotation/revoke, CSRF/origin and PWA regression tests.",
+      "files_hint": [
+        "dodaios/mobile/devices.py",
+        "dodaios/ui/web/mobile_routes.py"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t15.md",
+      "status": "pending"
+    },
+    {
+      "id": "T16",
+      "title": "Expose narrow native session and receipt API",
+      "layer": "backend",
+      "deps": [
+        "T15"
+      ],
+      "acs": [
+        "AC-16",
+        "AC-17",
+        "AC-24"
+      ],
+      "dod": "OpenAPI reconciliation, scoped session/turn/stop/receipt routes, no broad desktop key, stale/reconnect/IDOR tests.",
+      "files_hint": [
+        "dodaios/mobile/",
+        "dodaios/ui/web/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t16.md",
+      "status": "pending"
+    },
+    {
+      "id": "T17",
+      "title": "Scaffold optional Android app and secure pairing",
+      "layer": "mobile",
+      "deps": [
+        "T15"
+      ],
+      "acs": [
+        "AC-15",
+        "AC-16",
+        "AC-20"
+      ],
+      "dod": "Kotlin/Compose debug skeleton, Keystore-backed credentials, TLS, QR scopes, no accessibility enabled by default; build and pairing tests.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t17.md",
+      "status": "pending"
+    },
+    {
+      "id": "T18",
+      "title": "Implement Android native session and disconnect UI",
+      "layer": "mobile",
+      "deps": [
+        "T16",
+        "T17"
+      ],
+      "acs": [
+        "AC-17",
+        "AC-23"
+      ],
+      "dod": "SCR-05/06, scoped chat, receipt reconciliation, no offline mutation queue, revoke/disconnect stop; integration tests.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t18.md",
+      "status": "pending"
+    },
+    {
+      "id": "T19",
+      "title": "Implement deterministic native Android commands",
+      "layer": "mobile",
+      "deps": [
+        "T17"
+      ],
+      "acs": [
+        "AC-18",
+        "AC-24"
+      ],
+      "dod": "Allowlisted app/media/volume/flashlight/alarm/timer APIs, bounds, observable outcome, permission refusal; no LLM needed for matching commands.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t19.md",
+      "status": "pending"
+    },
+    {
+      "id": "T20",
+      "title": "Implement foreground Android voice and optional model gate",
+      "layer": "mobile",
+      "deps": [
+        "T18"
+      ],
+      "acs": [
+        "AC-19",
+        "AC-23"
+      ],
+      "dod": "Visible press-to-talk, stop on lifecycle, configured route, optional local model only after capability/download consent; permission and offline tests.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t20.md",
+      "status": "pending"
+    },
+    {
+      "id": "T21",
+      "title": "Implement explicit Android accessibility session",
+      "layer": "mobile",
+      "deps": [
+        "T17",
+        "T02"
+      ],
+      "acs": [
+        "AC-20",
+        "AC-21",
+        "AC-23"
+      ],
+      "dod": "OS settings opt-in, fresh bounded node observation, one-action lease and lifecycle cancellation; emulator fixtures.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t21.md",
+      "status": "pending"
+    },
+    {
+      "id": "T22",
+      "title": "Implement Android local risk and confirmation policy",
+      "layer": "mobile",
+      "deps": [
+        "T21"
+      ],
+      "acs": [
+        "AC-21",
+        "AC-22",
+        "AC-23"
+      ],
+      "dod": "Protected app/field blocks, fresh exact local approval, effect verification, stop and stale callbacks; adversarial device tests.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t22.md",
+      "status": "pending"
+    },
+    {
+      "id": "T23",
+      "title": "Integrate Android Pilot UX and approved planning link",
+      "layer": "mobile",
+      "deps": [
+        "T18",
+        "T22"
+      ],
+      "acs": [
+        "AC-17",
+        "AC-20",
+        "AC-21",
+        "AC-22",
+        "AC-23"
+      ],
+      "dod": "SCR-07, user-initiated scoped action proposals, local policy always authoritative, visible stop, no unattended control.",
+      "files_hint": [
+        "android/nelson-companion/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t23.md",
+      "status": "pending"
+    },
+    {
+      "id": "T24",
+      "title": "Validate native app on emulator and physical device",
+      "layer": "tests",
+      "deps": [
+        "T19",
+        "T20",
+        "T23"
+      ],
+      "acs": [
+        "AC-15",
+        "AC-16",
+        "AC-17",
+        "AC-18",
+        "AC-19",
+        "AC-20",
+        "AC-21",
+        "AC-22",
+        "AC-23",
+        "AC-26"
+      ],
+      "dod": "Separate emulator/physical evidence and Android permission/lifecycle matrix, no release signing; stop latency and native result oracles.",
+      "files_hint": [
+        "android/nelson-companion/",
+        "tests/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t24.md",
+      "status": "pending"
+    },
+    {
+      "id": "T25",
+      "title": "Integrate diagnostics, rollback and cross-surface regressions",
+      "layer": "tests",
+      "deps": [
+        "T08",
+        "T14",
+        "T24"
+      ],
+      "acs": [
+        "AC-24",
+        "AC-25",
+        "AC-26"
+      ],
+      "dod": "SCR-08, redact traces, restore/revoke/cancel evidence, existing PWA and base install unaffected; no boot work.",
+      "files_hint": [
+        "dodaios/core/",
+        "dodaios/ui/web/",
+        "tests/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t25.md",
+      "status": "pending"
+    },
+    {
+      "id": "T26",
+      "title": "Independent review and release evidence",
+      "layer": "tests",
+      "deps": [
+        "T25"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-11",
+        "AC-12",
+        "AC-14",
+        "AC-16",
+        "AC-22",
+        "AC-24",
+        "AC-25",
+        "AC-26"
+      ],
+      "dod": "Review fixed diff and AC matrix, license manifest, normal gates, physical evidence and approval; no feature defaults until required gates pass.",
+      "files_hint": [
+        "docs/features/nelson-voice-pilot-android/",
+        "docs/ci-pipeline.md"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t26.md",
+      "status": "pending"
+    }
+  ]
+}

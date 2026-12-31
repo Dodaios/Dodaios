@@ -1,0 +1,15 @@
+# Data model — staged design
+
+Use existing local database/migration conventions after survey; do not alter live memory DB in the documentation PR. Logical schema and staged SQL are illustrative and must be adapted/tested against actual migration runner. SQLite types and foreign_keys=ON; all IDs opaque UUID; all times UTC integer epoch milliseconds. Tenant/installation scope always derived from authenticated session, not client body.
+
+| Entity | Fields / invariants | Lifecycle |
+|---|---|---|
+| voice_profile | id PK, scope_id, subject_ref, model_version, consent_version, state ACTIVE/REVOKED, revision >= 1, created_ms, revoked_ms nullable only while active; unique active scope/subject/model | consent -> active -> irrevocably revoked; reenrollment new ID |
+| voice_template | profile_id PK FK CASCADE, ciphertext BLOB, nonce, key_ref, algorithm, dimensions=256, created_ms; AEAD binds scope/profile/model/version | encrypted only; key in secure platform provider, not SQL; delete on revoke |
+| voice_revocation | profile_id PK, scope_id, revision, revoked_ms | monotonic tombstone independent of template; reconcile before restore activates anything |
+| native_device_grant | device_id PK, scope_id, token_hash unique, public_key, scopes JSON allowlist, issued/expiry/last_seen, revision, revoked_ms | issue after one-use pairing; rotate/expire/revoke independently; never store raw bearer token on server |
+| operation_receipt | scope_id + operation_id PK, actor/device, request_hash, generation, status, created/updated/expiry, reason; state constrained | reserve before dispatch; terminal verified/denied/cancelled/uncertain; no replay of dispatched operation |
+
+No raw PCM, enrollment recordings, embeddings in cleartext, secrets, screenshots, or raw UI text persist. Profile labels only in existing authorized people context or local private setting. Identification result ephemeral: turn_id, device_id, generation, model_version, outcome (matched/unknown/ambiguous/unavailable), optional profile reference, quality reason; score is debug-only aggregate and not authority. Approval record uses existing service, binds operation ID/hash/observation/revision/expiry, consumed once.
+
+Indexes: active profiles by scope/model; active device expiry by scope; receipts by scope/status/expiry. Atomic revocation transaction tombstone + state + template deletion; in-memory cache invalidation before response; encrypted backup/key custody and tombstone reconciliation release gate. Device scope deny by default; exact enum validation at service layer, DB checks where practical. Receipt reservation and state update transactional; OS dispatch cannot share DB transaction, so recovery treats DISPATCHING as UNCERTAIN. Retain minimal receipts for proposed 7 days, revocation tombstones until all restorable backups expire (or indefinitely if cannot prove expiry). No biometric restore from stale backup; fresh consent required if revocation state is uncertain. See staged migration; rollback revokes grants first and must preserve tombstones externally before removal.
