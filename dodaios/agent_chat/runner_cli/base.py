@@ -272,20 +272,24 @@ def _login_id(account_id: str) -> str:
 #: Sessions whose CLI must start without these environment variables
 #: (``drop_child_env``). In memory: a run that outlives the app keeps the
 #: environment it was spawned with in the turn host.
-_CHILD_ENV_DROPS: dict[str, frozenset[str]] = {}
+_CHILD_ENV_DROPS: dict[str, tuple[frozenset[str], bool]] = {}
+_BILLING_SUFFIXES = (
+    "_API_KEY", "_API_TOKEN", "_AUTH_TOKEN", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY",
+)
 
 
-def drop_child_env(session_id: str, names: Iterable[str]) -> None:
+def drop_child_env(session_id: str, names: Iterable[str], *, billing: bool = False) -> None:
     """Spawn this session's CLI turns without ``names`` in their environment.
 
     For background work on a subscription (the self-building loop's coding
     runs): a key variable in the app's environment would make the CLI bill the
     key instead of the plan it is signed in with. Only the child's environment
-    changes; the app's own is never touched.
+    changes; the app's own is never touched. With ``billing``, also drop
+    credentials supplied while constructing the final runner environment.
     """
-    cleaned = frozenset(str(name) for name in names if str(name).strip())
-    if cleaned:
-        _CHILD_ENV_DROPS[session_id] = cleaned
+    cleaned = frozenset(str(name).upper() for name in names if str(name).strip())
+    if cleaned or billing:
+        _CHILD_ENV_DROPS[session_id] = cleaned, billing
 
 
 def release_child_env(session_id: str) -> None:
@@ -294,12 +298,14 @@ def release_child_env(session_id: str) -> None:
 
 def apply_child_env_drops(session_id: str, env: dict[str, str] | None) -> None:
     """Remove the variables :func:`drop_child_env` named for ``session_id`` from ``env``."""
-    names = _CHILD_ENV_DROPS.get(session_id)
-    if not names or env is None:
+    rule = _CHILD_ENV_DROPS.get(session_id)
+    if not rule or env is None:
         return
-    upper = {name.upper() for name in names}
-    for key in [key for key in env if key.upper() in upper]:
-        env.pop(key, None)
+    names, billing = rule
+    for key in list(env):
+        upper = key.upper()
+        if upper in names or (billing and ("_" + upper).endswith(_BILLING_SUFFIXES)):
+            del env[key]
 
 
 def _account_env(platform: str) -> dict[str, str]:

@@ -243,9 +243,18 @@ async def test_registered_subscription_is_preferred_and_held_to_read_only(
     monkeypatch.setattr(catalog, "known_provider_ids", lambda: ("openai", row))
     monkeypatch.setattr(review, "_runner", lambda name: runner if name == row else "api")
     monkeypatch.setattr(config, "get_jarvis_agent_secret", lambda _: pytest.fail("key access"))
+    sessions = []
+    inherited = {"Demo_API_KEY": "fake", "TEST_AUTH_TOKEN": "fake", "PATH": "/bin"}
 
     async def turn(handle, prompt, selected):
         assert selected == runner and handle.tools_disabled and PATCH in prompt
+        sessions.append(handle.session.session_id)
+        child = inherited | {"EXTRA_API_TOKEN": "late", "TEST_OAUTH_TOKEN": "plan"}
+        runner_cli.apply_child_env_drops(sessions[0], child)
+        assert child == {"PATH": "/bin", "TEST_OAUTH_TOKEN": "plan"}
+        other = inherited.copy()
+        runner_cli.apply_child_env_drops("interactive", other)
+        assert other == inherited
         await handle.emit({"kind": "assistant_text", "payload": {"text": objection()}})
         await handle.emit({"kind": "turn_finished", "payload": {"status": "done"}})
 
@@ -254,6 +263,9 @@ async def test_registered_subscription_is_preferred_and_held_to_read_only(
     assert seat and seat.provider == row and not seat.paid
     answer = await review.run(seat, brief="persist", diff=PATCH, findings=[])
     assert answer.findings == [asdict(POINT)]
+    released = inherited.copy()
+    runner_cli.apply_child_env_drops(sessions[0], released)
+    assert released == inherited
     assert not provider.calls
 
 

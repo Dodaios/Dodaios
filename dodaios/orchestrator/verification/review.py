@@ -103,6 +103,8 @@ class Seat:
     #: Another model family than the worker's.
     other_family: bool
     paid: bool = field(default=False, compare=False)
+    #: Independent reviews of the same patch start together after off-loop setup.
+    ready: asyncio.Barrier | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -355,7 +357,7 @@ async def _ask(seat: Seat, prompt: str) -> str:
             _subscription_active, seat.provider, runner
         ):
             raise _Unavailable("no confirmed subscription for a read-only review")
-        return await ask_cli(seat, prompt)
+        return await ask_cli(seat, prompt, subscription_only=not seat.paid)
     if runner != "api":
         raise _Unavailable("no read-only review runner was available")
     if seat.provider == "ollama":
@@ -424,9 +426,9 @@ async def _ask_api(seat: Seat, prompt: str) -> str:
     return output
 
 
-async def ask_cli(seat: Seat, prompt: str) -> str:
+async def ask_cli(seat: Seat, prompt: str, *, subscription_only: bool = False) -> str:
     from dodaios.agent_chat.runner_api import TurnHandle
-    from dodaios.agent_chat.runner_cli import run_review_turn
+    from dodaios.agent_chat.runner_cli import drop_child_env, release_child_env, run_review_turn
     from dodaios.agent_chat.store import AgentChatSession
 
     runner = await asyncio.to_thread(_runner, seat.provider)
@@ -454,7 +456,16 @@ async def ask_cli(seat: Seat, prompt: str) -> str:
             session=session, turn_id=uuid.uuid4().hex, emit=emit, request_approval=deny,
             cancel=asyncio.Event(), tools_disabled=True,
         )
-        await run_review_turn(handle, prompt, runner)
+        if seat.ready is not None:
+            await seat.ready.wait()
+        # A signed-in CLI may still prefer an inherited key over the plan.
+        if subscription_only:
+            drop_child_env(session.session_id, (), billing=True)
+        try:
+            await run_review_turn(handle, prompt, runner)
+        finally:
+            if subscription_only:
+                release_child_env(session.session_id)
     finally:
         await asyncio.to_thread(directory.cleanup)
     if not any(e["kind"] == "turn_finished" for e in captured):

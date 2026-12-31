@@ -397,8 +397,9 @@ turn ends -> scan -> GitHub -> eligible local checks -> decide
   path also requests a maximum of 4,096 output tokens. A suitable
   local worker can use a local model. Otherwise the app looks for a signed-in
   read-only subscription, preferring another model family. A subscription
-  review can send this material to a provider and use plan quota. A paid API
-  key requires `review_paid = true`.
+  review can send this material to a provider and use plan quota. The app
+  strips inherited API keys and billing tokens from the subscription review
+  process. A paid API key requires `review_paid = true`.
 
   A finding must name an exact file and visible post-change line in a diff
   hunk (old line for a deleted file). Unsupported findings are discarded.
