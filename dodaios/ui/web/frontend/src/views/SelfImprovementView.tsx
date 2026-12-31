@@ -45,7 +45,7 @@ import { relativeTime } from "./selfBuild/shared";
 import { AdvantageCurve } from "./selfImprovement/AdvantageCurve";
 import { ChangeDetail } from "./selfImprovement/ChangeDetail";
 import { DailyUseSection } from "./selfImprovement/DailyUse";
-import { FOLIO_RULES_ID, FolioRulesDetail, FolioRulesSection, showsFolioRules } from "./selfImprovement/FolioRules";
+import { FOLIO_RULES_ID, FolioRulesDetail, FolioRulesSection, showsFolioRules } from "./selfImprovement/FolioRulesSection";
 import { folioProof, folioTitle, folioValues, isFolioRule } from "./selfImprovement/folioRules";
 import { LockButton, LockMark, LockedRow, type LockHandle } from "./selfImprovement/LockControl";
 import { NightsSection } from "./selfImprovement/Nights";

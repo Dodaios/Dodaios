@@ -11,7 +11,7 @@ vi.mock("@/lib/cliVoiceApi", async (original) => ({
   ...(await original<typeof import("@/lib/cliVoiceApi")>()),
   endThreadVoice: calls.end, pressThreadVoice: calls.press, sayInThreadVoice: calls.say, startThreadVoice: calls.start,
 }));
-vi.mock("./call/CallLight", () => ({ CallLight: () => null, CallBars: ({ connecting }: { connecting: boolean }) => <i data-testid="bars">{String(connecting)}</i> }));
+vi.mock("./call/CallIndicators", () => ({ CallLight: () => null, CallBars: ({ connecting }: { connecting: boolean }) => <i data-testid="bars">{String(connecting)}</i> }));
 
 import { ThreadCallBar, useThreadCall } from "./ThreadCallBar";
 import { threadDrafts } from "./threadDraftText";

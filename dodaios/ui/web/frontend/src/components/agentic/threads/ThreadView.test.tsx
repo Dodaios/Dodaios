@@ -15,7 +15,7 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
 
-vi.mock("./call/CallLight", () => ({ CallLight: () => null, CallBars: () => null }));
+vi.mock("./call/CallIndicators", () => ({ CallLight: () => null, CallBars: () => null }));
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
