@@ -169,3 +169,35 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 - Skipped stages: none
 - Log:
   - 2026-12-31: added from the owner's garage-camera screenshot and report.
+
+## BL-010 · Nelson voice identity, incremental Pilot and native Android companion
+
+- Status: Idea
+- Slug: nelson-voice-pilot-android
+- Added: 2026-12-31
+- Updated: 2026-12-31
+- PR: none
+- Idea: Bring three capabilities inspired by the open-source OpenUltron assistant
+  (reference pinned at `codeWithNitish01/OpenUltron@b17508f0b3`) into Dodaios
+  without replacing its brain, memory, POAV, voice engine or restricted mobile PWA:
+  local opt-in speaker recognition for several consenting household profiles with
+  an explicit unknown result; a low-latency desktop Pilot that streams allowlisted
+  actions through POAV with fresh approval for risky effects and instant stop; and
+  a native Android companion with scoped pairing, voice/chat, deterministic device
+  commands and a separately activated accessibility Pilot. Everything is off by
+  default; voice identity is a personalization hint, never authority; no paid API,
+  mandatory model download or startup regression. XL, three independently
+  shippable streams (voice T03-T08, desktop Pilot T09-T14, Android T15-T24).
+- Skipped stages: none recorded
+- Log:
+  - 2026-12-30: a full SDD draft (spec, ux-flows, SAD with 5 ADRs and §6 runtime
+    flows, data model with staged migration, OpenAPI contract, screens, threat
+    model, 26 tasks in `tasks.json`, test plan) was committed on branch
+    `docs/nelson-voice-pilot-android-sdd` (20b0c2b4e9) by an agent working through
+    the GitHub connector. Its `validation.md` marks it draft: no clarify pass,
+    lint, local checkout, tests or independent review. Not on `main`, no PR.
+  - 2026-12-30: branch `feat/nelson-voice-pilot-android-foundation` adds isolated,
+    unvalidated primitives on top of the SDD (Pilot protocol, speaker scoring,
+    operation receipts, unit tests); not on `main`, no PR.
+  - 2026-12-31: added to the backlog. Stays `Idea` until the SDD is reviewed,
+    run through `clarify` and lands on `main`.
