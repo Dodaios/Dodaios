@@ -185,3 +185,19 @@ async def test_literal_scope_overrides_context_and_accepts_spaces(tmp_path):
     second = await guard.activate("two", "s2", folder, prompt)
     assert not guard.blocked(second)
     assert second.claim.paths == ("src", "a folder/file.txt", "README.rst")
+
+
+async def test_excluded_files_are_not_claimed_and_survive_shared_boundaries(tmp_path):
+    folder = str(tmp_path)
+    first = await guard.activate(
+        "one", "s1", folder, "Fix src/logic.py.\nDo not modify: auth/keys.py, config.toml"
+    )
+    assert first.claim.paths == ("src/logic.py",)
+    assert first.excluded == ("auth/keys.py", "config.toml")
+    other = await guard.activate(
+        "two", "s2", folder, "Owned paths: auth/\nDo not modify: `auth/read only.py`"
+    )
+    assert not guard.blocked(other)
+    assert other.claim.paths == ("auth",)
+    assert set(other.excluded) == {"src/logic.py", "auth/read only.py"}
+    assert "auth/read only.py" in guard.boundaries("edit", other)

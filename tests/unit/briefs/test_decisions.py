@@ -83,6 +83,7 @@ def test_kit_matches_topics_and_directories_without_crossing_path_boundaries(pro
     assert build("Check upload", "See sync/client.py").decisions == (rule,)
     assert build("Investigate Redis performance").decisions == (rule,)
     assert build("Use Redis in sync2/client.py").decisions == ()
+    assert build("Use Redis in sync2/client.py.\nDo not modify: sync/client.py").decisions == ()
     assert build("Edit ui/src/ReminderRail.tsx").decisions == ()
     assert not build("Check upload", "Use Redis in sync/client.py").conflicts
     matching = build(r"Use Redis in sync\client.py")

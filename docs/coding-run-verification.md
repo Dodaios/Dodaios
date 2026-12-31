@@ -9,8 +9,10 @@ about it. It always runs, on every install; there is no switch. Code:
 
 A fresh installation holds the lead's delegated coding jobs until they have
 a verdict. If a worker disables a test or leaves a check failing, the app can
-send a correction to that same thread automatically. A stored policy can
-still leave a job unheld. Direct work in an interactive thread or terminal
+send a correction to that same thread automatically. Each correction is
+another worker turn and can consume its usual quota or incur its normal cost.
+`review_paid` controls the separate reviewer. A stored policy can still leave
+a job unheld. Direct work in an interactive thread or terminal
 does not enter this loop. See [policy selection](rsi-policy-selector.md).
 
 ```toml
@@ -137,7 +139,9 @@ Statuses: `clean`, `findings` (only ambiguous ones), `violations`,
 ## Parallel orders
 
 Before sending a local coding order, the app claims the paths its brief names
-in memory. An explicit `Owned paths` line takes precedence. A second new
+in memory. An explicit `Owned paths:` line takes precedence. Files listed
+only on a `Do not modify:` line are excluded from scope and pre-start risk
+matching. Reported edits to them count toward the drift warning. A second new
 thread for that repository tries to start in a clean linked checkout, even
 with the default settings and even for disjoint assignments. It starts at
 the **local HEAD**, so it misses uncommitted changes. This automatic path

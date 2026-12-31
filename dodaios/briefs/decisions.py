@@ -287,10 +287,12 @@ def lookup(
         return (), ()
     if not active:
         return (), ()
-    text = request[:8000]
+    from dodaios.orchestrator.verification.scope_guard import assignment_text
+
+    text = assignment_text(request[:8000])
     orders = [(part, cmd) for part in _CLAUSE.split(text) if (cmd := _command(part))]
     prefix = str(folder).replace("\\", "/").rstrip("/") + "/"
-    marked = (text + "\n" + context[:4000]).replace("\\", "/")
+    marked = (text + "\n" + assignment_text(context[:4000])).replace("\\", "/")
     names, explicit = _scope(marked.replace(prefix, "") if prefix != "/" else marked)
     topics = _topics(text)
     matches = []

@@ -113,6 +113,7 @@ def test_identical_retry_respects_new_and_superseded_decisions(
     "Review auth/login.py for stale tokens.",
     "Update docs/security.md and tests/test_auth.py.",
     "Fix src/label.ts without touching auth/login.py.",
+    "Fix src/logic.py.\nDo not modify: auth/keys.py, config.toml",
     "Patch sync/client.py without refactoring it.",
     "Add a retry to the uploader.",
     "Fix src/api/a.py src/ui/b.ts src/core/c.rs so that all use UTC.",

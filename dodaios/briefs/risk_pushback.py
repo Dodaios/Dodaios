@@ -32,7 +32,9 @@ _VAGUE = re.compile(
 
 
 def targets(task: str, folder: str = "") -> tuple[str, ...]:
-    text = task.replace("\\", "/")
+    from dodaios.orchestrator.verification.scope_guard import assignment_text
+
+    text = assignment_text(task).replace("\\", "/")
     root = folder.replace("\\", "/").rstrip("/")
     if root:
         text = text.replace(root + "/", "./")

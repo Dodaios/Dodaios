@@ -27,6 +27,12 @@ _TOKEN = re.compile(
     r'''[`"']([\w./\\:+@ -]{1,500})[`"']|(?<![\w./\\:])@?((?:[a-zA-Z]:)?[\w./\\+-]+)'''
 )
 _OWNED = re.compile(r"(?im)^[ \t]*owned paths[ \t]*:[ \t]*(.+)$")
+_EXCLUDED = re.compile(r"(?im)^[ \t]*do not modify[ \t]*:[ \t]*(.+)$")
+
+
+def assignment_text(text: str) -> str:
+    """Files named only on an exclusion line are neither targets nor claims."""
+    return _EXCLUDED.sub("", text)
 
 
 def normalize_path(raw: str, folder: str) -> str:
@@ -56,7 +62,7 @@ def normalize_path(raw: str, folder: str) -> str:
 def _paths(prompt: str, folder: Path, root: Path) -> tuple[str, ...]:
     # Strip the literal project prefix before tokenizing unquoted absolute paths
     # (including project folders with spaces). This also handles Windows separators.
-    text = prompt.replace("\\", "/")
+    text = assignment_text(prompt).replace("\\", "/")
     if folder.parent != folder:
         text = text.replace(folder.as_posix() + "/", "./")
     explicit = _OWNED.findall(text)
@@ -167,6 +173,16 @@ def _resolve(claim: ScopeClaim, others: list[ScopeClaim]) -> OverlapResolution:
     return OverlapResolution(claim, not shared, paths if shared else (), overlaps, warning)
 
 
+def _excluded_paths(prompt: str, folder: str, project: str) -> tuple[str, ...]:
+    lines = _EXCLUDED.findall(prompt)
+    if not lines:
+        return ()
+    root, cwd = Path(project), Path(folder)
+    if not cwd.is_relative_to(root):
+        return ()
+    return _paths("Owned paths: " + " ".join(lines), cwd, root)
+
+
 async def activate(
     run_id: str, session_id: str, folder: str, prompt: str, *,
     owned: tuple[str, ...] | None = None,
@@ -188,6 +204,9 @@ async def activate(
     resolution = _resolve(claim, earlier)
     if blocked(resolution):
         release(run_id)
+    elif excluded := _excluded_paths(prompt, folder, claim.folder):
+        boundaries = tuple(dict.fromkeys((*resolution.excluded, *excluded)))
+        return replace(resolution, excluded=boundaries)
     return resolution
 
 
