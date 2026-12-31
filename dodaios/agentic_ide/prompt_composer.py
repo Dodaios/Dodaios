@@ -742,6 +742,32 @@ async def _read_context(
     return await asyncio.to_thread(index.render_map, instruction), {}
 
 
+def _writer_inputs(folder: str, instruction: str, said: str) -> tuple[bool, str, str, str]:
+    """Read the evidence, preferences and terms for this order on one worker."""
+    from dodaios.briefs import engineering, settings
+
+    detailed = settings.current().check != "off" and bool(engineering.depth(instruction))
+    evidence = engineering.evidence(folder, instruction) if detailed else ""
+    return detailed, evidence, _brief_wishes(), _field_of_work(said)
+
+
+@dataclass(slots=True)
+class _WriterContext:
+    """All attempts on one brief use the same inputs, including a parallel rescue."""
+
+    files: asyncio.Task[tuple[str, dict[str, str]]]
+    inputs: asyncio.Task[tuple[bool, str, str, str]] | None = None
+
+    async def read(self, folder: str, instruction: str, said: str) -> tuple[bool, str, str, str]:
+        # Create it only after a writer is available. Register before yielding
+        # so a concurrent attempt cannot start a second repository lookup.
+        if self.inputs is None:
+            self.inputs = asyncio.create_task(
+                asyncio.to_thread(_writer_inputs, folder, instruction, said)
+            )
+        return await self.inputs
+
+
 async def _compose_once(
     *,
     brain,  # noqa: ANN001 - Brain, avoid an import cycle
@@ -752,7 +778,7 @@ async def _compose_once(
     agent_display: str,
     candidates: list[str],
     kind: str,
-    context,  # noqa: ANN001 - Awaitable[tuple[str, dict[str, str]]]
+    context: _WriterContext,
     notify: Callable[[str, str], None],
     attachments: list,
     conversation: Sequence[tuple[str, str]],
@@ -760,14 +786,12 @@ async def _compose_once(
 ) -> str:
     """Wait for the file material, then make the one writing call.
 
-    ``context`` arrives as an awaitable rather than as finished data so the
-    reading can already be running while the caller resolves the writer — and
-    so the wait for it still sits inside ``COMPOSE_TIMEOUT_S``, which a value
-    computed before the timeout was armed would not.
+    The caller starts ``context.files`` while resolving the writer. Waiting for
+    the file material still counts toward ``COMPOSE_TIMEOUT_S``.
     """
     from . import prompt_blueprint as blueprint
 
-    packed = await context
+    packed = await context.files
     tree, outlines = packed if isinstance(packed[0], str) else ("", packed[0])
     if not isinstance(outlines, dict):
         outlines = {}
@@ -785,13 +809,11 @@ async def _compose_once(
         ),
     )
 
-    from dodaios.briefs import engineering, settings
     from dodaios.briefs.repo_reader import safe_text
 
-    detailed = settings.current().check != "off" and bool(engineering.depth(base_instruction))
-    evidence = ""
-    if detailed:
-        evidence = await asyncio.to_thread(engineering.evidence, session.folder, base_instruction)
+    detailed, evidence, wishes, field_of_work = await context.read(
+        getattr(session, "folder", ""), base_instruction, said
+    )
     return await _llm_compose(
         brain=brain,
         system_prompt=blueprint.system_prompt(kind, detailed=detailed),
@@ -811,8 +833,8 @@ async def _compose_once(
             attachments=attachments,
             conversation=conversation,
             tree=tree,
-            wishes=await asyncio.to_thread(_brief_wishes),
-            field_of_work=await asyncio.to_thread(_field_of_work, said),
+            wishes=wishes,
+            field_of_work=field_of_work,
         )),
         on_first_delta=lambda: notify(
             STAGE_DRAFTING,
@@ -1114,6 +1136,7 @@ async def _compose_after_start(
 
     # The tree is in-memory (the walk already ran when the folder opened).
     context_task = asyncio.create_task(_read_context(session, subject))
+    writer_context = _WriterContext(context_task)
 
     try:
         writer, writer_source = (
@@ -1186,7 +1209,7 @@ async def _compose_after_start(
                     agent_display=agent_display,
                     candidates=candidates,
                     kind=kind,
-                    context=context_task,
+                    context=writer_context,
                     notify=notify,
                     attachments=attached,
                     conversation=spoken_before,

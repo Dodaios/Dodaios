@@ -40,6 +40,10 @@ publish about their own models:
 
 ## Before the brief is written
 
+If a second writer helps with a slow spoken brief, both writers use the same
+project evidence, preferences and terms. The composer reads these once for
+the order, off the event loop. A new order gets a fresh reading.
+
 When the writer wants facts from the repository first, it can optionally ask for
 them: `delegate` with `options.prepare`, the target and what the person wants as
 the task. Nothing is sent. The answer, the *brief kit*, returns high-signal facts
