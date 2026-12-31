@@ -26,9 +26,15 @@ def eligible(
     ):
         return False
     ci = evidence.Evidence(str(found.get("landing")), str(found.get("checks")))
+    # Git reports forward slashes even when the checkout uses Windows separators.
+    folder = scan.get("folder")
+    if not isinstance(folder, str) or not folder:
+        return False
+    scanned = Path(folder)
     return bool(
         ci.local_eligible and scan.get("status") in (gates.CLEAN, gates.FINDINGS)
-        and scan.get("files") and scan.get("tree_id") and scan.get("folder") == context.folder
+        and scan.get("files") and scan.get("tree_id")
+        and scanned.is_absolute() and scanned == Path(context.folder)
     )
 
 

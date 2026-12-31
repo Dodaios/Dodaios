@@ -7,13 +7,20 @@ import sys
 import sysconfig
 import time
 from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import pytest
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from dodaios.orchestrator.verification import driver, evidence, local_checks, verdict
+from dodaios.orchestrator.verification import (
+    driver,
+    evidence,
+    local_checks,
+    local_evidence,
+    verdict,
+)
+from dodaios.orchestrator.verification.run_context import RunContext
 from dodaios.orchestrator.verification.store import ENDED, VerificationStore
 from tests.fakes.canary_repository import git
 
@@ -39,6 +46,25 @@ def test_only_absent_checks_make_local_fallback_eligible():
     for status in ("running", "passing", "failing"):
         assert not evidence.Evidence("pushed", status).local_eligible
     assert not evidence.Evidence("pr_closed", "none").local_eligible
+
+
+@pytest.mark.parametrize(("paths", "checkout", "scanned", "expected"), [
+    (PureWindowsPath, r"D:\Work\Cache", "D:/Work/Cache", True),
+    (PureWindowsPath, r"\\server\share\Cache", "//server/share/Cache", True),
+    (PureWindowsPath, r"D:\Work\Cache", "E:/Work/Cache", False),
+    (PureWindowsPath, r"D:\Work\Cache", "D:/Work/Cache-2", False),
+    (PurePosixPath, "/work/Cache", "/work/Cache", True),
+    (PurePosixPath, "/work/Cache", "/work/cache", False),
+    (PurePosixPath, "/work/Cache", r"/work\Cache", False),
+    (PurePosixPath, "/work/Cache", None, False),
+])
+def test_git_must_have_scanned_the_same_checkout(monkeypatch, paths, checkout, scanned, expected):
+    monkeypatch.setattr(local_evidence, "Path", paths)
+    context = RunContext("lead", checkout, commands=("pytest",), trusted=True)
+    scan = {"status": "clean", "tree_id": "tree", "files": 1, "folder": scanned}
+    found = {"checks": "none", "landing": "none"}
+    decision = driver.Decision(driver.CLOSE, verdict=driver.UNVERIFIED)
+    assert local_evidence.eligible(context, scan, found, decision) is expected
 
 
 def test_never_run_scripts_or_untrusted_tests(repo: Path):
