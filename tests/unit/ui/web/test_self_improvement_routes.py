@@ -333,7 +333,7 @@ def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_
 
     from dodaios.orchestrator.verification.store import VerificationStore
     from dodaios.rsi import trainer
-    from dodaios.rsi.policy import ACTIVE, DEFAULT, Policy, PolicyStore
+    from dodaios.rsi.policy import ACTIVE, DEFAULT, Policy, PolicyStore, target_for
     from dodaios.self_change import Surface
     from tests.unit.rsi import test_replay_and_trainer as loop
 
@@ -348,6 +348,13 @@ def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_
     http = TestClient(app)
     hold = Policy(hold=True)
     try:
+        # A fresh cell already holds. This trial belongs to a stored observing cell.
+        assert policies.policy(loop.CELL, ACTIVE) is None
+        assert DEFAULT == hold
+        target = target_for(loop.CELL, ACTIVE)
+        original = '{ "p_max": 2, "evidence_wait_s": 2700, "domain_block": "" }\n'
+        assert Policy.from_text(original) == loop.OBSERVING
+        policies.write(target, original)
         loop._factory_cell(runs, passing=50, withheld=15)
         assert learner.consider(loop.CELL) == f"candidate {hold.id} on trial"
 
@@ -369,7 +376,7 @@ def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_
                 verdict="verified" if i < 60 else "failed",
             )
             if i < 42:
-                loop.record(runs, outputs=[{}], started_ms=later)
+                loop.record(runs, policy=loop.OBSERVING, outputs=[{}], started_ms=later)
             else:
                 loop._withheld(runs, started_ms=later)
         assert learner.consider(loop.CELL) == "trial ended: accept"
@@ -401,12 +408,13 @@ def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_
         assert admitted["arms"]["reference"]["pass"] == pytest.approx(42 / 65)
         assert admitted["reason"].startswith("branch A")
 
-        # Take back: the cell runs under the factory policy again, nothing held.
+        # Restore the exact old bytes, including whitespace and the absent hold field.
         undone = http.post(f"/api/self-improvement/changes/{row['id']}/undo")
         assert undone.status_code == 200 and undone.json()["reverted"] == [row["id"]]
-        assert policies.policy(loop.CELL, ACTIVE) is None
+        assert policies.read(target) == original
+        assert policies.policy(loop.CELL, ACTIVE) == loop.OBSERVING
         assert http.get("/api/self-improvement").json()["stack"] == []
-        assert DEFAULT.hold is False
+        assert DEFAULT.hold is True
     finally:
         runs.close()
         policies.close()

@@ -339,7 +339,7 @@ async def test_without_a_holding_policy_or_coding_work_nothing_is_held(enforcing
     gate = delegation_wait.DelegationWait(handle(events))
     gate.add(DelegatedWork("society:e1", "Nova", lambda: None))
     await gate.emit(make_event("assistant_text", {"turn_id": "t", "text": "Asked Nova."}))
-    # The run of this job is judged, but its policy (the factory one) does not hold it.
+    # This recorder holds job_1 only. Its judgment of job_2 need not delay the reply.
     gate.add(DelegatedWork("coding-thread:job_2", "Codex", lambda: None))
     await gate.emit(make_event("assistant_text", {"turn_id": "t", "text": "Asked Codex."}))
     rec.set_recorder(None)
