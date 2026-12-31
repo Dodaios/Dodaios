@@ -139,19 +139,20 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-008 · Preserve bypass mode when failover switches to Devin
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: SDD done
+- Slug: limit-resume-provider-picker
 - Added: 2026-12-30
-- Updated: 2026-12-30
-- PR: none
+- Updated: 2026-12-31
+- PR: #172
 - Idea: When a provider quota is exhausted and the owner chooses to switch to Devin,
   the replacement session starts in Code mode even though Bypass mode was selected.
   Fix the failover handoff so the selected permission mode survives the provider
   switch, and add regression tests for the exhausted-quota → choose Devin → resume
   path so this does not happen again.
-- Skipped stages: none
+- Skipped stages: clarify (route quick, XS), ux-flows (no UI), sequences (extends the existing provider-switch handoff), data-model (no schema change), api (no API change), screens (no UI)
 - Log:
   - 2026-12-30: added.
+  - 2026-12-31: implemented inside the existing `limit-resume-provider-picker` SDD artifacts by extending AC-10, mapping and persisting the selected permission mode before failover continuation, and adding regression coverage; PR #172 merged with the owner's explicit waiver of unavailable fork CI/CD. `Implemented` still requires restart and live confirmation.
 
 ## BL-009 · Reduce false-positive person detections
 
