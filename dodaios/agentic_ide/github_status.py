@@ -32,8 +32,9 @@ from dodaios.agentic_ide.session_branches import (
     PaneBranchRecord,
     named_pull_requests,
     ranked_branches,
+    shared_evidence,
 )
-from dodaios.agentic_ide.session_pull_requests import OpenedPullRequest
+from dodaios.agentic_ide.session_pull_requests import Mention, OpenedPullRequest
 
 _QUERY = """
 query($owner: String!, $name: String!, $branch: String!, $ref: String!, $prIds: [ID!]!) {
@@ -999,6 +1000,21 @@ def _persist_verified_prs(record: PaneBranchRecord, listed: list[BranchStatus]) 
         _tolerant(record.on_prs, None, "saving verified pull requests")(verified)
 
 
+def _session_views(
+    records: list[PaneBranchRecord],
+) -> tuple[list[list[PaneBranch]], list[list[Mention]]]:
+    rank = _tolerant(ranked_branches, [], "reading a pane's branches")
+    mentions = _tolerant(named_pull_requests, [], "reading a pane's pull requests")
+
+    def read(record: PaneBranchRecord) -> tuple[list[PaneBranch], list[Mention]]:
+        # A growing record must not give two answers inside the same response.
+        with shared_evidence(record):
+            return rank(record), mentions(record)
+
+    panes = _each(read, records)
+    return [branches for branches, _ in panes], [names for _, names in panes]
+
+
 def statuses(
     records: list[PaneBranchRecord] | dict[str, str], *, live_ttl: float = _LIVE_TTL
 ) -> dict[str, dict[str, Any] | None]:
@@ -1015,8 +1031,7 @@ def statuses(
     # Every step asks git or GitHub once per pane or branch and waits for the
     # answer. Asked one after another, a workspace with eight branches took
     # ten seconds; side by side it takes about as long as the slowest answer.
-    ranked = _each(_tolerant(ranked_branches, [], "reading a pane's branches"), records)
-    named = _each(_tolerant(named_pull_requests, [], "reading a pane's pull requests"), records)
+    ranked, named = _session_views(records)
     saved_by_pane = [_load_saved_prs(record) for record in records]
     keys = list(
         dict.fromkeys(
