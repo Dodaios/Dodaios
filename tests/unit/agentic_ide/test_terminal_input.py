@@ -12,6 +12,7 @@ from dodaios.agentic_ide.terminal_input import (
     TerminalQueryWatch,
     classify_terminal_input,
     is_newline_chord_only,
+    is_pointer_noise_only,
     is_terminal_report_only,
 )
 
@@ -158,6 +159,26 @@ def test_text_followed_by_enter_is_an_edit_and_a_submission() -> None:
 def test_a_cursor_position_report_still_reaches_the_agent() -> None:
     """Only the two replies the backend produces itself are dropped."""
     assert is_terminal_report_only("\x1b[12;40R") is False
+
+
+def test_pointer_noise_only_accepts_mouse_and_focus_frames() -> None:
+    assert is_pointer_noise_only("\x1b[<0;10;5M") is True  # sgr press
+    assert is_pointer_noise_only("\x1b[<0;10;5m") is True  # sgr release
+    assert is_pointer_noise_only("\x1b[<64;3;4M\x1b[<65;3;4M") is True  # wheel ticks
+    assert is_pointer_noise_only("\x1b[M !!") is True  # legacy x10
+    assert is_pointer_noise_only("\x1b[I") is True
+    assert is_pointer_noise_only("\x1b[O") is True
+    assert is_pointer_noise_only("\x1b[I\x1b[<0;1;1M") is True  # focus then mouse
+
+
+def test_pointer_noise_only_rejects_empty_and_typed_input() -> None:
+    assert is_pointer_noise_only("") is False
+    assert is_pointer_noise_only("a") is False
+    assert is_pointer_noise_only("\r") is False
+    assert is_pointer_noise_only("\x1b[A") is False  # arrow key
+    assert is_pointer_noise_only("\x1b[<0;10;5Mx") is False
+    assert is_pointer_noise_only("x\x1b[I") is False
+    assert is_pointer_noise_only("x\x1b[<0;10;5M\x1b[Oy") is False
 
 
 # --------------------------------------------------------------------------- #
