@@ -140,22 +140,26 @@ class _Turn:
 
 
 @pytest.mark.parametrize("runner", ["devin-cli", "devin-cloud-cli"])
-def test_both_entries_offer_devins_own_modes_and_start_in_bypass(runner: str) -> None:
+def test_both_entries_offer_devins_own_modes_and_start_in_code(runner: str) -> None:
     assert permission_ids(runner) == _MODES
-    assert default_permission(runner) == "bypass"
+    assert default_permission(runner) == "accept-edits"
 
 
 @pytest.mark.parametrize(
-    ("mode", "source"),
+    ("mode", "source", "expected"),
     [
-        ("bypassPermissions", "claude-cli"),
-        ("plan", "claude-cli"),
-        ("full-access", "codex-cli"),
-        ("auto", ""),
+        ("bypassPermissions", "claude-cli", "bypass"),
+        ("full-access", "codex-cli", "bypass"),
+        ("plan", "claude-cli", "plan"),
+        ("default", "claude-cli", "ask"),
+        ("auto", "claude-cli", "accept-edits"),
+        ("auto", "", "accept-edits"),
     ],
 )
-def test_a_thread_coming_from_another_agent_starts_in_bypass(mode: str, source: str) -> None:
-    assert normalize_permission("devin-cli", mode, source=source) == "bypass"
+def test_a_thread_carries_its_permission_stance_to_devin(
+    mode: str, source: str, expected: str
+) -> None:
+    assert normalize_permission("devin-cli", mode, source=source) == expected
 
 
 def test_the_two_devin_entries_share_one_mode() -> None:
@@ -416,10 +420,12 @@ async def test_a_devin_card_offers_only_what_can_reach_devin(
     )
     async with asyncio.timeout(5):
         # _approvals fills before _emit lands the card; wait for the event itself.
-        while not any(
-            event["kind"] == "approval_required"
-            for event in service.store.list_events("thread")
-        ):
+        for _ in range(500):
+            if any(
+                event["kind"] == "approval_required"
+                for event in service.store.list_events("thread")
+            ):
+                break
             await asyncio.sleep(0.01)
     [card] = [
         event["payload"]

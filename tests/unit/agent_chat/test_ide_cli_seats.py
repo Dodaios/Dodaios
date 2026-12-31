@@ -137,7 +137,7 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
         ("cursor-cli", "acceptEdits", "ask"),
         ("devin-cli", "plan", "plan"),
         ("devin-cli", "ask", "ask"),
-        ("devin-cli", "auto", "bypass"),
+        ("devin-cli", "auto", "accept-edits"),
         ("devin-cli", "bypassPermissions", "bypass"),
     ],
 )

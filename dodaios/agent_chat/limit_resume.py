@@ -468,7 +468,7 @@ def _card_parts(
             {
                 "runner": "",
                 "provider": (picker_block or {}).get("spent_provider") or "",
-                "model": model,
+                "model": str((picker_block or {}).get("model") or ""),
                 "model_label": model_label,
                 "provider_label": provider_label,
                 "billing": "included",
@@ -743,12 +743,22 @@ async def _reseat(
     vendor_session, held_account = await asyncio.to_thread(
         store.switch_conversation, session_id, provider, account_id or None
     )
+    from dodaios.agent_chat.mid_thread_switch import carried_permissions
+    from dodaios.agent_chat.service import resolve_runner, session_runner
+
+    permission, build = carried_permissions(
+        session,
+        session_runner(session),
+        resolve_runner(provider, surface=session.surface, account_id=held_account or account_id),
+    )
     existing_cli_title = str(getattr(session, "cli_title", "") or "")
     update_kwargs: dict[str, Any] = {
         "provider": provider,
         "model": model,
         "vendor_session": vendor_session,
         "account_id": held_account or account_id,
+        "permission_mode": permission,
+        "build_mode": build,
     }
     if not vendor_session and existing_cli_title:
         update_kwargs["cli_title"] = existing_cli_title
@@ -761,6 +771,8 @@ async def _reseat(
                 "provider": provider,
                 "model": model,
                 "account_id": held_account or account_id,
+                "permission_mode": permission,
+                "build_mode": build,
             },
         ),
     )
@@ -893,10 +905,14 @@ async def answer_decision(
         await _resolve("stop")
         return {"ok": True, "decision": "stop"}
     if kind == rty.DECISION_RETRY:
-        return await _answer_retry(service, store, session_id, pending_id, pending, _resolve, _retire_and_rearm)
+        return await _answer_retry(
+            service, store, session_id, pending_id, pending, _resolve, _retire_and_rearm
+        )
     if kind != "switch":
         return {"ok": False, "reason": "bad_decision"}
-    return await _answer_switch(service, session_id, pending_id, decision, _resolve, _retire_and_rearm)
+    return await _answer_switch(
+        service, session_id, pending_id, decision, _resolve, _retire_and_rearm
+    )
 
 
 async def _answer_retry(

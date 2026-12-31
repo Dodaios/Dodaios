@@ -110,6 +110,14 @@ def _card(svc: AgentChatService) -> dict[str, Any]:
     raise AssertionError("no question_required event")
 
 
+def test_other_account_option_keeps_the_spent_model() -> None:
+    _spec, options = limit_resume._card_parts(  # noqa: SLF001
+        "en", "Provider", "Model", None, [],
+        {"spent_provider": "claude-api", "model": "m", "other_account": {"account_id": "other"}},
+    )
+    assert options[2]["model"] == "m"
+
+
 async def test_a_usage_limit_arms_a_waiting_resume_and_shows_the_card(chat) -> None:
     svc, _settle = chat
     await _finish(svc)
@@ -280,6 +288,81 @@ async def test_a_cross_provider_pick_moves_the_whole_seat(
     assert session.provider == "openai-codex" and session.model == "gpt-5.6-sol"
     # The old CLI's vendor session never leaks into the new seat.
     assert session.vendor_session == ""
+
+
+async def test_exhausted_bypass_thread_keeps_bypass_when_resumed_on_devin(
+    chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, _settle = chat
+    monkeypatch.setattr("dodaios.agent_chat.service._claude_cli_installed", lambda: True)
+    svc.store.update_session(SESSION, permission_mode="bypassPermissions")
+    monkeypatch.setattr(
+        limit_resume,
+        "_alternatives",
+        lambda *a, **k: [
+            {
+                "runner": "devin-cli",
+                "provider": "devin",
+                "model": "default",
+                "model_label": "Default",
+                "provider_label": "Devin",
+                "billing": "included",
+            }
+        ],
+    )
+    await _finish(svc)
+    row = svc.store.waiting_pending_resume(SESSION)
+    assert row is not None
+    assert row["options"][2]["provider"] == "devin"
+    seen: list[str] = []
+
+    async def send(session_id: str, text: str, **kwargs: Any) -> str:
+        session = svc.store.get_session(session_id)
+        assert session is not None
+        seen.append(session.permission_mode)
+        return "turn-9"
+
+    svc.send = send  # type: ignore[method-assign]
+    await apply_answer(svc, SESSION, row, [QuestionAnswer("Devin", 2, "person")])
+    for _ in range(100):
+        if seen:
+            break
+        await asyncio.sleep(0.01)
+    assert seen == ["bypass"]
+
+
+async def test_picker_switch_to_devin_keeps_selected_bypass(
+    chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, _settle = chat
+    monkeypatch.setattr("dodaios.agent_chat.service._claude_cli_installed", lambda: True)
+    svc.store.update_session(SESSION, permission_mode="bypassPermissions")
+    await _finish(svc)
+    row = svc.store.waiting_pending_resume(SESSION)
+    assert row is not None
+
+    async def preview(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"ok": True, "account_id": "", "models": [{"id": "default"}]}
+
+    monkeypatch.setattr(limit_resume, "preview_decision", preview)
+    seen: list[str] = []
+
+    async def send(session_id: str, text: str, **kwargs: Any) -> str:
+        session = svc.store.get_session(session_id)
+        assert session is not None
+        seen.append(session.permission_mode)
+        return "turn-9"
+
+    svc.send = send  # type: ignore[method-assign]
+    result = await limit_resume.answer_decision(
+        svc, SESSION, row["id"], {"kind": "switch", "provider": "devin", "model": "default"}
+    )
+    assert result["ok"] is True
+    for _ in range(100):
+        if seen:
+            break
+        await asyncio.sleep(0.01)
+    assert seen == ["bypass"]
 
 
 async def test_the_scheduler_fires_a_background_result_turn(

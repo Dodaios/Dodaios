@@ -202,6 +202,9 @@ only used after the person taps it (limit-auto-resume AC-09 still holds).
 **When** the conversation continues there
 **Then** the chosen account receives the conversation so far under the same continuity rules a
 manual provider or account switch uses, and the timeline notes the move and chosen account.
+The selected permission mode is mapped to the target runner's ladder and persisted before the
+continuation. Where the target offers equivalent modes, Bypass stays Bypass, while Plan and Ask
+do not become Code.
 
 ### AC-11 (US-01, US-05) — cross-context: another device or an older client
 **Given** the card is open for the person and for a remote viewer, or shown by a client that does

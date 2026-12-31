@@ -245,7 +245,6 @@ _DEVIN: Final[tuple[PermissionMode, ...]] = (
     ),
 )
 
-_DEVIN_RUNNERS: Final[frozenset[str]] = frozenset({"devin-cli", "devin-cloud-cli"})
 _API: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "ask",
@@ -502,10 +501,6 @@ def normalize_permission(runner: str, mode: str | None, source: str = "") -> str
     ids = permission_ids(runner)
     if not picked:
         return default_permission(runner)
-    if runner in _DEVIN_RUNNERS:
-        # A mode from another agent never carries over: Devin folds to its default.
-        kept = picked in ids and (not source or source in _DEVIN_RUNNERS)
-        return picked if kept else default_permission(runner)
     origin = source if source and source != runner else ""
     if picked in ids and (not origin or _stance(origin, picked) == _stance(runner, picked)):
         return picked
