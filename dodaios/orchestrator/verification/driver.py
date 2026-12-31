@@ -118,7 +118,7 @@ def _signature(kind: str, parts: list[str]) -> str:
 
 def _review_signature(findings: list[dict[str, Any]]) -> str:
     """A rephrased objection at the same line or the same issue moved by an edit is a repeat."""
-    parts = []
+    parts: list[str] = []
     for finding in findings:
         path = finding.get("file")
         problem = " ".join(str(finding.get("problem") or "").casefold().split())
