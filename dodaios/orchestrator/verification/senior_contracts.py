@@ -143,6 +143,7 @@ class SeniorHandoffSummary:
     ci_failing: tuple[str, ...] = ()
     reason_code: str = ""
     outcome: str = ""
+    reviewed_lines: tuple[str, ...] = ()
 
 
 def notice(

@@ -169,6 +169,7 @@ async def test_conflict_then_day_one_gate_returns_a_checked_repair(lead: Lead):
     assert card["run_id"] == job and card["verdict"] == "local_verified", card
     assert card["decision_refs"] == [decision["id"]]
     assert card["review_status"] == "approve"
+    assert card["reviewed_lines"] == ["cache.py:2"]
     assert card["outcome"] == "A missing cache key now returns None."
     assert set(card["paths"]) == {"cache.py", cache_project.TEST}
     [sent] = card["interventions"]

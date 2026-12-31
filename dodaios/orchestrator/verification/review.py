@@ -117,6 +117,7 @@ class Review:
     findings: list[dict[str, Any]] = field(default_factory=list)
     seat: str = ""
     other_family: bool = False
+    reason_code: str = ""
 
     def to_detail(self) -> dict[str, Any]:
         return asdict(self)
@@ -328,15 +329,25 @@ def parse(text: str, diff: str, *, truncated: bool = False) -> Review:
     checked = index.checked(data.get("checked"))[:_FINDINGS_KEPT]
     findings = index.findings(data.get("findings"), _FINDINGS_KEPT)
     if verdict == APPROVE and (truncated or len(diff) > _DIFF_MAX or index.incomplete):
-        return Review(NONE, "the reviewer could not see the complete diff")
+        return Review(
+            NONE, "the reviewer could not see the complete diff", reason_code="review_partial",
+        )
     if verdict == APPROVE and checked and not data.get("findings"):
         return Review(APPROVE, reason, checked=checked)
     if verdict == OBJECT and findings:
         return Review(OBJECT, reason, checked=checked, findings=findings)
     if verdict == APPROVE:
-        return Review(NONE, "the reviewer approved without naming what it read in the diff")
+        if checked:
+            return Review(NONE, "the reviewer's approval contradicts its findings")
+        return Review(
+            NONE, "the reviewer approved without naming what it read in the diff",
+            reason_code="review_ungrounded",
+        )
     if verdict == OBJECT:
-        return Review(NONE, "the reviewer objected without a finding the diff shows")
+        return Review(
+            NONE, "the reviewer objected without a finding the diff shows",
+            reason_code="review_ungrounded",
+        )
     if verdict == "unverified":
         return Review(NONE, reason or "the reviewer lacked enough evidence")
     return Review(NONE, "the reviewer's answer could not be read")
@@ -504,7 +515,10 @@ async def run(
 ) -> Review:
     """One review of one output. Never raises: a failure is a review that proves nothing."""
     if seat is None:
-        return Review(NONE, "no eligible subscription, local model or permitted API seat")
+        return Review(
+            NONE, "no eligible subscription, local model or permitted API seat",
+            reason_code="review_no_seat",
+        )
     if not diff.strip():
         return Review(NONE, "there was no change to review", seat=seat.provider)
     try:
@@ -516,7 +530,10 @@ async def run(
         found = await asyncio.to_thread(parse, answer, diff, truncated=truncated)
     except _Unavailable as exc:
         log.info("Review skipped for %s (%s)", seat.provider, exc)
-        return Review(NONE, str(exc), seat=seat.provider, other_family=seat.other_family)
+        return Review(
+            NONE, str(exc), seat=seat.provider, other_family=seat.other_family,
+            reason_code="review_no_seat",
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed review proves nothing; the run says so

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from dodaios.brain.lead_doctrine import LEAD_DOCTRINE, LEAD_DOCTRINE_MAX_CHARS
-from dodaios.orchestrator.verification import recorder, self_checks
+from dodaios.orchestrator.verification import recorder, review, self_checks
 from dodaios.orchestrator.verification.handoff_summary import build, interventions
 from dodaios.orchestrator.verification.senior_contracts import (
     IntentFinding,
@@ -38,6 +38,52 @@ def test_doctrine_calls_for_the_card_inside_its_original_budget():
     assert len(LEAD_DOCTRINE) <= LEAD_DOCTRINE_MAX_CHARS == 2800
     assert "Changed · Caught & Verified · Needs your call" in LEAD_DOCTRINE
     assert "Push back once" in LEAD_DOCTRINE
+
+
+def test_review_trace_keeps_only_citations_from_the_last_reviewed_output():
+    diff = "--- a/calc.py\n+++ b/calc.py\n@@ -1 +1 @@\n-old\n+new\n"
+    approved = review.parse(json.dumps({
+        "verdict": "approve", "checked": ["calc.py:1", "calc.py:9", "calc.py:1"],
+    }), diff)
+    steps = [
+        _step("review", verdict="approve", checked=["previous.py:2"]),
+        _step("gates", 1, **SCAN), _step("review", 1, **approved.to_detail()),
+    ]
+    card = build(dict(RUN, iteration=1, verdict="unverified"), steps)
+    assert card.reviewed_lines == ("calc.py:1",)
+    assert card.verdict == "unverified"
+    unsupported = review.parse(json.dumps({
+        "verdict": "object", "findings": [{"file": "calc.py", "line": 8, "problem": "invented"}],
+    }), diff)
+    steps[-1] = _step("review", 1, **unsupported.to_detail())
+    card = build(dict(RUN, iteration=1, verdict="unverified"), steps)
+    assert card.reason_code == "review_ungrounded"
+    assert not card.reviewed_lines and not card.findings
+
+
+@pytest.mark.parametrize(("item", "expected"), [
+    (_step("review_skipped", reason_code="review_limit"), "review_limit"),
+    (_step("review_skipped", reason_code="review_restart"), "review_restart"),
+    (_step("review", verdict="none", reason_code="review_partial"), "review_partial"),
+    (_step("review", verdict="none", reason_code="unexpected"), "review_unavailable"),
+    (_step("review", verdict="none"), "review_unavailable"),
+    (_step("local_checks", checks=[asdict(replace(LOCAL, status="timeout", exit_code=None))]),
+     "local_timeout"),
+    (_step("local_checks", checks=[asdict(replace(LOCAL, status="error", exit_code=None))]),
+     "local_inconclusive"),
+])
+def test_incomplete_proof_names_the_actual_obstacle(item, expected):
+    card = build(dict(RUN, verdict="unverified"), [_step("gates", **SCAN), item])
+    assert card.reason_code == expected
+
+
+async def test_no_eligible_reviewer_is_visible_even_when_ci_passed():
+    result = await review.run(None, brief="change", diff="+a", findings=[])
+    card = build(dict(RUN, verdict="unverified"), [
+        _step("gates", **SCAN), _step("evidence", checks="passing"),
+        _step("review", **result.to_detail()),
+    ])
+    assert card.verdict == "unverified" and card.reason_code == "review_no_seat"
 
 
 def test_verified_requires_a_clean_committed_output_and_current_ci():

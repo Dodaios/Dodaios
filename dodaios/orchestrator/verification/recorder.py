@@ -1006,9 +1006,13 @@ class RunRecorder:
         run_id, output = run.run_id, run.iteration
         self.store.update_run(run_id, heartbeat_ms=now)
         if reason := decision.detail.get("review_skipped"):
+            restarted = row.get("boot_id") != self._boot_id
             self.store.add_step(
                 run_id, output, "review_skipped", status=review.NONE,
-                detail={"reason": reason}, ts_ms=now,
+                detail={
+                    "reason": reason,
+                    "reason_code": "review_restart" if restarted else "review_limit",
+                }, ts_ms=now,
             )
         if decision.action == driver.FOLLOW_UP and not holding:
             self._withheld(

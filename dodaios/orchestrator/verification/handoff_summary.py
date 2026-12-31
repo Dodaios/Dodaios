@@ -225,6 +225,30 @@ def _decisions(steps: list[Row]) -> tuple[ProjectDecision, ...]:
     )
 
 
+def _review_issue(output: dict[str, Row]) -> str:
+    """Only trusted, stable codes travel to the translated card."""
+    detail = output.get("review", {})
+    if "review_skipped" in output:
+        detail = output["review_skipped"]
+    elif detail.get("verdict") != "none":
+        return ""
+    code = str(detail.get("reason_code") or "")
+    if code in {
+        "review_limit", "review_restart", "review_no_seat", "review_partial", "review_ungrounded",
+    }:
+        return code
+    return "review_unavailable"
+
+
+def _reviewed_lines(output: dict[str, Row]) -> tuple[str, ...]:
+    """The parser has already discarded every reference outside the visible patch."""
+    detail = output.get("review", {})
+    checked = detail.get("checked")
+    if detail.get("verdict") != "approve" or not isinstance(checked, list):
+        return ()
+    return tuple(dict.fromkeys(ref for ref in checked if isinstance(ref, str)))
+
+
 def _reason_code(run: Row, verdict: str, output: dict[str, Row]) -> str:
     """The UI translates facts, never parsing human-readable verdict text."""
     if verdict not in (driver.FAILED, driver.UNVERIFIED):
@@ -240,16 +264,20 @@ def _reason_code(run: Row, verdict: str, output: dict[str, Row]) -> str:
     checks = output.get("evidence", {}).get("checks")
     if checks == evidence.FAILING:
         return "ci_failed"
-    if any(c.status == "failed" for c in _checks(output)):
-        return "local_failed"
+    local = {c.status for c in _checks(output)}
+    for check_status, code in (
+        ("failed", "local_failed"), ("timeout", "local_timeout"), ("error", "local_inconclusive"),
+    ):
+        if check_status in local:
+            return code
     if _objections(output):
         return "review_objected"
     if scan.get("truncated"):
         return "incomplete_diff"
     if status == gates.FINDINGS:
         return "scan_findings"
-    if output.get("review", {}).get("verdict") == "none" or "review_skipped" in output:
-        return "review_unavailable"
+    if issue := _review_issue(output):
+        return issue
     if checks == evidence.RUNNING:
         return "ci_running"
     if checks == evidence.PASSING and not scan.get("committed"):
@@ -319,4 +347,5 @@ def build(run: Row, steps: list[Row]) -> SeniorHandoffSummary:
         decision_question=_question(run, verdict),
         ci_failing=tuple(output.get("evidence", {}).get("failing") or []),
         reason_code=_reason_code(run, verdict, output),
+        reviewed_lines=_reviewed_lines(output),
     )

@@ -100,7 +100,8 @@ async def test_invented_line_gives_an_unverified_card_with_no_retry(lead, monkey
     await lead.dispatch([fix])
     card = await lead.notice("senior_handoff")
     await lead.rig.settle()
-    assert card["verdict"] == "unverified" and card["reason_code"] == "review_unavailable"
+    assert card["verdict"] == "unverified" and card["reason_code"] == "review_ungrounded"
+    assert card["reviewed_lines"] == []
     assert card["local_checks"][0]["status"] == "passed"
     assert len(lead.rig.service.prompts) == 1
     assert not card["findings"] and not card["interventions"]

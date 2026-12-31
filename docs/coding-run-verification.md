@@ -305,7 +305,10 @@ The recorder publishes `follow_up_sent` only after a confirmed send. The
 `senior_handoff` gives **Changed** (attributable paths and commit when
 available), **Caught & Verified** (decisions, actual retries and observed
 checks) and **Needs your call** (remaining risk or a question). The trace
-summarizes the diff and relevant decisions. A retry alone proves no fix.
+summarizes the diff, the paths each decision covers and the lines cited by
+an approving reviewer on the final output. When verification is incomplete,
+the card distinguishes a local timeout, a review limit, a restart, no
+eligible reviewer and unsupported citations. A retry alone proves no fix.
 When available, a short quote from the final worker answer appears under
 **Changed**, attributed to the worker. Only the recorded checks establish
 the verdict. If the recorder is unavailable, the lead reports that there
