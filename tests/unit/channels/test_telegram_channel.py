@@ -7,6 +7,7 @@ we test with mock update/bot objects and manual instantiation.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -339,6 +340,46 @@ async def test_on_msg_inserts_inbox_and_inflight() -> None:
     assert msg.content == "Hallo Jarvis"
     assert msg.metadata["telegram_chat_id"] == 100
     assert ch._inflight.get(msg.trace_id) == 100  # noqa: SLF001
+
+
+_PORTUGUESE_WITH_EMOJI = "Olá, ação 🙂"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ensure_ascii", [True, False], ids=["escaped", "raw-utf8"])
+async def test_update_bytes_keep_accents_and_emoji_on_the_inbound_path(
+    ensure_ascii: bool,
+) -> None:
+    """The Bot API's UTF-8 bytes, parsed by the library, reach the inbox unchanged."""
+    pytest.importorskip("telegram")
+    from telegram import Update
+    from telegram.request import BaseRequest
+
+    update = {
+        "update_id": 1,
+        "message": {
+            "message_id": 7,
+            "date": int(time.time()),
+            "chat": {"id": 100, "type": "private"},
+            "from": {"id": 100, "is_bot": False, "first_name": "O", "language_code": "pt-br"},
+            "text": _PORTUGUESE_WITH_EMOJI,
+        },
+    }
+    wire = json.dumps(update, ensure_ascii=ensure_ascii).encode("utf-8")
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+
+    parsed = Update.de_json(BaseRequest.parse_json_payload(wire), None)
+    await ch._on_telegram_msg(parsed, _ctx=None)  # noqa: SLF001
+
+    msg = ch._inbox.get_nowait()  # noqa: SLF001
+    assert msg.content == _PORTUGUESE_WITH_EMOJI
+
+
+@pytest.mark.asyncio
+async def test_reply_keeps_accents_and_emoji_on_the_outbound_path() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+    await ch._send_text(100, _PORTUGUESE_WITH_EMOJI, language="pt")  # noqa: SLF001
+    assert ch._app.bot.send_message.call_args.kwargs["text"] == _PORTUGUESE_WITH_EMOJI  # noqa: SLF001
 
 
 @pytest.mark.asyncio
