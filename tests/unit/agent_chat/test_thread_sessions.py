@@ -10,6 +10,7 @@ from dodaios.agent_chat import runner_cli, thread_sessions
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.turn_errors import runner_label
 from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web import agent_chat_routes
 
@@ -484,7 +485,8 @@ def test_clean_vendor_session():
     assert thread_sessions.clean_vendor_session("claude-cli", f" {UUID} ") == UUID
     assert thread_sessions.clean_vendor_session("codex-cli", f" {UUID} ") == UUID
     assert thread_sessions.clean_vendor_session("anything", "  ") == ""
-    with pytest.raises(ValueError, match="Claude Code and Codex"):
+    with pytest.raises(ValueError, match="existing session is supported for") as exc:
         thread_sessions.clean_vendor_session("gemini-cli", UUID)
+    assert f"{runner_label('claude-cli')} and {runner_label('codex-cli')}" in str(exc.value)
     with pytest.raises(ValueError, match="not a valid session id"):
         thread_sessions.clean_vendor_session("claude-cli", "not-a-uuid")
