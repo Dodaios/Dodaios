@@ -22,6 +22,7 @@ from dodaios.core.turn_language import (
     detect_conversation_language,
     detect_language_request,
     detect_text_language,
+    normalize_any_language_tag,
     normalize_language_tag,
     resolve_conversation_language,
     resolve_output_language,
@@ -54,6 +55,28 @@ from dodaios.core.turn_language import (
 )
 def test_normalize_language_tag(tag: str | None, expected: str) -> None:
     assert normalize_language_tag(tag) == expected
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("turkish", "tr"),
+        ("Turkish", "tr"),
+        ("tr-TR", "tr"),
+        ("tr_TR", "tr"),
+        ("tur", "tr"),
+        ("jpn", "ja"),
+        ("english", "en"),
+        ("de-AT", "de"),
+        ("português", "pt"),
+        ("klingon", "unknown"),
+        ("", "unknown"),
+        ("unknown", "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_normalize_any_language_tag(tag: str | None, expected: str) -> None:
+    assert normalize_any_language_tag(tag) == expected
 
 
 # ---------------------------------------------------------------------------
