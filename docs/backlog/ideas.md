@@ -156,20 +156,31 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-009 · Reduce false-positive person detections
 
-- Status: Idea
-- Slug: (set at specify)
+- Status: Implemented
+- Slug: none (work lives in the smart-home repository)
 - Added: 2026-12-31
 - Updated: 2026-12-31
-- PR: none
+- PR: GVRO2/smart-home#45
 - Idea: Improve camera person identification so trash and other non-human objects
   are not recorded as people. The owner's 2026-12-31 garage-camera screenshot of
   the "People who passed" view shows repeated cards labeled "Person" for stationary
   trash or objects, polluting the people history. Tighten the detector/tracker or
   add a confirmation/filtering stage, and cover the failure with regression tests
   or golden samples so these objects are not labeled as people again.
-- Skipped stages: none
+- Skipped stages: every SDD stage, by the owner's decision: the change is Frigate
+  configuration and a regression test in the smart-home repository, with no Dodaios
+  code. This is an owner override, not the N/A rule of the size matrix.
 - Log:
   - 2026-12-31: added from the owner's garage-camera screenshot and report.
+  - 2026-12-31: all 201 garage `person` events were labelled (193 real, 1 undecidable,
+    7 false). Frigate now rejects thin and oversized `person` boxes on `garagem`
+    (`min_ratio: 0.18`, `max_area: 380000`), which removes 4 of the 7 false events
+    and no real person; a golden test pins it. Live since 14:41 and merged to the
+    smart-home `main` as GVRO2/smart-home#45 with the owner's CI waiver (smart-home
+    Actions jobs are not started for billing). Closed as `Implemented` by the owner
+    after checking it, skipping the SDD backbone. Left to the owner, outside this
+    item: pruning the leaf in front of the camera, and a night check with trash and
+    the dog.
 
 ## BL-010 · Nelson voice identity, incremental Pilot and native Android companion
 
