@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,12 +15,13 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
-from dodaios.agent_chat import limit_resume
+from dodaios.agent_chat import limit_resume, model_fallback, runner_cli, service
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.model_fallback import LimitSignal, Spent, exhausted_error, iso_utc
 from dodaios.agent_chat.runner_cli.drive import _Outcome
 from dodaios.agent_chat.runner_cli.turn import _limit_fields
 from dodaios.agent_chat.thread_state import ThreadStates
+from dodaios.agentic_ide import seat_switch
 from dodaios.core.bus import EventBus
 from dodaios.safety import stop_hold
 from dodaios.tasks.runner import TaskRunner
@@ -26,6 +29,7 @@ from dodaios.tasks.scheduler import TaskScheduler
 from dodaios.tasks.store import TaskStore
 from dodaios.ui.web.agent_chat_routes.queue import LimitResumeChange, change_limit_resume
 from tests.unit.agent_chat.send_rig import Rig
+from tests.unit.agent_chat.test_ide_cli_seats import _fake_cli
 
 
 class World:
@@ -115,6 +119,58 @@ def limited(seconds: float = 3600.0) -> str:
     return f"Usage limit reached. It resets at {iso_utc(time.time() + seconds)}."
 
 
+async def test_codex_clock_only_limit_resumes_once_after_restart(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # #2816, with the real turn driver and a scripted process instead of a login.
+    refusal = (
+        "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), "
+        "visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:57 PM."
+    )
+    now = datetime(2026, 12, 31, 20).timestamp()
+    due = datetime(2026, 12, 31, 21, 57).timestamp() + limit_resume.GRACE_S
+    thread_id = "0199d1f0-5a3e-7c21-9b1f-2f4f5f0c7a11"
+    resumes: list[str | None] = []
+
+    def plan(*, resume: str | None, **kwargs: Any) -> runner_cli.CliPlan:
+        resumes.append(resume)
+        lines = [
+            {"type": "thread.started", "thread_id": thread_id},
+            {"type": "turn.failed", "error": {"message": refusal}}
+            if not resume
+            else {"type": "turn.completed", "usage": {}},
+        ]
+        env = {**os.environ, "CODEX_HOME": str(tmp_path / "empty")}
+        return runner_cli.CliPlan(_fake_cli(lines, int(not resume)), env, None, "codex", resume)
+
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(limit_resume, "enabled", lambda: True)
+    monkeypatch.setattr(seat_switch, "ensure_watch", lambda: None)
+    monkeypatch.setattr(seat_switch, "_cached_usage", lambda platform: {})
+    monkeypatch.setattr(model_fallback, "_LIMITED", {})
+    monkeypatch.setattr(runner_cli, "_account_env", lambda *args, **kw: dict(os.environ))
+    monkeypatch.setattr(runner_cli, "read_codex_models", lambda **kw: [{"id": "m"}])
+    monkeypatch.setattr(runner_cli, "_LATE_TITLE_RECHECK_S", 0)
+    monkeypatch.setattr(service, "run_cli_turn", runner_cli.run_cli_turn)
+    monkeypatch.setitem(runner_cli._PLANNERS, "codex-cli", plan)
+    world.thread = world.rig.session(provider="openai-codex")
+    world.sid = world.thread.session_id
+    await world.say()
+    assert world.steps() == ["scheduled"] and world.due() == [due - now]
+    world.restart_scheduler()
+    scheduler = world.state.task_scheduler
+    await scheduler.hydrate()
+    await scheduler._drain_due_tasks(int((due - 1) * 1e9))
+    assert resumes == [None]
+    now = due
+    await world.reset_comes()
+    await scheduler._drain_due_tasks(int((due + 1) * 1e9))
+    assert world.steps() == ["scheduled", "started"] and world.due() == []
+    assert resumes == [None, thread_id]
+    finished = world.svc.store.list_events_of(world.sid, ("turn_finished",))
+    assert [row["payload"]["status"] for row in finished] == ["error", "done"]
+
+
 async def test_the_person_asks_and_the_thread_goes_on_at_the_reset(world: World) -> None:
     world.outcomes = [(limited(), True)]
     turn = await world.say()
@@ -149,6 +205,21 @@ async def test_a_message_refused_outright_is_sent_again_with_its_author(world: W
     assert limit_resume.CONTINUE_PROMPT not in world.prompts()[1]
     messages = world.svc.store.list_events_of(world.sid, ("user_message",))
     assert messages[1]["payload"]["author"] == author  # whoever follows the thread still does
+
+
+async def test_the_clis_own_error_text_is_not_progress(world: World) -> None:
+    async def refused(call: Any) -> None:
+        body = {"turn_id": call.handle.turn_id, "text": limited(), "from_error": True}
+        await call.handle.emit(make_event("assistant_text", body))
+        await world._run(call)
+
+    world.rig.on_run = refused
+    world.outcomes = [(limited(), False)]
+    await world.ask("schedule", await world.say("build the page"))
+    world.rig.on_run = world._run
+    await world.reset_comes()
+    assert "build the page" in world.prompts()[1]
+    assert limit_resume.CONTINUE_PROMPT not in world.prompts()[1]
 
 
 async def test_calling_it_off_leaves_the_thread_stopped_and_it_can_be_asked_again(
@@ -272,3 +343,20 @@ def test_the_limit_on_a_finished_turn_names_the_first_reset() -> None:
     # What a tool printed is not the agent's own limit.
     quoted = _Outcome("error", "usage limit reached", {}, None, None, None, tool_error=True)
     assert _limit_fields(quoted) == {"usage_limit": None}
+
+
+def test_a_display_clock_never_shortens_a_structured_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2026, 12, 31, 20).timestamp()
+    monkeypatch.setattr(model_fallback, "time", SimpleNamespace(time=lambda: now))
+    exact = datetime(2026, 12, 31, 21, 57, 55).timestamp()
+    signal = LimitSignal(usage_limit=True, resets_at=exact)
+    text = "You've hit your usage limit. Try again at 9:57 PM."
+    assert limit_resume.usage_limit(text, signal) == {"resets_at": exact}
+    summary = exhausted_error([Spent("a", "A", exact), Spent("b", "B", exact + 3600)])
+    assert limit_resume.usage_limit(summary, signal) == {"resets_at": exact}
+
+
+def test_a_malformed_clock_cannot_break_a_failed_turn() -> None:
+    assert limit_resume.usage_limit("You've hit your limit · resets 12:99 pm") == {
+        "resets_at": None
+    }

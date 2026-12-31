@@ -167,7 +167,9 @@ async def _continue_on_next_seat(
     Once per turn; with no other seat left the refusal stands.
     """
     pair = _SEAT_CONVERSATIONS.get(runner)
-    limit_hit = bool(outcome.limit and outcome.limit.usage_limit) or _is_usage_limit(outcome.error)
+    limit_hit = bool(outcome.limit and outcome.limit.usage_limit) or (
+        not outcome.tool_error and _is_usage_limit(outcome.error)
+    )
     if pair is None or not limit_hit:
         return outcome
     platform = pair[0]

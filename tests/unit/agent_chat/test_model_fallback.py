@@ -155,6 +155,79 @@ def test_clock_resets_name_the_next_such_time() -> None:
     assert at is not None and 0 < at - RESET <= 86400
 
 
+@pytest.mark.parametrize(
+    ("error", "delay"),
+    [
+        ({"type": "provider.free-limit", "retryAfterMs": 21_486_000}, 21_486),
+        (
+            {
+                "type": "provider.quota",
+                "response": {
+                    "body": json.dumps(
+                        {
+                            "error": {
+                                "type": "usage_limit_reached",
+                                "resets_at": RESET,
+                                "detail": "private",
+                            }
+                        }
+                    )
+                },
+            },
+            RESET - NOW,
+        ),
+    ],
+)
+def test_opencode_2_quota_deadlines_do_not_copy_the_response(
+    error: dict[str, Any], delay: int
+) -> None:
+    state = runner_cli._OpenCodeState(turn_id="t")
+    err = {**error, "status": 429, "message": "Free usage limit reached."}
+    runner_cli.translate_opencode_line({"type": "error", "error": err}, state)
+    assert state.error == err["message"]
+    assert state.limit and state.limit.usage_limit and state.limit.resets_at == NOW + delay
+    assert "private" not in repr(state.limit)
+    runner_cli.translate_opencode_line({"type": "text", "part": {"text": "OK"}}, state)
+    assert state.limit is None and state.status == "done"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"status": 402},
+        {"type": "provider.rate-limit"},
+        {"retryAfterMs": -1},
+        {"retryAfterMs": True},
+        {"retryAfterMs": 10**20},
+        {"retryAfterMs": None, "response": {"body": "not JSON"}},
+    ],
+)
+def test_opencode_only_uses_a_bounded_delay_for_an_actual_quota(fields: dict[str, Any]) -> None:
+    state = runner_cli._OpenCodeState(turn_id="t")
+    err = {"type": "provider.quota", "status": 429, "retryAfterMs": 60000, **fields}
+    runner_cli.translate_opencode_line({"type": "error", "error": err}, state)
+    assert state.limit is None or state.limit.resets_at is None
+
+
+def test_opencode_weekly_limit_prefers_the_explicit_iso_instant() -> None:
+    text = (
+        "You've hit your weekly limit · resets 9pm (Europe/Paris) "
+        "Resets at 2026-11-02T20:00:00.000Z."
+    )
+    assert mf.parse_reset(text, now=1793619480) == 1793649600
+
+
+@pytest.mark.parametrize(
+    "value", [True, float("inf"), pytest.param(10**400, id="overflow"), -1, "invalid"]
+)
+def test_malformed_stream_resets_do_not_arm_a_retry(value: Any) -> None:
+    signal = mf.LimitSignal()
+    mf.limit_from_codex_error(
+        signal, {"type": "usage_limit_reached", "resets_at": value, "resets_in_seconds": value}
+    )
+    assert signal.usage_limit and signal.resets_at is None
+
+
 # ------------------------------------------------------------- the chain
 
 
