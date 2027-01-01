@@ -11,6 +11,8 @@ versioning per [SemVer](https://semver.org/).
 
 ### Added
 
+- Open a coding chat beside a file, Grid or another chat. Use the panel button just left of the terminal button and choose a conversation from the current project. Your regular chat history stays visible on the left (#2824).
+- The File tab and Folder now highlight code while the editor loads. The preview and editor use the same local TextMate grammars and light or dark colors (#2823).
 - Start a voice conversation in a coding thread when the agent and subscription support it. Supported agents can also open or list the thread in their own apps (#2776).
 - Find agent skills alongside slash commands. Use `$ship` to review a pull request with separate code, security, privacy and approval roles. Turn merging off for a read-only review (#2731).
 - See installed agent versions, available plan details and existing sign-ins during setup. Open a sample project for a first coding task and get guidance when offline (#2807, #2808).
@@ -30,6 +32,9 @@ versioning per [SemVer](https://semver.org/).
 
 ### Fixed
 
+- After editing a file, click the selected terminal tab to type in the same shell again. Clicking the empty tab strip or padding also returns focus to that shell (#2825).
+- The integrated terminal stays visible below the full-size editor. It follows the active workspace, keeps shell tabs open across layout changes and takes keyboard input without triggering grid shortcuts (#2822).
+- Interrupted coding tasks now use the provider’s reset time when scheduling a retry. Output from a tool no longer triggers an unintended subscription switch (#2821).
 - Fresh installs can build the call indicators and Folio rules on case-insensitive file systems, including the default macOS configuration.
 - A failed macOS Keychain write no longer appears as a saved key (#2799).
 - Folio keeps charter refusals visible after reopening, drops obsolete evidence from the capability map and shows what a merge changed. The learning book lists each guide once and orders entries by time (#2394, #2400, #2426, #2429).
