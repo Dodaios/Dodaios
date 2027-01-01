@@ -55,6 +55,7 @@ def test_a_linked_media_file_is_served_for_inline_play(tmp_path: Path) -> None:
         for params in (
             {"path": str(clip)},
             {"path": "clip.mp4", "cwd": str(folder)},
+            *([{"path": "/" + clip.as_posix()}] if clip.drive else []),
         ):
             res = client.get("/api/agent-chat/local-media", params=params)
             assert res.status_code == 200, params

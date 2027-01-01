@@ -744,6 +744,8 @@ def chat_link_path(raw: str) -> str | None:
         text = converted
     if text.startswith("\\\\") or text.startswith("//"):
         return None
+    if re.match(r"^/[A-Za-z]:[\\/]", text):
+        return text[1:]
     if text.startswith("~/") or text.startswith("~\\"):
         return text
     if re.match(r"^[A-Za-z]:[\\/]", text):
@@ -1084,7 +1086,9 @@ def _resolve_chat_target(
     native = chat_link_path(raw)
     if native is not None:
         target = _granted(native, roots)
-        return _find_in_user_folders(Path(native).name) if target is None and roots is None else target
+        if target is None and roots is None:
+            return _find_in_user_folders(Path(native).name)
+        return target
     if cwd:
         target = _existing_in_cwd(raw, cwd, roots)
         if target is not None:
