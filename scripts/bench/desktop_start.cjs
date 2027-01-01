@@ -157,7 +157,7 @@ function post(port, route, body = {}) {
 // seeded one has project folders nobody connected yet, so the sidebar would
 // list none of its coding threads. Finish the set-up and connect the folders
 // once per profile, so a start is measured as a person's start is.
-async function finishSetUp(root, opts) {
+async function finishSetUp(root, opts, run) {
   const port = await freePort();
   const backend = startBackend(root, port, opts.python);
   try {
@@ -178,6 +178,7 @@ async function finishSetUp(root, opts) {
       const status = await post(port, "/api/chat-library/projects", { path: folder, name });
       if (status < 200 || status >= 300) throw new Error(`Connecting ${name} answered ${status}`);
     }
+    if (run) await run(port);
   } finally {
     await stopBackend(backend);
   }
@@ -323,7 +324,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+module.exports = { finishSetUp, playwright };
+
+if (require.main === module) main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

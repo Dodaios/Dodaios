@@ -8,12 +8,14 @@ import {
   FRESH_PREFETCH_MS,
   invalidateFileCache,
   isInsideFolderPath,
+  loadFileEditor,
   loadGitDiffCached,
   loadTextFileCached,
   peekCachedDiff,
   peekCachedGrant,
   peekCachedTextFile,
   prefetchSideFile,
+  preparedFileEditor,
   resolveGrantedPathCached,
   seedCachedTextFile,
   workspaceRelativePath,
@@ -35,25 +37,9 @@ import { useSideFileWorkspace } from "./sideFileWorkspace";
 import type { SavedFile } from "./FileEditor";
 
 // The editor engine is several megabytes: it loads lazily (and prewarms on hover/idle).
-const loadFileEditor = () => import("./FileEditor");
-const FileEditor = lazy(loadFileEditor);
+const LazyFileEditor = lazy(loadFileEditor);
 
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  py: "python", pyi: "python", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx",
-  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", json: "json", jsonc: "json",
-  yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", xml: "xml", svg: "xml",
-  html: "html", htm: "html", css: "css", rs: "rust", go: "go", java: "java", c: "c", h: "c",
-  cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", cs: "csharp", kt: "kotlin", swift: "swift",
-  sql: "sql", md: "markdown", markdown: "markdown", sh: "bash", bash: "bash", zsh: "bash",
-  ps1: "powershell", psm1: "powershell", diff: "diff", patch: "diff",
-};
-
-/** The highlighter's language for a file name; "" reads it as plain text. */
-export function fileLanguage(path: string): string {
-  const name = path.split(/[\\/]/).pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? "" : "";
-}
+export { fileLanguage } from "@/components/agentic/editor/fileLanguage";
 
 type Loaded =
   | { state: "loading" }
@@ -159,6 +145,8 @@ function peekCachedSideResult(
  * streaming so files appear immediately instead of waiting on git.
  */
 export function FileTab() {
+  // Keep this component type stable once mounted, including across tab changes.
+  const [FileEditor] = useState(() => preparedFileEditor ?? LazyFileEditor);
   const t = useT();
   const file = useSideFileStore((state) => state.file);
   const nonce = useSideFileStore((state) => state.nonce);
@@ -499,7 +487,7 @@ export function FileTab() {
       {persistentEditor && (
         <div className={cn("h-full w-full", !showLiveEditor && "hidden")}>
           <Suspense fallback={
-            <QuickFileView text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
+            <QuickFileView path={persistentEditor.path} text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
               line={activeEditTarget?.line ?? file.line} label={t("ide_side_panel.file.loading")} />
           }>
             <FileEditor

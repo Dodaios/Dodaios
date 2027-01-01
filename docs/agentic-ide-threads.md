@@ -273,7 +273,9 @@ marks the pull request ready or merges it.
   (`config.py · L3134`). Two named files with the same name get the parent
   folder that tells them apart (`memory.py · society`). The path as written
   shows on hover. A click opens a file in the side panel's File tab at that
-  line, marked and in view. A folder opens there too, as a list of its
+  line, marked and in view. Code opens with [syntax highlighting](code-editor.md#syntax-highlighting)
+  even when the File tab is showing its initial preview.
+  A folder opens there too, as a list of its
   entries, and each entry opens the same way.
   A relative path that is not in the thread's folder as written is looked
   for in the project: the one file or folder whose path ends in it (agents

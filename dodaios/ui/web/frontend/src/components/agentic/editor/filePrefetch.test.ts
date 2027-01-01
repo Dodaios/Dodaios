@@ -7,6 +7,7 @@ import {
   fetchHeadTextCached,
   startEditorReads,
   loadTextFileCached,
+  openingText,
   peekCachedTextFile,
   seedCachedTextFile,
   tryFilePrefetch,
@@ -38,6 +39,19 @@ describe("filePrefetch", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("previews only a pending or fresh read for the same workspace, without starting a read", async () => {
+    expect(openingText("w", "a.c")).toBeUndefined();
+    fetchMock.mockResolvedValueOnce(Response.json(sampleText("hello")));
+    const pending = loadTextFileCached("w", "a.c");
+    expect(openingText("w", "a.c")).toBe(pending);
+    expect(openingText("other", "a.c")).toBeUndefined();
+    await pending;
+    expect((await openingText("w", "a.c"))?.text).toBe("hello");
+    peekCachedTextFile("w", "a.c")!.fetchedAt = 0;
+    expect(openingText("w", "a.c")).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("keeps a slow hover response from replacing a newer disk read", async () => {

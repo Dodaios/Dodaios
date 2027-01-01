@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { Plus } from "lucide-react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
+import { useEditorLanguage } from "@/components/agentic/editor/editorLanguage";
 import { languageFor } from "@/components/agentic/editor/editorModels";
 import { seedCachedTextFile } from "@/components/agentic/editor/filePrefetch";
 import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "@/components/agentic/editor/monacoRuntime";
@@ -200,6 +201,8 @@ export default function FileEditor({
   };
 }) {
   const t = useT();
+  const languageReady = useEditorLanguage(languageFor(path));
+  const [preparing, setPreparing] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diffDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
@@ -335,19 +338,32 @@ export default function FileEditor({
     };
   }, []);
 
-  // Swap the active file's model synchronously before paint (0.2 ms) and force-tokenize visible lines.
+  // Never attach a model until its tokenizer can run synchronously.
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
+    const detach = () => {
+      contentListenerRef.current?.dispose();
+      activeEntryRef.current = null;
+      editor.setModel(null);
+    };
+    if (!languageReady) return detach();
     const entry = getOrSyncSideModel(workspaceId, path, text, version, encoding, eol);
-    activeEntryRef.current = entry;
     const { model } = entry;
-
-    const targetLine = line && line > 0 ? Math.min(line, model.getLineCount()) : (diffOverlay?.firstChangedLine ?? 1);
-    forceTokenizeVisible(model, targetLine);
+    const targetLine = line && line > 0 ? line : (diffOverlay?.firstChangedLine ?? 1);
+    const cancel = forceTokenizeVisible(model, targetLine, () => setPreparing(false));
+    if (cancel) {
+      detach();
+      setPreparing(true);
+      return cancel;
+    }
+    activeEntryRef.current = entry;
+    setPreparing(false);
 
     const switchedModel = editor.getModel() !== model;
     if (switchedModel) {
+      // A hidden tab reports zero width until the next ResizeObserver callback.
+      if (editor.getLayoutInfo().width !== host.current?.clientWidth) editor.layout();
       editor.setModel(model);
       setHoverGutter(null);
       setCommentRange(null);
@@ -367,25 +383,28 @@ export default function FileEditor({
     contentListenerRef.current = model.onDidChangeContent(track);
 
     const fileScrollKey = `${workspaceId}\0${path}\0${line ?? ""}`;
+    const resetTarget = !line && scrolledFileKeyRef.current !== null && !scrolledFileKeyRef.current.endsWith("\0diff");
     if (line && line > 0 && (switchedModel || scrolledFileKeyRef.current !== fileScrollKey)) {
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
-      editor.revealLineInCenter(target);
+      editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
       scrolledFileKeyRef.current = fileScrollKey;
-    } else if (switchedModel && diffOverlay?.firstChangedLine) {
+    } else if ((switchedModel || resetTarget) && diffOverlay?.firstChangedLine) {
       const target = Math.min(model.getLineCount(), Math.max(1, diffOverlay.firstChangedLine));
       editor.setPosition({ lineNumber: target, column: 1 });
-      editor.revealLineInCenter(target);
+      editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
       scrolledFileKeyRef.current = `${workspaceId}\0${path}\0diff`;
-    } else if (switchedModel) {
-      editor.setScrollTop(0);
+    } else if (switchedModel || resetTarget) {
+      scrolledFileKeyRef.current = null;
+      editor.setScrollTop(0, monaco.editor.ScrollType.Immediate);
       editor.setPosition({ lineNumber: 1, column: 1 });
     }
+    if (resetTarget || (line && line > 0) || (switchedModel && targetLine > 1)) editor.render(true);
     if (focusSeq) {
       editor.focus();
       requestAnimationFrame(() => editorRef.current?.focus());
     }
-  }, [workspaceId, path, text, version, encoding, eol, line]);
+  }, [workspaceId, path, text, version, encoding, eol, line, languageReady, preparing]);
 
   // Paint inline green added lines and red deleted-line zones before the first frame paints.
   useLayoutEffect(() => {
@@ -470,10 +489,10 @@ export default function FileEditor({
       const target = Math.min(maxLine, Math.max(1, diffOverlay.firstChangedLine));
       forceTokenizeVisible(model, target);
       editor.setPosition({ lineNumber: target, column: 1 });
-      editor.revealLineInCenter(target);
+      editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
       scrolledFileKeyRef.current = diffScrollKey;
     }
-  }, [workspaceId, path, diffOverlay, line]);
+  }, [workspaceId, path, diffOverlay, line, languageReady, preparing]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -483,16 +502,19 @@ export default function FileEditor({
       const target = Math.min(line, model.getLineCount());
       forceTokenizeVisible(model, target);
       editor.setPosition({ lineNumber: target, column: 1 });
-      editor.revealLineInCenter(target);
+      editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
     }
     editor.focus();
     requestAnimationFrame(() => editorRef.current?.focus());
-  }, [focusSeq, line]);
+  }, [focusSeq, line, languageReady, preparing]);
 
   const showBar = dirty || status !== "idle";
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="side-file-editor">
-      {showBar && (
+    <div className="flex h-full min-h-0 flex-col" data-testid="side-file-editor" aria-busy={!languageReady || preparing}>
+      {(!languageReady || preparing) && (
+        <span role="status" className="p-3 text-sm text-muted-foreground">{t("ide_side_panel.file.loading")}</span>
+      )}
+      {languageReady && !preparing && showBar && (
         <div
           role="status"
           data-testid="side-file-editor-bar"
