@@ -279,12 +279,18 @@ def editor_profile(root: Path) -> None:
     project.mkdir(parents=True)
     files = {
         "greeting.ts": (
-            "// Welcome a reader\nexport function greet(name: string) {\n"
+            "// Welcome a reader\nconst count = 42;\nexport function greet(name: string) {\n"
             "  /* A message\n     across lines */\n  return `Hello ${name}`;\n}\n"
         ),
         "hello.py": '# Report a total\ndef total(value=42):\n    return f"Total {value}"\n',
         "plain.unknown": "plain text\n",
-        "large.ts": "/* A note\n" + "Inside a comment\n" * 49_998 + "*/\n",
+        "large.ts": (
+            "/* A note\n"
+            + "Inside a comment\n" * 24_998
+            + "Target line 25000\n"
+            + "Inside a comment\n" * 24_999
+            + "*/\n"
+        ),
     }
     for name, text in files.items():
         (project / name).write_text(text, encoding="utf-8")

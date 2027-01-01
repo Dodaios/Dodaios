@@ -2,7 +2,8 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } 
 
 import { useThemeValue } from "@/hooks/useTheme";
 import { previewLanguage } from "@/components/agentic/editor/fileLanguage";
-import { prepareGrammar, preparedGrammar, previewTokens } from "@/components/agentic/editor/textMate";
+import { prepareGrammar, preparedGrammar } from "@/components/agentic/editor/syntaxAssets";
+import { previewTokens } from "@/components/agentic/editor/textMate";
 import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { extractEditorDiff } from "./editHunks";
 

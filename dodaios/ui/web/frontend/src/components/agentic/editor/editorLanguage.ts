@@ -2,7 +2,8 @@ import { useLayoutEffect, useReducer } from "react";
 import * as monaco from "monaco-editor/editor/editor.api";
 import { jsonDefaults } from "monaco-editor/languages/features/json/register";
 import { INITIAL, type StateStack } from "shiki/textmate";
-import { prepareGrammar, tokenize } from "./textMate";
+import { prepareGrammar } from "./syntaxAssets";
+import { tokenize } from "./textMate";
 
 const ready = new Set(["plaintext"]);
 const pending = new Map<string, Promise<void>>();

@@ -383,21 +383,23 @@ export default function FileEditor({
     contentListenerRef.current = model.onDidChangeContent(track);
 
     const fileScrollKey = `${workspaceId}\0${path}\0${line ?? ""}`;
+    const resetTarget = !line && scrolledFileKeyRef.current !== null && !scrolledFileKeyRef.current.endsWith("\0diff");
     if (line && line > 0 && (switchedModel || scrolledFileKeyRef.current !== fileScrollKey)) {
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
       scrolledFileKeyRef.current = fileScrollKey;
-    } else if (switchedModel && diffOverlay?.firstChangedLine) {
+    } else if ((switchedModel || resetTarget) && diffOverlay?.firstChangedLine) {
       const target = Math.min(model.getLineCount(), Math.max(1, diffOverlay.firstChangedLine));
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target, monaco.editor.ScrollType.Immediate);
       scrolledFileKeyRef.current = `${workspaceId}\0${path}\0diff`;
-    } else if (switchedModel) {
-      editor.setScrollTop(0);
+    } else if (switchedModel || resetTarget) {
+      scrolledFileKeyRef.current = null;
+      editor.setScrollTop(0, monaco.editor.ScrollType.Immediate);
       editor.setPosition({ lineNumber: 1, column: 1 });
     }
-    if (switchedModel && targetLine > 1) editor.render(true);
+    if (resetTarget || (line && line > 0) || (switchedModel && targetLine > 1)) editor.render(true);
     if (focusSeq) {
       editor.focus();
       requestAnimationFrame(() => editorRef.current?.focus());

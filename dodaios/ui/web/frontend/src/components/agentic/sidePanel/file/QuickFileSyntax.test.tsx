@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { prepareGrammar } from "@/components/agentic/editor/textMate";
+import { prepareGrammar } from "@/components/agentic/editor/syntaxAssets";
+import { syntaxColors } from "@/components/agentic/editor/textMate";
 import { QuickFileView } from "./QuickFileView";
 
 // The same Oniguruma binary, inlined for jsdom which has no Vite asset server.
@@ -68,3 +69,10 @@ it("does not let Markdown's optional fenced languages poison later source opens"
   expect(await prepareGrammar("css")).toBeTruthy();
   expect(await prepareGrammar("json")).toBeTruthy();
 }, 20_000);
+
+
+it("keeps the Monaco palette aligned when a theme spells black two ways", () => {
+  const palette = syntaxColors(false, "#171717", "#ffffff");
+  expect(palette).toContain("#0070C1");
+  expect(new Set(palette.map((hex) => hex.slice(0, 7))).size).toBe(palette.length);
+});

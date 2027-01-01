@@ -5,7 +5,7 @@ import { useEditorLanguage } from "./editorLanguage";
 const api = vi.hoisted(() => ({
   load: vi.fn(), colorize: vi.fn(), setTokensProvider: vi.fn(), getEncodedLanguageId: () => 7,
 }));
-vi.mock("./textMate", () => ({ prepareGrammar: api.load }));
+vi.mock("./syntaxAssets", () => ({ prepareGrammar: api.load }));
 vi.mock("monaco-editor/editor/editor.api", () => ({ editor: api, languages: api }));
 vi.mock("monaco-editor/languages/features/json/register", () => ({ jsonDefaults: {} }));
 afterEach(cleanup);

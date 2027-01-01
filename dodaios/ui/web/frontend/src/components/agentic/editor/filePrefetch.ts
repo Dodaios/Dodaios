@@ -6,6 +6,7 @@ import {
   type TextFile,
 } from "./editorApi";
 import { viewKindOf } from "./fileKinds";
+import { prepareGrammar } from "./syntaxAssets";
 import { previewLanguage } from "./fileLanguage";
 import {
   fetchFileDiff,
@@ -320,6 +321,7 @@ export function clearFilePrefetchCaches(): void {
 
 // ---- Lazy chunk warmers (strictly off the boot critical path) ----------------
 
+let firstGrammarRequested = false;
 let sideEditorWarmed = false;
 let codeEditorWarmed = false;
 
@@ -329,8 +331,9 @@ const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE ==
 function warmSyntax(path: string, first = false): void {
   const id = previewLanguage(path);
   if (!id || id === "plaintext") return;
-  void import("./textMate")
-    .then(({ prepareGrammar }) => prepareGrammar(id))
+  if (first && firstGrammarRequested) return;
+  if (first) firstGrammarRequested = true;
+  void prepareGrammar(id)
     .then((grammar) => {
       // TextMate compiles its first scanner on first use. Only speculate on
       // the first referenced language, without reading any file on disk.
@@ -463,7 +466,7 @@ export function scheduleExplorerWarmup(
  * file tree does, so even the first click after a start shows the editor at once.
  */
 export function scheduleSideFileWarmup(firstPath?: string): () => void {
-  if (firstPath && !isTestEnv && !sideEditorWarmed) warmSyntax(firstPath, true);
+  if (firstPath && !isTestEnv) warmSyntax(firstPath, true);
   return scheduleExplorerWarmup(warmSideFileEditor, () => sideEditorWarmed || isTestEnv);
 }
 

@@ -20,8 +20,7 @@ async function check(page, port) {
     localStorage.setItem("jarvis.theme", "dark");
     // Start at dispatch, before React can replace the file. Keep the first frame
     // of each renderer, including unstyled text nodes and incomplete layouts.
-    document.addEventListener("click", event => {
-      if (!event.target.closest("a[data-file-path]")) return;
+    function capture() {
       const start = performance.now();
       const frames = window.framesForClick = {};
       function read() {
@@ -42,7 +41,21 @@ async function check(page, port) {
         if (!frames.editor) requestAnimationFrame(read);
       }
       requestAnimationFrame(read);
+    }
+    document.addEventListener("click", event => {
+      if (event.target.closest("a[data-file-path]")) capture();
     }, true);
+    window.captureTheme = theme => {
+      window.framesForClick = {};
+      const root = document.documentElement;
+      const observer = new MutationObserver(() => {
+        if (root.classList.contains("dark") !== (theme === "dark")) return;
+        observer.disconnect();
+        capture();
+      });
+      observer.observe(root, { attributeFilter: ["class"] });
+      window.dispatchEvent(new CustomEvent("jarvis:theme-changed", { detail: { theme } }));
+    };
   });
   await page.goto("http://127.0.0.1:" + port, { waitUntil: "domcontentloaded" });
   const link = name => page.locator('a[data-file-path="' + name + '"]').first();
@@ -66,10 +79,18 @@ async function check(page, port) {
   await frame("editor", "# Report a total", { def: "rgb(86, 156, 214)", total: "rgb(220, 220, 170)" });
   await link("greeting.ts").click();
   await frame("editor", "// Welcome a reader", ts);
+  await page.evaluate(() => window.captureTheme("light"));
+  await frame("editor", "// Welcome a reader", {
+    export: "rgb(175, 0, 219)", greet: "rgb(121, 94, 38)", count: "rgb(0, 112, 193)",
+  });
+  await page.evaluate(() => window.captureTheme("dark"));
+  await frame("editor", "// Welcome a reader", ts);
   await link("plain.unknown").click();
   await frame("editor", "plain text", {});
   await page.getByText("Deep link", { exact: true }).click();
-  await frame("editor", "Inside a comment", { "Inside a comment": "rgb(106, 153, 85)" });
+  await frame("editor", "Inside a comment", {
+    "Inside a comment": "rgb(106, 153, 85)", "Target line 25000": "rgb(106, 153, 85)",
+  });
   await link("large.ts").click();
   await frame("editor", "/* A note", { "Inside a comment": "rgb(106, 153, 85)" });
 }
