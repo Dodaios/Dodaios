@@ -149,6 +149,8 @@ async def test_codex_clock_only_limit_resumes_once_after_restart(
     monkeypatch.setattr(seat_switch, "_cached_usage", lambda platform: {})
     monkeypatch.setattr(model_fallback, "_LIMITED", {})
     monkeypatch.setattr(runner_cli, "_account_env", lambda *args, **kw: dict(os.environ))
+    # The app-server could open a thread before the scripted CLI's first turn.
+    monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: [str(tmp_path / "no-codex")])
     monkeypatch.setattr(runner_cli, "read_codex_models", lambda **kw: [{"id": "m"}])
     monkeypatch.setattr(runner_cli, "_LATE_TITLE_RECHECK_S", 0)
     monkeypatch.setattr(service, "run_cli_turn", runner_cli.run_cli_turn)
@@ -167,6 +169,8 @@ async def test_codex_clock_only_limit_resumes_once_after_restart(
     await scheduler._drain_due_tasks(int((due + 1) * 1e9))
     assert world.steps() == ["scheduled", "started"] and world.due() == []
     assert resumes == [None, thread_id]
+    messages = world.svc.store.list_events_of(world.sid, ("user_message",))
+    assert [row["payload"]["text"] for row in messages] == ["fix the bug", "fix the bug"]
     finished = world.svc.store.list_events_of(world.sid, ("turn_finished",))
     assert [row["payload"]["status"] for row in finished] == ["error", "done"]
 
