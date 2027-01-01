@@ -85,6 +85,21 @@ and points the two documented overrides at the per-user application directory:
   the bundle
 - `DODAIOS_DATA_DIR` -> `<that directory>/data`
 
+The default desktop instance resolves the shipped `[memory] data_dir = "./data"`
+against the user profile. A chat can then reopen after the program directory
+changes, including when Linux extracts the AppImage into a fresh directory.
+On Linux the new default chat store is `~/.dodaios-data/data/agent_chat.db`.
+An explicitly configured custom memory path stays in use. When the current
+program directory still contains `data/*.db`, the app keeps that directory
+in use, even if it holds only older chats or sessions.
+
+Before replacing a retained Linux extraction, close the app and back up
+its entire `usr/bin/_internal/data/` directory, including any SQLite
+`-wal` and `-shm` files. Keep the backup private. To reopen that store,
+set `memory.data_dir` to the absolute path of a separate, writable copy.
+Keep the newer profile intact. The app does not search temporary folders,
+combine databases or recover deleted extractions.
+
 An install from before the rename keeps its `jarvis.toml`, and its directory
 stays in use under the earlier name (`%LOCALAPPDATA%\Jarvis`, `~/.jarvis`) until
 the desktop app moves it to the current one and leaves a link behind.

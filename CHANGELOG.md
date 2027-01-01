@@ -32,6 +32,7 @@ versioning per [SemVer](https://semver.org/).
 
 ### Fixed
 
+- New desktop installations save chats in your user profile so they survive replacing the app. Custom storage paths and existing in-place chat databases stay in use. Back up any data stored inside the old program directory before replacing it.
 - After editing a file, click the selected terminal tab to type in the same shell again. Clicking the empty tab strip or padding also returns focus to that shell (#2825).
 - The integrated terminal stays visible below the full-size editor. It follows the active workspace, keeps shell tabs open across layout changes and takes keyboard input without triggering grid shortcuts (#2822).
 - Interrupted coding tasks now use the provider’s reset time when scheduling a retry. Output from a tool no longer triggers an unintended subscription switch (#2821).
