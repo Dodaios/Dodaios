@@ -1,6 +1,6 @@
 # Tracker
 
-T01 to T04 and T09 done; every other task pending.
+T01 to T04, T09 and T10 done; every other task pending.
 
 | ID | Task | Deps | Status |
 |---|---|---|---|
@@ -13,7 +13,7 @@ T01 to T04 and T09 done; every other task pending.
 | [T07](t07.md) | Build voice settings and consent UX | T05, T06 | pending |
 | [T08](t08.md) | Calibrate identity and verify privacy gates | T07, T27 | pending |
 | [T09](t09.md) | Implement bounded Pilot stream parser | T01 | done |
-| [T10](t10.md) | Integrate Pilot into existing POAV observation/lease | T02, T09 | pending |
+| [T10](t10.md) | Integrate Pilot into existing POAV observation/lease | T02, T09 | done |
 | [T11](t11.md) | Enforce exact desktop approvals and protected surfaces | T10 | pending |
 | [T12](t12.md) | Implement desktop cancellation and human takeover | T10 | pending |
 | [T13](t13.md) | Integrate Pilot mode UX and provider streaming | T11, T12 | pending |

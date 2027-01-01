@@ -10,14 +10,34 @@ the stream, and errors never echo its text.
 After the first step that can change the screen, the rest of that response is
 dropped: it was planned against a screen that no longer exists, and the next
 step must be asked for against a fresh observation.
+
+:class:`PilotRunner` (T10) runs that one step through
+:meth:`DirectComputer.run_steps`, so the frame, window, desktop lock and
+landing checks are the ones the ``computer`` tool already uses, and wraps it in
+an operation receipt: a retried turn never presses twice.
 """
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+import hashlib
 import json
+import logging
+from collections.abc import AsyncIterable, Callable
 from typing import Any
 
-from dodaios.cu.direct import ACTIONS, MAX_STEPS_PER_CALL, Step, StepError, parse_steps
+from dodaios.core.nelson_receipts import ReceiptConflict, ReceiptLedger, State
+from dodaios.cu.direct import (
+    ACTIONS,
+    MAX_STEPS_PER_CALL,
+    DirectComputer,
+    Step,
+    StepError,
+    parse_steps,
+)
+
+log = logging.getLogger("dodaios.cu.pilot")
 
 MAX_LINE = 4096
 #: Non-mutating lines (screenshot, wait) one response may hold before its mutation.
@@ -122,3 +142,140 @@ class PilotStream:
         except StepError:
             raise PilotProtocolError("invalid_step") from None
         return step
+
+
+def _failure(code: str, error: str) -> dict[str, Any]:
+    return {"success": False, "executed": [], "error_code": code, "error": error}
+
+
+class PilotRunner:
+    """Reads one model response and runs at most one mutation from it."""
+
+    def __init__(
+        self,
+        computer: DirectComputer,
+        ledger: ReceiptLedger,
+        *,
+        scope: str,
+        enabled: Callable[[], bool],
+        allowed: frozenset[str] = frozenset(ACTIONS),
+    ) -> None:
+        self._computer = computer
+        self._ledger = ledger
+        self._scope = scope
+        self._enabled = enabled
+        self._allowed = allowed
+
+    @staticmethod
+    def digest(step: Step, frame_id: str) -> bytes:
+        payload = {"frame_id": frame_id, "step": dataclasses.asdict(step)}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).digest()
+
+    async def run(
+        self,
+        *,
+        owner: str,
+        session: str,
+        generation: int,
+        turn_id: str,
+        chunks: AsyncIterable[bytes],
+        frame_id: str,
+        bus: Any = None,
+    ) -> dict[str, Any]:
+        """``turn_id`` names the model response; a retry of it must reuse the id."""
+        if not self._enabled():
+            result = _failure("pilot_disabled", "Pilot is off, so nothing was done.")
+            result["blocked"] = "pilot_disabled"
+            return result
+        stream = PilotStream(self._allowed)
+        try:
+            steps = await self._read(stream, chunks)
+        except PilotProtocolError as exc:
+            log.info("[pilot] response refused: %s", exc)
+            return _failure(str(exc), "The Pilot response was invalid, so nothing was done.")
+        mutation = next((s for s in steps if s.action not in _OBSERVE), None)
+        waits = [s for s in steps[: steps.index(mutation) if mutation else None]
+                 if s.action == "wait"]
+        if waits or mutation is None:
+            # A wait changes the screen the rest was planned on: run it, then re-plan.
+            result = await self._computer.run_steps(
+                owner, waits or [Step("screenshot")], frame_id=frame_id, bus=bus
+            )
+        else:
+            result = await self._mutate(owner, session, generation, turn_id, mutation,
+                                        frame_id, bus)
+        finished = stream.finished and mutation is None
+        result["finished"] = finished
+        result["replan"] = not finished
+        return result
+
+    async def _read(self, stream: PilotStream, chunks: AsyncIterable[bytes]) -> list[Step]:
+        steps: list[Step] = []
+        iterator = aiter(chunks)
+        try:
+            async for chunk in iterator:
+                steps += stream.feed(chunk)
+                if stream.mutated or stream.finished:
+                    break
+            else:
+                stream.finish()
+        finally:
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
+                await close()
+        return steps
+
+    async def _mutate(
+        self,
+        owner: str,
+        session: str,
+        generation: int,
+        op: str,
+        step: Step,
+        frame_id: str,
+        bus: Any,
+    ) -> dict[str, Any]:
+        ledger, scope = self._ledger, self._scope
+        try:
+            state = await asyncio.to_thread(
+                ledger.reserve, scope, session, op, self.digest(step, frame_id), generation
+            )
+        except ReceiptConflict as exc:
+            log.info("[pilot] operation %s refused: %s", op, exc)
+            return _failure(str(exc), "This Pilot operation cannot run, so nothing was done.")
+        if state is not State.RESERVED:
+            result = await self._computer.run_steps(
+                owner, [Step("screenshot")], frame_id=frame_id, bus=bus
+            )
+            result.update(success=state is State.VERIFIED, executed=[], replayed=True,
+                          receipt=state.value)
+            return result
+        gate = {"called": False, "claimed": False}
+
+        async def claim() -> bool:
+            gate["called"] = True
+            gate["claimed"] = await asyncio.to_thread(ledger.claim, scope, session, op, generation)
+            return gate["claimed"]
+
+        try:
+            result = await self._computer.run_steps(
+                owner, [step], frame_id=frame_id, gate=claim, bus=bus
+            )
+        except BaseException:  # broad-except: the receipt is settled, then re-raised
+            await self._settle(session, op, generation, gate, success=False)
+            raise
+        result["receipt"] = (
+            await self._settle(session, op, generation, gate, success=bool(result.get("success")))
+        ).value
+        return result
+
+    async def _settle(
+        self, session: str, op: str, generation: int, gate: dict[str, bool], *, success: bool
+    ) -> State:
+        ledger, scope = self._ledger, self._scope
+        if not gate["claimed"]:
+            await asyncio.to_thread(ledger.deny, scope, session, op, generation)
+            return State.DENIED
+        state = State.VERIFIED if success else State.UNCERTAIN
+        await asyncio.to_thread(ledger.complete, scope, session, op, generation, state)
+        return state
