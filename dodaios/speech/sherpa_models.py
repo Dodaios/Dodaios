@@ -51,8 +51,12 @@ def _download_file(url: str, target: Path, *, timeout_s: float = 60.0) -> None:
     """Stream one file to *target*, raising with a usable message on failure."""
     import httpx
 
+    # The system's trust store too: antivirus or a company proxy that inspects
+    # TLS re-signs the download with a root the OS trusts and certifi does not.
+    trust = httpx.create_ssl_context()
+    trust.load_default_certs()
     with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=timeout_s
+        "GET", url, follow_redirects=True, timeout=timeout_s, verify=trust
     ) as response:
         response.raise_for_status()
         with target.open("wb") as fh:

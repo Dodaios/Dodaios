@@ -324,3 +324,45 @@ def test_a_single_file_that_changed_is_not_installed(
         sherpa_models.download_sherpa_model(MODEL_ID, data_dir=str(tmp_path))
 
     assert [p.name for p in (tmp_path / "models").iterdir()] == []
+
+
+def test_download_trusts_the_system_store_so_tls_inspection_does_not_block_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Antivirus or a company proxy that re-signs HTTPS is trusted by the OS, not by certifi."""
+    import httpx
+
+    class Context:
+        system_loaded = False
+
+        def load_default_certs(self) -> None:
+            self.system_loaded = True
+
+    context = Context()
+    seen: dict[str, object] = {}
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_bytes(self, _size: int):  # noqa: ANN202
+            yield b"model"
+
+    def fake_stream(method: str, url: str, **kwargs: object) -> Response:
+        seen.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(httpx, "create_ssl_context", lambda: context)
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+
+    target = tmp_path / "model.bin"
+    sherpa_models._download_file("https://example.test/model.bin", target)
+
+    assert target.read_bytes() == b"model"
+    assert seen["verify"] is context and context.system_loaded
