@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from dodaios import __version__
-from dodaios.memory.vault.models import KINDS, Memory
+from dodaios.memory.vault.models import EVERYONE, KINDS, Memory
 from dodaios.memory.vault.store import SCHEMA_VERSION, MemoryVault
 
 log = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def bundle_files(vault: MemoryVault) -> dict[str, bytes]:
     now = vault.now()
     forgotten = vault.tombstones()
     streams: dict[str, list[dict[str, Any]]] = {
-        _MEMORIES: [m.to_dict() for m in vault.list(include_closed=True)],
+        _MEMORIES: [m.to_dict() for m in vault.list(include_closed=True, subject=EVERYONE)],
         _ENTITIES: [
             {"id": e["id"], "name": e["name"], "created_at": e["created_at"]}
             for e in vault.entities()

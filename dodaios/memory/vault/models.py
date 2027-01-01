@@ -32,7 +32,48 @@ SCOPES: tuple[str, ...] = ("global", "work", "private")
 #: ``sensitive`` memories never enter the always-on profile block.
 SENSITIVITIES: tuple[str, ...] = ("normal", "sensitive")
 
+#: Longest opaque reference a household member's memory can carry (ADR 0006).
+SUBJECT_REF_MAX = 64
+
 _SPACE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class Subject:
+    """Whose personal memory a read or write uses (ADR 0006).
+
+    ``OWNER`` (no reference) is every existing row and is what every caller
+    gets unless it names someone else. A household member is an opaque
+    ``ref``. ``NO_PERSONAL`` selects nothing and refuses every write: an
+    unknown or ambiguous voice never touches anybody's personal memory.
+    ``EVERYONE`` reads every row, for backup and the owner's own review; it
+    never writes.
+    """
+
+    ref: str | None = None
+    personal: bool = True
+    everyone: bool = False
+
+    @classmethod
+    def member(cls, ref: str) -> Subject:
+        if not ref or len(ref) > SUBJECT_REF_MAX:
+            raise ValueError(f"a subject reference is 1 to {SUBJECT_REF_MAX} characters")
+        return cls(ref=ref)
+
+    def sql(self, column: str = "m.subject_ref") -> tuple[str, list[str]]:
+        """The one selection rule: ``(where clause, args)`` for this subject."""
+        if not self.personal:
+            return "0", []
+        if self.everyone:
+            return "1", []
+        if self.ref is None:
+            return f"{column} IS NULL", []
+        return f"{column} = ?", [self.ref]
+
+
+OWNER = Subject()
+NO_PERSONAL = Subject(personal=False)
+EVERYONE = Subject(everyone=True)
 
 
 def normalize_text(text: str) -> str:
@@ -72,6 +113,8 @@ class Memory:
     last_used_at: str | None = None
     #: When a plan, deadline or appointment falls due (ISO date or time).
     due_at: str | None = None
+    #: Whose memory this is: ``None`` for the owner, else a member's opaque reference.
+    subject_ref: str | None = None
 
     def is_current(self, now: str) -> bool:
         """True while the memory is neither replaced nor past its end date."""

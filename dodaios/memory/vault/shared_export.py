@@ -118,12 +118,22 @@ class ReadOnlyVault:
     def now(self) -> str:
         return utc_now()
 
+    def _has_subject_column(self) -> bool:
+        columns = self._db.execute("PRAGMA table_info(memory)")
+        return any(r["name"] == "subject_ref" for r in columns)
+
     def list(self, *, include_closed: bool = False) -> list[Memory]:
         sql = "SELECT m.* FROM memory m"
+        where: list[str] = []
         args: list[Any] = []
+        if self._has_subject_column():
+            # A household member's memory is theirs, never part of the owner's export.
+            where.append("m.subject_ref IS NULL")
         if not include_closed:
-            sql += f" WHERE {_CURRENT}"
+            where.append(_CURRENT)
             args.append(self.now())
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY m.recorded_at DESC, m.id DESC"
         return [memory_from_row(self._db, row) for row in self._db.execute(sql, args)]
 
