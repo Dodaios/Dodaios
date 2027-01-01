@@ -1,11 +1,11 @@
 # Tracker
 
-T01 done; every other task pending.
+T01 and T02 done; every other task pending.
 
 | ID | Task | Deps | Status |
 |---|---|---|---|
 | [T01](t01.md) | Confirm brownfield integration and baseline | — | done ([baseline](../baseline.md)) |
-| [T02](t02.md) | Implement shared receipt and generation contract | T01 | pending |
+| [T02](t02.md) | Implement shared receipt and generation contract | T01 | done |
 | [T03](t03.md) | Implement encrypted profile persistence and revocation | T01 | pending |
 | [T04](t04.md) | Implement optional pinned speaker model worker | T01 | pending |
 | [T05](t05.md) | Implement enrollment and calibrated multi-speaker scorer | T03, T04 | pending |
