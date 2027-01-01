@@ -25,7 +25,7 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable
 from typing import Any
 
 from dodaios.control.cancel import CancelToken
@@ -45,8 +45,12 @@ log = logging.getLogger("dodaios.cu.pilot")
 MAX_LINE = 4096
 #: Non-mutating lines (screenshot, wait) one response may hold before its mutation.
 MAX_OBSERVATIONS = MAX_STEPS_PER_CALL
+APPROVAL_TIMEOUT_S = 60.0
 FINISH = "finish"
 _OBSERVE = frozenset({"screenshot", "wait"})
+_APPROVAL_ACTIONS = frozenset({
+    "click", "double_click", "right_click", "middle_click", "drag", "type", "key",
+})
 _FIELDS = frozenset(
     {"action", "x", "y", "to_x", "to_y", "text", "keys", "direction", "amount", "seconds"}
 )
@@ -54,6 +58,16 @@ _FIELDS = frozenset(
 
 class PilotProtocolError(ValueError):
     """The model stream is invalid; nothing from it may run."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class PilotApprovalRequest:
+    owner: str
+    session: str
+    generation: int
+    frame_id: str
+    digest: bytes
+    step: Step
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -162,12 +176,14 @@ class PilotRunner:
         scope: str,
         enabled: Callable[[], bool],
         allowed: frozenset[str] = frozenset(ACTIONS),
+        approval: Callable[[PilotApprovalRequest], Awaitable[bool]] | None = None,
     ) -> None:
         self._computer = computer
         self._ledger = ledger
         self._scope = scope
         self._enabled = enabled
         self._allowed = allowed
+        self._approval = approval
 
     @staticmethod
     def digest(step: Step, frame_id: str) -> bytes:
@@ -307,7 +323,24 @@ class PilotRunner:
             result.update(success=state is State.VERIFIED, executed=[], replayed=True,
                           receipt=state.value)
             return result
-        gate = {"called": False, "claimed": False}
+        gate = {"called": False, "claimed": False, "approved": step.action not in _APPROVAL_ACTIONS}
+        digest = self.digest(step, frame_id)
+
+        async def approve() -> bool:
+            gate["called"] = True
+            if self._approval is None:
+                return False
+            try:
+                gate["approved"] = await asyncio.wait_for(
+                    self._approval(
+                        PilotApprovalRequest(owner, session, generation, frame_id, digest, step)
+                    ),
+                    timeout=APPROVAL_TIMEOUT_S,
+                )
+            except TimeoutError:
+                log.info("[pilot] approval timed out")
+                return False
+            return gate["approved"]
 
         async def claim() -> bool:
             gate["called"] = True
@@ -318,7 +351,9 @@ class PilotRunner:
 
         try:
             result = await self._computer.run_steps(
-                owner, [step], frame_id=frame_id, gate=claim, bus=bus
+                owner, [step], frame_id=frame_id,
+                pre_gate=approve if step.action in _APPROVAL_ACTIONS else None,
+                gate=claim, bus=bus,
             )
         except BaseException:  # broad-except: the receipt is settled, then re-raised
             await self._settle(session, op, generation, gate, success=False)
@@ -326,6 +361,12 @@ class PilotRunner:
         result["receipt"] = (
             await self._settle(session, op, generation, gate, success=bool(result.get("success")))
         ).value
+        if gate["called"] and not gate["approved"] and step.action in _APPROVAL_ACTIONS:
+            if self._approval is None:
+                result["approval_required"] = True
+                result["error_code"] = "approval_required"
+            else:
+                result["error_code"] = "approval_denied"
         return result
 
     async def _settle(

@@ -14,7 +14,8 @@ import pytest
 from dodaios.core.events import CUControlEnded, CUControlStarted
 from dodaios.core.nelson_receipts import ReceiptLedger
 from dodaios.cu.direct import DirectComputer
-from dodaios.cu.pilot import PilotRunner
+from dodaios.cu.pilot import PilotApprovalRequest, PilotRunner
+from dodaios.cu.pilot_approval import ApprovalPreview, PilotApprovalCoordinator
 from dodaios.harness.computer_use_context import cancel_active_cu, register_active_cu_token
 from tests.fakes.fake_computer import (
     FakeActuator,
@@ -66,6 +67,10 @@ class Model:
 
 
 def _setup(tmp_path: Path, *, enabled: bool = True, actuator: Any = None, **computer_kw: Any):
+    async def allow_for_existing_runner_tests(_request: PilotApprovalRequest) -> bool:
+        return True
+
+    approval = computer_kw.pop("approval", allow_for_existing_runner_tests)
     actuator = actuator or FakeActuator()
     foreground = FakeForeground()
     computer = DirectComputer(
@@ -79,7 +84,9 @@ def _setup(tmp_path: Path, *, enabled: bool = True, actuator: Any = None, **comp
     )
     ledger = ReceiptLedger(tmp_path / "receipts.sqlite3")
     generation = ledger.activate(SCOPE, SESSION)
-    runner = PilotRunner(computer, ledger, scope=SCOPE, enabled=lambda: enabled)
+    runner = PilotRunner(
+        computer, ledger, scope=SCOPE, enabled=lambda: enabled, approval=approval
+    )
     return SimpleNamespace(
         runner=runner, computer=computer, ledger=ledger, generation=generation,
         actuator=actuator, foreground=foreground,
@@ -129,6 +136,166 @@ async def test_the_first_mutation_runs_at_once_and_the_rest_is_dropped(tmp_path:
     assert "_image" in result
     assert model.read < len(model.chunks)
     assert model.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        CLICK,
+        {"action": "type", "text": "a draft"},
+        {"action": "key", "keys": "enter"},
+        {"action": "key", "keys": "ctrl+enter"},
+        {"action": "drag", "x": 5, "y": 5, "to_x": 8, "to_y": 8},
+    ],
+)
+async def test_input_cannot_dispatch_without_exact_approval(
+    tmp_path: Path, command: dict[str, Any]
+) -> None:
+    env = _setup(tmp_path, approval=None)
+    frame_id = await _frame(env)
+
+    result = await _pilot(env, Model(command), frame_id)
+
+    assert result.get("approval_required") is True
+    assert result["receipt"] == "DENIED"
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_one_time_approval_coordinator_gates_real_runner_dispatch(tmp_path: Path) -> None:
+    proposed = asyncio.Event()
+    proposals = []
+
+    async def resolve(_request: PilotApprovalRequest) -> ApprovalPreview:
+        return ApprovalPreview("Send message", "Mail", {"key": "enter"})
+
+    async def publish(proposal) -> None:
+        proposals.append(proposal)
+        proposed.set()
+
+    coordinator = PilotApprovalCoordinator(resolve, publish)
+    env = _setup(tmp_path, approval=coordinator.authorize)
+    frame_id = await _frame(env)
+    waiting = asyncio.create_task(
+        _pilot(env, Model({"action": "key", "keys": "enter"}), frame_id)
+    )
+    await asyncio.wait_for(proposed.wait(), 1)
+    assert env.actuator.events == []
+    proposal = proposals[0]
+    assert coordinator.decide(
+        proposal.id, actor="s1", session=SESSION, generation=env.generation,
+        frame_id=frame_id, digest=proposal.digest, source="desktop_click", allow=True,
+    )
+
+    result = await waiting
+    assert result["receipt"] == "VERIFIED"
+    assert env.actuator.events == [("key", ("enter",))]
+
+
+@pytest.mark.asyncio
+async def test_approval_is_checked_at_dispatch_with_the_exact_frame_and_step(
+    tmp_path: Path,
+) -> None:
+    seen: list[PilotApprovalRequest] = []
+
+    async def approve(request: PilotApprovalRequest) -> bool:
+        seen.append(request)
+        return True
+
+    env = _setup(tmp_path, approval=approve)
+    frame_id = await _frame(env)
+    result = await _pilot(env, Model(CLICK), frame_id)
+
+    assert result["success"] is True
+    assert len(seen) == 1
+    assert seen[0].frame_id == frame_id
+    assert seen[0].digest == env.runner.digest(_step(CLICK), frame_id)
+    assert seen[0].step == _step(CLICK)
+
+
+@pytest.mark.asyncio
+async def test_stale_frame_is_refused_before_approval_is_consumed(tmp_path: Path) -> None:
+    seen: list[PilotApprovalRequest] = []
+
+    async def approve(request: PilotApprovalRequest) -> bool:
+        seen.append(request)
+        return True
+
+    env = _setup(tmp_path, approval=approve)
+    old_frame = await _frame(env)
+    await _frame(env)
+    result = await _pilot(env, Model(CLICK), old_frame)
+
+    assert result["receipt"] == "DENIED"
+    assert seen == []
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_approval_denial_is_not_reported_as_a_new_request(tmp_path: Path) -> None:
+    async def deny(_request: PilotApprovalRequest) -> bool:
+        return False
+
+    env = _setup(tmp_path, approval=deny)
+    frame_id = await _frame(env)
+    result = await _pilot(env, Model(CLICK), frame_id)
+
+    assert result["receipt"] == "DENIED"
+    assert result["error_code"] == "approval_denied"
+    assert result.get("approval_required") is not True
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_focus_change_while_waiting_for_approval_never_dispatches(tmp_path: Path) -> None:
+    env = _setup(tmp_path)
+
+    async def approve(_request: PilotApprovalRequest) -> bool:
+        env.foreground.signature = ("handle", 2, (0, 0, 800, 600))
+        return True
+
+    env.runner._approval = approve
+    frame_id = await _frame(env)
+    result = await _pilot(env, Model({"action": "key", "keys": "enter"}), frame_id)
+
+    assert result["receipt"] == "DENIED"
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_stop_while_waiting_for_approval_never_dispatches(tmp_path: Path) -> None:
+    env = _setup(tmp_path)
+
+    async def approve(_request: PilotApprovalRequest) -> bool:
+        env.computer._controls["s1"].token.cancel("escape")
+        return True
+
+    env.runner._approval = approve
+    frame_id = await _frame(env)
+    result = await _pilot(env, Model({"action": "key", "keys": "enter"}), frame_id)
+
+    assert result["receipt"] == "DENIED"
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_approval_wait_expires_without_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dodaios.cu.pilot.APPROVAL_TIMEOUT_S", 0.01, raising=False)
+
+    async def never_answers(_request: PilotApprovalRequest) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    env = _setup(tmp_path, approval=never_answers)
+    frame_id = await _frame(env)
+    result = await asyncio.wait_for(_pilot(env, Model(CLICK), frame_id), timeout=1.0)
+
+    assert result["receipt"] == "DENIED"
+    assert result["error_code"] == "approval_denied"
+    assert env.actuator.events == []
 
 
 @pytest.mark.asyncio
