@@ -334,17 +334,20 @@ def _hidden(client: _End, server: _End) -> list[int] | None:
     agents = [pid for pid in hidden if any(map(told_by, environments(pid, stop=os.getpid())))]
     if made is not None:
         return agents if agents == hidden else []
-    # Without INET_DIAG the TCP table gives no socket group. Never infer a chat or
-    # its permissions. An unrelated login must not clear a restriction in this group.
-    if not agents:
-        return []
-    if agents == hidden:
-        return None
+    # The TCP table alone never identifies a chat or its permissions.
+    return None if _only_agents_here(agents, hidden) else []
+
+
+def _only_agents_here(agents: list[int], hidden: list[int]) -> bool:
+    """Without a socket group, keep a separate login from clearing a local restriction."""
+    if not agents or agents == hidden:
+        return bool(agents)
     ours = control_group(os.getpid())
-    if ours is not None and any(control_group(pid) == ours for pid in agents):
-        if all(control_group(pid) not in (ours, None) for pid in set(hidden) - set(agents)):
-            return None
-    return []
+    return (
+        ours is not None
+        and any(control_group(pid) == ours for pid in agents)
+        and all(control_group(pid) not in (ours, None) for pid in set(hidden) - set(agents))
+    )
 
 
 def _is_ours(host: str) -> bool:
