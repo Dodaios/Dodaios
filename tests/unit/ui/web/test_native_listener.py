@@ -71,7 +71,7 @@ async def test_it_serves_only_phone_routes_with_the_pinned_certificate(tmp_path:
         async with httpx.AsyncClient(base_url=listener.origin, verify=client_tls) as client:
             assert (await client.get("/api/nelson/native/devices")).status_code in {404, 405}
             refused = await client.post("/api/nelson/native/pair/redeem", json={})
-            assert refused.status_code == 422
+            assert refused.status_code == 400  # the contract's invalid-input answer
         served = x509.load_pem_x509_certificate(
             (await asyncio.to_thread(ssl.get_server_certificate, (host, int(port)))).encode()
         )

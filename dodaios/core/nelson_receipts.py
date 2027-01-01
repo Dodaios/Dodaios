@@ -62,6 +62,32 @@ class ReceiptLedger:
         finally:
             db.close()
 
+    def current(self, scope: str, session: str) -> tuple[int, bool] | None:
+        """``(generation, active)`` of a session, or ``None`` if it never started."""
+        with self._read() as db:
+            row = db.execute(
+                "SELECT generation, active FROM sessions WHERE scope = ? AND session = ?",
+                (scope, session),
+            ).fetchone()
+        return None if row is None else (int(row[0]), bool(row[1]))
+
+    def receipt(self, scope: str, op: str) -> tuple[str, int, State] | None:
+        """``(session, generation, state)`` of one operation, or ``None``."""
+        with self._read() as db:
+            row = db.execute(
+                "SELECT session, generation, state FROM receipts WHERE scope = ? AND op = ?",
+                (scope, op),
+            ).fetchone()
+        return None if row is None else (str(row[0]), int(row[1]), State(row[2]))
+
+    @contextmanager
+    def _read(self) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, timeout=2)
+        try:
+            yield db
+        finally:
+            db.close()
+
     @staticmethod
     def _invalidate(db: sqlite3.Connection, scope: str, session: str) -> None:
         db.execute("""UPDATE receipts SET state = CASE state

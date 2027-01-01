@@ -1,6 +1,6 @@
 # Tracker
 
-T01 to T05, T09, T10 and T15 done (T11 and T12 partly); every other task pending.
+T01 to T05, T09, T10, T15 and T16 done (T11 and T12 partly); every other task pending.
 
 | ID | Task | Deps | Status |
 |---|---|---|---|
@@ -19,7 +19,7 @@ T01 to T05, T09, T10 and T15 done (T11 and T12 partly); every other task pending
 | [T13](t13.md) | Integrate Pilot mode UX and provider streaming | T11, T12 | pending |
 | [T14](t14.md) | Benchmark and regression test desktop Pilot | T13 | pending |
 | [T15](t15.md) | Create isolated native grant and pairing challenge | T01, T02 | done |
-| [T16](t16.md) | Expose narrow native session and receipt API | T15 | pending |
+| [T16](t16.md) | Expose narrow native session and receipt API | T15 | done |
 | [T17](t17.md) | Scaffold optional Android app and secure pairing | T15 | pending |
 | [T18](t18.md) | Implement Android native session and disconnect UI | T16, T17 | pending |
 | [T19](t19.md) | Implement deterministic native Android commands | T17 | pending |

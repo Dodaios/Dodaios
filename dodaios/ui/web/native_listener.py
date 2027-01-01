@@ -18,7 +18,9 @@ import ssl
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from dodaios.ui.web import native_routes
 
@@ -30,6 +32,12 @@ NATIVE_PORT = 47822
 def phone_app() -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(native_routes.phone_router)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request: Request, _exc: RequestValidationError) -> JSONResponse:
+        # The contract's 400: never echo the rejected input back.
+        return native_routes.invalid_input()
+
     return app
 
 
