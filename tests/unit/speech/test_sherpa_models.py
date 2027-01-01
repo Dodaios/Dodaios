@@ -254,7 +254,8 @@ def test_every_pin_is_a_sha256() -> None:
     assert pinned, "at least the two default German and English voices are pinned"
     for model_id, digest in pinned.items():
         assert len(digest) == 64 and set(digest) <= set("0123456789abcdef"), model_id
-        assert SHERPA_BUNDLES[model_id].archive_url, model_id
+        bundle = SHERPA_BUNDLES[model_id]
+        assert bundle.archive_url or bundle.file_url, model_id
 
 
 def test_an_archive_pinned_twice_has_one_digest() -> None:
@@ -275,3 +276,51 @@ def test_an_archive_pinned_twice_has_one_digest() -> None:
     }
     for bundle in shared:
         assert bundle.sha256 == engine_pins[bundle.archive_url], bundle.model_id
+
+
+# --------------------------------------------------------------------------- #
+# Single-file bundles
+# --------------------------------------------------------------------------- #
+def _offer_file(monkeypatch: pytest.MonkeyPatch, served: bytes, *, sha256: str) -> list[str]:
+    asked: list[str] = []
+
+    def _download(url: str, target: Path, *, timeout_s: float = 60.0) -> None:
+        asked.append(url)
+        target.write_bytes(served)
+
+    monkeypatch.setitem(
+        local_models.SHERPA_BUNDLES,
+        MODEL_ID,
+        SherpaBundle(
+            model_id=MODEL_ID,
+            label="Test file",
+            required_files=("model.onnx",),
+            file_url="https://example.invalid/model.onnx",
+            sha256=sha256,
+        ),
+    )
+    monkeypatch.setattr(sherpa_models, "_download_file", _download)
+    return asked
+
+
+def test_a_pinned_single_file_is_saved_under_its_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asked = _offer_file(monkeypatch, b"weights", sha256=hashlib.sha256(b"weights").hexdigest())
+
+    target = sherpa_models.download_sherpa_model(MODEL_ID, data_dir=str(tmp_path))
+
+    assert asked == ["https://example.invalid/model.onnx"]
+    assert [p.name for p in target.iterdir()] == ["model.onnx"]
+    assert (target / "model.onnx").read_bytes() == b"weights"
+
+
+def test_a_single_file_that_changed_is_not_installed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _offer_file(monkeypatch, b"other", sha256=hashlib.sha256(b"weights").hexdigest())
+
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        sherpa_models.download_sherpa_model(MODEL_ID, data_dir=str(tmp_path))
+
+    assert [p.name for p in (tmp_path / "models").iterdir()] == []

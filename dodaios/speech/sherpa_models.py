@@ -188,6 +188,13 @@ def download_sherpa_model(
                 progress(f"Unpacking {bundle.label}…")
             _extract_archive(archive, staging)
             archive.unlink(missing_ok=True)
+        elif bundle.file_url:
+            if progress is not None:
+                progress(f"Downloading {bundle.label}…")
+            (name,) = bundle.required_files
+            _download_file(bundle.file_url, staging / name)
+            if bundle.sha256:
+                _require_checksum(staging / name, bundle.sha256, bundle.label)
         else:
             total = len(bundle.required_files)
             for index, name in enumerate(bundle.required_files, start=1):

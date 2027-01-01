@@ -544,10 +544,11 @@ def sherpa_status(
 class SherpaBundle:
     """One downloadable ONNX model bundle: where it comes from, what it is.
 
-    Two shapes, because the upstreams differ: an ASR model is a handful of loose
-    files in a model repo, while a Piper voice is a tar.bz2 whose payload
+    Three shapes, because the upstreams differ: an ASR model is a handful of
+    loose files in a model repo, a Piper voice is a tar.bz2 whose payload
     includes a 390-file phoneme-data directory that would be absurd to fetch one
-    file at a time. Exactly one of ``archive_url`` / ``hf_repo`` is set.
+    file at a time, and the speaker model is one loose file in a release.
+    Exactly one of ``archive_url`` / ``hf_repo`` / ``file_url`` is set.
     """
 
     #: Directory name under ``data/models/`` — also how every other layer names
@@ -563,7 +564,9 @@ class SherpaBundle:
     archive_url: str | None = None
     #: A HuggingFace repo whose ``required_files`` are fetched individually.
     hf_repo: str | None = None
-    #: SHA-256 of the archive behind ``archive_url``; the download is refused
+    #: One file, saved as the single entry of ``required_files``.
+    file_url: str | None = None
+    #: SHA-256 of the file behind ``archive_url`` or ``file_url``; the download is refused
     #: when it differs. Empty means not pinned. Only an archive whose digest a
     #: second source confirms is pinned (see ``_PIPER_ARCHIVE_SHA256``): the
     #: upstream project replaces these release files in place now and then, so
@@ -645,6 +648,10 @@ _PARAKEET_ARCHIVE = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
     "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
 )
+
+#: The speaker-recognition model: 256-dim embeddings, CPU, about 26 MB.
+SPEAKER_MODEL_ID = "wespeaker-en-voxceleb-resnet34-lm"
+SPEAKER_MODEL_FILE = "wespeaker_en_voxceleb_resnet34_LM.onnx"
 
 #: Where the sherpa-onnx project publishes its converted TTS voices.
 _PIPER_RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
@@ -788,6 +795,19 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
             "lexicon-gb-en.txt",
         ),
         archive_url=f"{_PIPER_RELEASE}{KOKORO_MODEL_ID}.tar.bz2",
+    ),
+    # The optional speaker-recognition model (BL-010). The release tag is
+    # misspelled upstream. Pinned against the release's own digest and a
+    # download of it (checked 2027-01-01).
+    SPEAKER_MODEL_ID: SherpaBundle(
+        model_id=SPEAKER_MODEL_ID,
+        label="WeSpeaker ResNet34-LM (speaker recognition)",
+        required_files=(SPEAKER_MODEL_FILE,),
+        file_url=(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+            f"speaker-recongition-models/{SPEAKER_MODEL_FILE}"
+        ),
+        sha256="ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
     ),
 }
 
