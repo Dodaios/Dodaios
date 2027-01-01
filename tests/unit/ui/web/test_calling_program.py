@@ -32,7 +32,7 @@ from dodaios.cli_ctl.client import (
     FROM_OUTSIDE_ENV,
     who_calls,
 )
-from dodaios.core import calling_program, control_key
+from dodaios.core import calling_program, control_key, peer_owner
 from dodaios.core.bus import EventBus
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.safety.bypass import bypass_counts, started_outside
@@ -415,10 +415,13 @@ def test_a_program_whose_environment_the_system_does_not_show(
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="elsewhere the system names every program")
+@pytest.mark.parametrize("diagnostics", [True, False], ids=["system", "without-inet-diag"])
 def test_a_program_that_hides_from_its_own_account(
-    app: str, remembers: None, monkeypatch: pytest.MonkeyPatch
+    app: str, remembers: None, monkeypatch: pytest.MonkeyPatch, diagnostics: bool
 ) -> None:
     """Linux then does not even say that the connection is its own."""
+    if not diagnostics:
+        monkeypatch.setattr(calling_program, "made_by", lambda *_: None)
 
     def waits(**told: str) -> subprocess.Popen[bytes]:
         program = subprocess.Popen(
@@ -456,6 +459,35 @@ def test_a_program_that_hides_from_its_own_account(
                 time.sleep(0.02)
             assert _call(app + STOP, code=_HIDDEN, **agents) == "403"
         session.communicate(b"\n")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux TCP tables")
+@pytest.mark.parametrize("owner", ["same", "system", "other", "unknown"])
+def test_a_tcp_owner_alone_never_identifies_an_agents_chat(
+    monkeypatch: pytest.MonkeyPatch, owner: str
+) -> None:
+    client, server = ("127.0.0.1", 43210), ("127.0.0.1", 8080)
+    scope = {calling_program.PEER_SCOPE_KEY: client, "server": server}
+    monkeypatch.setattr(calling_program, "program_of", lambda _: None)
+    monkeypatch.setattr(calling_program, "made_by", lambda *_: None)
+    monkeypatch.setattr(calling_program, "control_group", lambda pid: 17 if pid == 42 else 18)
+
+    def lookup(*ends: object) -> str:
+        assert ends == (*client, *server)
+        return owner
+
+    def hidden() -> None:
+        raise psutil.AccessDenied(42)
+
+    program = SimpleNamespace(
+        pid=42, status=lambda: "running", uids=lambda: (os.geteuid(),), num_fds=hidden
+    )
+    monkeypatch.setattr(peer_owner, "_linux_owner", lookup)
+    monkeypatch.setattr(psutil, "process_iter", lambda: [program])
+    told = {ASSISTANT_CALLER_ENV: ASSISTANT, ASSISTANT_IN_BYPASS: "1"}
+    monkeypatch.setattr(calling_program, "environments", lambda *a, **k: [told])
+    # Apply only the generic restriction. No chat, bypass or approval can come from a guess.
+    assert calling_program.told_to(scope) == (None if owner == "same" else [])
 
 
 def test_what_the_app_remembers_ends_with_the_program(

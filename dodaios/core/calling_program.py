@@ -31,7 +31,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 
-from dodaios.core.peer_owner import control_group, from_socket, made_by
+from dodaios.core.peer_owner import control_group, from_socket, made_by, same_linux_account
 
 if TYPE_CHECKING:
     import psutil
@@ -236,12 +236,15 @@ def program_of(scope: Mapping[str, Any]) -> int | None:
 
 def told_to(scope: Mapping[str, Any]) -> list[Mapping[str, str]] | None:
     """What the program that made a request and those above it, up to this one, were started
-    with (:func:`environments`); ``None`` for one that is :data:`GONE`. Blocking."""
+    with (:func:`environments`). ``None`` applies agent restrictions without naming a
+    chat when the program is :data:`GONE` or only the account is known. Blocking."""
     program = program_of(scope)
     if program == GONE:
         return None
     client, server = _end(scope.get(PEER_SCOPE_KEY)), _end(scope.get("server"))
     programs = [program] if program else _hidden(client, server) if client and server else []
+    if programs is None:
+        return None
     return [env for pid in programs for env in environments(pid, stop=os.getpid())]
 
 
@@ -301,15 +304,19 @@ def can_look() -> bool:
     return True
 
 
-def _hidden(client: _End, server: _End) -> list[int]:
+def _hidden(client: _End, server: _End) -> list[int] | None:
     """The programs of agents that may have made a connection of which Linux does not say whose
-    it is, because the program keeps what it has open from its own account. None where it may be
-    one of the person's as well: the far end of an SSH session, ``sudo``."""
+    it is, because the program keeps what it has open from its own account. An empty list
+    where it may be the person's as well, ``None`` for an agent without a known identity."""
     import psutil
 
-    if (made := made_by(client, server)) is None:
-        return []
-    account, group = made
+    made = made_by(client, server)
+    if made is None:
+        if not same_linux_account(client, server):
+            return []
+        account, group = os.geteuid(), None  # type: ignore[attr-defined]  # Linux only
+    else:
+        account, group = made
     hidden = []
     for program in psutil.process_iter():
         try:
@@ -325,7 +332,19 @@ def _hidden(client: _End, server: _End) -> list[int]:
         except psutil.Error:  # it has ended
             continue
     agents = [pid for pid in hidden if any(map(told_by, environments(pid, stop=os.getpid())))]
-    return agents if agents == hidden else []
+    if made is not None:
+        return agents if agents == hidden else []
+    # Without INET_DIAG the TCP table gives no socket group. Never infer a chat or
+    # its permissions. An unrelated login must not clear a restriction in this group.
+    if not agents:
+        return []
+    if agents == hidden:
+        return None
+    ours = control_group(os.getpid())
+    if ours is not None and any(control_group(pid) == ours for pid in agents):
+        if all(control_group(pid) not in (ours, None) for pid in set(hidden) - set(agents)):
+            return None
+    return []
 
 
 def _is_ours(host: str) -> bool:
