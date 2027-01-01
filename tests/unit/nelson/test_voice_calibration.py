@@ -299,3 +299,39 @@ def test_analysis_prints_the_release_verdict_and_writes_only_aggregates(
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["verdict"] == "TARGET_MET_COVERAGE_UNMET"
     assert "vector" not in out.read_text(encoding="utf-8")
+
+
+# -- microphones ---------------------------------------------------------------------------
+
+DEVICES = [
+    {"name": "Speakers", "max_input_channels": 0, "hostapi": 0},
+    {"name": "Headset Mic (USB)", "max_input_channels": 1, "hostapi": 0},
+    {"name": "Headset Mic (USB)", "max_input_channels": 2, "hostapi": 1},
+    {"name": "Realtek Mic input", "max_input_channels": 2, "hostapi": 0},
+]
+APIS = [{"name": "MME"}, {"name": "WASAPI"}]
+
+
+def test_only_devices_that_can_record_are_offered_as_microphones() -> None:
+    inputs = cal.list_inputs(DEVICES, APIS)
+
+    assert [(m["index"], m["api"]) for m in inputs] == [(1, "MME"), (2, "WASAPI"), (3, "MME")]
+
+
+def test_a_microphone_is_chosen_by_index_or_by_a_unique_piece_of_its_name() -> None:
+    inputs = cal.list_inputs(DEVICES, APIS)
+
+    assert cal.resolve_device(None, inputs) is None  # the system default
+    assert cal.resolve_device("3", inputs) == 3
+    assert cal.resolve_device("realtek", inputs) == 3
+    for bad in ("0", "9", "headset", "nothing"):  # not an input, unknown, ambiguous, absent
+        with pytest.raises(ValueError):
+            cal.resolve_device(bad, inputs)
+
+
+def test_the_level_of_a_recording_is_reported_in_decibels_below_full_scale() -> None:
+    loud = np.full(1600, 0.1, dtype=np.float32)
+
+    assert cal.level_dbfs(loud) == pytest.approx(-20.0, abs=0.1)
+    assert cal.level_dbfs(np.zeros(1600, dtype=np.float32)) == -120.0
+    assert cal.level_dbfs(np.zeros(0, dtype=np.float32)) == -120.0

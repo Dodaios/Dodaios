@@ -431,6 +431,68 @@ def load_dataset(root: Path, embedder: Embedder) -> tuple[list[Clip], int]:
     return clips, skipped
 
 
+# -- microphones -------------------------------------------------------------------------
+
+
+def list_inputs(devices: Sequence[Any], apis: Sequence[Any]) -> list[dict[str, Any]]:
+    """The devices that can record, with the audio API each one is reached through."""
+    return [
+        {"index": i, "name": str(d["name"]), "api": str(apis[d["hostapi"]]["name"]),
+         "channels": int(d["max_input_channels"])}
+        for i, d in enumerate(devices) if int(d["max_input_channels"]) > 0
+    ]
+
+
+def resolve_device(spec: str | None, inputs: Sequence[dict[str, Any]]) -> int | None:
+    """None for the system default, else the index of the one input the text names."""
+    if spec is None:
+        return None
+    if spec.isdigit():
+        if int(spec) in {m["index"] for m in inputs}:
+            return int(spec)
+        raise ValueError(f"device {spec} is not a microphone; run the 'mics' command to list them")
+    found = [m["index"] for m in inputs if spec.lower() in m["name"].lower()]
+    if len(found) != 1:
+        raise ValueError(
+            f"'{spec}' matches {len(found)} microphones; use the number from the 'mics' command")
+    return int(found[0])
+
+
+def level_dbfs(audio: Any) -> float:
+    """Loudness of a float recording in dB below full scale (-120 for silence)."""
+    samples = np.asarray(audio, dtype=np.float32)
+    if samples.size == 0:
+        return -120.0
+    rms = float(np.sqrt(np.mean(samples**2)))
+    return max(-120.0, 20.0 * math.log10(rms)) if rms > 0 else -120.0
+
+
+def _mics(args: argparse.Namespace) -> int:
+    import sounddevice as sd
+
+    inputs = list_inputs(sd.query_devices(), sd.query_hostapis())
+    default = sd.default.device[0]
+    for m in inputs:
+        mark = "   <- default" if m["index"] == default else ""
+        print(f"{m['index']:>3}  {m['name']}  [{m['api']}]{mark}")
+    if not args.check:
+        print("\nRun again with --check and speak while it listens to see each level.")
+        return 0
+    print("\nSpeak normally until the list ends (about 2 s per microphone).")
+    print("A good level is above -35 dB.")
+    for m in inputs:
+        try:
+            audio = sd.rec(int(2 * RATE), samplerate=RATE, channels=1, device=m["index"],
+                           dtype="float32")
+            sd.wait()
+        except sd.PortAudioError as error:
+            print(f"{m['index']:>3}  cannot record here: {error}")
+            continue
+        db = level_dbfs(audio)
+        print(f"{m['index']:>3}  {db:6.1f} dB  {'#' * max(0, int((db + 70) / 2))}")
+    return 0
+
+
 # -- commands ----------------------------------------------------------------------------
 
 
@@ -448,6 +510,11 @@ def _record(args: argparse.Namespace) -> int:
         return 2
     import sounddevice as sd
 
+    try:
+        device = resolve_device(args.device, list_inputs(sd.query_devices(), sd.query_hostapis()))
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
     folder = args.root / args.speaker / args.session / locale / args.condition.lower()
     folder.mkdir(parents=True, exist_ok=True)
     note = args.root / args.speaker / "consent.json"
@@ -461,7 +528,8 @@ def _record(args: argparse.Namespace) -> int:
         number = existing + i
         print(f"\n[{i + 1}/{args.count}] {PROMPTS[number % len(PROMPTS)]}")
         input(f"Press Enter, then speak in '{locale}' for about {args.seconds:.0f} s... ")
-        audio = sd.rec(int(args.seconds * RATE), samplerate=RATE, channels=1, dtype="int16")
+        audio = sd.rec(int(args.seconds * RATE), samplerate=RATE, channels=1, device=device,
+                       dtype="int16")
         sd.wait()
         target = folder / f"{number:03d}.wav"
         with wave.open(str(target), "wb") as out:
@@ -469,8 +537,9 @@ def _record(args: argparse.Namespace) -> int:
             out.setsampwidth(2)
             out.setframerate(RATE)
             out.writeframes(audio.tobytes())
-        level = float(np.sqrt(np.mean((audio.astype(np.float32) / 32768.0) ** 2)))
-        print("saved" + ("  (very quiet: consider recording it again)" if level < 0.01 else ""))
+        db = level_dbfs(audio.astype(np.float32) / 32768.0)
+        print(f"saved  ({db:.0f} dB)" + ("  very quiet: check the microphone with the 'mics' "
+                                         "command and record it again" if db < -40 else ""))
     return 0
 
 
@@ -544,7 +613,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     rec.add_argument("--count", type=int, default=5)
     rec.add_argument("--seconds", type=float, default=6.0)
     rec.add_argument("--consent", action="store_true", help="the speaker agreed to be recorded")
+    rec.add_argument("--device", help="microphone number or part of its name (see 'mics')")
     rec.set_defaults(run=_record)
+
+    mics = commands.add_parser("mics", help="list the microphones, optionally with a level check")
+    mics.add_argument("--check", action="store_true",
+                      help="listen 2 s on each one and show its level")
+    mics.set_defaults(run=_mics)
 
     ana = commands.add_parser("analyze", help="measure the matcher on the dataset")
     ana.add_argument("--root", type=Path, required=True)
