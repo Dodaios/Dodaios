@@ -195,6 +195,12 @@
     "fallback": "Se produjo un error."
   },
   "speech": {
+    "erase_voice": [
+      "borra mi voz",
+      "elimina mi voz",
+      "olvida mi voz",
+      "borra mi huella de voz"
+    ],
     "brain_unavailable": "Lo siento — ahora mismo no puedo acceder a ninguno de mis modelos de lenguaje. Comprueba si tus proveedores aún tienen crédito.",
     "stt_unavailable": "Perdona, no te he entendido bien ahora mismo. ¿Puedes repetirlo, por favor?",
     "realtime_unavailable": "La voz no puede iniciarse ahora mismo: ningún proveedor de voz en tiempo real está listo. Revisa el proveedor de voz en Claves API.",

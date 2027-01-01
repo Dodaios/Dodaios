@@ -195,6 +195,12 @@
     "fallback": "Si è verificato un errore."
   },
   "speech": {
+    "erase_voice": [
+      "cancella la mia voce",
+      "elimina la mia voce",
+      "dimentica la mia voce",
+      "cancella la mia impronta vocale"
+    ],
     "brain_unavailable": "Scusa — non riesco a raggiungere nessuno dei miei modelli linguistici adesso. Controlla se i tuoi provider hanno ancora credito.",
     "stt_unavailable": "Scusa, non l'ho capita adesso. Puoi ripeterla?",
     "realtime_unavailable": "La voce non può avviarsi adesso: nessun provider vocale realtime è pronto. Controlla il provider vocale in Chiavi API.",

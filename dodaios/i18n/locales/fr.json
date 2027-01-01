@@ -195,6 +195,12 @@
     "fallback": "Une erreur s'est produite."
   },
   "speech": {
+    "erase_voice": [
+      "efface ma voix",
+      "supprime ma voix",
+      "oublie ma voix",
+      "efface mon empreinte vocale"
+    ],
     "brain_unavailable": "Désolé — je n'arrive à joindre aucun de mes modèles de langage pour l'instant. Vérifie que tes fournisseurs ont encore du crédit.",
     "stt_unavailable": "Désolé, je n'ai pas bien saisi. Peux-tu répéter ?",
     "realtime_unavailable": "La voix ne peut pas démarrer pour l'instant : aucun fournisseur vocal temps réel n'est prêt. Vérifie le fournisseur vocal sous Clés API.",

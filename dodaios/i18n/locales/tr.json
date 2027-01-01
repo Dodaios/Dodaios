@@ -195,6 +195,12 @@
     "fallback": "Bir hata oluştu."
   },
   "speech": {
+    "erase_voice": [
+      "sesimi sil",
+      "sesimi unut",
+      "sesimi kaldır",
+      "ses izimi sil"
+    ],
     "brain_unavailable": "Üzgünüm — dil modellerimden hiçbirine şu an ulaşamıyorum. Sağlayıcılarınızda hâlâ kredi kaldığını kontrol edin.",
     "stt_unavailable": "Üzgünüm, bunu şimdi anlayamadım. Tekrar edebilir misin?",
     "realtime_unavailable": "Ses şu an başlayamıyor: hazır gerçek zamanlı ses sağlayıcısı yok. API anahtarlarından ses sağlayıcısını kontrol edin.",

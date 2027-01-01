@@ -195,6 +195,12 @@
     "fallback": "An error occurred."
   },
   "speech": {
+    "erase_voice": [
+      "erase my voice",
+      "delete my voice",
+      "forget my voice",
+      "delete my voiceprint"
+    ],
     "brain_unavailable": "Sorry — I can't reach any of my language models right now. Please check whether your providers still have credit.",
     "stt_unavailable": "Sorry, I didn't catch that just now. Could you say it again?",
     "realtime_unavailable": "Voice cannot start right now: no realtime voice provider is ready. Check the voice provider under API Keys.",
