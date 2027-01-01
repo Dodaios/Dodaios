@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useWorkspacePanes, useWorkspacePanesStore } from "@/store/workspacePanes";
-import { CallBars, CallLight } from "./call/CallLight";
+import { CallBars, CallLight } from "./call/CallIndicators";
 import { SwapLabel } from "./call/CallWork";
 import { SpokenCaption } from "./call/SpokenCaption";
 import { useSpoken } from "./call/useSpoken";

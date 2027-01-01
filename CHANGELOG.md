@@ -9,6 +9,31 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Start a voice conversation in a coding thread when the agent and subscription support it. Supported agents can also open or list the thread in their own apps (#2776).
+- Find agent skills alongside slash commands. Use `$ship` to review a pull request with separate code, security, privacy and approval roles. Turn merging off for a read-only review (#2731).
+- See installed agent versions, available plan details and existing sign-ins during setup. Open a sample project for a first coding task and get guidance when offline (#2807, #2808).
+- Add subscriptions from the IDE side panel and manage coding providers in API Keys. Disabled providers stay out of model pickers (#2768, #2438).
+- Folio records why it picked a task, what alternatives it considered and why a goal was missed. It tests changes to its selection rules against past outcomes and lets you lock or undo a change (#2419, #2422, #2424, #2430).
+- Folio checks new ideas against the project charter and capability map, and can ask once a week whether earlier work was useful (#2425, #2431).
+
+### Changed
+
+- Dictation uses nearby words and your vocabulary to distinguish names with similar spellings (#2811).
+- Approval and stop rules follow work across agents and routines. The CLI stores new Control keys in the credential store and sends saved keys only to their own servers (#2736, #2802).
+
+### Compatibility
+
+- API v1 omits protected configuration sections. `system.config_patch` now accepts only allowed settings and no longer returns a file path. Check `patched` and `needs_confirmation` before assuming a write succeeded. Use the returned `pending_id` with `POST /api/control/config/confirm` when confirmation is required (#2736).
+- The old `GET /api/missions/auth/token` route is gone. Use the Control key for API clients. Requests for private vault or login settings can return HTTP 403. Change those settings in the app and use `memory.search` or `memory.remember` in `/api/v1` for memory access (#2736).
+
+### Fixed
+
+- Fresh installs can build the call indicators and Folio rules on case-insensitive file systems, including the default macOS configuration.
+- A failed macOS Keychain write no longer appears as a saved key (#2799).
+- Folio keeps charter refusals visible after reopening, drops obsolete evidence from the capability map and shows what a merge changed. The learning book lists each guide once and orders entries by time (#2394, #2400, #2426, #2429).
+
 ---
 
 ## [7.4.1] — 2026-12-29
