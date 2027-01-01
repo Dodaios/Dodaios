@@ -8,7 +8,7 @@
  * it rerenders per chunk), dispose() on unmount (WebGL context cap).
  */
 import { cn } from "@/lib/utils";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -66,6 +66,8 @@ interface WorkspaceTerminalProps {
   initialInput?: string | (() => string | undefined);
   /** No header or frame: the host draws its own tabs around the terminal. */
   bare?: boolean;
+  /** Let the host return keyboard focus to a tab that is already active. */
+  focusRef?: Ref<() => void>;
   active?: boolean;
   appearance?: TerminalAppearance;
   /**
@@ -100,11 +102,13 @@ export function WorkspaceTerminal({
   folder,
   initialInput,
   bare = false,
+  focusRef,
   active = true,
   appearance: requestedAppearance,
 }: WorkspaceTerminalProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  useImperativeHandle(focusRef, () => () => termRef.current?.focus(), []);
   const [status, setStatus] = useState<Status>("connecting");
   const [error, setError] = useState<string | null>(null);
   const appAppearance = useThemeValue();
@@ -421,7 +425,8 @@ export function WorkspaceTerminal({
           )}
         </span>
       </header>}
-      <div ref={containerRef} className="flex-1 overflow-hidden p-1" />
+      <div ref={containerRef} className="flex-1 overflow-hidden p-1"
+        onClick={(event) => { if (active && event.target === event.currentTarget) termRef.current?.focus(); }} />
       {dragging && carrying === "skill" && <SkillDropCard skill={skillInFlight} target={title}
         blocked={Boolean(skillInFlight?.multiline) && !termRef.current?.modes.bracketedPasteMode} />}
       {error && (

@@ -470,6 +470,8 @@ marks the pull request ready or merges it.
   shown by the IDE. The drawer gets its own space below the editor, grid
   and side panel, even when the panel is maximized. Type directly into the
   shell, including Ctrl+B. Grid shortcuts still work in the grid panes.
+  After editing a file or drafting a message, click the selected terminal
+  tab or the space around the prompt to type in the same shell again.
   Press again to hide the drawer or drag its top edge to resize it.
   Each folder keeps its own tabs and running shells across layout changes.
   Closing a tab ends that shell, and the drawer goes down with the folder's
