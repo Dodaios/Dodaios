@@ -25,6 +25,7 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
+import { ProjectChatFrame } from "@/components/agentic/threads/ProjectChat";
 import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
 import { readProjectFeed } from "@/components/agentic/threads/useIdeProjectsFeed";
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
@@ -810,7 +811,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       </Suspense>
     )}
 
-    <main className="min-h-0 flex-1">
+    <ProjectChatFrame workspace={ideWorkspace} mainVisible={threads && !editorShown && !panelCoversGrid} onScreen={onScreen}>
       <IdeSidePanelFrame markInUse={paneStyle === "minimal"} appearance={appearance ?? undefined} onScreen={onScreen}>
       <div className="relative h-full min-h-0">
       <div hidden={!threads} className="h-full min-h-0">
@@ -837,7 +838,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       <CodeEditorHost workspaceId={ideWorkspace?.id ?? null} workspacePath={ideWorkspace?.path ?? ""} stagedPane={stagedPane} />
       </div>
       </IdeSidePanelFrame>
-    </main>
+    </ProjectChatFrame>
     {/* A separate row keeps the drawer clear of both the editor and a maximized panel. */}
     {hasShells && (
       <Suspense fallback={null}>

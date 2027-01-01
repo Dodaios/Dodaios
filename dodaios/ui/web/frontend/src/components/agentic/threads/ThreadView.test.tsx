@@ -8,6 +8,7 @@ import type { VoiceCall } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
+import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
@@ -50,6 +51,8 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
 
 import { inspectGit, prepareGit } from "@/lib/gitApi";
 import { ThreadView } from "./ThreadView";
+import { ProjectChatFrame, projectAt } from "./ProjectChat";
+import { setProjectChatHost } from "@/store/threadActionsHost";
 import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
 import { rememberedSeat, rememberPick, setDraggedThread, useThreadChatStore } from "./threadModel";
@@ -113,6 +116,155 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("Project chat", () => {
+  const workspace = { id: "work", path: "/checkout", name: "Fix" };
+  const owner: IdeProject = { ...project, workspaces: [{
+    id: workspace.id, name: workspace.name, folder: workspace.path, branch: null, terminals: 1, live_terminals: 1,
+    focus_mode: false, active: true, status: "open", restorable: true, created_at: 0, last_active_at: 0,
+  }] };
+  const other = { ...project, id: "p2", path: "/repo/child", name: "Other" };
+  const frame = (mainVisible = false, folder = workspace) => <>
+    <div ref={setProjectChatHost} />
+    <ProjectChatFrame onScreen workspace={folder} mainVisible={mainVisible}><input data-testid="editor" /></ProjectChatFrame>
+  </>;
+
+  beforeEach(() => {
+    useIdeProjectsStore.setState({ projects: [owner, other], loaded: true });
+    useIdeThreadsStore.setState({ layout: "threads", pane: null, split: [], selection: { projectId: "p1", sessionId: "main" } });
+    useThreadChatStore.setState({ sessions: [] });
+  });
+
+  it("uses a workspace or remembered checkout, never an unrelated project", () => {
+    expect(projectAt(workspace, [owner, other], "")).toBe(owner);
+    expect(projectAt({ ...workspace, path: other.path }, [owner, other], owner.id)).toBe(other);
+    expect(projectAt(workspace, [project, other], "p1")).toBe(project);
+    expect(projectAt({ ...workspace, path: "/repo/child/src" }, [project, other], "")).toBe(other);
+    expect(projectAt(workspace, [project, other], "")).toBeNull();
+    expect(projectAt(workspace, [{ ...owner, archived: true }], "")).toBeNull();
+    expect(projectAt(null, [project], "p1")).toBeNull();
+  });
+
+  it("follows a sidebar project switch behind the editor without overriding the grid", () => {
+    useIdeThreadsStore.setState({ selection: { projectId: owner.id, sessionId: null } });
+    render(<ThreadView onScreen={false} />);
+    const folder = () => useIdeChatStore.getState().threadWorkspace?.path;
+    expect(folder()).toBe(owner.path);
+    act(() => useIdeThreadsStore.setState({ selection: { projectId: other.id, sessionId: null } }));
+    expect(folder()).toBe(other.path);
+    act(() => useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: owner.id, sessionId: null } }));
+    expect(folder()).toBe(other.path);
+  });
+
+  it("marks a visible main chat and keeps the independent panel, focus and drafts across toggles", async () => {
+    const { rerender } = render(frame(true));
+    const button = screen.getByTestId("project-chat-toggle");
+    expect(button.dataset.chatVisible).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    rerender(frame(false));
+    expect(button.dataset.chatVisible).toBe("false");
+    const editor = screen.getByTestId("editor");
+    fireEvent.click(button);
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "unsent panel text" } });
+    editor.focus();
+    expect(button.dataset.chatVisible).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(document.activeElement).toBe(button);
+    expect(button.dataset.chatVisible).toBe("false");
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("unsent panel text");
+    expect(screen.getByTestId("editor")).toBe(editor);
+    rerender(frame(false, { id: "child", path: other.path, name: other.name }));
+    expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByTestId("thread-folder").textContent).toBe(other.name);
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+    expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["threads", "grid"] as const)("keeps sidebar picks beside the workspace in %s", async (layout) => {
+    const rows = [sessionRow(), sessionRow({ session_id: "main", title: "Main chat" }),
+      sessionRow({ session_id: "child", cwd: other.path, title: "Child chat" })];
+    api.fetchAgentChatSessions.mockResolvedValue(rows);
+    useIdeProjectsStore.setState({ viewLive: true });
+    useIdeThreadsStore.setState({ layout, pinned: { child: 10 } });
+    useEventStore.setState({ activeSection: "agentic-ide" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(<QueryClientProvider client={client}><ThreadTree />{frame()}</QueryClientProvider>);
+      const toggle = screen.getByTestId("project-chat-toggle");
+      expect(toggle.querySelector(".lucide-panel-left")).toBeTruthy();
+      fireEvent.click(toggle);
+      const history = screen.getByTestId("sidebar-chat-list");
+      expect(history.hidden).toBe(false);
+      const row = await within(history).findByTestId("thread-row-s1");
+      if (layout === "grid") {
+        expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
+        expect(within(history).queryByText("Child chat")).toBeNull();
+      }
+      const box = screen.getByTestId("thread-composer-input");
+      fireEvent.change(box, { target: { value: "keep this draft" } });
+      fireEvent.click(within(row).getByText("fix the login test"));
+      expect(row.querySelector('[aria-current="page"]')).toBeTruthy();
+      expect(screen.getByTestId("project-chat-picker").textContent).toContain("fix the login test");
+      expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+      expect(useIdeThreadsStore.getState().layout).toBe(layout);
+      fireEvent.click(screen.getByTestId("thread-new-p1"));
+      expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("keep this draft");
+      fireEvent.click(toggle);
+      expect(history.hidden).toBe(layout === "grid");
+      expect(api.createAgentChatSession).not.toHaveBeenCalled();
+      expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    } finally {
+      useIdeThreadsStore.setState({ pinned: {} });
+      useEventStore.setState({ activeSection: "chats" });
+      client.clear();
+    }
+  });
+
+  it("filters by project, excludes team and archived rows and opens the selected chat in its own store", async () => {
+    const rows = [sessionRow(), sessionRow({ session_id: "nested", cwd: other.path, title: "Child project" }),
+      sessionRow({ session_id: "team", team_id: "team-one", title: "Member" }),
+      sessionRow({ session_id: "archived", title: "Archived thread" }),
+      sessionRow({ session_id: "external", cwd: "/outside", title: "Worktree chat" })];
+    useIdeThreadsStore.setState({ projectOf: { external: owner.id }, archived: { archived: 1 } });
+    api.fetchAgentChatSessions.mockResolvedValue(rows);
+    render(frame());
+    fireEvent.click(screen.getByTestId("project-chat-toggle"));
+    await waitFor(() => expect(useThreadChatStore.getState().sessions).toHaveLength(5));
+    fireEvent.click(screen.getByTestId("project-chat-picker"));
+    const options = within(screen.getByTestId("project-chat-picker-panel"));
+    expect(options.getByText("fix the login test")).toBeTruthy();
+    for (const name of ["Child project", "Member", "Archived thread"]) expect(options.queryByText(name)).toBeNull();
+    fireEvent.click(options.getByText("Worktree chat"));
+    expect(FakeSocket.instances.filter((ws) => ws.url.includes("/external/ws"))).toHaveLength(1);
+    expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+    fireEvent.click(screen.getByTestId("project-chat-new"));
+    expect(screen.getByTestId("thread-folder").getAttribute("title")).toBe(workspace.path);
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+    expect(api.patchAgentChatSession).not.toHaveBeenCalled();
+  });
+
+  it("creates exactly once on first send in the editor checkout and leaves the sidebar selection alone", async () => {
+    api.createAgentChatSession.mockResolvedValue(sessionRow({ session_id: "fresh", cwd: workspace.path }));
+    render(frame());
+    fireEvent.click(screen.getByTestId("project-chat-toggle"));
+    await waitFor(() => expect(screen.getByTestId("thread-model-picker").textContent).toContain("Opus"));
+    const box = screen.getByTestId("thread-composer-input");
+    fireEvent.change(box, { target: { value: "test checkout" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(1));
+    expect(api.createAgentChatSession).toHaveBeenCalledTimes(1);
+    expect(api.createAgentChatSession).toHaveBeenCalledWith(expect.objectContaining({
+      cwd: workspace.path, surface: "agent", provider: CATALOG.providers[0].id,
+    }));
+    expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+    expect(useIdeThreadsStore.getState().projectOf.fresh).toBe(project.id);
+    expect(screen.getByTestId("project-chat-picker").textContent).toContain("fix the login test");
+  });
 });
 
 describe("ThreadView", () => {

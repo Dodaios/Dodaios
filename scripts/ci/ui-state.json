@@ -41,6 +41,7 @@
     "jarvis.agenticIde.debug.breakpoints.v1": "local: breakpoints are set on lines in the open editor",
     "jarvis.agenticIde.debug.launch.v1": "local: the last pick, offered again in the same menu",
     "jarvis.agenticIde.paneReviews.v1": "local: what the person has seen or closed",
+    "jarvis.agenticIde.projectChatWidth.v1": "local: a size or place set by dragging",
     "jarvis.agenticIde.resources.metric": "local: which tab, filter or sort order a list was left on",
     "jarvis.agenticIde.runOn.": "local: the last pick, offered again in the same menu",
     "jarvis.agenticIde.sideChat.message.v1": "local: an unsent draft",
