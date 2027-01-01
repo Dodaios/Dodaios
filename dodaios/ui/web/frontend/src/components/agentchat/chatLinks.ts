@@ -79,6 +79,7 @@ export function nativePathFromMarkdownUrl(raw: string): string | null {
     text = converted;
   }
   if (text.startsWith("\\\\") || text.startsWith("//")) return null;
+  if (/^\/[A-Za-z]:[\\/]/.test(text)) return text.slice(1);
   if (/^~(?:[\\/]|%5c)/i.test(text)) return text;
   if (/^[A-Za-z]:(?:[\\/]|%5c)/i.test(text)) return text;
   if (text.startsWith("/") && text !== "/api" && !text.startsWith("/api/")) return text;

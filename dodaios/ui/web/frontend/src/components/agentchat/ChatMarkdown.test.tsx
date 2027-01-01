@@ -377,6 +377,13 @@ describe("shared chat media", () => {
     );
   });
 
+  it("plays a Windows drive video linked with a leading slash", () => {
+    const { container } = render(<ChatMarkdown text="[playtest_v2.mp4](</D:/IdeaProjects/project/playtest_v2.mp4>)" />);
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(
+      "/api/agent-chat/local-media?path=D%3A%2FIdeaProjects%2Fproject%2Fplaytest_v2.mp4",
+    );
+  });
+
   it("sends the chat's folder when a relative link opens on this computer", () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
     vi.stubGlobal("fetch", fetchMock);

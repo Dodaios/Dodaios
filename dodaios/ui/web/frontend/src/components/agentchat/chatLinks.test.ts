@@ -4,6 +4,7 @@ import { chatLinkAction, chatUrlTransform, nativePathFromMarkdownUrl, pageRefFro
 describe("chat file links", () => {
   it.each([
     ["C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"],
+    ["/D:/IdeaProjects/project/clip.mp4", "D:/IdeaProjects/project/clip.mp4"],
     ["C:\\Users\\me\\Clip.mp4", "C:\\Users\\me\\Clip.mp4"],
     ["file:///C:/Users/me/My%20Clip.mp4", "C:/Users/me/My Clip.mp4"],
     ["file://C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"],

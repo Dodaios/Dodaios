@@ -14,6 +14,7 @@ from dodaios.platform.open_path import ChatOpenRejected, chat_link_path, prepare
     [
         (r"C:\Users\me\Clip.mp4", r"C:\Users\me\Clip.mp4"),
         ("C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"),
+        ("/D:/IdeaProjects/project/Clip.mp4", "D:/IdeaProjects/project/Clip.mp4"),
         ("file:///C:/Users/me/My%20Clip.mp4", "C:/Users/me/My Clip.mp4"),
         ("file://C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"),
         ("file://localhost/C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"),
@@ -51,6 +52,8 @@ def test_prepare_opens_an_existing_file_or_folder(tmp_path: Path) -> None:
     folder.mkdir()
     assert prepare_chat_open(str(clip)) == clip.resolve()
     assert prepare_chat_open(clip.as_uri()) == clip.resolve()
+    if clip.drive:
+        assert prepare_chat_open("/" + clip.as_posix()) == clip.resolve()
     assert prepare_chat_open(str(folder)) == folder.resolve()
 
 
