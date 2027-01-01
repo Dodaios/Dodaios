@@ -77,7 +77,7 @@ def subject_for_hint(hint: SpeakerHint | None, *, device: Subject = OWNER) -> Su
         return device
     if hint.decision is Decision.MATCHED and hint.subject_ref:
         if len(hint.subject_ref) <= SUBJECT_REF_MAX:
-            return Subject.member(hint.subject_ref)
+            return Subject.of(hint.subject_ref)
     return NO_PERSONAL
 
 

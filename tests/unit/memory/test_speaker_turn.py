@@ -17,7 +17,14 @@ from dodaios.core.bus import EventBus
 from dodaios.core.events import MessageSent, ResponseGenerated
 from dodaios.memory import RecallStore
 from dodaios.memory.message_recorder import MessageRecorder
-from dodaios.memory.vault.models import EVERYONE, NO_PERSONAL, OWNER, Subject, for_turn
+from dodaios.memory.vault.models import (
+    EVERYONE,
+    NO_PERSONAL,
+    OWNER,
+    OWNER_REF,
+    Subject,
+    for_turn,
+)
 from dodaios.speech.speaker_identity import Decision, SpeakerHint, subject_for_hint
 
 MEMBER = Subject.member("subj_a1b2c3d4")
@@ -73,6 +80,18 @@ async def test_an_unknown_speakers_turn_is_not_logged_anywhere(wired) -> None:
 )
 def test_only_a_matched_voice_with_a_subject_selects_a_members_memory(hint, expected) -> None:
     assert subject_for_hint(hint) == expected
+
+
+def test_the_owners_enrolled_voice_selects_the_owners_own_memory() -> None:
+    hint = SpeakerHint(Decision.MATCHED, OWNER_REF, "profile-owner")
+
+    assert subject_for_hint(hint) == OWNER
+    assert subject_for_hint(hint, device=MEMBER) == OWNER
+
+
+def test_a_household_member_can_never_be_named_owner() -> None:
+    with pytest.raises(ValueError):
+        Subject.member(OWNER_REF)
 
 
 def test_no_hint_means_a_typed_or_unidentified_turn_keeps_the_devices_subject() -> None:
@@ -152,3 +171,10 @@ async def test_the_brain_tags_each_turn_and_the_next_speaker_does_not_inherit_it
         ]
     with for_turn(NO_PERSONAL):
         assert keep_current_speaker(manager._history) == []
+
+
+def test_a_stored_reference_names_the_subject_and_the_owner_reference_is_the_owner() -> None:
+    assert Subject.of(None) == OWNER
+    assert Subject.of("") == OWNER
+    assert Subject.of(OWNER_REF) == OWNER
+    assert Subject.of(MEMBER.ref) == MEMBER

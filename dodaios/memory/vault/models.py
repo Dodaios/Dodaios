@@ -37,6 +37,9 @@ SENSITIVITIES: tuple[str, ...] = ("normal", "sensitive")
 
 #: Longest opaque reference a household member's memory can carry (ADR 0006).
 SUBJECT_REF_MAX = 64
+#: The reference the owner's own voice profile carries. It selects the owner's
+#: memory (no subject reference), so no household member may be named this.
+OWNER_REF = "owner"
 
 _SPACE = re.compile(r"\s+")
 
@@ -61,7 +64,14 @@ class Subject:
     def member(cls, ref: str) -> Subject:
         if not ref or len(ref) > SUBJECT_REF_MAX:
             raise ValueError(f"a subject reference is 1 to {SUBJECT_REF_MAX} characters")
+        if ref == OWNER_REF:
+            raise ValueError("'owner' is reserved for the owner's own memory")
         return cls(ref=ref)
+
+    @classmethod
+    def of(cls, ref: str | None) -> Subject:
+        """The subject a stored reference names: none or the owner's reserved one is the owner."""
+        return OWNER if not ref or ref == OWNER_REF else cls.member(ref)
 
     @property
     def history_tag(self) -> str | None:

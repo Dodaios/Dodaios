@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from dodaios.core.nelson_receipts import ReceiptConflict, ReceiptLedger, State
-from dodaios.memory.vault.models import OWNER, Subject, for_turn
+from dodaios.memory.vault.models import Subject, for_turn
 from dodaios.mobile.native_grants import Grant, NativeGrantError
 
 log = logging.getLogger("dodaios.mobile.native_session")
@@ -138,7 +138,7 @@ async def read_session(ledger: ReceiptLedger, grant: Grant) -> dict[str, Any]:
 
 def _subject(grant: Grant) -> Subject:
     """A phone's typed turns use the subject chosen at pairing; none means the owner."""
-    return Subject.member(grant.subject_ref) if grant.subject_ref else OWNER
+    return Subject.of(grant.subject_ref)
 
 
 async def submit_turn(
