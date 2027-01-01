@@ -1027,6 +1027,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "Whose memory this phone's typed turns use: null for the owner, else one household member's voice-profile subject."
           }
         },
         "required": [
@@ -1053,13 +1062,19 @@
           "origin": {
             "type": "string",
             "format": "uri"
+          },
+          "certificate_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Desktop TLS certificate fingerprint the phone pins; carried in the QR code."
           }
         },
         "required": [
           "challenge_id",
           "challenge",
           "expires_ms",
-          "origin"
+          "origin",
+          "certificate_sha256"
         ]
       },
       "Redeem": {
@@ -1291,6 +1306,15 @@
               "null"
             ],
             "minimum": 0
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "Whose memory this phone's typed turns use: null for the owner, else one household member's voice-profile subject."
           }
         },
         "required": [
@@ -1300,7 +1324,8 @@
           "issued_ms",
           "expires_ms",
           "last_seen_ms",
-          "revoked_ms"
+          "revoked_ms",
+          "subject"
         ]
       }
     }

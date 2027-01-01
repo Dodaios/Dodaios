@@ -74,7 +74,7 @@ Given an enrolled profile, when the owner deletes/revokes it in the authenticate
 
 ### AC-04 (US-02) — Multi-speaker matching
 
-Given two or more consented profiles in the same permitted household, when a usable utterance arrives, then normalize the embedding, compare only allowed profiles, require calibrated threshold and top-two margin, and return matched/unknown/ambiguous; never choose the nearest profile unconditionally.
+Given two or more consented profiles on this installation (the household is every profile on one installation), when a usable utterance arrives from the desktop microphone, a paired phone's press-to-talk or a Pilot voice command, then normalize the embedding on the desktop, compare only allowed profiles, require the release-calibrated threshold and top-two margin, and return matched/unknown/ambiguous; never choose the nearest profile unconditionally.
 
 ### AC-05 (US-02) — Degraded recognition
 
@@ -86,7 +86,7 @@ Given an enrolled voice, recorded replay or synthesized imitation, when a protec
 
 ### AC-07 (US-02) — Session isolation
 
-Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, use the matched speaker's personal memory only for a matched result and no personal memory (the owner's included) for unknown, ambiguous or unavailable; typed turns in the authenticated session keep the principal's memory; drop other speakers' turns from the prompt history, and bind results to current turn and device; never expose a different speaker's personal memory.
+Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, use the matched speaker's personal memory only for a matched result and no personal memory (the owner's included) for unknown, ambiguous or unavailable; typed turns keep the memory of the device's subject (the owner on the desktop; on a phone, the subject chosen at pairing); drop other speakers' turns from the prompt history, and bind results to current turn and device; never expose a different speaker's personal memory.
 
 ### AC-08 (US-03) — Explicit mode and compatibility
 
@@ -94,7 +94,7 @@ Given default settings or an unsupported OS/headless session, when Pilot is requ
 
 ### AC-09 (US-03) — Bounded stream parser
 
-Given fragmented streaming output, when a complete allowlisted command with valid typed arguments arrives, then validate exactly one bounded action; once that action mutates anything, discard every remaining streamed line and request the next step from the model against the new observation; incomplete/oversized/unknown/invalid lines perform zero actions; never eval or interpret shell text.
+Given fragmented streaming output, when a complete allowlisted command with valid typed arguments arrives, then validate exactly one bounded action against the command allowlist, which ships in code and which the owner can only narrow; once that action mutates anything, discard every remaining streamed line and request the next step from the model against the new observation; incomplete/oversized/unknown/invalid lines perform zero actions; never eval or interpret shell text.
 
 ### AC-10 (US-03) — Observe-act-verify
 
@@ -106,7 +106,7 @@ Given repeated command, crash after dispatch or connection retry, when the same 
 
 ### AC-12 (US-04) — Risk confirmation
 
-Given send/post/delete/install/purchase or other protected effect, when a command is proposed, then apply existing risk policy and show exact target and arguments on the device where the effect will happen (desktop for Pilot, phone for Android Pilot), and require a fresh one-time approval by an explicit click inside that device's already authenticated session, bound to operation digest, current observation and a 60-second expiry; an approval from another device, a spoken yes or a model answer never counts; denial, expiry or any change causes no action.
+Given send/post/delete/install/purchase or other protected effect, when a command is proposed, then apply existing risk policy and show exact target and arguments on the device where the effect will happen (desktop for Pilot, phone for Android Pilot), and require, for any such effect (typing followed by Enter or any other submit counts as a send), a fresh one-time approval by an explicit click inside that device's already authenticated session, bound to operation digest, current observation and a 60-second expiry; an approval from another device, a spoken yes or a model answer never counts; denial, expiry or any change causes no action.
 
 ### AC-13 (US-04) — Immediate stop
 
@@ -118,7 +118,7 @@ Given hostile screen content, hidden elements or protected password/security sur
 
 ### AC-15 (US-05) — Pairing
 
-Given a locally authenticated owner, when a phone redeems a five-minute one-use pairing challenge over trusted HTTPS, then issue per-device scoped credentials, securely store in Android Keystore-backed storage, display scopes/expiry, and reject reused, expired, guessed or cross-origin challenges.
+Given a locally authenticated owner, when a phone on the same local network redeems a five-minute one-use pairing challenge over HTTPS whose desktop certificate fingerprint is pinned by the QR code, then issue per-device scoped credentials bound to the subject the owner chose for that phone (the owner or one household member), securely store in Android Keystore-backed storage, display scopes/expiry, and reject reused, expired, guessed challenges, a certificate that does not match the pinned fingerprint, or a request from outside the local network; there is no off-LAN access in the MVP.
 
 ### AC-16 (US-05) — Scope and revocation
 
@@ -134,7 +134,7 @@ Given supported OS capability and direct user request, when opening an allowlist
 
 ### AC-19 (US-06) — Voice and local inference
 
-Given foreground app and granted microphone, when the user presses talk, then visibly capture and stop audio, route to the paired desktop, which applies its existing provider policy and may use a cloud provider; disclose this on the phone before pairing completes and keep matched device commands (AC-18) on the phone, and handle permission denial/timeout; optional on-device model remains separately gated by measured capability, explicit download and privacy settings.
+Given foreground app and granted microphone, when the user presses talk, then visibly capture and stop audio, route to the paired desktop, which applies its existing provider policy and may use a cloud provider; disclose this on the phone before pairing completes and keep matched device commands (AC-18) on the phone; the desktop also identifies the speaker of that audio (AC-04), and the phone never stores voiceprints; and handle permission denial/timeout; optional on-device model remains separately gated by measured capability, explicit download and privacy settings.
 
 ### AC-20 (US-07) — Accessibility consent
 
@@ -142,11 +142,11 @@ Given Android Pilot off by default, when the user explicitly enables it, then ex
 
 ### AC-21 (US-07) — Native UI observation
 
-Given an allowed foreground app, when observing and acting, then use fresh accessibility node IDs/generation with bounded text and typed click/scroll/type/back operations; verify observed effects and require re-observation on stale nodes, window change, ambiguity or unsupported surface.
+Given a foreground app on the app allowlist (ships in code, the owner can only narrow it), when observing and acting, then use fresh accessibility node IDs/generation with bounded text and typed click/scroll/type/back operations; verify observed effects and require re-observation on stale nodes, window change, ambiguity or unsupported surface.
 
 ### AC-22 (US-07) — Protected Android surfaces
 
-Given lockscreen, credential/payment/permission dialogs, banking/security apps or sensitive fields, when Pilot attempts interaction, then deny observation/actuation as applicable; outbound/destructive actions in allowed apps require a fresh on-device exact-action confirmation; no background or hidden automation.
+Given lockscreen, credential/payment/permission dialogs, banking/security apps (always blocked; the owner cannot allow them) or sensitive fields, when Pilot attempts interaction, then deny observation/actuation as applicable; outbound/destructive actions in allowed apps require a fresh on-device exact-action confirmation; no background or hidden automation.
 
 ### AC-23 (US-07) — Android stop and lifecycle
 
@@ -172,11 +172,11 @@ Provisional engineering targets, not measured claims. Baselines and hardware rec
 |---|---|
 | NFR-01 | No network/weight load when identity disabled; no boot-critical work; base install and headless startup pass existing tests. |
 | NFR-02 | On representative owner CPU, warm embedding p95 <= 300 ms for 1–3 s accepted speech; cap queue to one active inference per worker, deadline 750 ms; unknown on overload. Report CPU/RSS and actual percentiles. |
-| NFR-03 | Consented multi-speaker PT-BR calibration: separate enrollment/calibration/holdout by session; at least 100 genuine and 100 impostor trials across 5+ consenting adults, quiet/noisy/TV/near/far; report FAR, FRR, unknown, confidence intervals and replay results. Initial target FAR <= 1%, FRR <= 10% on holdout, not authentication assurance; disable personalization if unmet. |
+| NFR-03 | Release gate, not per-install calibration: one consented multi-speaker dataset covering pt-BR and every other supported locale; separate enrollment/calibration/holdout by session; at least 100 genuine and 100 impostor trials across 5+ consenting adults per locale, quiet/noisy/TV/near/far and phone audio; report FAR, FRR, unknown, confidence intervals and replay results. Initial target FAR <= 1%, FRR <= 10% on holdout, not authentication assurance; the calibrated threshold and margin ship fixed, and the feature is not released if unmet. At enrollment, two household profiles closer than the margin keep personalization off for both, and the UI says so. |
 | NFR-04 | Pilot dispatch p95 <= 150 ms after complete validated safe line, excluding observation/model/verification; compare end-to-end p50/p95 and first action with existing POAV on identical fixture/model; zero duplicate side effects in fault suite. |
 | NFR-05 | Stop-to-no-new-actuation p95 <= 150 ms desktop / <= 250 ms Android measured with monotonic clock; no new action after cancellation generation increment; already dispatched OS actions may be uncertain. |
 | NFR-06 | Android API 30+ initially proposed; validate emulator plus physical devices at minimum and current supported OS, including permission denial, lock, network loss, process death; no background mic or accessibility automation. |
-| NFR-07 | Credentials, embeddings, audio and sensitive UI data excluded from logs, crash reports, analytics and default export; TLS for remote access; opt-in capture; least privilege, deletion and backup restore tested. |
+| NFR-07 | Credentials, embeddings, audio and sensitive UI data excluded from logs, crash reports, analytics and default export; TLS on the local network with a QR-pinned certificate, no off-LAN access in the MVP; opt-in capture; least privilege, deletion and backup restore tested. |
 | NFR-08 | Local/unit suites offline and deterministic; no personal app, real accounts, paid API or production phone in CI. Scope parity: desktop Pilot ships on Windows first, macOS/Linux capability gating without regression; the Android companion is optional for every install and no desktop feature requires it. |
 
 ## 7. KPIs and release criteria
@@ -202,14 +202,13 @@ Compare median first-action and task success vs existing POAV across at least 30
 - "Erase my voice" deletes only the voiceprint; that speaker's personal memory stays for the owner to review and delete.
 - Per-speaker memory is a nullable subject column on the existing vault and message stores ([ADR 0006](adr/0006-per-speaker-memory.md)).
 
-### Deferred by clarify (2026-12-31)
+### Owner decisions (deferred questions, 2026-12-31)
 
-| Question | Owner | Due |
-|---|---|---|
-| Recognition threshold: one-time release gate on a project dataset, or per-install calibration; who disables personalization at runtime; how locales other than pt-BR are covered (AC-04, NFR-03) | Tech lead + QA | Before voice task T05 |
-| Trust anchor and reach of phone pairing: LAN-only with a QR-pinned self-signed certificate, or CA/overlay with off-LAN use; meaning of "cross-origin" for a native client (AC-15, NFR-07) | Security + mobile | Before Android task T15 |
-| Source of each allowlist (commands, apps, protected apps), whether the owner can edit it, and whether typing then Enter counts as a send (AC-09, AC-10, AC-18, AC-21, AC-22) | Security | Before Pilot task T09 |
-| What a household is (all profiles on one install, or an entity with membership) and which inputs feed identification: desktop mic only, or phone and Pilot voice too (AC-04, AC-07, AC-19) | Tech lead | Before voice task T03 |
+- The household is every profile on one installation. Identification runs on the desktop for the desktop microphone, a paired phone's press-to-talk and Pilot voice commands; phone audio is compared on the desktop and the phone never stores voiceprints.
+- The recognition threshold and margin are a release gate calibrated once on a consented dataset covering every supported locale, then shipped fixed; at enrollment, two household profiles that are too close keep personalization off for both, with a visible reason.
+- Command and app allowlists ship in code; the owner can only remove entries. Banking and security apps are always blocked. Typing followed by Enter or any other submit counts as a send and needs approval.
+- The phone reaches the desktop only on the local network, over HTTPS with the desktop certificate fingerprint pinned by the pairing QR code; no off-LAN access in the MVP.
+- Design default for review, derived from the decisions above: at pairing, the owner assigns each phone to one subject (the owner or a household member); typed turns from that phone use that subject's memory, and voice turns from it are identified as on the desktop.
 
 ### Draft defaults
 

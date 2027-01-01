@@ -95,7 +95,7 @@
         "AC-04",
         "AC-05"
       ],
-      "dod": "Finite normalized embeddings, quality checks, threshold and margin, consented profiles; synthetic test vectors and held-out harness.",
+      "dod": "Finite normalized embeddings, quality checks, threshold and margin, consented profiles; synthetic test vectors and held-out harness. The threshold and margin are fixed from the release calibration; at enrollment, two profiles closer than the margin keep personalization off for both with a visible reason.",
       "files_hint": [
         "dodaios/speech/"
       ],
@@ -114,7 +114,7 @@
         "AC-06",
         "AC-07"
       ],
-      "dod": "Adapt staged migration 0002 (ADR 0006); one selection rule in the vault runtime: NULL-subject rows for typed or owner turns, member rows for a member match, none for unknown; writers carry the turn's subject and fail closed; other subjects' turns leave the prompt history on speaker change; no authority escalation; flag-off regression and cross-profile tests.",
+      "dod": "Adapt staged migration 0002 (ADR 0006); one selection rule in the vault runtime: NULL-subject rows for typed or owner turns, member rows for a member match, none for unknown; writers carry the turn's subject and fail closed; other subjects' turns leave the prompt history on speaker change; no authority escalation; flag-off regression and cross-profile tests. Phone press-to-talk and Pilot voice audio are identified on the desktop too; a phone's typed turns use the subject assigned at pairing.",
       "files_hint": [
         "dodaios/live/",
         "dodaios/memory/vault/",
@@ -161,7 +161,7 @@
         "AC-24",
         "AC-26"
       ],
-      "dod": "Record consented held-out FAR/FRR, replay/noise and CPU evidence; no data committed; disable rollout if thresholds unmet.",
+      "dod": "Record consented held-out FAR/FRR, replay/noise and CPU evidence; no data committed; disable rollout if thresholds unmet. The consented dataset covers every supported locale and phone audio; the release is blocked, not the install, when targets are unmet.",
       "files_hint": [
         "tests/",
         "docs/features/nelson-voice-pilot-android/test-plan.md"
@@ -181,7 +181,7 @@
         "AC-10",
         "AC-14"
       ],
-      "dod": "Typed allowlisted commands, complete UTF-8 lines only, strict limits and no eval; fragmentation/injection/property tests. After a mutation, the remaining streamed lines are discarded and the next step is requested against the new observation.",
+      "dod": "Typed allowlisted commands, complete UTF-8 lines only, strict limits and no eval; fragmentation/injection/property tests. After a mutation, the remaining streamed lines are discarded and the next step is requested against the new observation. The command allowlist ships in code and the owner can only remove entries.",
       "files_hint": [
         "dodaios/cu/"
       ],
@@ -220,7 +220,7 @@
         "AC-12",
         "AC-14"
       ],
-      "dod": "Existing approval policy rechecked at dispatch; deny protected targets, redaction and hostile UI tests. Approval is a click in the acting device's authenticated session, bound to digest and observation with a 60-second expiry; cross-device, spoken and model approvals are rejected.",
+      "dod": "Existing approval policy rechecked at dispatch; deny protected targets, redaction and hostile UI tests. Approval is a click in the acting device's authenticated session, bound to digest and observation with a 60-second expiry; cross-device, spoken and model approvals are rejected. Typing then Enter or any submit counts as a send and needs approval.",
       "files_hint": [
         "dodaios/agent_chat/permissions.py",
         "dodaios/cu/target_guard.py"
@@ -302,7 +302,7 @@
         "AC-15",
         "AC-16"
       ],
-      "dod": "Separate scopes and per-device token hashes, challenge TTL/one use, rotation/revoke, CSRF/origin and PWA regression tests. Owner-session `GET /api/nelson/native/devices` lists every paired phone without tokens.",
+      "dod": "Separate scopes and per-device token hashes, challenge TTL/one use, rotation/revoke, CSRF/origin and PWA regression tests. Owner-session `GET /api/nelson/native/devices` lists every paired phone without tokens. LAN-only: HTTPS with the desktop certificate fingerprint in the QR code, requests from outside the local network rejected; each grant records the subject the owner chose.",
       "files_hint": [
         "dodaios/mobile/devices.py",
         "dodaios/ui/web/mobile_routes.py"
@@ -379,7 +379,7 @@
         "AC-18",
         "AC-24"
       ],
-      "dod": "Allowlisted app/media/volume/flashlight/alarm/timer APIs, bounds, observable outcome, permission refusal; no LLM needed for matching commands.",
+      "dod": "Allowlisted app/media/volume/flashlight/alarm/timer APIs, bounds, observable outcome, permission refusal; no LLM needed for matching commands. The app allowlist ships in code and the owner can only remove entries.",
       "files_hint": [
         "android/nelson-companion/"
       ],
@@ -394,10 +394,11 @@
         "T18"
       ],
       "acs": [
+        "AC-04",
         "AC-19",
         "AC-23"
       ],
-      "dod": "Visible press-to-talk, stop on lifecycle, configured route, optional local model only after capability/download consent; permission and offline tests. Phone turns go to the paired desktop under its provider policy; the phone discloses possible cloud use before pairing completes.",
+      "dod": "Visible press-to-talk, stop on lifecycle, configured route, optional local model only after capability/download consent; permission and offline tests. Phone turns go to the paired desktop under its provider policy; the phone discloses possible cloud use before pairing completes. Press-to-talk audio is identified on the desktop; the phone never stores voiceprints.",
       "files_hint": [
         "android/nelson-companion/"
       ],
@@ -436,7 +437,7 @@
         "AC-22",
         "AC-23"
       ],
-      "dod": "Protected app/field blocks, fresh exact local approval, effect verification, stop and stale callbacks; adversarial device tests. Local approval is a click on the phone with a 60-second expiry; desktop approvals do not count.",
+      "dod": "Protected app/field blocks, fresh exact local approval, effect verification, stop and stale callbacks; adversarial device tests. Local approval is a click on the phone with a 60-second expiry; desktop approvals do not count. Banking and security apps are always blocked and cannot be allowed by the owner.",
       "files_hint": [
         "android/nelson-companion/"
       ],

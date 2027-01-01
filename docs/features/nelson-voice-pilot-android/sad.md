@@ -143,8 +143,8 @@ sequenceDiagram
   participant Desktop
   participant Phone
   participant Gateway
-  Owner->>Desktop: Select scopes and issue challenge for one more phone
-  Desktop-->>Phone: QR challenge and HTTPS origin
+  Owner->>Desktop: Select scopes and subject, issue challenge for one more phone
+  Desktop-->>Phone: QR challenge, LAN origin and certificate fingerprint
   Phone->>Gateway: Redeem once with device proof
   Gateway-->>Phone: Scoped expiring credential
   Phone->>Gateway: Authorized chat and receipt lookup
@@ -167,7 +167,7 @@ sequenceDiagram
     Router->>OS: Native operation
     OS-->>App: Observed result or uncertain
   else complex and authorized
-    Router->>Gateway: Scoped request, desktop provider policy applies
+    Router->>Gateway: Scoped request, desktop identifies the speaker and applies provider policy
     Gateway-->>App: Answer or explicit unavailable
   end
   Note over App,Gateway: Cloud use disclosed on the phone at pairing
@@ -197,14 +197,15 @@ On crash, timeout, revocation, rollback or reconnect: revoke leases first, stop 
 
 ## 7. Deployment view
 
-Desktop existing process plus lazy optional CPU worker; model downloaded only by explicit setup to private data dir, hash pinned, no runtime network. Windows initial Pilot adapter, use existing POAV on supported macOS/Linux and refuse unsupported surfaces. Android signed debug build to disposable emulator then approved physical device; release signing out of scope. Existing private HTTPS/Tailscale deployment may be used; no automatic public bind or Funnel. No services or hardware required for baseline startup.
+Desktop existing process plus lazy optional CPU worker; model downloaded only by explicit setup to private data dir, hash pinned, no runtime network. Windows initial Pilot adapter, use existing POAV on supported macOS/Linux and refuse unsupported surfaces. Android signed debug build to disposable emulator then approved physical device; release signing out of scope. MVP phone access is local network only: HTTPS with the desktop certificate fingerprint pinned by the pairing QR code; no overlay, tunnel, public bind or Funnel. No services or hardware required for baseline startup.
 
 ## 8. Cross-cutting concepts
 
 - State machine: OFF -> READY -> OBSERVING -> PROPOSED -> AWAITING_APPROVAL (if required) -> DISPATCHING -> VERIFYING -> VERIFIED/UNCERTAIN/DENIED/CANCELLED. Cancellation increments generation before cleanup; only one active lease per actuator; no callback after cancellation may send input.
 - A receipt is recorded before dispatch; persist unknown outcome on crash, not exactly-once guarantee from OS. Re-observation/manual reconciliation only. No unsafe retry/fallback across providers or devices.
-- Voiceprint: L2 normalized finite vector with pinned model version; score and top-two margin calibrated, no match on mixed/short speech. Separate authenticated context and authorization; no biometric approval. A match selects that speaker's memory only (ADR 0006); on speaker change, prior turns of another subject leave the prompt history. No automatic cross-device identity sharing outside explicit scopes.
+- Voiceprint: L2 normalized finite vector with pinned model version; score and top-two margin calibrated, no match on mixed/short speech. Separate authenticated context and authorization; no biometric approval. Identification runs only on the desktop, for desktop microphone, phone press-to-talk and Pilot voice audio; the threshold and margin are fixed by a release calibration. A match selects that speaker's memory only (ADR 0006); a phone's typed turns use the subject assigned at pairing; on speaker change, prior turns of another subject leave the prompt history. No automatic cross-device identity sharing outside explicit scopes.
 - Pilot streaming: after any mutation the rest of the streamed plan is dropped and the model is asked again against the new observation. Human takeover is a physical pointer move over 8 px from Pilot's last position, or any physical click or key, with synthetic input filtered out; the cursor stays where the person left it.
+- Allowlists: commands and apps ship in code and the owner can only narrow them; banking and security apps are always blocked; typing then Enter or any submit is a send.
 - Approval: a click in the acting device's authenticated session, bound to digest, observation and a 60-second expiry; never cross-device, spoken or model-given.
 - Thread/process isolation: bounded queue, monotonic deadlines, lazy worker, no sharing native inference across callers; async request loop not blocked. Stop bypasses ML/LLM. Config via existing writer; secret/key via platform secure provider; fail closed if secure storage unavailable.
 - UI observation untrusted, minimized, generation-scoped; never type into passwords, OS permission dialogs, lockscreen, financial/security apps; protect against UI prompt injection and hidden controls; use existing risk policy and stronger local Android enforcement.

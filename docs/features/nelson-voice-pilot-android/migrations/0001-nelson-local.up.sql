@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS nelson_voice_revocation (
  revision INTEGER NOT NULL CHECK(revision>=1), revoked_ms INTEGER NOT NULL
 );
 CREATE TABLE nelson_native_device_grant (
- device_id TEXT PRIMARY KEY NOT NULL, scope_id TEXT NOT NULL, token_hash BLOB NOT NULL UNIQUE CHECK(length(token_hash)=32),
+ device_id TEXT PRIMARY KEY NOT NULL, scope_id TEXT NOT NULL,
+ subject_ref TEXT CHECK (subject_ref IS NULL OR length(subject_ref) BETWEEN 1 AND 64), token_hash BLOB NOT NULL UNIQUE CHECK(length(token_hash)=32),
  public_key BLOB NOT NULL, scopes_json TEXT NOT NULL, issued_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL,
  last_seen_ms INTEGER NOT NULL, revision INTEGER NOT NULL CHECK(revision>=1), revoked_ms INTEGER,
  CHECK(expires_ms>issued_ms), CHECK(last_seen_ms>=issued_ms), CHECK(revoked_ms IS NULL OR revoked_ms>=issued_ms)

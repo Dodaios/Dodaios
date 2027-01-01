@@ -234,6 +234,11 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
     filter), 27 tasks (new T27) and test plan updated and validated. Every SDD
     stage has now run for the slug, so the status is `SDD done`; four §8
     questions stay deferred to the tasks that need them.
+  - 2026-12-31: the owner answered the four deferred questions (identification
+    on desktop mic, phone and Pilot voice; release-gate threshold over every
+    locale; code-shipped allowlists the owner can only narrow; LAN-only pairing
+    with a QR-pinned certificate). Spec, SAD, data model, contract and tasks
+    updated; no open §8 question remains. Next: `implement`, starting at T01.
 
 ## BL-011 · Show which room each phone is in on the "casa viva" 3D view
 
