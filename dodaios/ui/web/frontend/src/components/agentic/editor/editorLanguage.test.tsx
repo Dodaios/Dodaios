@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useEditorLanguage } from "./editorLanguage";
 
 const api = vi.hoisted(() => ({
-  load: vi.fn(), colorize: vi.fn(), setTokensProvider: vi.fn(), getEncodedLanguageId: () => 7,
+  load: vi.fn(), cached: vi.fn(), colorize: vi.fn(), setTokensProvider: vi.fn(), getEncodedLanguageId: () => 7,
 }));
-vi.mock("./syntaxAssets", () => ({ prepareGrammar: api.load }));
+vi.mock("./syntaxAssets", () => ({ prepareGrammar: api.load, preparedGrammar: api.cached }));
 vi.mock("monaco-editor/editor/editor.api", () => ({ editor: api, languages: api }));
 vi.mock("monaco-editor/languages/features/json/register", () => ({ jsonDefaults: {} }));
 afterEach(cleanup);
@@ -41,4 +41,11 @@ it("waits for the lazy Monaco tokenizer when there is no TextMate grammar", asyn
   expect(hook.result.current).toBe(false);
   await act(async () => resolve());
   expect(hook.result.current).toBe(true);
+});
+
+it("attaches a warm grammar before the first paint without waiting for another task", () => {
+  api.cached.mockReturnValueOnce({});
+  const hook = renderHook(() => useEditorLanguage("c"));
+  expect(hook.result.current).toBe(true);
+  expect(api.setTokensProvider).toHaveBeenCalledWith("c", expect.any(Object));
 });

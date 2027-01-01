@@ -15,6 +15,13 @@ const grammars = new Map<string, IGrammar>();
 const loading = new Map<string, Promise<IGrammar | null>>();
 let engine: ReturnType<typeof createOnigurumaEngine> | undefined;
 
+// The Folder panel already warms the editor on idle. Overlap these two
+// shared downloads with it, without guessing a language or reading a file.
+export function prepareSyntaxEngine() {
+  engine ??= createOnigurumaEngine(initOnig);
+  return { engine, languages: import("shiki/langs") };
+}
+
 export function preparedGrammar(id: string): IGrammar | undefined {
   return grammars.get(grammarName(id));
 }
@@ -25,8 +32,8 @@ export function prepareGrammar(id: string): Promise<IGrammar | null> {
   if (grammar) return Promise.resolve(grammar);
   const pending = loading.get(name);
   if (pending) return pending;
-  engine ??= createOnigurumaEngine(initOnig);
-  const language = import("shiki/langs").then(({ bundledLanguages }) =>
+  const { engine, languages } = prepareSyntaxEngine();
+  const language = languages.then(({ bundledLanguages }) =>
     Object.hasOwn(bundledLanguages, name) ? bundledLanguages[name as BundledLanguage]() : null,
   );
   const request = Promise.all([engine, language, import("./textMate")])

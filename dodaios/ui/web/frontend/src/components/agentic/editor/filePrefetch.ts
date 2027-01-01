@@ -6,7 +6,7 @@ import {
   type TextFile,
 } from "./editorApi";
 import { viewKindOf } from "./fileKinds";
-import { prepareGrammar } from "./syntaxAssets";
+import { prepareGrammar, prepareSyntaxEngine } from "./syntaxAssets";
 import { previewLanguage } from "./fileLanguage";
 import {
   fetchFileDiff,
@@ -328,7 +328,7 @@ let codeEditorWarmed = false;
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
 
 /** Start the requested grammar alongside the text and editor downloads. */
-function warmSyntax(path: string, first = false): void {
+export function warmSyntax(path: string, first = false): void {
   const id = previewLanguage(path);
   if (!id || id === "plaintext") return;
   if (first && firstGrammarRequested) return;
@@ -342,19 +342,30 @@ function warmSyntax(path: string, first = false): void {
     .catch((error: unknown) => console.warn("Could not preload editor syntax", error));
 }
 
+// React.lazy suspends for a microtask even for an already evaluated module.
+// Reuse a completed import so a warm open never builds a throwaway preview.
+export let preparedFileEditor: typeof import("../sidePanel/file/FileEditor").default | undefined;
+export async function loadFileEditor() {
+  const module = await import("../sidePanel/file/FileEditor");
+  preparedFileEditor = module.default;
+  return module;
+}
+
 /** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
   if (sideEditorWarmed || isTestEnv) return;
   sideEditorWarmed = true;
   void import("./monacoRuntime").catch(() => { sideEditorWarmed = false; /* best-effort preload; retry on next open */ });
   void import("../sidePanel/file/FileTab").catch(() => { /* best-effort chunk preload */ });
-  void import("../sidePanel/file/FileEditor").catch(() => { /* best-effort chunk preload */ });
+  void loadFileEditor().catch(() => { /* best-effort chunk preload */ });
 }
 
 /** Preload CodeEditorStage + EditorSurface + Monaco runtime so Folder/Changes clicks are instant. */
 export function warmCodeEditor(): void {
   if (codeEditorWarmed || isTestEnv) return;
   codeEditorWarmed = true;
+  const { engine, languages } = prepareSyntaxEngine();
+  void Promise.allSettled([engine, languages]);
   void import("./monacoRuntime").catch(() => { codeEditorWarmed = false; /* best-effort preload; retry on next open */ });
   void import("./CodeEditorStage").catch(() => { /* best-effort chunk preload */ });
   void import("./EditorSurface").catch(() => { /* best-effort chunk preload */ });

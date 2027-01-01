@@ -55,8 +55,10 @@ The editor keeps its language services and bracket colors. A project or
 extension that supplies semantic colors in VS Code can produce different
 results here.
 
-The first file reference in a conversation can prepare its grammar. A
-hover or open starts the requested grammar alongside the file read.
+A conversation can prepare the first referenced grammar. After a link
+click the browser can prepare the next visible link’s grammar on idle.
+Neither step reads a file. Folder warms the shared tokenizer with the
+editor. A hover or open starts the requested grammar alongside the read.
 Grammars are shared by language from Shiki's bundled set. The preview
 processes at most 100 source lines. Deeper links go to the editor, which
 tracks multiline state as the file changes. Languages without a matching
@@ -67,8 +69,9 @@ Chromium and run `node scripts/bench/editor_open.cjs` from the repository
 root with the project Python environment active. Set `CHROMIUM` for a
 system browser or `PYTHON` for a specific interpreter. The test creates a
 temporary project and clicks actual chat links. It holds the editor module
-back until it sees a colored preview, then checks the first editor frames
-and prints timings for comparison on the same machine.
+back until it sees a colored preview, then checks the first editable
+frames. It also opens `hello.c` from Folder, checks the first frame in
+both themes and prints timings for comparison on the same machine.
 
 ## Nothing typed is lost
 

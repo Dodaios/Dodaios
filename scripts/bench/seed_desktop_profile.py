@@ -283,6 +283,12 @@ def editor_profile(root: Path) -> None:
             "  /* A message\n     across lines */\n  return `Hello ${name}`;\n}\n"
         ),
         "hello.py": '# Report a total\ndef total(value=42):\n    return f"Total {value}"\n',
+        "hello.c": (
+            "#include <stdio.h>\n\n/* My first program\n   in C. */\nint main(void) {\n"
+            "    const int lessons = 3;\n"
+            '    printf("Hello, world! Lesson %d.\\n", lessons);\n'
+            "    return 0;\n}\n"
+        ),
         "plain.unknown": "plain text\n",
         "large.ts": (
             "/* A note\n"

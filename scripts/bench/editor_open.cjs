@@ -9,15 +9,20 @@ const os = require("node:os");
 const path = require("node:path");
 const { finishSetUp, playwright } = require("./desktop_start.cjs");
 
-async function check(page, port) {
+async function check(page, port, folder = false) {
   let release;
   const blocked = new Promise(resolve => { release = resolve; });
-  await page.route(/\/assets\/FileEditor-[\w-]+\.js$/, async route => {
+  if (!folder) await page.route(/\/assets\/FileEditor-[\w-]+\.js$/, async route => {
     await blocked;
     await route.continue();
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(folder => {
     localStorage.setItem("jarvis.theme", "dark");
+    if (folder) {
+      localStorage.setItem("jarvis.agenticIde.sidePanelOpen", "1");
+      localStorage.setItem("jarvis.agenticIde.sidePanelTabs.v5", JSON.stringify({ tabs: ["files"], active: "files" }));
+    }
+    const scope = folder ? "[data-testid=code-editor-surface]" : "[data-testid=side-file-body]";
     // Start at dispatch, before React can replace the file. Keep the first frame
     // of each renderer, including unstyled text nodes and incomplete layouts.
     function capture() {
@@ -26,7 +31,7 @@ async function check(page, port) {
       function read() {
         if (frames !== window.framesForClick) return;
         for (const [name, selector] of [["preview", "[data-testid=side-file-preview]"], ["editor", ".view-lines"]]) {
-          const surface = document.querySelector("[data-testid=side-file-body] " + selector);
+          const surface = document.querySelector(scope + " " + selector);
           if (frames[name] || !surface?.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
           const rows = Array.from(surface.querySelectorAll("[data-n], .view-line"));
           if (!rows.some(row => row.textContent.trim())) continue;
@@ -36,14 +41,16 @@ async function check(page, port) {
               if (!span.childElementCount) colors[span.textContent.replaceAll("\u00a0", " ").trim()] = getComputedStyle(span).color;
             }
           }
-          frames[name] = { ms: Math.round(performance.now() - start), first: rows[0].innerText, colors };
+          const input = surface.closest(".monaco-editor")?.querySelector("textarea.inputarea, [role=textbox]");
+          const editable = !!input && !input.readOnly && !input.disabled && input.getAttribute("aria-readonly") !== "true";
+          frames[name] = { ms: Math.round(performance.now() - start), first: rows[0].innerText, colors, editable };
         }
         if (!frames.editor) requestAnimationFrame(read);
       }
       requestAnimationFrame(read);
     }
     document.addEventListener("click", event => {
-      if (event.target.closest("a[data-file-path]")) capture();
+      if (event.target.closest(folder ? "#ide-side-panel" : "a[data-file-path]")) capture();
     }, true);
     window.captureTheme = theme => {
       window.framesForClick = {};
@@ -56,16 +63,28 @@ async function check(page, port) {
       observer.observe(root, { attributeFilter: ["class"] });
       window.dispatchEvent(new CustomEvent("jarvis:theme-changed", { detail: { theme } }));
     };
-  });
+  }, folder);
   await page.goto("http://127.0.0.1:" + port, { waitUntil: "domcontentloaded" });
   const link = name => page.locator('a[data-file-path="' + name + '"]').first();
   await page.getByText("Reading source files", { exact: true }).first().click();
   async function frame(name, text, expected) {
     const handle = await page.waitForFunction(key => window.framesForClick?.[key], name);
-    const { ms, first, colors } = await handle.jsonValue();
+    const { ms, first, colors, editable } = await handle.jsonValue();
+    if (name === "editor") assert.ok(editable, "Source should already be editable");
     console.log(name, ms + " ms", first);
     assert.equal(first.replaceAll("\u00a0", " "), text);
     for (const [token, color] of Object.entries(expected)) assert.equal(colors[token], color, token);
+  }
+  if (folder) {
+    await page.locator("#ide-side-panel").getByText("hello.c", { exact: true }).first().click();
+    await frame("editor", "#include <stdio.h>", {
+      "#include": "rgb(197, 134, 192)", main: "rgb(220, 220, 170)", "%d": "rgb(156, 220, 254)",
+    });
+    await page.evaluate(() => window.captureTheme("light"));
+    await frame("editor", "#include <stdio.h>", {
+      "#include": "rgb(175, 0, 219)", main: "rgb(121, 94, 38)", "%d": "rgb(0, 16, 128)",
+    });
+    return;
   }
   const ts = { export: "rgb(197, 134, 192)", greet: "rgb(220, 220, 170)", "across lines */": "rgb(106, 153, 85)" };
   try {
@@ -107,6 +126,9 @@ async function main() {
       browser = await playwright().chromium.launch({ executablePath: process.env.CHROMIUM });
       const page = await browser.newPage({ viewport: { width: 1800, height: 900 } });
       await check(page, port);
+      await page.close();
+      const folder = await browser.newPage({ viewport: { width: 1800, height: 900 } });
+      await check(folder, port, true);
     });
   } finally {
     await browser?.close();

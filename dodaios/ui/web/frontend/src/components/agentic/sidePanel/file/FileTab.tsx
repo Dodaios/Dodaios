@@ -8,12 +8,14 @@ import {
   FRESH_PREFETCH_MS,
   invalidateFileCache,
   isInsideFolderPath,
+  loadFileEditor,
   loadGitDiffCached,
   loadTextFileCached,
   peekCachedDiff,
   peekCachedGrant,
   peekCachedTextFile,
   prefetchSideFile,
+  preparedFileEditor,
   resolveGrantedPathCached,
   seedCachedTextFile,
   workspaceRelativePath,
@@ -35,8 +37,7 @@ import { useSideFileWorkspace } from "./sideFileWorkspace";
 import type { SavedFile } from "./FileEditor";
 
 // The editor engine is several megabytes: it loads lazily (and prewarms on hover/idle).
-const loadFileEditor = () => import("./FileEditor");
-const FileEditor = lazy(loadFileEditor);
+const LazyFileEditor = lazy(loadFileEditor);
 
 export { fileLanguage } from "@/components/agentic/editor/fileLanguage";
 
@@ -144,6 +145,8 @@ function peekCachedSideResult(
  * streaming so files appear immediately instead of waiting on git.
  */
 export function FileTab() {
+  // Keep this component type stable once mounted, including across tab changes.
+  const [FileEditor] = useState(() => preparedFileEditor ?? LazyFileEditor);
   const t = useT();
   const file = useSideFileStore((state) => state.file);
   const nonce = useSideFileStore((state) => state.nonce);
