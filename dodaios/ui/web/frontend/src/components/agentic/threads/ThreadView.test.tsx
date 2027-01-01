@@ -120,7 +120,7 @@ afterEach(() => {
 
 describe("Project chat", () => {
   const workspace = { id: "work", path: "/checkout", name: "Fix" };
-  const owner = { ...project, workspaces: [{ id: workspace.id }] } as IdeProject;
+  const owner = { ...project, workspaces: [workspace] } as IdeProject;
   const other = { ...project, id: "p2", path: "/repo/child", name: "Other" };
   const frame = (mainVisible = false, folder = workspace) => <>
     <div ref={setProjectChatHost} />
@@ -180,6 +180,46 @@ describe("Project chat", () => {
     expect(screen.getByTestId("thread-folder").textContent).toBe(other.name);
     expect(api.createAgentChatSession).not.toHaveBeenCalled();
     expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["threads", "grid"] as const)("keeps sidebar picks beside the workspace in %s", async (layout) => {
+    const rows = [sessionRow(), sessionRow({ session_id: "main", title: "Main chat" }),
+      sessionRow({ session_id: "child", cwd: other.path, title: "Child chat" })];
+    api.fetchAgentChatSessions.mockResolvedValue(rows);
+    useIdeProjectsStore.setState({ viewLive: true });
+    useIdeThreadsStore.setState({ layout, pinned: { child: 10 } });
+    useEventStore.setState({ activeSection: "agentic-ide" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(<QueryClientProvider client={client}><ThreadTree />{frame()}</QueryClientProvider>);
+      const toggle = screen.getByTestId("project-chat-toggle");
+      expect(toggle.querySelector(".lucide-panel-left")).toBeTruthy();
+      fireEvent.click(toggle);
+      const history = screen.getByTestId("sidebar-chat-list");
+      expect(history.hidden).toBe(false);
+      const row = await within(history).findByTestId("thread-row-s1");
+      if (layout === "grid") {
+        expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
+        expect(within(history).queryByText("Child chat")).toBeNull();
+      }
+      const box = screen.getByTestId("thread-composer-input");
+      fireEvent.change(box, { target: { value: "keep this draft" } });
+      fireEvent.click(within(row).getByText("fix the login test"));
+      expect(row.querySelector('[aria-current="page"]')).toBeTruthy();
+      expect(screen.getByTestId("project-chat-picker").textContent).toContain("fix the login test");
+      expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+      expect(useIdeThreadsStore.getState().layout).toBe(layout);
+      fireEvent.click(screen.getByTestId("thread-new-p1"));
+      expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("keep this draft");
+      fireEvent.click(toggle);
+      expect(history.hidden).toBe(layout === "grid");
+      expect(api.createAgentChatSession).not.toHaveBeenCalled();
+      expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    } finally {
+      useIdeThreadsStore.setState({ pinned: {} });
+      useEventStore.setState({ activeSection: "chats" });
+      client.clear();
+    }
   });
 
   it("filters by project, excludes team and archived rows and opens the selected chat in its own store", async () => {

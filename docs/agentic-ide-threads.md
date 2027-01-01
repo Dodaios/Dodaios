@@ -466,7 +466,7 @@ marks the pull request ready or merges it.
   opens and shuts it too, and the choice is kept in `localStorage`. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
-- **Coding chat panel:** the speech bubble lights up when a chat is visible,
+- **Coding chat panel:** the left panel icon lights up when a chat is visible,
   including the main conversation. The button opens or hides a separate
   column to the left of the workspace, even with the side panel maximized.
   The column uses the same `ThreadView`, agent picker and first-message
@@ -475,6 +475,10 @@ marks the pull request ready or merges it.
   checkout. The picker follows the sidebar's project assignments and groups,
   omitting archived chats, team members and already visible conversations.
   Changing folders scopes the panel and unsent text to the new checkout.
+  When the main chat is covered, picking a chat in the same project from
+  the navigation sidebar targets this column and highlights that row. Grid
+  shows the active project's history above its usual workspace list while
+  the column is open. The sidebar toggle stays independent of the column.
   The panel width is stored locally. Narrow windows use an overlay.
 - **Terminal drawer:** the first press opens a plain shell in the folder
   shown by the IDE. The drawer gets its own space below the editor, grid

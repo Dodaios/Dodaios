@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquare, Plus, X } from "lucide-react";
+import { MessageSquare, PanelLeft, Plus, X } from "lucide-react";
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { BrandedSelect } from "@/components/ui/select";
 import { useElementSize } from "@/hooks/useElementSize";
@@ -13,7 +13,7 @@ import type { IdeWorkspace } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useProjectChatHost } from "@/store/threadActionsHost";
+import { useProjectChatHost, useProjectChatSidebar } from "@/store/threadActionsHost";
 import { useThreadGroupsStore } from "@/store/threadGroups";
 import { projectsWithGroups } from "./threadGroupModel";
 import { comparablePath, projectIdFor, ThreadChatContext, threadsByProject, threadTitle, useThreadChatStore } from "./threadModel";
@@ -75,7 +75,7 @@ export function ProjectChatFrame({ workspace, mainVisible, onScreen, children }:
         aria-expanded={shown} aria-controls={shown ? PANEL : undefined} data-testid="project-chat-toggle"
         data-chat-visible={shown || visible} onClick={shown ? close : () => setOpen(true)}
         className={cn(ACTION, "size-8 transition-colors disabled:opacity-40", (shown || visible) && "bg-secondary text-foreground")}>
-        <MessageSquare aria-hidden className={cn("size-4", (shown || visible) && "fill-accent/25 text-accent")} />
+        <PanelLeft aria-hidden className="h-4 w-4" />
       </button>, host)}
     {(shown || parked === scope) && workspace && project && <aside id={PANEL} hidden={!shown} aria-label={t("ide_threads.chat_panel")}
       data-testid="project-chat" style={{ width: size }}
@@ -127,21 +127,26 @@ function ProjectChat({ project, folder, onScreen, mainVisible, close }: {
       && !(mainVisible && (row.session_id === main || split.some((col) => col.sessionId === row.session_id))));
   }, [sessions, current, projects, started, groups, project.id, archived, mainVisible, main, split]);
   const focus = () => root.current?.querySelector("textarea")?.focus();
-  const pick = (next: string) => {
+  const pick = useCallback((next: string | null) => {
     if (!next) {
       if (id) {
         chat.getState().newChat();
         void chat.getState().setDraft({ cwd: folder, computerId: "", cloudRepo: "", cloudBranch: "" });
       }
-    } else if (rows.some((row) => row.session_id === next)) {
+    } else if (next !== id && rows.some((row) => row.session_id === next)) {
       chat.setState({ sessions: rows });
       chat.getState().openSession(next);
     }
     focus();
-  };
+  }, [chat, folder, id, rows]);
+  useLayoutEffect(() => {
+    if (!onScreen || mainVisible) return;
+    useProjectChatSidebar.setState({ selection: { projectId: project.id, sessionId: id }, pick }, true);
+    return () => useProjectChatSidebar.setState(null, true);
+  }, [onScreen, mainVisible, project.id, id, pick]);
   useLayoutEffect(() => {
     if (id && !rows.some((row) => row.session_id === id)) pick("");
-  }, [rows, id]);
+  }, [rows, id, pick]);
   useEffect(() => { if (onScreen) focus(); }, [id, onScreen]);
   useEffect(() => {
     if (onScreen) void useThreadChatStore.getState().loadSessions();

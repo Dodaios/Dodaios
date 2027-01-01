@@ -23,7 +23,8 @@ the coding chats of the [Agentic IDE](agentic-ide). The switch at the top of the
 changes between **Chat** and **Grid**; nothing stops when you switch.
 
 To chat beside the grid, choose **Show coding chat** just left of the terminal
-button at the top right. Pick an existing chat from this project, or choose
+button at the top right. The left sidebar shows the project’s chats above
+the workspaces. Pick an existing chat from this project, or choose
 **+** and select an agent. A new chat starts in the active workspace folder
 when you send the first message. Closing the chat leaves the terminals running.
 
