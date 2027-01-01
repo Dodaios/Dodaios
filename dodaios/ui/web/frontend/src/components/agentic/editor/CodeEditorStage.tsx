@@ -13,7 +13,6 @@ import {
   FileDiff,
   FileText,
   FolderSearch,
-  Loader2,
   SquareArrowOutUpRight,
   SquareTerminal,
   X,
@@ -29,36 +28,16 @@ import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIc
 import { absoluteWorkspacePath } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { isOutsidePath } from "./editorApi";
-import { checkDisk, discardFile, languageName, monacoApi, reopenWithEncoding, revertFile, saveAll, saveFile, setLineEnding } from "./editorModels";
+import { checkDisk, discardFile, languageName, reopenWithEncoding, revertFile, saveAll, saveFile, setLineEnding } from "./editorModels";
 import { ENCODINGS, encodingLabel, encodingOptionLabel } from "./encodings";
 import { QuickOpen } from "./QuickOpen";
 import { restoreWorkspace } from "./editorPersistence";
 import { SEARCH_FOCUS_EVENT } from "@/components/agentic/sidePanel/search/searchFocusEvent";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { renderKindOf } from "./fileKinds";
-import { openingText, peekCachedTextFile } from "./filePrefetch";
-import { QuickFileView } from "../sidePanel/file/QuickFileView";
+import { OpeningSource } from "./OpeningSource";
 
 const EditorSurface = lazy(() => import("./EditorSurface"));
-
-/** Show a fresh requested snapshot only while the editor engine downloads. */
-function OpeningSource({ tab, fallback }: { tab: EditorTab; fallback: ReactNode }) {
-  const t = useT();
-  const reveal = useCodeEditorStore(state => state.reveal);
-  const [text, setText] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    void openingText(tab.workspaceId, tab.path)?.then(file => {
-      if (current && file === peekCachedTextFile(tab.workspaceId, tab.path)?.value && !file.binary && !file.too_large) {
-        setText(file.text);
-      }
-    }, () => { /* The editor handles read failures. */ });
-    return () => { current = false; };
-  }, [tab.workspaceId, tab.path]);
-  if (text === null) return fallback;
-  return <QuickFileView path={tab.path} text={text} hunks={null}
-    line={reveal?.fileKey === tab.fileKey ? reveal.line : undefined} label={t("code_editor.loading")} />;
-}
 
 /** How often the open file is compared with the disk while the editor is on screen. */
 const DISK_POLL_MS = 3000;
@@ -348,12 +327,6 @@ export function CodeEditorStage({
   if (!shown) return quick;
 
   const store = useCodeEditorStore.getState();
-  const starting = (
-    <p className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-      {t("code_editor.starting")}
-    </p>
-  );
   const focusTab = activeTab;
 
   const weightOf = (node: EditorLayout) => weights[nodeKey(node)] ?? 1;
@@ -626,9 +599,7 @@ export function CodeEditorStage({
 
         <div className="relative min-h-0 flex-1">
           <Suspense fallback={
-            !monacoApi() && shownTab.mode === "edit" && shownFile?.status === "loading" && !shownFile.dirty && !rendered.has(shownTab.key)
-              ? <OpeningSource key={shownTab.fileKey} tab={shownTab} fallback={starting} />
-              : starting
+            <OpeningSource key={shownTab.fileKey} tab={shownTab} rendered={rendered.has(shownTab.key)} />
           }>
             <EditorSurface
               tab={shownTab}
