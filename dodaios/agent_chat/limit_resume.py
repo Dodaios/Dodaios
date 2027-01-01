@@ -70,8 +70,7 @@ def usage_limit(
     hit = mf.detect(error, signal)
     if hit is None or hit.kind != "usage":
         return None
-    known = [at for at in (hit.resets_at, mf.parse_reset(error)) if at]
-    return {"resets_at": min(known) if known else None}
+    return {"resets_at": hit.resets_at}
 
 
 def enabled() -> bool:
@@ -117,7 +116,9 @@ def _stopped(service: Any, session_id: str) -> _Stopped | None:
             finished = finished or payload
         elif kind == KIND:
             step = payload
-        elif not finished and (kind == "tool_call" or payload.get("text")):
+        elif not finished and (
+            kind == "tool_call" or (payload.get("text") and not payload.get("from_error"))
+        ):
             worked = True
     limit = finished.get("usage_limit")
     if finished.get("status") != "error" or not isinstance(limit, dict):

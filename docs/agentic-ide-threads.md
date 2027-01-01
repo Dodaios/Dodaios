@@ -1255,6 +1255,11 @@ the reset has passed, the button reads **Continue now**.
 - **What is sent:** an agent that had begun is told to continue where it
   stopped. A message the provider refused outright goes to it again. Either
   way the thread shows one quiet line and no bubble, since nobody typed it.
+- **Reset time:** a provider timestamp takes precedence over a rounded clock.
+  A same-day "try again at 9:57 PM" uses the local clock of the running app.
+  A "resets 3pm" clock uses the next occurrence in the named time zone, or
+  local time if none is given. An unknown zone or a time skipped or repeated
+  by a daylight saving change leaves the decision to the person.
 - **Only where the limit left it:** a newer message, a waiting message, a
   running turn or `/clear` ends the wait. So does a reset more than a day ago.
 - **Refused again:** the thread waits for the new reset time. If the provider

@@ -13,6 +13,7 @@ from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_opencode_error
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
@@ -207,6 +208,7 @@ class _OpenCodeState:
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
+    limit: LimitSignal | None = None
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float | None = None
     emitted_text: bool = False
@@ -430,7 +432,7 @@ def _opencode_step_finish_events(
     if delta_ev is not None:
         out.append(delta_ev)
     if str(part.get("reason") or "") == "stop":
-        st.status, st.error = "done", None
+        st.status, st.error, st.limit = "done", None, None
         ctx_ev = tracker.finish_context_event()
         if ctx_ev is not None:
             out.append(ctx_ev)
@@ -464,7 +466,7 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
             st.emitted_text = True
             st.result_text = text
             # An answer after a retryable error means the retry worked.
-            st.status, st.error = "done", None
+            st.status, st.error, st.limit = "done", None, None
             out.append(
                 make_event(
                     "assistant_text",
@@ -509,6 +511,7 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
         # Terminal unless a later part shows the CLI retried and got through.
         st.status = "error"
         st.error = str(message)
+        st.limit = limit_from_opencode_error(err)
         return out
 
     return out
