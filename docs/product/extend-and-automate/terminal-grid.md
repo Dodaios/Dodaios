@@ -22,6 +22,11 @@ For one conversation per task, with cards for questions and a list of changed fi
 the coding chats of the [Agentic IDE](agentic-ide). The switch at the top of the window
 changes between **Chat** and **Grid**; nothing stops when you switch.
 
+To run your own commands while a pane is active or maximized, choose **Show
+terminal** at the top right. This opens a separate shell below the grid in the
+current workspace folder. It keeps the keyboard, including **Ctrl+B**, until
+you move focus. Select a grid pane to use its shortcuts again.
+
 | Term | Meaning |
 |---|---|
 | **Workspace** | A set of terminals that work in one project folder |

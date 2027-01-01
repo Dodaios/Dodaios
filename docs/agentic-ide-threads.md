@@ -459,19 +459,19 @@ marks the pull request ready or merges it.
   computer only; it works for every coding agent, whatever its CLI
   (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).
 - **Caption buttons:** at the right end of the window caption, beside the
-  window buttons. In threads there are two: the terminal drawer, then the side
-  panel. The grid has only the side panel button, since its panes are
-  terminals already. Over the assistant's conversation the same place holds
+  window buttons. Chat and Grid both have the terminal drawer button just
+  left of the side panel button. Over the assistant's conversation the same place holds
   the button of the assistant's own panel. That panel starts shut; a badge at
   the top centre of the conversation (the assistant's pet above its name)
   opens and shuts it too, and the choice is kept in `localStorage`. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
-- **Terminal drawer:** plain shells under the conversation, in the open
-  thread's folder, one tab each. The first press starts the folder's first
-  shell, the next one hides the drawer without ending anything, and the top
-  edge drags to resize. Threads that share a folder share its shells, and they
-  keep running while the person moves between threads or back to the grid.
+- **Terminal drawer:** the first press opens a plain shell in the folder
+  shown by the IDE. The drawer gets its own space below the editor, grid
+  and side panel, even when the panel is maximized. Type directly into the
+  shell, including Ctrl+B. Grid shortcuts still work in the grid panes.
+  Press again to hide the drawer or drag its top edge to resize it.
+  Each folder keeps its own tabs and running shells across layout changes.
   Closing a tab ends that shell, and the drawer goes down with the folder's
   last one.
 - Changes, files, git and more terminals live in the IDE's side panel, as in
