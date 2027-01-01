@@ -469,6 +469,16 @@ class MemoryVault:
             sql += f" LIMIT {int(limit)}"
         return [self._row_to_memory(r) for r in self._db.execute(sql, args)]
 
+    def subject_counts(self) -> tuple[int, dict[str, int]]:
+        """Current memories of the owner, and per household member (ADR 0006)."""
+        rows = self._db.execute(
+            f"SELECT m.subject_ref, COUNT(*) FROM memory m WHERE {_CURRENT} "  # noqa: S608
+            "GROUP BY m.subject_ref",
+            (self.now(),),
+        ).fetchall()
+        members = {ref: count for ref, count in rows if ref is not None}
+        return sum(count for ref, count in rows if ref is None), members
+
     def history(self, memory_id: str) -> _List[Memory]:
         """Every version of a memory, oldest first."""
         ids = self._chain_ids(memory_id)

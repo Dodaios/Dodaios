@@ -900,7 +900,7 @@
       "get": {
         "summary": "List vault memory rows, optionally by speaker subject",
         "operationId": "listMemoryItemsBySubject",
-        "description": "Existing route, additive change only (ADR 0006): a new optional `subject` filter. Other parameters and the response body are unchanged and not restated here.",
+        "description": "Existing route, additive change only (ADR 0006): a new optional `subject` filter. Without it the answer is unchanged: the running turn's own rows (the owner's on the desktop), so an agent action that calls this route never reads another speaker's memory. Other parameters and the response body are unchanged and not restated here; each row already carries `subject_ref`.",
         "security": [
           {
             "OwnerSession": []
@@ -911,11 +911,11 @@
             "name": "subject",
             "in": "query",
             "required": false,
-            "description": "Empty: every row. `owner`: rows with no subject. Otherwise one voice-profile subject reference.",
+            "description": "Empty: unchanged (the turn's own rows). `owner`: rows with no subject. `everyone`: every row, for the owner's review. Otherwise one voice-profile subject reference (`subj_...`).",
             "schema": {
               "type": "string",
-              "maxLength": 64,
-              "pattern": "^(|owner|[A-Za-z0-9_-]{1,64})$"
+              "maxLength": 80,
+              "pattern": "^(|owner|everyone|[A-Za-z0-9_-]{1,64})$"
             }
           }
         ],
@@ -926,16 +926,6 @@
               "application/json": {
                 "schema": {
                   "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid input",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -952,6 +942,80 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid subject reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memory/vault/subjects": {
+      "get": {
+        "summary": "Count current memories per speaker",
+        "operationId": "listMemorySubjects",
+        "description": "The owner's own count and one row per household member that has current memories.",
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "owner",
+                    "members"
+                  ],
+                  "properties": {
+                    "owner": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "ref",
+                          "count"
+                        ],
+                        "properties": {
+                          "ref": {
+                            "type": "string",
+                            "maxLength": 64
+                          },
+                          "count": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or revoked",
             "content": {
               "application/json": {
                 "schema": {

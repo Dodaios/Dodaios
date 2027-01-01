@@ -2,7 +2,9 @@
 
 * ``GET    /api/memory/vault``                 stats, kinds and the prompt block.
 * ``GET    /api/memory/vault/items``           memories (``kind``, ``origin``, ``since``,
-  ``until``, ``q``, ``history``, ``sort``, ``offset``/``limit`` paging, ``total``).
+  ``until``, ``q``, ``history``, ``sort``, ``subject``, ``offset``/``limit`` paging, ``total``).
+* ``GET    /api/memory/vault/subjects``        how many current memories the owner and each
+  household member have (the owner's view by speaker).
 * ``POST   /api/memory/vault/forget``          forget a selection; answers an undo token.
 * ``POST   /api/memory/vault/undo/{token}``    bring a just-forgotten selection back.
 * ``POST   /api/memory/vault/items``           add one in the user's words.
@@ -38,7 +40,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from dodaios.memory.vault.models import KINDS, ORIGINS, SCOPES, Memory
+from dodaios.memory.vault.models import (
+    EVERYONE,
+    KINDS,
+    ORIGINS,
+    OWNER,
+    SCOPES,
+    Memory,
+    Subject,
+)
 
 router = APIRouter(prefix="/api/memory/vault", tags=["memory"])
 
@@ -165,6 +175,22 @@ def _row(memory: Memory, now: str) -> dict[str, Any]:
     return data
 
 
+def _subject(raw: str) -> Subject | None:
+    """``None`` keeps today's view (the running turn's subject, the owner's on the desktop);
+    ``owner`` is the owner's rows, ``everyone`` every row, anything else one member's."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    if raw == "owner":
+        return OWNER
+    if raw == "everyone":
+        return EVERYONE
+    try:
+        return Subject.member(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _kind(kind: str, text: str) -> str:
     from dodaios.memory.vault.runtime import guess_kind
 
@@ -230,18 +256,25 @@ def items(
     q: str = Query(default="", max_length=300),
     history: bool = Query(default=False),
     sort: str = Query(default="", pattern="^(|newest)$"),
+    subject: str = Query(default="", max_length=80),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=5000),
 ) -> dict[str, Any]:
     if origin and origin not in ORIGINS:
         raise HTTPException(status_code=422, detail=f"unknown origin {origin!r}")
+    whose = _subject(subject)
     vault = _vault()
     now = vault.now()
     if q.strip():
-        hits = vault.search(q, limit=100, kinds=[kind] if kind else None, include_closed=history)
+        hits = vault.search(
+            q, limit=100, kinds=[kind] if kind else None, include_closed=history, subject=whose
+        )
         found = [(h.memory, round(h.score, 3)) for h in hits]
     else:
-        found = [(m, None) for m in vault.list(kind=kind or None, include_closed=history)]
+        found = [
+            (m, None)
+            for m in vault.list(kind=kind or None, include_closed=history, subject=whose)
+        ]
     if origin:
         found = [(m, s) for m, s in found if m.origin == origin]
     if since:
@@ -260,6 +293,16 @@ def items(
         "count": len(rows),
         "total": total,
         "has_more": offset + len(rows) < total,
+    }
+
+
+@router.get("/subjects")
+def subjects() -> dict[str, Any]:
+    """Who has current memories: the owner's count and one row per household member."""
+    owner, members = _vault().subject_counts()
+    return {
+        "owner": owner,
+        "members": [{"ref": ref, "count": count} for ref, count in sorted(members.items())],
     }
 
 
