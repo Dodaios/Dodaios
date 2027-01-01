@@ -42,6 +42,7 @@ from dodaios.memory.vault.models import (
     Subject,
     WriteResult,
     content_hash,
+    resolve_subject,
 )
 from dodaios.rsi import params
 
@@ -241,13 +242,14 @@ class MemoryVault:
         valid_from: str | None = None,
         valid_to: str | None = None,
         due_at: str | None = None,
-        subject: Subject = OWNER,
+        subject: Subject | None = None,
     ) -> WriteResult:
         """Store one memory, or return the identical one that is already current.
 
         ``subject`` says whose memory it is (ADR 0006); the same sentence is
         kept once per subject, and an unknown speaker's turn stores nothing.
         """
+        subject = resolve_subject(subject)
         if not subject.personal or subject.everyone:
             return WriteResult("refused", reason="no personal memory for this speaker")
         text = " ".join(text.split())
@@ -444,10 +446,10 @@ class MemoryVault:
         scope: str | None = None,
         include_closed: bool = False,
         limit: int | None = None,
-        subject: Subject = OWNER,
+        subject: Subject | None = None,
     ) -> _List[Memory]:
         """Memories, newest first. Current ones only unless asked otherwise."""
-        clause, subject_args = subject.sql()
+        clause, subject_args = resolve_subject(subject).sql()
         where: _List[str] = [clause]
         args: _List[Any] = list(subject_args)
         if not include_closed:
@@ -484,10 +486,10 @@ class MemoryVault:
         return sorted(found.values(), key=lambda m: (_depth(m.id), m.recorded_at, m.id))
 
     def about(
-        self, entity: str, *, include_closed: bool = True, subject: Subject = OWNER
+        self, entity: str, *, include_closed: bool = True, subject: Subject | None = None
     ) -> _List[Memory]:
         """Every memory that names an entity, oldest first ("where did I live before?")."""
-        clause, subject_args = subject.sql()
+        clause, subject_args = resolve_subject(subject).sql()
         rows = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m "  # noqa: S608
             "JOIN memory_entity me ON me.memory_id = m.id "
@@ -516,7 +518,7 @@ class MemoryVault:
         kinds: Sequence[str] | None = None,
         scope: str | None = None,
         include_closed: bool = False,
-        subject: Subject = OWNER,
+        subject: Subject | None = None,
     ) -> _List[SearchHit]:
         """Keyword search with exact-identifier, entity, and recency boosts.
 
@@ -525,6 +527,7 @@ class MemoryVault:
         fetch and strongly boost exact case-insensitive substring matches so
         FTS5 tokenization never drops or buries them.
         """
+        subject = resolve_subject(subject)
         tokens = [t for t in _TOKEN.findall(query.casefold()) if len(t) > 1]
         identifiers = extract_identifiers(query)
         if not tokens and not identifiers:
@@ -715,7 +718,7 @@ class MemoryVault:
         return hits[:limit]
 
     def profile_selection(
-        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject = OWNER
+        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject | None = None
     ) -> _List[tuple[str, _List[Memory]]]:
         """Which memories the always-on block holds, as ``(section, memories)``.
 
@@ -725,7 +728,7 @@ class MemoryVault:
         """
         current = [
             m
-            for m in self.list(scope=scope, subject=subject)
+            for m in self.list(scope=scope, subject=resolve_subject(subject))
             if m.sensitivity == "normal" and (m.pinned or m.kind in _PROFILE_ORDER)
         ]
         groups: dict[str, _List[Memory]] = {}
@@ -773,12 +776,12 @@ class MemoryVault:
         return sections
 
     def profile_block(
-        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject = OWNER
+        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject | None = None
     ) -> str:
         """The always-on summary for the system prompt (see :meth:`profile_selection`)."""
         lines: _List[str] = []
         for key, memories in self.profile_selection(
-            max_chars=max_chars, scope=scope, subject=subject
+            max_chars=max_chars, scope=scope, subject=resolve_subject(subject)
         ):
             lines.append(f"{_PROFILE_HEADINGS[key]}:")
             lines.extend(f"- {m.text}" for m in memories)
@@ -836,11 +839,11 @@ class MemoryVault:
             )
         ]
 
-    def upcoming(self, *, days: int = 14, subject: Subject = OWNER) -> _List[Memory]:
+    def upcoming(self, *, days: int = 14, subject: Subject | None = None) -> _List[Memory]:
         """Current memories that fall due within ``days`` (overdue ones first)."""
         now = self.now()
         horizon = (datetime.fromisoformat(now) + timedelta(days=days)).isoformat(timespec="seconds")
-        clause, subject_args = subject.sql()
+        clause, subject_args = resolve_subject(subject).sql()
         rows = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m WHERE {_CURRENT} AND {clause} "  # noqa: S608
             "AND m.due_at IS NOT NULL AND m.due_at <= ? ORDER BY m.due_at, m.id",
@@ -851,7 +854,7 @@ class MemoryVault:
     # -- governed expiry review ---------------------------------------------
 
     def list_expiring(
-        self, within_hours: float = 48.0, *, subject: Subject = OWNER
+        self, within_hours: float = 48.0, *, subject: Subject | None = None
     ) -> _List[Memory]:
         """Current temporary/ephemeral memories whose ``valid_to`` is within ``within_hours``."""
         if not math.isfinite(within_hours) or within_hours < 0:
@@ -860,7 +863,7 @@ class MemoryVault:
         horizon = (datetime.fromisoformat(now) + timedelta(hours=float(within_hours))).isoformat(
             timespec="seconds"
         )
-        clause, subject_args = subject.sql()
+        clause, subject_args = resolve_subject(subject).sql()
         rows = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m "  # noqa: S608
             f"WHERE {clause} AND m.expired_at IS NULL AND m.valid_to IS NOT NULL "

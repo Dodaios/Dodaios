@@ -6,6 +6,9 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -74,6 +77,33 @@ class Subject:
 OWNER = Subject()
 NO_PERSONAL = Subject(personal=False)
 EVERYONE = Subject(everyone=True)
+
+_TURN_SUBJECT: ContextVar[Subject] = ContextVar("vault_turn_subject", default=OWNER)
+
+
+def turn_subject() -> Subject:
+    """Whose personal memory the running turn uses; the owner when nothing says otherwise."""
+    return _TURN_SUBJECT.get()
+
+
+def resolve_subject(subject: Subject | None) -> Subject:
+    """An explicit subject wins; otherwise the running turn's."""
+    return _TURN_SUBJECT.get() if subject is None else subject
+
+
+@contextmanager
+def for_turn(subject: Subject) -> Iterator[None]:
+    """Run a turn as ``subject``: every vault read and write in it (and in tasks
+    and ``asyncio.to_thread`` calls it starts) follows it. A bare thread does
+    not inherit it and stays the owner, so pass ``subject=`` there explicitly.
+    """
+    if subject.everyone:
+        raise ValueError("a turn cannot read everyone's memory")
+    token = _TURN_SUBJECT.set(subject)
+    try:
+        yield
+    finally:
+        _TURN_SUBJECT.reset(token)
 
 
 def normalize_text(text: str) -> str:

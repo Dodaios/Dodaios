@@ -229,3 +229,82 @@ def test_the_shared_export_reader_leaves_out_a_members_rows(tmp_path):
         v.remember("Ana lives in Recife", "profile", subject=MEMBER)
     with ReadOnlyVault(path) as ro:
         assert [m.text for m in ro.list()] == ["Gabriel lives in Curitiba"]
+
+
+# -- the turn's subject (T06 part 2) -------------------------------------------
+
+
+def test_without_a_turn_everything_is_the_owner(vault):
+    from dodaios.memory.vault.models import turn_subject
+
+    assert turn_subject() == OWNER
+    vault.remember("Gabriel lives in Curitiba", "profile")
+    assert _texts(vault.list()) == ["Gabriel lives in Curitiba"]
+
+
+def test_a_member_turn_reads_and_writes_as_that_member_without_naming_it(vault):
+    from dodaios.memory.vault.models import for_turn
+
+    vault.remember("Gabriel lives in Curitiba", "profile")
+    with for_turn(MEMBER):
+        vault.remember("Ana lives in Recife", "profile")
+        assert _texts(vault.list()) == ["Ana lives in Recife"]
+        assert [h.memory.text for h in vault.search("Recife")] == ["Ana lives in Recife"]
+        assert vault.search("Curitiba") == []
+        assert "Ana" in vault.profile_block() and "Gabriel" not in vault.profile_block()
+    assert _texts(vault.list()) == ["Gabriel lives in Curitiba"]
+    assert _texts(vault.list(subject=MEMBER)) == ["Ana lives in Recife"]
+
+
+def test_an_unknown_speaker_turn_reads_nothing_and_stores_nothing(vault):
+    from dodaios.memory.vault.models import for_turn
+
+    vault.remember("Gabriel lives in Curitiba", "profile")
+    with for_turn(NO_PERSONAL):
+        assert vault.list() == []
+        assert vault.search("Curitiba") == []
+        assert vault.remember("Someone likes jazz", "preference").action == "refused"
+    assert _texts(vault.list()) == ["Gabriel lives in Curitiba"]
+
+
+def test_an_explicit_subject_beats_the_turn(vault):
+    from dodaios.memory.vault.models import for_turn
+
+    vault.remember("Gabriel lives in Curitiba", "profile")
+    with for_turn(MEMBER):
+        assert _texts(vault.list(subject=OWNER)) == ["Gabriel lives in Curitiba"]
+
+
+def test_the_turn_is_restored_after_an_error_and_cannot_be_everyone(vault):
+    from dodaios.memory.vault.models import EVERYONE, for_turn, turn_subject
+
+    with pytest.raises(RuntimeError), for_turn(MEMBER):
+        raise RuntimeError("boom")
+    assert turn_subject() == OWNER
+    with pytest.raises(ValueError), for_turn(EVERYONE):
+        pass
+    assert turn_subject() == OWNER
+
+
+def test_tasks_and_to_thread_inherit_the_turn_but_a_bare_thread_does_not(vault):
+    import asyncio
+    import threading
+
+    from dodaios.memory.vault.models import for_turn, turn_subject
+
+    seen: dict[str, Subject] = {}
+
+    async def run() -> None:
+        with for_turn(MEMBER):
+
+            async def child() -> None:
+                seen["task"] = turn_subject()
+
+            await asyncio.create_task(child())
+            seen["to_thread"] = await asyncio.to_thread(turn_subject)
+            bare = threading.Thread(target=lambda: seen.__setitem__("thread", turn_subject()))
+            bare.start()
+            bare.join()
+
+    asyncio.run(run())
+    assert seen == {"task": MEMBER, "to_thread": MEMBER, "thread": OWNER}
