@@ -1,6 +1,6 @@
 # Tracker
 
-T01 to T04, T09 and T10 done; every other task pending.
+T01 to T05, T09 and T10 done; every other task pending.
 
 | ID | Task | Deps | Status |
 |---|---|---|---|
@@ -8,7 +8,7 @@ T01 to T04, T09 and T10 done; every other task pending.
 | [T02](t02.md) | Implement shared receipt and generation contract | T01 | done |
 | [T03](t03.md) | Implement encrypted profile persistence and revocation | T01 | done |
 | [T04](t04.md) | Implement optional pinned speaker model worker | T01 | done |
-| [T05](t05.md) | Implement enrollment and calibrated multi-speaker scorer | T03, T04 | pending |
+| [T05](t05.md) | Implement enrollment and calibrated multi-speaker scorer | T03, T04 | done |
 | [T06](t06.md) | Bind speaker hint to the voice session and per-speaker memory | T05 | pending |
 | [T07](t07.md) | Build voice settings and consent UX | T05, T06 | pending |
 | [T08](t08.md) | Calibrate identity and verify privacy gates | T07, T27 | pending |
