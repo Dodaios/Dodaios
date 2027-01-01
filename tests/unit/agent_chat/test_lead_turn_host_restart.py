@@ -488,14 +488,15 @@ async def test_reattached_lead_turn_restores_tool_context_and_approval_bridge(
         child_src = (
             "import sys\n"
             f"print({init_line!r}, flush=True)\n"
-            "sys.stdin.readline()\n"
+            "if sys.stdin.readline() != 'go\\n': raise SystemExit(1)\n"
             f"print({res_line!r}, flush=True)\n"
         )
         cli = await client.spawn(
             [sys.executable, "-u", "-c", child_src],
             cwd=str(tmp_path),
             env=None,
-            stdin=None,
+            # An empty payload opens the pipe. None would give the child immediate EOF.
+            stdin="",
             keep_stdin=True,
             meta={
                 "session_id": sid,
@@ -529,6 +530,7 @@ async def test_reattached_lead_turn_restores_tool_context_and_approval_bridge(
         second = await _connect_client(port)
         attached = await second.attach(cli.host_id)
         assert attached is not None
+        assert attached.stdin is not None and not attached.stdin.is_closing()
 
         handle = runner_api.TurnHandle(
             session=lead,
@@ -586,6 +588,7 @@ async def test_reattached_lead_turn_restores_tool_context_and_approval_bridge(
         assert attached.stdin is not None
         attached.stdin.write(b"go\n")
         await asyncio.wait_for(task, timeout=10)
+        assert attached.returncode == 0
 
         assert not bridge.is_armed(approval_ref(sid))
         with tool_context.restore_turn(sid):
