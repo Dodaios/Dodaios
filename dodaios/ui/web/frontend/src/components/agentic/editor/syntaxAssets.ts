@@ -3,7 +3,7 @@
 import initOnig from "shiki/onig.wasm?init";
 import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 import type { BundledLanguage } from "shiki/langs";
-import type { IGrammar } from "shiki/textmate";
+import type { IGrammar, StateStack } from "shiki/textmate";
 
 // Monaco shares a language service between the JS/TS extensions and their JSX variants.
 const aliases: Record<string, string> = {
@@ -50,4 +50,27 @@ export function prepareGrammar(id: string): Promise<IGrammar | null> {
     .finally(() => loading.delete(name));
   loading.set(name, request);
   return request;
+}
+
+// Cold scanners are compiled on the first matching line, not when loading
+// a grammar. Use only a small prefix of an existing hover read. Yield after
+// each line and discard the state, so neither text nor stale tokens are kept.
+const warmed = new WeakSet<IGrammar>();
+export function warmScanners(grammar: IGrammar, text: string, active: () => boolean): void {
+  if (!window.requestIdleCallback || warmed.has(grammar)) return;
+  const lines = text.slice(0, 4096).split(/\r?\n/, 12);
+  let state: StateStack | null = null;
+  let index = 0;
+  const advance = () => {
+    if (document.hidden || !active() || lines[index].length > 512) return;
+    try {
+      state = grammar.tokenizeLine2(lines[index++], state, 50).ruleStack;
+    } catch (error) {
+      console.warn("Could not warm editor syntax", error);
+      return;
+    }
+    if (index < lines.length) window.requestIdleCallback(advance);
+    else warmed.add(grammar);
+  };
+  window.requestIdleCallback(advance);
 }

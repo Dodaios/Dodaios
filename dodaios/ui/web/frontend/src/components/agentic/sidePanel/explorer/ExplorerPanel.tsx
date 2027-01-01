@@ -396,7 +396,7 @@ function WorkspaceExplorer({ workspace, view }: { workspace: ReturnType<typeof u
                       type="button"
                       draggable
                       onDragStart={(event) => startFileDrag(event, absolute(file.path))}
-                      onPointerEnter={() => !file.is_directory && prefetchWorkspaceFile(workspaceId, file.path, { withHead: true })}
+                      onPointerEnter={(event) => !file.is_directory && prefetchWorkspaceFile(workspaceId, file.path, { withHead: true, row: event.currentTarget })}
                       onClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff" })}
                       onDoubleClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff", preview: false })}
                       data-testid="explorer-change-row"
@@ -1271,7 +1271,7 @@ function FileTree({
                   event.stopPropagation();
                   dropOn(event, folderFor(item.path));
                 }}
-                onPointerEnter={() => !item.is_directory && prefetchWorkspaceFile(workspaceId, item.path, { withHead: Boolean(change) })}
+                onPointerEnter={(event) => !item.is_directory && prefetchWorkspaceFile(workspaceId, item.path, { withHead: Boolean(change), row: event.currentTarget })}
                 onClick={(event) => {
                   setFocused(item.path);
                   if (event.ctrlKey || event.metaKey) {

@@ -47,7 +47,7 @@ own app.
 
 ## Syntax highlighting
 
-The File tab can show source while the editor is still downloading. The
+The File tab and Folder can show source while the editor downloads. The
 preview and editor use the same local TextMate grammar and VS Code Dark+
 or Light+ syntax colors. The app's theme still controls the background,
 default text, selection and widgets. A theme change recolors open files.
@@ -57,8 +57,12 @@ results here.
 
 A conversation can prepare the first referenced grammar. After a link
 click the browser can prepare the next visible link’s grammar on idle.
-Neither step reads a file. Folder warms the shared tokenizer with the
-editor. A hover or open starts the requested grammar alongside the read.
+Neither step reads a file. A visible Folder can prepare the shared
+tokenizer. When the pointer stays on a file, idle callbacks can warm
+scanners on up to 12 lines from the existing hover read. Moving away or
+opening a file stops that work. No tokenized file content is cached.
+Folder previews use only a fresh or pending read for a clean edit tab.
+They never request a second copy or replace an unsaved buffer.
 Grammars are shared by language from Shiki's bundled set. The preview
 processes at most 100 source lines. Deeper links go to the editor, which
 tracks multiline state as the file changes. Languages without a matching

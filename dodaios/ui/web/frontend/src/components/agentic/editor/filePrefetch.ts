@@ -6,7 +6,7 @@ import {
   type TextFile,
 } from "./editorApi";
 import { viewKindOf } from "./fileKinds";
-import { prepareGrammar, prepareSyntaxEngine } from "./syntaxAssets";
+import { prepareGrammar, prepareSyntaxEngine, warmScanners } from "./syntaxAssets";
 import { previewLanguage } from "./fileLanguage";
 import {
   fetchFileDiff,
@@ -111,6 +111,15 @@ export function diffCacheKey(
 export function peekCachedTextFile(workspaceId: string, path: string): CacheEntry<TextFile> | null {
   const entry = textCache.get(textKey(workspaceId, path));
   return entry ?? null;
+}
+
+/** Observe the read started by the open action. Never initiate a second read for a preview. */
+export function openingText(workspaceId: string, path: string): Promise<TextFile> | undefined {
+  const key = textKey(workspaceId, path);
+  const pending = inFlightText.get(key);
+  if (pending) return pending;
+  const cached = textCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < FRESH_PREFETCH_MS) return Promise.resolve(cached.value);
 }
 
 export function seedCachedTextFile(workspaceId: string, path: string, file: TextFile): void {
@@ -364,8 +373,6 @@ export function warmSideFileEditor(): void {
 export function warmCodeEditor(): void {
   if (codeEditorWarmed || isTestEnv) return;
   codeEditorWarmed = true;
-  const { engine, languages } = prepareSyntaxEngine();
-  void Promise.allSettled([engine, languages]);
   void import("./monacoRuntime").catch(() => { codeEditorWarmed = false; /* best-effort preload; retry on next open */ });
   void import("./CodeEditorStage").catch(() => { /* best-effort chunk preload */ });
   void import("./EditorSurface").catch(() => { /* best-effort chunk preload */ });
@@ -439,6 +446,10 @@ export function scheduleExplorerWarmup(
   warmed: () => boolean = () => codeEditorWarmed,
 ): () => void {
   if (warmed() || typeof window === "undefined") return () => {};
+  if (prepare === warmCodeEditor && !isTestEnv) {
+    const { engine, languages } = prepareSyntaxEngine();
+    void Promise.allSettled([engine, languages]);
+  }
   const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
   let timer: number | undefined;
   let idle: number | undefined;
@@ -481,20 +492,32 @@ export function scheduleSideFileWarmup(firstPath?: string): () => void {
   return scheduleExplorerWarmup(warmSideFileEditor, () => sideEditorWarmed || isTestEnv);
 }
 
+let hoverSequence = 0;
+
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
 export function prefetchWorkspaceFile(
   workspaceId: string | null | undefined,
   path: string,
-  { withHead = false, opening = false, base }: {
-    withHead?: boolean; opening?: boolean; base?: { ref: string; path?: string };
+  { withHead = false, opening = false, base, row }: {
+    withHead?: boolean; opening?: boolean; base?: { ref: string; path?: string }; row?: HTMLElement;
   } = {},
 ): void {
   if (!workspaceId || !path || isTestEnv) return;
+  const sequence = ++hoverSequence;
   warmSyntax(path);
   warmCodeEditor();
   if (viewKindOf(path)) return;
   if (opening) return startEditorReads(workspaceId, path, base);
-  tryFilePrefetch(() => loadTextFileCached(workspaceId, path));
+  tryFilePrefetch(async () => {
+    const { text } = await loadTextFileCached(workspaceId, path);
+    const language = previewLanguage(path);
+    if (!text || !row || !language || language === "plaintext") return;
+    const active = () => sequence === hoverSequence && row.matches(":hover");
+    if (!active()) return;
+    void prepareGrammar(language).then((grammar) => {
+      if (grammar && active()) warmScanners(grammar, text, active);
+    });
+  });
   if (withHead) tryFilePrefetch(() => fetchHeadTextCached(workspaceId, path));
 }
 

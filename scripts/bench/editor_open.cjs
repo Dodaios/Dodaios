@@ -12,7 +12,8 @@ const { finishSetUp, playwright } = require("./desktop_start.cjs");
 async function check(page, port, folder = false) {
   let release;
   const blocked = new Promise(resolve => { release = resolve; });
-  if (!folder) await page.route(/\/assets\/FileEditor-[\w-]+\.js$/, async route => {
+  const moduleUrl = folder ? /\/assets\/monacoRuntime-[\w-]+\.js$/ : /\/assets\/FileEditor-[\w-]+\.js$/;
+  await page.route(moduleUrl, async route => {
     await blocked;
     await route.continue();
   });
@@ -22,7 +23,7 @@ async function check(page, port, folder = false) {
       localStorage.setItem("jarvis.agenticIde.sidePanelOpen", "1");
       localStorage.setItem("jarvis.agenticIde.sidePanelTabs.v5", JSON.stringify({ tabs: ["files"], active: "files" }));
     }
-    const scope = folder ? "[data-testid=code-editor-surface]" : "[data-testid=side-file-body]";
+    const scope = folder ? "[data-testid=code-editor-group]" : "[data-testid=side-file-body]";
     // Start at dispatch, before React can replace the file. Keep the first frame
     // of each renderer, including unstyled text nodes and incomplete layouts.
     function capture() {
@@ -71,15 +72,30 @@ async function check(page, port, folder = false) {
     const handle = await page.waitForFunction(key => window.framesForClick?.[key], name);
     const { ms, first, colors, editable } = await handle.jsonValue();
     if (name === "editor") assert.ok(editable, "Source should already be editable");
+    if (name === "preview") {
+      const selected = await page.getByTestId("side-file-preview").locator("[data-n]").first().evaluate(row => {
+        if (getComputedStyle(row).userSelect === "none") return "";
+        const selection = window.getSelection();
+        selection.selectAllChildren(row);
+        const result = selection.toString();
+        selection.removeAllRanges();
+        return result;
+      });
+      assert.equal(selected.trimEnd(), text, "The first source row should be selectable without its line number");
+    }
     console.log(name, ms + " ms", first);
     assert.equal(first.replaceAll("\u00a0", " "), text);
     for (const [token, color] of Object.entries(expected)) assert.equal(colors[token], color, token);
   }
   if (folder) {
-    await page.locator("#ide-side-panel").getByText("hello.c", { exact: true }).first().click();
-    await frame("editor", "#include <stdio.h>", {
-      "#include": "rgb(197, 134, 192)", main: "rgb(220, 220, 170)", "%d": "rgb(156, 220, 254)",
-    });
+    const c = { "#include": "rgb(197, 134, 192)", main: "rgb(220, 220, 170)", "%d": "rgb(156, 220, 254)" };
+    try {
+      await page.locator("#ide-side-panel").getByText("hello.c", { exact: true }).first().click();
+      await frame("preview", "#include <stdio.h>", c);
+    } finally {
+      release();
+    }
+    await frame("editor", "#include <stdio.h>", c);
     await page.evaluate(() => window.captureTheme("light"));
     await frame("editor", "#include <stdio.h>", {
       "#include": "rgb(175, 0, 219)", main: "rgb(121, 94, 38)", "%d": "rgb(0, 16, 128)",
