@@ -44,6 +44,7 @@ from uuid import UUID, uuid4
 # Real turn outcomes feed the passive health record behind the status dots.
 from dodaios.brain import provider_health_ledger as _health_ledger
 from dodaios.brain import seat_health as _seat_health
+from dodaios.brain.history_speakers import SpokenMessage, speaker_of_turn
 from dodaios.brain.local_context import LOCAL_CONTEXT_MARKER
 
 # ONE canonical billing/budget/quota marker list, shared with the test-badge
@@ -5094,7 +5095,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if text and text.strip():
             if getattr(self, "_history", None) is None:
                 self._history = []
-            self._history.append(BrainMessage(role="user", content=text.strip()))
+            self._history.append(
+                SpokenMessage(role="user", content=text.strip(), speaker=speaker_of_turn())
+            )
             if len(self._history) > 40:
                 self._history = self._history[-40:]
         log.info(

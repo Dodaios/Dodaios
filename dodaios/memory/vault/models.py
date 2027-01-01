@@ -63,6 +63,14 @@ class Subject:
             raise ValueError(f"a subject reference is 1 to {SUBJECT_REF_MAX} characters")
         return cls(ref=ref)
 
+    @property
+    def history_tag(self) -> str | None:
+        """Whose prompt-history turns these are: ``None`` for the owner, the
+        member's reference, or one shared tag for every unknown speaker."""
+        if not self.personal:
+            return UNKNOWN_SPEAKER_TAG
+        return self.ref
+
     def sql(self, column: str = "m.subject_ref") -> tuple[str, list[str]]:
         """The one selection rule: ``(where clause, args)`` for this subject."""
         if not self.personal:
@@ -73,6 +81,9 @@ class Subject:
             return f"{column} IS NULL", []
         return f"{column} = ?", [self.ref]
 
+
+#: Not a valid member reference (those are opaque ``subj_`` ids), so it never collides.
+UNKNOWN_SPEAKER_TAG = "~unknown"
 
 OWNER = Subject()
 NO_PERSONAL = Subject(personal=False)

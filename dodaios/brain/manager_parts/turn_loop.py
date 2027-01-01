@@ -14,6 +14,7 @@ from dodaios.brain.action_honesty import (
     has_unbacked_action_claim,
     replace_unbacked_action_claim,
 )
+from dodaios.brain.history_speakers import SpokenMessage, keep_current_speaker, speaker_of_turn
 from dodaios.brain.local_action_gate import LocalActionMode
 from dodaios.brain.manager import (
     _REPLY_LANG_NAMES,
@@ -28,7 +29,7 @@ from dodaios.brain.manager import (
 from dodaios.brain.manager_parts._turn_state import _TurnState
 from dodaios.brain.manager_parts.turn_chain import _TurnChainMixin
 from dodaios.brain.mission_command_gate import match_mission_command
-from dodaios.core.protocols import BrainMessage, ImageBlock
+from dodaios.core.protocols import ImageBlock
 from dodaios.core.turn_language import TURN_LANGUAGE
 from dodaios.i18n.locales import is_known_language
 from dodaios.voice.command_queue import (
@@ -194,6 +195,8 @@ class _TurnLoopMixin(_TurnChainMixin):
         force_output_language = t.force_output_language
         language_text = t.language_text
         turn_trace_id = t.turn_trace_id
+        if use_history:
+            self._history = keep_current_speaker(self._history)
         # 1. Intercept meta-commands (cancel, switch, depth override).
         # User request 2026-04-25: no standardised confirmation phrases
         # ("OK, ich wechsle auf X", "Abgebrochen ..."). State changes remain
@@ -1535,8 +1538,11 @@ class _TurnLoopMixin(_TurnChainMixin):
             from dodaios.brain.tool_marker import sanitize_history_content
 
             persisted_assistant = sanitize_history_content(response_text)
-            self._history.append(BrainMessage(role="user", content=user_text))
-            self._history.append(BrainMessage(role="assistant", content=persisted_assistant))
+            speaker = speaker_of_turn()
+            self._history.append(SpokenMessage(role="user", content=user_text, speaker=speaker))
+            self._history.append(
+                SpokenMessage(role="assistant", content=persisted_assistant, speaker=speaker)
+            )
             if len(self._history) > 40:
                 self._history = self._history[-40:]
 

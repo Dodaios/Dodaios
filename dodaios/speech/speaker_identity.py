@@ -21,6 +21,7 @@ from typing import Protocol
 
 import numpy as np
 
+from dodaios.memory.vault.models import NO_PERSONAL, OWNER, SUBJECT_REF_MAX, Subject
 from dodaios.speech.speaker_embedding import EmbeddingResult, Unavailable
 from dodaios.speech.voice_profiles import DIMENSIONS, Template, VoiceProfileStore
 
@@ -61,6 +62,23 @@ class SpeakerHint:
     decision: Decision
     subject_ref: str | None = None
     profile_id: str | None = None
+
+
+def subject_for_hint(hint: SpeakerHint | None, *, device: Subject = OWNER) -> Subject:
+    """Whose personal memory a turn may use (AC-07).
+
+    Only a matched voice that carries a valid subject reference selects a
+    member. Unknown, ambiguous, unavailable or malformed results select nobody's
+    personal memory, the owner's included. With no hint (a typed turn) the
+    device's subject stands: the owner on the desktop, the paired subject on a
+    phone. A hint never widens access; it only narrows the memory a turn reads.
+    """
+    if hint is None:
+        return device
+    if hint.decision is Decision.MATCHED and hint.subject_ref:
+        if len(hint.subject_ref) <= SUBJECT_REF_MAX:
+            return Subject.member(hint.subject_ref)
+    return NO_PERSONAL
 
 
 def normalize(values: Sequence[float]) -> tuple[float, ...]:
