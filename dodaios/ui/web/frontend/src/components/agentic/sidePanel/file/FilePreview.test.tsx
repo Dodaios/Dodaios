@@ -7,6 +7,9 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useSideFileStore } from "@/store/sideFile";
 import { FileTab } from "./FileTab";
 
+// Preserve the actual grammar and engine. Only file reads use the fake fetch below.
+vi.mock("shiki/onig.wasm?init", () => import("shiki/wasm"));
+
 const engine = vi.hoisted(() => {
   let release!: () => void;
   const ready = new Promise<void>((resolve) => { release = resolve; });

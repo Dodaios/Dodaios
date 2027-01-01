@@ -12,7 +12,8 @@ const FILE_REFERENCE = '[data-testid="chat-path-link"][data-file-ref="file"], [d
  */
 export function useSideFileWarmup(scroller: RefObject<HTMLElement | null>, shownCount: number): void {
   useEffect(() => {
-    if (!scroller.current?.querySelector(FILE_REFERENCE)) return undefined;
-    return scheduleSideFileWarmup();
+    const first = scroller.current?.querySelector<HTMLElement>(FILE_REFERENCE);
+    if (!first) return undefined;
+    return scheduleSideFileWarmup(first.dataset.filePath);
   }, [scroller, shownCount]);
 }

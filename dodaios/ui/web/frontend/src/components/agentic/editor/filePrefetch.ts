@@ -6,6 +6,7 @@ import {
   type TextFile,
 } from "./editorApi";
 import { viewKindOf } from "./fileKinds";
+import { previewLanguage } from "./fileLanguage";
 import {
   fetchFileDiff,
   fetchFolderFileDiff,
@@ -324,6 +325,20 @@ let codeEditorWarmed = false;
 
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
 
+/** Start the requested grammar alongside the text and editor downloads. */
+function warmSyntax(path: string, first = false): void {
+  const id = previewLanguage(path);
+  if (!id || id === "plaintext") return;
+  void import("./textMate")
+    .then(({ prepareGrammar }) => prepareGrammar(id))
+    .then((grammar) => {
+      // TextMate compiles its first scanner on first use. Only speculate on
+      // the first referenced language, without reading any file on disk.
+      if (first && grammar) window.requestIdleCallback?.(() => grammar.tokenizeLine2("", null));
+    })
+    .catch((error: unknown) => console.warn("Could not preload editor syntax", error));
+}
+
 /** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
   if (sideEditorWarmed || isTestEnv) return;
@@ -447,7 +462,8 @@ export function scheduleExplorerWarmup(
  * the side editor. Prepare that editor in the first quiet interval, as the
  * file tree does, so even the first click after a start shows the editor at once.
  */
-export function scheduleSideFileWarmup(): () => void {
+export function scheduleSideFileWarmup(firstPath?: string): () => void {
+  if (firstPath && !isTestEnv && !sideEditorWarmed) warmSyntax(firstPath, true);
   return scheduleExplorerWarmup(warmSideFileEditor, () => sideEditorWarmed || isTestEnv);
 }
 
@@ -460,6 +476,7 @@ export function prefetchWorkspaceFile(
   } = {},
 ): void {
   if (!workspaceId || !path || isTestEnv) return;
+  warmSyntax(path);
   warmCodeEditor();
   if (viewKindOf(path)) return;
   if (opening) return startEditorReads(workspaceId, path, base);
@@ -484,6 +501,7 @@ export function prefetchSideFile(
   { opening = false }: { opening?: boolean } = {},
 ): void {
   if (!workspaceId || !file.path || isTestEnv) return;
+  warmSyntax(file.path);
   warmSideFileEditor();
   const requested = absoluteFilePath(file.path, file.folder);
   if (!requested || /[\\/]$/.test(file.path.trim())) return;

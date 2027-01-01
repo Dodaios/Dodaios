@@ -70,7 +70,6 @@ export function monacoApi(): MonacoApi | null {
 
 const store = () => useCodeEditorStore.getState();
 
-
 /** The engine's language id for a file name, `plaintext` when nothing claims it. */
 export function languageFor(path: string): string {
   if (!api) return "plaintext";
@@ -109,15 +108,6 @@ function syncDirty(fileKey: string): void {
   if (dirty !== file.dirty) store().patchFile(fileKey, { dirty });
 }
 
-function forceTokenizeEntry(model: Monaco.editor.ITextModel, targetLine = 1): void {
-  if (model.isDisposed()) return;
-  const lineCount = model.getLineCount();
-  if (lineCount <= 0) return;
-  const endLine = Math.min(lineCount, Math.min(Math.max(200, targetLine + 140), 4000));
-  const tokenization = (model as unknown as { tokenization?: { forceTokenization?: (line: number) => void } }).tokenization;
-  tokenization?.forceTokenization?.(endLine);
-}
-
 function createEntry(
   fileKey: string,
   file: Pick<EditorFile, "workspaceId" | "path">,
@@ -129,8 +119,6 @@ function createEntry(
   // Text without a line break says nothing about its line ending; set it
   // before the saved marker is taken so a fresh load is never dirty.
   model.setEOL(eolSequence(eol));
-  // Synchronously tokenize visible lines right at creation so frame 0 is never uncolored white text.
-  forceTokenizeEntry(model, 1);
   const entry: Entry = {
     model,
     saved: saved ? model.getAlternativeVersionId() : -1,
@@ -414,7 +402,6 @@ export function loadHead(fileKey: string): Promise<Monaco.editor.ITextModel | nu
       return existing;
     }
     const model = api.editor.createModel(text ?? "", languageFor(file.path), uriFor(file.workspaceId, file.path, "jarvis-head"));
-    forceTokenizeEntry(model, 1);
     heads.set(fileKey, model);
     return model;
   })().finally(() => {

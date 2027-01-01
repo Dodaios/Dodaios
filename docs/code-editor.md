@@ -30,8 +30,8 @@ terminals back without closing a file.
 
 Every file type opens:
 
-- Text and code open in the editor (Monaco, bundled locally and loaded only
-  when the first file opens), with completions, hovers and syntax errors for
+- Text and code open in the locally bundled Monaco editor. It offers
+  completions, hovers and syntax errors for
   JSON, CSS/SCSS/Less, HTML and TypeScript/JavaScript, and completions,
   hovers and go-to-definition for Python (the workspace is the import root,
   so its own packages resolve). **Ctrl+Space** asks for suggestions.
@@ -44,6 +44,31 @@ Every file type opens:
 
 Non-text files also offer **Open on this computer** for editing them in their
 own app.
+
+## Syntax highlighting
+
+The File tab can show source while the editor is still downloading. The
+preview and editor use the same local TextMate grammar and VS Code Dark+
+or Light+ syntax colors. The app's theme still controls the background,
+default text, selection and widgets. A theme change recolors open files.
+The editor keeps its language services and bracket colors. A project or
+extension that supplies semantic colors in VS Code can produce different
+results here.
+
+The first file reference in a conversation can prepare its grammar. A
+hover or open starts the requested grammar alongside the file read.
+Grammars are shared by language from Shiki's bundled set. The preview
+processes at most 100 source lines. Deeper links go to the editor, which
+tracks multiline state as the file changes. Languages without a matching
+grammar use Monaco's own tokenizer. Unknown files remain plain text.
+
+To check the first frame, build the frontend, install Playwright with
+Chromium and run `node scripts/bench/editor_open.cjs` from the repository
+root with the project Python environment active. Set `CHROMIUM` for a
+system browser or `PYTHON` for a specific interpreter. The test creates a
+temporary project and clicks actual chat links. It holds the editor module
+back until it sees a colored preview, then checks the first editor frames
+and prints timings for comparison on the same machine.
 
 ## Nothing typed is lost
 

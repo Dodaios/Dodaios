@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useCodeEditorStore, type EditorTab } from "@/store/codeEditor";
+import { useEditorLanguage } from "./editorLanguage";
 import { useDebugGutter } from "./debugGutter";
 import { hydrateFileSync, languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
 import { gutterChanges } from "./lineDiff";
@@ -108,7 +109,10 @@ export default function EditorSurface({
   const file = useCodeEditorStore((state) => state.files[tab.fileKey]);
   const reveal = useCodeEditorStore((state) => state.reveal);
   const status = file?.status ?? "loading";
-  const ready = status === "ready";
+  const [preparing, setPreparing] = useState(false);
+  const language = languageFor(tab.path);
+  const languageReady = useEditorLanguage(language);
+  const ready = status === "ready" && languageReady;
   const renderKind = renderKindOf(tab.path);
   const following = follow && ready && tab.mode === "edit" && !(rendered && renderKind);
 
@@ -143,10 +147,10 @@ export default function EditorSurface({
   }, []);
 
   useLayoutEffect(() => {
-    if (status === "loading" && !hydrateFileSync(tab.fileKey)) {
+    if (languageReady && status === "loading" && !hydrateFileSync(tab.fileKey)) {
       void loadFile(tab.fileKey);
     }
-  }, [tab.fileKey, status]);
+  }, [tab.fileKey, status, languageReady]);
 
   // Edit tabs: put this tab's model into the shared editor synchronously before paint
   // and force-tokenize the visible viewport so frame 0 is always fully colored.
@@ -157,17 +161,26 @@ export default function EditorSurface({
     if (editor.getModel() !== model || shown.current !== tab.key) {
       if (shown.current && editor.getModel()) rememberViewState(shown.current, editor.saveViewState());
       const state = viewStateOf(tab.key);
-      const targetLine = state?.cursorState?.[0]?.position?.lineNumber ?? 1;
-      forceTokenizeVisible(model, targetLine);
+      const targetLine = reveal?.fileKey === tab.fileKey && reveal.nonce !== handledReveal.current
+        ? reveal.line : state?.cursorState?.[0]?.position?.lineNumber ?? 1;
+      const cancel = forceTokenizeVisible(model, targetLine, () => setPreparing(false));
+      if (cancel) {
+        editor.setModel(null);
+        shown.current = null;
+        setPreparing(true);
+        return cancel;
+      }
+      setPreparing(false);
       editor.setModel(model);
       if (state) editor.restoreViewState(state);
+      if (targetLine > 1) editor.render(true);
       shown.current = tab.key;
     }
     if (hasKeyboard.current) {
       reportCursor(editor);
       if (!keyboardKeptElsewhere()) editor.focus();
     }
-  }, [tab.key, tab.fileKey, tab.mode, ready]);
+  }, [tab.key, tab.fileKey, tab.mode, ready, preparing, reveal]);
 
   // A group that gets the keyboard while nothing holds the focus (the group
   // beside it just closed) puts the cursor back into its text.
@@ -256,7 +269,7 @@ export default function EditorSurface({
 
   // Diff tabs: the committed text on the left, the live (editable) buffer on the right.
   const diffBaseRef = useCodeEditorStore((state) => state.diffBases[tab.fileKey]?.ref ?? "");
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (tab.mode !== "diff" || !ready) return;
     let alive = true;
     let watchers: monaco.IDisposable[] = [];
@@ -296,12 +309,13 @@ export default function EditorSurface({
     });
     return () => {
       alive = false;
+      diffRef.current?.setModel(null);
       for (const watcher of watchers) watcher.dispose();
     };
   }, [tab.key, tab.fileKey, tab.mode, ready, diffBaseRef]);
 
   // "Open at line": a Ctrl+click on `file.py:42` in a terminal, or Quick Open's `name:42`.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready || !reveal || reveal.fileKey !== tab.fileKey || reveal.nonce === handledReveal.current) return;
     // The same file may be open in several groups; only the one the file was
     // opened in jumps to the line.
@@ -318,13 +332,14 @@ export default function EditorSurface({
     } else {
       editor.setPosition(position);
     }
-    editor.revealPositionInCenter(position);
+    editor.revealPositionInCenter(position, monaco.editor.ScrollType.Immediate);
+    editor.render(true);
     editor.focus();
-  }, [reveal, ready, tab.fileKey, tab.mode, tab.key]);
+  }, [reveal, ready, preparing, tab.fileKey, tab.mode, tab.key]);
 
   const external = () => onOpenExternally(tab.path);
   const overlay = (() => {
-    if (status === "loading") {
+    if (status === "loading" || (status === "ready" && (!languageReady || (preparing && tab.mode === "edit")))) {
       return (
         <p className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -350,7 +365,7 @@ export default function EditorSurface({
 
   const showCode = ready && tab.mode === "edit";
   return (
-    <div className="relative h-full min-h-0 w-full" data-testid="code-editor-surface" data-language={languageFor(tab.path)}>
+    <div className="relative h-full min-h-0 w-full" data-testid="code-editor-surface" data-language={language}>
       <div
         ref={columnsHost}
         onContextMenu={keepContextMenu}
