@@ -19,7 +19,7 @@
         "docs/adr/0037-dodaios-owned-local-voice-engine.md"
       ],
       "file": "docs/features/nelson-voice-pilot-android/tasks/t01.md",
-      "status": "pending"
+      "status": "done"
     },
     {
       "id": "T02",
