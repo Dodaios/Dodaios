@@ -56,7 +56,7 @@ class ReceiptLedger:
             db.execute("BEGIN IMMEDIATE")
             yield db
             db.commit()
-        except BaseException:
+        except BaseException:  # broad-except: roll back whatever was half written, then re-raise
             db.rollback()
             raise
         finally:
