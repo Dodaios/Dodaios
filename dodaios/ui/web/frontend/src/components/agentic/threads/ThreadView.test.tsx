@@ -120,7 +120,10 @@ afterEach(() => {
 
 describe("Project chat", () => {
   const workspace = { id: "work", path: "/checkout", name: "Fix" };
-  const owner = { ...project, workspaces: [workspace] } as IdeProject;
+  const owner: IdeProject = { ...project, workspaces: [{
+    id: workspace.id, name: workspace.name, folder: workspace.path, branch: null, terminals: 1, live_terminals: 1,
+    focus_mode: false, active: true, status: "open", restorable: true, created_at: 0, last_active_at: 0,
+  }] };
   const other = { ...project, id: "p2", path: "/repo/child", name: "Other" };
   const frame = (mainVisible = false, folder = workspace) => <>
     <div ref={setProjectChatHost} />
