@@ -3,15 +3,15 @@ import { Plus, SquareTerminal, X } from "lucide-react";
 import { WorkspaceTerminal } from "@/components/workspace/WorkspaceTerminal";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { MAX_FOLDER_SHELLS, MIN_DRAWER_HEIGHT, drawerShown, shellsIn, useThreadTerminalsStore } from "@/store/threadTerminals";
 
 /**
- * The thread layout's terminal drawer: plain shells in the open thread's
- * folder under the conversation, one tab each. The window caption's terminal
+ * Plain shells below the IDE workspace, one tab each. The window caption's terminal
  * toggle pulls it up and down; the top edge drags to resize.
  *
  * Every shell stays mounted while the person moves between threads and back to
- * the grid — a dev server keeps running — but only the open thread's folder
+ * the grid — a dev server keeps running — but only the visible workspace
  * has its tabs shown. Closing a tab ends that shell.
  */
 export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
@@ -43,10 +43,11 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
   if (shells.length === 0) return null;
   const here = shellsIn(shells, folder);
   const current = here.some((shell) => shell.id === activeByFolder[folder]) ? activeByFolder[folder] : here[here.length - 1]?.id ?? "";
-  // Never taller than most of the window, even when it shrank since the drag.
-  const drawerHeight = `min(${height}px, 75vh)`;
+  // Leave room for the editor even when the IDE only occupies part of the window.
+  const drawerHeight = `min(${height}px, 75%)`;
 
   return <section aria-label={t("ide_threads.terminal")} data-testid="thread-terminal-drawer" style={{ height: drawerHeight }}
+    data-ide-terminal-drawer onFocusCapture={() => useIdeSidePanelStore.getState().setInUse(false)}
     className={cn("relative shrink-0 flex-col border-t border-border bg-background", shown ? "flex" : "hidden")}>
     <div role="separator" aria-orientation="horizontal" aria-label={t("ide_threads.resize_terminal")}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}

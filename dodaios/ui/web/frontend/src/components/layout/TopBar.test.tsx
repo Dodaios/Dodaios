@@ -81,18 +81,21 @@ describe("TopBar terminal drawer toggle", () => {
     expect(useThreadTerminalsStore.getState().shells).toHaveLength(1);
   });
 
-  it("is not offered in the terminal grid", () => {
-    useIdeThreadsStore.setState({ layout: "grid" });
+  it.each(["grid", "threads"] as const)("works independently of the side panel in %s, even maximized", (layout) => {
+    useIdeThreadsStore.setState({ layout });
     render(<TopBar />);
-    expect(screen.queryByTestId("thread-terminal-toggle")).toBeNull();
-    expect(screen.getByTestId("ide-side-panel-toggle")).toBeTruthy();
-  });
-
-  it("steps aside while a maximized side panel covers the thread", () => {
-    useIdeThreadsStore.setState({ layout: "threads" });
-    useIdeSidePanelStore.setState({ open: true, maximized: true });
-    render(<TopBar />);
-    expect(screen.queryByTestId("thread-terminal-toggle")).toBeNull();
+    const terminal = screen.getByTestId("thread-terminal-toggle");
+    const panel = screen.getByTestId("ide-side-panel-toggle");
+    fireEvent.click(panel);
+    act(() => useIdeSidePanelStore.getState().setMaximized(true));
+    fireEvent.click(terminal);
+    expect(terminal.getAttribute("aria-pressed")).toBe("true");
+    expect(useIdeSidePanelStore.getState()).toMatchObject({ open: true, maximized: true });
+    fireEvent.click(panel);
+    expect(screen.getByTestId("thread-terminal-toggle")).toBe(terminal);
+    expect(terminal.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(terminal);
+    expect(terminal.getAttribute("aria-pressed")).toBe("false");
   });
 });
 

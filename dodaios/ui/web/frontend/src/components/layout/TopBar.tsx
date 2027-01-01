@@ -22,7 +22,7 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  * One thin row at the top of the window: back/forward and the Chat/Grid mode
  * switch at the left, the empty middle to drag the window, and minimize,
  * maximize and close at the right. Beside the window buttons stand the toggles
- * of what the main area shows: a coding thread's terminal drawer and side
+ * of what the main area shows: the IDE's terminal drawer and side
  * panel, or the assistant's panel beside its conversation.
  */
 export function TopBar() {
@@ -132,9 +132,8 @@ function IdeModeToggle() {
 
 /**
  * The toggles that belong to what the main area shows, always at the same
- * place. Over a coding thread: the terminal drawer in the thread layout (the
- * grid is all terminals already, and a maximized side panel covers the
- * thread), then the side panel in every layout. Over the assistant's
+ * place. In every IDE layout: the terminal drawer, then the side panel.
+ * The project actions belong only to the visible thread. Over the assistant's
  * conversation: its panel. A page with no panel of its own shows none.
  */
 function CaptionPanelToggles() {
@@ -149,7 +148,8 @@ function CaptionPanelToggles() {
   if (!onIde) return null;
   return (
     <div className="flex items-center gap-0.5">
-      {threads && !panelCovers && <><div ref={setThreadActionsHost} /><ThreadTerminalToggle /></>}
+      {threads && !panelCovers && <div ref={setThreadActionsHost} />}
+      <ThreadTerminalToggle />
       <IdeSidePanelToggle />
     </div>
   );

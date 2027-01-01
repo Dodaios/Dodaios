@@ -5,7 +5,6 @@ import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { usePaneRecapsStore } from "@/store/paneRecaps";
 import { usePaneReviewsStore } from "@/store/paneReviews";
-import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { resetWorkspacePanesPoll, useWorkspacePanesStore } from "@/store/workspacePanes";
 import { PaneColumn } from "./PaneColumn";
 
@@ -54,10 +53,9 @@ describe("PaneColumn", () => {
     expect(useIdeChatStore.getState().paneRequest).toBeNull();
   });
 
-  it("puts the side panel and the terminal drawer on the agent's folder", () => {
+  it("publishes the agent's workspace for the side panel and drawer", () => {
     render(<PaneColumn pane={PANE} onScreen />);
     expect(useIdeChatStore.getState().threadWorkspace).toEqual({ id: "w1", name: "GitHub", path: "/code/app" });
-    expect(useThreadTerminalsStore.getState().folder).toBe("/code/app");
   });
 
   it("follows the pane through a rename and a move to another workspace", () => {

@@ -1,7 +1,12 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThreadTerminalToggle } from "@/components/agentic/threads/ThreadTerminalToggle";
+import { useCodeEditorStore } from "@/store/codeEditor";
+import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { AgenticIdeView } from "./AgenticIdeView";
 
 const api = vi.hoisted(() => ({
@@ -30,8 +35,11 @@ vi.mock("@/components/agentic/VoiceBubble", () => ({
   storedVoiceBubbleOpen: () => false,
   storeVoiceBubbleOpen: vi.fn(),
 }));
-vi.mock("@/components/agentic/threads/ThreadTerminalDrawer", () => ({
-  ThreadTerminalDrawer: () => null,
+vi.mock("@/components/agentic/sidePanel/IdeSidePanelContent", () => ({ IdeSidePanel: () => <div>Folder</div> }));
+vi.mock("@/components/agentic/editor/CodeEditorHost", () => ({ CodeEditorHost: () => <div>hello.c</div> }));
+vi.mock("@/components/workspace/WorkspaceTerminal", () => ({
+  WorkspaceTerminal: ({ active, agentName, folder }: { active: boolean; agentName: string; folder: string }) =>
+    <div data-testid="drawer-shell" data-active={active} data-agent={agentName} data-folder={folder} />,
 }));
 vi.mock("@/components/agentic/threads/ThreadColumns", async () => {
   const { useEffect } = await import("react");
@@ -115,9 +123,61 @@ beforeEach(() => {
   api.fetchIdeAgents.mockResolvedValue({ terminal_available: true, max_terminals: 8, agents: [] });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useCodeEditorStore.setState(useCodeEditorStore.getInitialState());
+  useIdeSidePanelStore.setState(useIdeSidePanelStore.getInitialState());
+  useIdeChatStore.setState(useIdeChatStore.getInitialState());
+  useThreadTerminalsStore.setState(useThreadTerminalsStore.getInitialState());
+});
 
 describe("AgenticIdeView switch smoothness", () => {
+  it("keeps the same shell below the editor and Folder, including maximized and grid views", async () => {
+    const workspace = { id: "A", name: "App", path: "/code/app" };
+    useIdeChatStore.setState({ threadWorkspace: workspace });
+    useThreadTerminalsStore.setState({ folder: "/code/previous" });
+    useIdeSidePanelStore.setState({ open: true, tabs: ["files"], active: "files", maximized: false });
+    useCodeEditorStore.setState({ visible: true, tabs: [
+      { key: "tab", fileKey: "file", path: "hello.c", workspaceId: "A", mode: "edit", group: 0, preview: true },
+    ] });
+    const view = (onScreen = true) => <><ThreadTerminalToggle /><AgenticIdeView onScreen={onScreen} /></>;
+    const { rerender } = render(view());
+    const toggle = screen.getByTestId("thread-terminal-toggle");
+    const editor = screen.getByText("hello.c");
+    const folder = screen.getByText("Folder");
+    expect(screen.getByTestId("mock-thread-columns").dataset.onScreen).toBe("false");
+    fireEvent.click(toggle);
+    const shell = await screen.findByTestId("drawer-shell");
+    expect(shell.dataset).toMatchObject({ active: "true", agent: "shell", folder: workspace.path });
+    expect(screen.getByTestId("ide-side-panel-grid").contains(shell)).toBe(false);
+    act(() => useIdeSidePanelStore.getState().setMaximized(true));
+    fireEvent.click(toggle);
+    expect(shell.dataset.active).toBe("false");
+    fireEvent.click(toggle);
+    expect(shell.dataset.active).toBe("true");
+    act(() => useIdeSidePanelStore.getState().setMaximized(false));
+    act(() => useIdeThreadsStore.getState().setLayout("grid"));
+    await screen.findByTestId("live-grid-A");
+    expect(screen.getByTestId("drawer-shell")).toBe(shell);
+    expect(shell.dataset.active).toBe("true");
+    expect(screen.getByText("hello.c")).toBe(editor);
+    expect(screen.getByText("Folder")).toBe(folder);
+    rerender(view(false));
+    expect(shell.dataset.active).toBe("false");
+    rerender(view());
+    act(() => {
+      useIdeChatStore.getState().setThreadWorkspace({ id: "B", name: "Other", path: "/code/other" });
+      useIdeThreadsStore.getState().setLayout("threads");
+    });
+    expect(shell.dataset.active).toBe("false");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("drawer-shell")[1].dataset).toMatchObject({ active: "true", folder: "/code/other" });
+    act(() => useIdeThreadsStore.getState().setLayout("grid"));
+    expect(shell.dataset.active).toBe("true");
+    expect(useThreadTerminalsStore.getState().shells).toHaveLength(2);
+  });
+
   it("opens Chat during a slow grid read and lets that same read finish across polls", async () => {
     let finish!: (value: ReturnType<typeof stateFor>) => void;
     api.fetchIdeState.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

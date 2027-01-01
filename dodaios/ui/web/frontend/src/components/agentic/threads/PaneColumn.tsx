@@ -9,7 +9,6 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore, type OpenPane } from "@/store/ideThreads";
 import { usePaneTitle } from "@/store/paneRecaps";
 import { usePaneReviewsStore } from "@/store/paneReviews";
-import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { useWorkspacePanes, useWorkspacePanesStore } from "@/store/workspacePanes";
 import { AgentMark } from "../AgentMark";
 import { AgenticTerminal } from "../AgenticTerminal";
@@ -59,7 +58,6 @@ export function PaneColumn({ pane, onScreen, appearance }: {
   useEffect(() => {
     if (!folder) return;
     useIdeChatStore.getState().setThreadWorkspace({ id: workspaceId, name: workspaceName, path: folder });
-    useThreadTerminalsStore.getState().setFolder(folder);
   }, [workspaceId, workspaceName, folder]);
 
   // What it finishes while it is on screen has been looked at.

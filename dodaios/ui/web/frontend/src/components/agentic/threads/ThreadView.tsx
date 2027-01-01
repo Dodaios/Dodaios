@@ -19,7 +19,6 @@ import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
 import { useThreadGroupsStore } from "@/store/threadGroups";
 import { ThreadGroupIcon } from "./threadGroupIcons";
-import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadHandoff } from "./ThreadHandoff";
@@ -160,9 +159,7 @@ export function ThreadView({ onScreen, column }: {
     if (draftGroup) void useThreadGroupsStore.getState().assign(created.session_id, draftGroup);
   }, [originatingProject, draftGroup]);
 
-  // The terminal drawer and its caption toggle open shells in this folder.
-  useEffect(() => { if (!column && !covered && onScreen) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, onScreen, folder]);
-  // The side panel (Folder, Changes, Search, Git, editor) shows this thread's
+  // The side panel, editor and terminal drawer show this thread's
   // folder, not whatever workspace the grid has in front.
   const openWorkspaces = useIdeChatStore((state) => state.workspaces);
   const projectName = project?.name ?? "";

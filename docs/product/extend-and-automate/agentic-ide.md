@@ -24,6 +24,11 @@ own sign-in, skills, and settings. The switch at the top of the window changes
 between **Chat**, described here, and **Grid**, the same programs as live terminals.
 See [Terminal Grid](terminal-grid).
 
+To run a shell command yourself, open a project and choose **Show terminal**
+just left of the side panel button at the top right. The shell opens below
+the editor and **Folder** in both Chat and Grid. Choose **Hide terminal**
+to keep it running in the background. Closing its tab ends the shell.
+
 ## Before You Start
 
 - Install and sign in to at least one coding CLI, or connect a provider under
