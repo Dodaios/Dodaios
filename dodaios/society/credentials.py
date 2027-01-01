@@ -41,6 +41,7 @@ from urllib.parse import quote, urlsplit
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "OsSecrets",
     "SecretStore",
     "CredentialError",
     "CredentialInfo",
@@ -105,7 +106,7 @@ class SecretStore(Protocol):
     def delete(self, slot: str) -> bool: ...
 
 
-class _OsSecrets:
+class OsSecrets:
     """``dodaios.core.config``'s keyring → file-fallback store (AGENTS.md: get_secret only)."""
 
     def get(self, slot: str) -> str | None:
@@ -432,7 +433,7 @@ class CredentialVault:
 
     def __init__(self, root: Path, secrets: SecretStore | None = None) -> None:
         self._root = Path(root)
-        self._secrets: SecretStore = secrets or _OsSecrets()
+        self._secrets: SecretStore = secrets or OsSecrets()
         self._lock = threading.Lock()
         #: Values by agent, loaded once per process for scrubbing and env building.
         self._values: dict[str, dict[str, str]] = {}

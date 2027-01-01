@@ -36,6 +36,9 @@ _ALLOWLIST: set[str] = {
     # router.include_router(build_extended_router(require_device)), so it is
     # reachable everywhere mobile_routes is mounted (app_setup.py + lazy_routes.py).
     "mobile_extended_routes",
+    # The native companion's pairing and grant routes (BL-010), mounted the same
+    # way by mobile_routes.py via router.include_router(_native_router()).
+    "native_routes",
 }
 # Intentionally empty: frontier_routes and self_mod_routes were the last two
 # unmounted modules and are now include_router'd in server.py, so the gate fully

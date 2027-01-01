@@ -1047,4 +1047,14 @@ async def phone_push_test(
 
 router.include_router(build_extended_router(require_device))
 
+
+def _native_router() -> APIRouter:
+    """The native companion's routes (BL-010); imported here because they use this module."""
+    from dodaios.ui.web.native_routes import router as native
+
+    return native
+
+
+router.include_router(_native_router())
+
 __all__ = ["APP_PREFIX", "MOBILE_INDEX", "lan_addresses", "require_device", "router"]
