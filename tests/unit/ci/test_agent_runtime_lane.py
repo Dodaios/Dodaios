@@ -260,5 +260,12 @@ def test_every_e2e_leg_installs_the_test_runner_it_ends_with(workflow):
             continue
         legs += 1
         before = "\n".join(runs[: e2e[0]])
-        assert "pip install pytest" in before, f"{workflow}:{name} runs the e2e without pytest"
+        locked = any(
+            step.get("uses") == "./.github/actions/install-locked"
+            and "pytest" in str(step.get("with", {}).get("with", "")).split()
+            for step in job.get("steps", [])[: e2e[0]]
+        )
+        assert "pip install pytest" in before or locked, (
+            f"{workflow}:{name} runs the e2e without pytest"
+        )
     assert legs, f"{workflow} has no agent_runtime_e2e.py leg"

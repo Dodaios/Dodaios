@@ -1,0 +1,15 @@
+# osv-scanner exceptions for requirements.txt in this folder.
+#
+# Each entry is one advisory, never a whole package: any other advisory for
+# the same version still surfaces. `ignoreUntil` forces a fresh look, and an
+# entry goes as soon as a fixed release lands in the lock.
+
+# Pillow ImageMath: INT32_MIN divided by (or modulo) -1 traps the CPU, so an
+# ImageMath divide or modulo over a crafted mode-I TIFF can crash the process.
+# 13.0.0 is the newest release and the advisory lists no fix. Dodaios never
+# calls ImageMath (nothing under dodaios/ or scripts/ imports it), so the
+# crafted image never reaches the faulting operator.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-31
+reason = "No fixed Pillow release yet; the crash needs ImageMath divide or modulo, which Dodaios never calls."

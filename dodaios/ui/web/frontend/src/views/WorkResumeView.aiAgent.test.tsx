@@ -56,10 +56,12 @@ it("asks which agent writes the lines and turns them on with that agent", async 
   render(<WorkResumeView />);
 
   fireEvent.click(await screen.findByTestId("work-resume-ai-lines"));
-  const select = (await screen.findByTestId("work-resume-ai-agent-select")) as HTMLSelectElement;
-  expect([...select.options].map((o) => o.textContent)).toEqual(["Codex", "Claude"]);
+  const select = await screen.findByTestId("work-resume-ai-agent-select");
+  expect(select.textContent).toContain("Codex");
+  fireEvent.click(select);
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Codex", "Claude"]);
 
-  fireEvent.change(select, { target: { value: "claude-cli" } });
+  fireEvent.click(screen.getByRole("option", { name: "Claude" }));
   // The disclosure names the fast model the app picked, not one the person chose.
   expect(screen.getByText(/haiku/)).toBeTruthy();
 

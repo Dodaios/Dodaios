@@ -256,7 +256,7 @@ needs a suitable GPU and a WebRTC browser. Add `--channel chrome` to use an
 installed browser with hardware H.264 support.
 
 ```sh
-python -m pip install -r requirements-qa.txt playwright==1.62.0
+python -m pip install --require-hashes --only-binary=:all: -r requirements-qa.lock
 python -m playwright install --only-shell chromium
 python -m Tools.qualify_native Out/Linux --out Out/Linux/Render
 ```

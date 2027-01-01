@@ -58,7 +58,7 @@ jobs:
         run: bash scripts/ci/apt_install.sh --no-install-recommends binutils xvfb xauth libpipewire-0.3-0t64 libasound2t64
       - name: Install test dependencies
         run: |
-          python -m pip install --only-binary=:all: -r requirements-qa.txt playwright==1.62.0
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-qa.lock
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Test the station, renderer arguments and native package lifecycle
         env:

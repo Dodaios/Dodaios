@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { usePrefersReducedMotion } from "@/lib/windowActivity";
 
 import { resolvePetAnimation, type PetState } from "@/lib/petStates";
 import type { Pet } from "@/lib/petsApi";
@@ -48,7 +48,7 @@ export function PetSprite({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const cellRef = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
   const onScreen = useOnScreen(boxRef);
 
   const size = pet.frame_size;

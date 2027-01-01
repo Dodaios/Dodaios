@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { usePrefersReducedMotion } from "@/lib/windowActivity";
 
 import { useOnScreen } from "@/components/pets/PetSprite";
 import { framingStyle, resolveGesturePlan, resolveMotionPlan } from "@/lib/petMotion";
@@ -55,7 +55,7 @@ export function PetMotion({
   className?: string;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
   const onScreen = useOnScreen(boxRef);
   const [failed, setFailed] = useState<ReadonlySet<string>>(NO_FAILURES);
   const [posterBroken, setPosterBroken] = useState(false);

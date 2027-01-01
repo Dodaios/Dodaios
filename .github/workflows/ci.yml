@@ -944,7 +944,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      - run: python -m pip install packaging==25.0 uv==0.13.15
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-desktop-uv.txt -r scripts/ci/requirements-ci-tools.txt
       - name: requirements.in mirrors pyproject (AP-23)
         run: python scripts/ci/check_requirements_sync.py
       - name: Lockfile universal + GPU-free
@@ -978,7 +979,7 @@ jobs:
       - name: Native security and compatibility contracts
         shell: bash
         run: |
-          python -m pip install pytest pytest-asyncio pytest-timeout
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-ci-tools.txt
           python -m pytest --confcutdir=tests/contract -q tests/contract/test_native_crypto.py tests/contract/test_native_ssh.py
       - name: Confirm the published native wheel uses the reviewed OpenSSL
         if: matrix.runner != 'macos-15'
@@ -1187,7 +1188,7 @@ jobs:
       - name: Install tkinterdnd2 (+ Linux X11 runtime)
         shell: bash
         run: |
-          pip install "tkinterdnd2==0.4.2"
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-ci-tools.txt
           if [ "$RUNNER_OS" = "Linux" ]; then
             bash scripts/ci/apt_install.sh --no-install-recommends python3-tk xvfb libxcursor1 libxrender1 libxext6 libxft2 libxinerama1 libxi6 libxrandr2
           fi
@@ -1249,10 +1250,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Portable base + focused runner
-        shell: bash
-        run: |
-          python -m pip install -e .
-          python -m pip install pytest pytest-asyncio
+        uses: ./.github/actions/install-locked
+        with:
+          with: pytest pytest-asyncio
       - name: Runtimes, chat and society suite
         run: python scripts/ci/agent_runtime_suite.py
 
@@ -1269,9 +1269,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Base install without system audio
-        run: |
-          python -m pip install -e .
-          python -m pip install pytest pytest-asyncio
+        uses: ./.github/actions/install-locked
+        with:
+          with: pytest pytest-asyncio
       - name: The runtime package imports without any optional stack
         run: python -c "import dodaios.agent_runtimes.gateway, dodaios.agent_runtimes.manager, dodaios.agent_chat.runner_acp"
       - name: Runtime suite
@@ -1311,9 +1311,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the base app
-        run: |
-          python scripts/pip_install.py -e "."
-          python -m pip install pytest pytest-asyncio
+        uses: ./.github/actions/install-locked
+        with:
+          with: pytest pytest-asyncio
       # Downloads only: the private OpenClaw copy and uv's cache. Never Hermes'
       # own home, so its install and prepare run for real on every pin.
       - name: Reuse the pinned runtime downloads

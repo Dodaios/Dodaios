@@ -1,0 +1,4 @@
+# The release audit tool (sign-installer.yml). Pinned so a successful audit is
+# reproducible; the advisory data itself is fetched fresh at run time.
+# Regenerate with the command in the header of requirements-pip-audit.txt.
+pip-audit==2.10.0

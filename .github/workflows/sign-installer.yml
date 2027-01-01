@@ -143,14 +143,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install pip-audit (latest from PyPI)
+      - name: Install pip-audit (hash-pinned)
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip
           # pip-audit picks up vuln data from osv.dev + the PyPI advisory
-          # database at runtime; pinning the tool version is intentional
-          # to make a successful audit reproducible.
-          python -m pip install "pip-audit==2.10.0"
+          # database at runtime; pinning the tool and its dependencies by
+          # hash makes a successful audit reproducible.
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-pip-audit.txt
           pip-audit --version
 
       - name: Audit requirements.txt (--strict, fail-closed)

@@ -1,0 +1,16 @@
+# CI-only test and helper tools for jobs that do not install them through
+# .github/actions/install-locked (a hashed requirements.txt base, the
+# installer smoke's own venv, a tool-only job). Installed with
+# `pip install --require-hashes -r scripts/ci/requirements-ci-tools.txt`.
+# The app lock constrains every shared package, so installing this beside the
+# app moves none of its versions. Regenerate with the command in the header of
+# requirements-ci-tools.txt.
+-c ../../requirements.txt
+
+packaging
+pytest
+pytest-asyncio
+pytest-timeout
+rich
+# ==0.4.2: later osx-arm64 builds are Tcl-9 and fail on Tcl-8.6 Python.
+tkinterdnd2==0.4.2

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, MessageSquareText, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 
 import { useT } from "@/i18n";
+import { BrandedSelect } from "@/components/ui/select";
 import type { ChatTopic } from "@/lib/chatTopicsApi";
 import { cn } from "@/lib/utils";
 import { sessionTopicsOf, useChatTopicsStore } from "@/store/chatTopics";
@@ -300,20 +301,17 @@ export function TurnTopicPicker({
   return (
     <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
       <Tag className="h-3 w-3 shrink-0 opacity-60" aria-hidden />
-      <select
-        data-testid={`turn-topic-select-${turnId}`}
-        aria-label={t("agent_chat.topics_reclassify_label")}
+      <BrandedSelect
+        testId={`turn-topic-select-${turnId}`}
+        ariaLabel={t("agent_chat.topics_reclassify_label")}
         value={assignedTopicId ?? ""}
-        onChange={(event) => onAssign(turnId, event.target.value || null)}
-        className="rounded bg-transparent px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-      >
-        <option value="">{t("agent_chat.topics_unassigned")}</option>
-        {topics.map((topic) => (
-          <option key={topic.topic_id} value={topic.topic_id}>
-            {topic.name}
-          </option>
-        ))}
-      </select>
+        onValueChange={(topicId) => onAssign(turnId, topicId || null)}
+        className="w-auto min-w-[8rem] rounded bg-transparent px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        options={[
+          { value: "", label: t("agent_chat.topics_unassigned") },
+          ...topics.map((topic) => ({ value: topic.topic_id, label: topic.name })),
+        ]}
+      />
     </div>
   );
 }

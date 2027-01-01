@@ -3,7 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const motion = vi.hoisted(() => ({ reduced: false }));
-vi.mock("framer-motion", () => ({ useReducedMotion: () => motion.reduced }));
+vi.mock("@/lib/windowActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/windowActivity")>()),
+  usePrefersReducedMotion: () => motion.reduced,
+}));
 
 import { buildMotionTable, compactClips } from "@/components/pets/CreateMotionPetDialog";
 import { PetFigure } from "@/components/pets/PetFigure";

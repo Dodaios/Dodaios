@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/PageHeader";
+import { BrandedSelect } from "@/components/ui/select";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { openWorkFront } from "@/lib/workResumeNav";
@@ -420,7 +421,7 @@ export function WorkResumeView() {
       </div>
 
       {confirmAll && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50" role="dialog" aria-modal="true">
           <div className="w-80 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-float">
             <h3 className="text-sm font-semibold">{t("work_resume.resume_all_title")}</h3>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -458,7 +459,7 @@ export function WorkResumeView() {
       )}
 
       {aiDisclosure && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50" role="dialog" aria-modal="true">
           <div className="w-80 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-float">
             <h3 className="text-sm font-semibold">{t("work_resume.ai_lines_title")}</h3>
             <p className="mt-2 text-sm text-muted-foreground">{t("work_resume.ai_lines_body")}</p>
@@ -474,19 +475,15 @@ export function WorkResumeView() {
             ) : aiAgents.length === 0 ? (
               <p className="mt-1 text-xs text-muted-foreground">{t("work_resume.ai_lines_agent_none")}</p>
             ) : (
-              <select
+              <BrandedSelect
                 id="work-resume-ai-agent-select"
                 value={aiAgent}
-                onChange={(e) => setAiAgent(e.target.value)}
-                data-testid="work-resume-ai-agent-select"
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-              >
-                {aiAgents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setAiAgent}
+                ariaLabel={t("work_resume.ai_lines_agent")}
+                testId="work-resume-ai-agent-select"
+                className="mt-1"
+                options={aiAgents.map((a) => ({ value: a.id, label: a.label }))}
+              />
             )}
             <p className="mt-1 text-xs text-muted-foreground">{t("work_resume.ai_lines_agent_hint")}</p>
             {chosenAgent && (

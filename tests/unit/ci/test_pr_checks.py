@@ -29,11 +29,11 @@ class Github:
         self.statuses = []
         self.requests = []
         self.workflow(checks.CI, 10, checks.CORE)
-        self.workflow(checks.CODEQL, 20, ["Analyze (python)"])
+        self.workflow(checks.CODEQL, 20, ["analyze (python)"])
         self.job("CodeQL", 30, "github-advanced-security")
 
     def workflow(self, path, suite, names, sha=HEAD):
-        dynamic = path == checks.CODEQL
+        dynamic = path == checks.CODEQL_DYNAMIC
         self.runs.append(
             {
                 "head_sha": sha,
@@ -108,7 +108,7 @@ def test_checked_merge_commit_and_head_allow_irrelevant_jobs():
     "conclusion",
     ["failure", "cancelled", "skipped", "neutral", "timed_out", "action_required", "stale"],
 )
-@pytest.mark.parametrize("target", ["CI gate", "CodeQL", "Analyze (python)", "static gates"])
+@pytest.mark.parametrize("target", ["CI gate", "CodeQL", "analyze (python)", "static gates"])
 def test_failed_required_job_cannot_hide_behind_successful_workflow(target, conclusion):
     gh = Github()
     next(j for j in gh.jobs if j["name"] == target)["conclusion"] = conclusion
@@ -141,7 +141,7 @@ def test_other_checks_and_statuses_on_either_revision_matter_including_paginatio
     assert gh.observe().state == "failed"
 
 
-@pytest.mark.parametrize("missing", ["CodeQL", "CI gate", "Analyze (python)"])
+@pytest.mark.parametrize("missing", ["CodeQL", "CI gate", "analyze (python)"])
 def test_delayed_registration_and_missing_mandatory_checks(missing):
     gh = Github()
     job = next(j for j in gh.jobs if j["name"] == missing)
@@ -189,6 +189,14 @@ def test_no_github_or_conflict_never_means_done():
     assert gh.observe().state == "failed"
     gh.pr["mergeable"] = None
     assert gh.observe().state == "pending"
+
+
+def test_dependency_review_may_skip_where_the_dependency_graph_is_unavailable():
+    gh = Github()
+    gh.job("dependency review", 10, conclusion="skipped")
+    assert gh.observe().state == "green"
+    gh.jobs[-1]["conclusion"] = "failure"
+    assert gh.observe().state == "failed"
 
 
 def test_path_filtered_suite_must_register_and_run_all_jobs():

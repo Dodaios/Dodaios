@@ -869,7 +869,7 @@ signing proof still requires hosted runners; local syntax checks cannot prove it
 ## 5. Security scans — `security.yml`, `scorecard.yml`
 
 All free for public repositories, all report into the Security tab beside
-CodeQL's default setup, and none is part of the required `CI gate`:
+the CodeQL workflow, and none is part of the required `CI gate`:
 
 * **zizmor** audits the workflow files on every pull request and push to
   main. Accepted exceptions live in `.github/zizmor.yml`, each with its reason;

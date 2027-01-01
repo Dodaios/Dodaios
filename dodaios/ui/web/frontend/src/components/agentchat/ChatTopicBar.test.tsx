@@ -124,7 +124,7 @@ describe("ChatTopicBar", () => {
     expect(useChatTopicsStore.getState().finalAnswersOnly).toBe(true);
   });
 
-  it("reclassifies a turn via TurnTopicPicker without re-running the LLM", () => {
+  it("reclassifies a turn via TurnTopicPicker without re-running the LLM", async () => {
     const onAssign = vi.fn();
     render(
       <TurnTopicPicker
@@ -156,11 +156,13 @@ describe("ChatTopicBar", () => {
       />,
     );
 
-    const select = screen.getByTestId("turn-topic-select-turn-42") as HTMLSelectElement;
-    expect(select.value).toBe("topic-a");
-    fireEvent.change(select, { target: { value: "topic-b" } });
+    const select = screen.getByTestId("turn-topic-select-turn-42");
+    expect(select.getAttribute("data-value")).toBe("topic-a");
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole("option", { name: "Beta" }));
     expect(onAssign).toHaveBeenCalledWith("turn-42", "topic-b");
-    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole("option", { name: "No topic" }));
     expect(onAssign).toHaveBeenCalledWith("turn-42", null);
   });
 });
