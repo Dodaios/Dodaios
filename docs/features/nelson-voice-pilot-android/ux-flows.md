@@ -9,9 +9,13 @@ flowchart TD
   C -->|Yes| D[Confirm encrypted profile]
   C -->|No| E[Show explicit reason and safe recovery]
   D --> F[Stop, cancel or revoke remains available]
+  G[Speaker says erase my voice] --> H{Turn matched to a profile?}
+  H -->|Yes| I[Erase that voiceprint, memory stays for the owner]
+  H -->|No| J[Erase nothing, say it was not recognized]
+  K[Owner opens memory view] --> L[Filter by speaker and delete rows]
 ```
 
-AC mapping: AC-01, AC-02, AC-03. Screen: SCR-01.
+AC mapping: AC-01, AC-02, AC-03. Screens: SCR-01, SCR-09.
 
 ## US-02 — Recognize the current speaker
 
@@ -19,9 +23,10 @@ AC mapping: AC-01, AC-02, AC-03. Screen: SCR-01.
 flowchart TD
   A[Start voice turn] --> B[Resolve current speaker]
   B --> C{Valid and authorized?}
-  C -->|Yes| D[Use permitted context]
-  C -->|No| E[Show explicit reason and safe recovery]
+  C -->|Matched| D[Use that speaker's memory only]
+  C -->|Unknown, ambiguous or unavailable| E[Answer with no personal memory]
   D --> F[Stop, cancel or revoke remains available]
+  E --> F
 ```
 
 AC mapping: AC-04, AC-05, AC-06, AC-07. Screen: SCR-02.

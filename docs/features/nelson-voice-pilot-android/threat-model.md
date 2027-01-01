@@ -5,6 +5,8 @@ Assets: voice templates and consent, owner/session credentials, private memory, 
 | Threat | Control | AC |
 |---|---|---|
 | Spoofing via replay/TTS/short yes | voice hint only, unknown, independent auth/approval | 04–07,12 |
+| Imitating a member's voice to read that member's memory (accepted by the owner) | reach limited to that member's rows inside the owner's session; never protected operations, secrets, settings or another principal (ADR 0006) | 06–07 |
+| Imitating a member's voice to erase their voiceprint | erasure removes the voiceprint only, memory stays; re-enrollment restores; audit records the erase | 03 |
 | Tampering with weights, command stream, node IDs | digest pin, strict parser, fresh generation, bounds, allowlist | 02,09–10,21 |
 | Repudiation or duplicate action | per-op receipt, bounded redacted audit, uncertain on crash | 11,24 |
 | Information disclosure via memory, screen, logs, backups | scope checks, no raw biometrics, AEAD, protected surfaces, tombstones | 03,06–07,14,22,24 |

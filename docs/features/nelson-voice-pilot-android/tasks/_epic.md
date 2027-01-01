@@ -1,6 +1,6 @@
 # Epic — Nelson voice, Pilot and Android
 
-Three implementation streams: Voice T03–T08, desktop Pilot T09–T14, native Android T15–T24. Shared foundation T01–T02 and final gates T25–T26. Start T03, T04, T09 after T01; T15 after T02. Use isolated worktrees and do not edit shared interfaces in parallel without contract agreement. Each task is intended to be <=1 day and separately reviewable; split if discovery proves larger. Do not mark tasks done until evidence exists.
+Three implementation streams: Voice T03–T08 and T27, desktop Pilot T09–T14, native Android T15–T24. Shared foundation T01–T02 and final gates T25–T26. Start T03, T04, T09 after T01; T15 after T02. Use isolated worktrees and do not edit shared interfaces in parallel without contract agreement. Each task is intended to be <=1 day and separately reviewable; split if discovery proves larger. Do not mark tasks done until evidence exists.
 
 ```mermaid
 flowchart TD
@@ -13,6 +13,9 @@ flowchart TD
   T05 --> T07
   T06 --> T07
   T07 --> T08
+  T03 --> T27
+  T06 --> T27
+  T27 --> T08
   T01 --> T09
   T02 --> T10
   T09 --> T10

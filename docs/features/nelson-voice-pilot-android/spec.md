@@ -70,7 +70,7 @@ Given disabled or absent speaker verification, when ordinary voice starts, then 
 
 ### AC-03 (US-01) — Delete and revoke
 
-Given an enrolled profile, when the owner deletes/revokes it in the authenticated session, or any speaker says the erase-my-voice command and the turn matches that profile, then delete only that voice profile with no further confirmation (erasure only removes access; a false match at worst erases a profile that must be re-enrolled); in either case then matching stops before success is shown, cached embeddings and session hints are invalidated, key material/ciphertext is removed as applicable, and backup restore cannot reactivate it without fresh consent; replay is idempotent.
+Given an enrolled profile, when the owner deletes/revokes it in the authenticated session, or any speaker says the erase-my-voice command and the turn matches that profile, then delete only that voice profile with no further confirmation (erasure only removes access; a false match at worst erases a profile that must be re-enrolled); the speaker's personal memory is not deleted and stays for the owner to review and delete; in either case, matching stops before success is shown, cached embeddings and session hints are invalidated, key material/ciphertext is removed as applicable, and backup restore cannot reactivate it without fresh consent; replay is idempotent.
 
 ### AC-04 (US-02) — Multi-speaker matching
 
@@ -86,7 +86,7 @@ Given an enrolled voice, recorded replay or synthesized imitation, when a protec
 
 ### AC-07 (US-02) — Session isolation
 
-Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, use the matched speaker's personal memory only for a matched result and no personal memory for unknown, ambiguous or unavailable, and bind results to current turn and device; never expose a different speaker's personal memory.
+Given a changed or ambiguous speaker, simultaneous endpoints or a revoked profile, when a new turn starts, then invalidate stale identity context, use the matched speaker's personal memory only for a matched result and no personal memory (the owner's included) for unknown, ambiguous or unavailable; typed turns in the authenticated session keep the principal's memory; drop other speakers' turns from the prompt history, and bind results to current turn and device; never expose a different speaker's personal memory.
 
 ### AC-08 (US-03) — Explicit mode and compatibility
 
@@ -195,6 +195,12 @@ Compare median first-action and task success vs existing POAV across at least 30
 - Phone input follows the desktop's provider policy, cloud included; the phone discloses this at pairing.
 - The owner manages all voice profiles; any speaker can erase their own voice profile by voice, without the owner. "Authorized admin" means the owner.
 - Human takeover is a physical move above 8 px or any physical click or key, excluding Pilot's own input; the cursor stays where the person left it.
+
+### Owner decisions (design revisit, 2026-12-31)
+
+- With identification on, a voice turn that is not recognized uses no personal memory, the owner's included; typed turns in the authenticated session always use the owner's memory.
+- "Erase my voice" deletes only the voiceprint; that speaker's personal memory stays for the owner to review and delete.
+- Per-speaker memory is a nullable subject column on the existing vault and message stores ([ADR 0006](adr/0006-per-speaker-memory.md)).
 
 ### Deferred by clarify (2026-12-31)
 

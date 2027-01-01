@@ -2,7 +2,7 @@
 status: Draft
 feature_size: XL
 target_surfaces: [backend-service, desktop-ui, mobile-app]
-reflects_commit: "c0e60a502afcdd164b1df377075f9d6bb9150f58"
+reflects_commit: "6288430ae350ae5c8ac846079c33c3066a10b20c"
 ---
 # SAD — Nelson voice identity, incremental Pilot and native Android
 
@@ -57,7 +57,8 @@ flowchart TD
 |---|---|
 | dodaios/speech/speaker_identity/ | preprocessor, pinned model manifest, worker, enrollment, scorer, typed result; consume existing utterance PCM without a second recorder |
 | dodaios/memory or existing local security store adapter | encrypted biometric store isolated from general memory, key provider, revocation tombstone; no raw clips |
-| dodaios/live and speech pipeline | apply turn-bound optional hint after VAD and before private recall; independent stop path |
+| dodaios/memory/vault and recall (ADR 0006) | nullable subject reference on vault `memory` rows and `messages`; one per-turn selection rule in the vault runtime: principal rows for typed or owner turns, member rows for a member match, none for unknown; writers carry the turn's subject |
+| dodaios/live and speech pipeline | apply turn-bound optional hint after VAD and before memory selection; recognize the erase-my-voice command; independent stop path |
 | dodaios/cu/pilot/ | strict incremental parser, bounded stream, action mapping, session coordinator; call existing direct/engine/geometry/verify/ledger, never separate input ownership |
 | existing risk/approval service | enforce authenticated scope and action digest at dispatch, expiry, single-use approval; no approval by model or speech alone |
 | dodaios/mobile and ui/web native routes | separate native capability namespace and credential registry; existing PWA route guard unchanged |
@@ -83,9 +84,14 @@ sequenceDiagram
   else denied or bad quality
     Policy-->>UI: Typed refusal, erase temp audio
   end
-  Owner->>UI: Revoke profile
-  UI->>Store: Tombstone and erase, invalidate hints
+  alt owner revokes in the authenticated UI
+    Owner->>UI: Revoke profile
+    UI->>Store: Tombstone and erase voiceprint, invalidate hints
+  else speaker says the erase-my-voice command
+    Policy->>Store: Current turn matched profile P, erase P only
+  end
   Store-->>UI: Receipt or deletion pending (disabled)
+  Note over Store: Voiceprint only, the speaker's memory stays for the owner to review
 ```
 ### F2 — Recognition (US-02)
 ```mermaid
@@ -98,11 +104,11 @@ sequenceDiagram
   Resolver->>Worker: Bounded inference
   alt quality, threshold, margin, current generation valid
     Worker-->>Resolver: Candidate hint
-    Resolver->>Brain: Hint scoped to current authenticated context
+    Resolver->>Brain: Select matched speaker's memory in the current session
   else unknown, ambiguous, revoked or unavailable
-    Resolver->>Brain: No private context
+    Resolver->>Brain: No personal memory, persona only
   end
-  Note over Brain: Authorization remains independent
+  Note over Brain: Authorization remains independent, typed turns keep the principal's memory
 ```
 ### F3 — Incremental desktop action (US-03/04)
 ```mermaid
@@ -122,12 +128,13 @@ sequenceDiagram
     alt valid approval and fresh generation
       Policy->>POAV: Dispatch once
       POAV-->>Pilot: Verified effect or uncertain
+      Pilot->>Pilot: Discard remaining streamed lines, request next step with new observation
     else denied, stale or cancelled
       Policy-->>Pilot: No actuation, reobserve or stop
     end
   end
-  Owner->>Pilot: Stop or mouse takeover
-  Pilot->>POAV: Invalidate generation, cancel and restore
+  Owner->>Pilot: Stop, or physical move over 8 px, click or key
+  Pilot->>POAV: Invalidate generation, cancel, leave cursor in place
 ```
 ### F4 — Pair and resume (US-05)
 ```mermaid
@@ -136,7 +143,7 @@ sequenceDiagram
   participant Desktop
   participant Phone
   participant Gateway
-  Owner->>Desktop: Select scopes and issue challenge
+  Owner->>Desktop: Select scopes and issue challenge for one more phone
   Desktop-->>Phone: QR challenge and HTTPS origin
   Phone->>Gateway: Redeem once with device proof
   Gateway-->>Phone: Scoped expiring credential
@@ -160,9 +167,10 @@ sequenceDiagram
     Router->>OS: Native operation
     OS-->>App: Observed result or uncertain
   else complex and authorized
-    Router->>Gateway: Scoped request
+    Router->>Gateway: Scoped request, desktop provider policy applies
     Gateway-->>App: Answer or explicit unavailable
   end
+  Note over App,Gateway: Cloud use disclosed on the phone at pairing
 ```
 ### F6 — Android Pilot (US-07)
 ```mermaid
@@ -195,7 +203,9 @@ Desktop existing process plus lazy optional CPU worker; model downloaded only by
 
 - State machine: OFF -> READY -> OBSERVING -> PROPOSED -> AWAITING_APPROVAL (if required) -> DISPATCHING -> VERIFYING -> VERIFIED/UNCERTAIN/DENIED/CANCELLED. Cancellation increments generation before cleanup; only one active lease per actuator; no callback after cancellation may send input.
 - A receipt is recorded before dispatch; persist unknown outcome on crash, not exactly-once guarantee from OS. Re-observation/manual reconciliation only. No unsafe retry/fallback across providers or devices.
-- Voiceprint: L2 normalized finite vector with pinned model version; score and top-two margin calibrated, no match on mixed/short speech. Separate authenticated context and authorization; no biometric approval. On speaker change drop previous private context. No automatic cross-device identity sharing outside explicit scopes.
+- Voiceprint: L2 normalized finite vector with pinned model version; score and top-two margin calibrated, no match on mixed/short speech. Separate authenticated context and authorization; no biometric approval. A match selects that speaker's memory only (ADR 0006); on speaker change, prior turns of another subject leave the prompt history. No automatic cross-device identity sharing outside explicit scopes.
+- Pilot streaming: after any mutation the rest of the streamed plan is dropped and the model is asked again against the new observation. Human takeover is a physical pointer move over 8 px from Pilot's last position, or any physical click or key, with synthetic input filtered out; the cursor stays where the person left it.
+- Approval: a click in the acting device's authenticated session, bound to digest, observation and a 60-second expiry; never cross-device, spoken or model-given.
 - Thread/process isolation: bounded queue, monotonic deadlines, lazy worker, no sharing native inference across callers; async request loop not blocked. Stop bypasses ML/LLM. Config via existing writer; secret/key via platform secure provider; fail closed if secure storage unavailable.
 - UI observation untrusted, minimized, generation-scoped; never type into passwords, OS permission dialogs, lockscreen, financial/security apps; protect against UI prompt injection and hidden controls; use existing risk policy and stronger local Android enforcement.
 - Privacy: opt-in, purpose limitation, delete/export controls, no raw audio/template telemetry, no cloud biometrics, no biometric transfer to phone; audit trace with IDs and reason only. Backup tombstone/epoch prevents resurrection. Consent of each speaker required; owner cannot silently enroll visitors.
@@ -207,6 +217,7 @@ Desktop existing process plus lazy optional CPU worker; model downloaded only by
 - [ADR 0003](adr/0003-native-android-scope.md)
 - [ADR 0004](adr/0004-persistence-and-receipts.md)
 - [ADR 0005](adr/0005-foreground-and-protected-surfaces.md)
+- [ADR 0006](adr/0006-per-speaker-memory.md)
 
 ## 10. Quality requirements
 
@@ -216,7 +227,7 @@ See NFR-01 through NFR-08 in spec. Report p50/p95, device/OS/model, sample size 
 
 | Risk | Severity | Mitigation / release gate |
 |---|---|---|
-| Voice replay or false positive | Critical | No auth by voice; unknown fallback, holdout metrics; independent approval |
+| Voice replay or false positive | Critical | No auth by voice; unknown fallback, holdout metrics; independent approval. Accepted by the owner: a convincing imitation reaches that member's memory inside the owner's session (ADR 0006) |
 | Biometric leakage/resurrection | Critical | local encryption, key custody, explicit consent, tombstone restore, log tests |
 | UI prompt injection / wrong click | Critical | typed parser, current observation, deny protected surfaces, verify effect |
 | Double action after network/crash | Critical | durable receipt and uncertain terminal state, no replay |

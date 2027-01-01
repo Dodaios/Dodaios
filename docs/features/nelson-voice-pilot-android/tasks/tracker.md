@@ -9,9 +9,9 @@ All implementation tasks pending; documentation only.
 | [T03](t03.md) | Implement encrypted profile persistence and revocation | T01 | pending |
 | [T04](t04.md) | Implement optional pinned speaker model worker | T01 | pending |
 | [T05](t05.md) | Implement enrollment and calibrated multi-speaker scorer | T03, T04 | pending |
-| [T06](t06.md) | Bind speaker hint to existing voice session and memory scope | T05 | pending |
+| [T06](t06.md) | Bind speaker hint to the voice session and per-speaker memory | T05 | pending |
 | [T07](t07.md) | Build voice settings and consent UX | T05, T06 | pending |
-| [T08](t08.md) | Calibrate identity and verify privacy gates | T07 | pending |
+| [T08](t08.md) | Calibrate identity and verify privacy gates | T07, T27 | pending |
 | [T09](t09.md) | Implement bounded Pilot stream parser | T01 | pending |
 | [T10](t10.md) | Integrate Pilot into existing POAV observation/lease | T02, T09 | pending |
 | [T11](t11.md) | Enforce exact desktop approvals and protected surfaces | T10 | pending |
@@ -30,3 +30,4 @@ All implementation tasks pending; documentation only.
 | [T24](t24.md) | Validate native app on emulator and physical device | T19, T20, T23 | pending |
 | [T25](t25.md) | Integrate diagnostics, rollback and cross-surface regressions | T08, T14, T24 | pending |
 | [T26](t26.md) | Independent review and release evidence | T25 | pending |
+| [T27](t27.md) | Recognize the erase-my-voice command | T03, T06 | pending |

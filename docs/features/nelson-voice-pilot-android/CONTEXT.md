@@ -5,6 +5,8 @@
 - **Owner:** authenticated owner of a DodaiOS installation; not synonymous with a matched speaker.
 - **Speaker:** consented person represented by a local biometric template; recognition is a hint, not authentication.
 - **Principal:** authenticated account/device/session with explicit scope.
+- **Subject:** whose personal memory a row belongs to; empty means the principal (owner), otherwise one household member's voice profile (ADR 0006).
+- **Household member:** a consented speaker other than the owner; has personal memory only inside the owner's installation and session.
 - **Pilot:** opt-in incremental computer-use mode, not a new independent desktop controller.
 - **Observation:** bounded view of a current foreground window/frame or accessibility tree, identified by a generation.
 - **Operation:** one validated intent with stable ID, exact arguments, scope and receipt.

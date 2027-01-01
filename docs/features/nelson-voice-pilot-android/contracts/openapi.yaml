@@ -818,6 +818,150 @@
           }
         }
       }
+    },
+    "/api/nelson/native/devices": {
+      "get": {
+        "summary": "List paired phones",
+        "operationId": "listNativeDevices",
+        "description": "Every phone paired with this installation, each with its own scopes and expiry; never returns tokens.",
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paired phones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "$ref": "#/components/schemas/Device"
+                      }
+                    }
+                  },
+                  "required": [
+                    "devices"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memory/vault/items": {
+      "get": {
+        "summary": "List vault memory rows, optionally by speaker subject",
+        "operationId": "listMemoryItemsBySubject",
+        "description": "Existing route, additive change only (ADR 0006): a new optional `subject` filter. Other parameters and the response body are unchanged and not restated here.",
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "query",
+            "required": false,
+            "description": "Empty: every row. `owner`: rows with no subject. Otherwise one voice-profile subject reference.",
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^(|owner|[A-Za-z0-9_-]{1,64})$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing item list response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1108,6 +1252,55 @@
           "reason",
           "generation",
           "trace_id"
+        ]
+      },
+      "Device": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_seen_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revoked_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "device_id",
+          "label",
+          "scopes",
+          "issued_ms",
+          "expires_ms",
+          "last_seen_ms",
+          "revoked_ms"
         ]
       }
     }

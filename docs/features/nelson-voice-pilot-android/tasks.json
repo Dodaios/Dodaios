@@ -55,7 +55,7 @@
         "AC-24",
         "AC-25"
       ],
-      "dod": "Adapt staged migration, secure key adapter, AEAD, revoke/erase and restore tombstone tests; no raw vectors in logs.",
+      "dod": "Adapt staged migration, secure key adapter, AEAD, revoke/erase and restore tombstone tests; no raw vectors in logs. Erasure by the owner or by the matched speaker's erase command removes the voiceprint only; memory rows are untouched.",
       "files_hint": [
         "dodaios/memory/",
         "docs/features/nelson-voice-pilot-android/migrations/"
@@ -104,19 +104,21 @@
     },
     {
       "id": "T06",
-      "title": "Bind speaker hint to existing voice session and memory scope",
+      "title": "Bind speaker hint to the voice session and per-speaker memory",
       "layer": "backend",
       "deps": [
         "T05"
       ],
       "acs": [
+        "AC-05",
         "AC-06",
         "AC-07"
       ],
-      "dod": "Turn/device/generation scoped hints, no authority escalation, no private recall on unknown, stop independent; cross-profile tests.",
+      "dod": "Adapt staged migration 0002 (ADR 0006); one selection rule in the vault runtime: NULL-subject rows for typed or owner turns, member rows for a member match, none for unknown; writers carry the turn's subject and fail closed; other subjects' turns leave the prompt history on speaker change; no authority escalation; flag-off regression and cross-profile tests.",
       "files_hint": [
         "dodaios/live/",
-        "dodaios/memory/"
+        "dodaios/memory/vault/",
+        "dodaios/memory/recall.py"
       ],
       "file": "docs/features/nelson-voice-pilot-android/tasks/t06.md",
       "status": "pending"
@@ -136,7 +138,7 @@
         "AC-05",
         "AC-07"
       ],
-      "dod": "SCR-01/02: enroll, progress, cancel, revoke and unknown states; locales and accessibility; e2e UI checks.",
+      "dod": "SCR-01/02: enroll, progress, cancel, revoke and unknown states; locales and accessibility; e2e UI checks. SCR-09: the owner's memory view filters by speaker subject and deletes a member's rows. The existing `/api/memory/vault/items` route gains the optional `subject` filter from the contract.",
       "files_hint": [
         "dodaios/ui/web/frontend/src/",
         "dodaios/ui/web/"
@@ -149,7 +151,8 @@
       "title": "Calibrate identity and verify privacy gates",
       "layer": "tests",
       "deps": [
-        "T07"
+        "T07",
+        "T27"
       ],
       "acs": [
         "AC-04",
@@ -175,9 +178,10 @@
       ],
       "acs": [
         "AC-09",
+        "AC-10",
         "AC-14"
       ],
-      "dod": "Typed allowlisted commands, complete UTF-8 lines only, strict limits and no eval; fragmentation/injection/property tests.",
+      "dod": "Typed allowlisted commands, complete UTF-8 lines only, strict limits and no eval; fragmentation/injection/property tests. After a mutation, the remaining streamed lines are discarded and the next step is requested against the new observation.",
       "files_hint": [
         "dodaios/cu/"
       ],
@@ -216,7 +220,7 @@
         "AC-12",
         "AC-14"
       ],
-      "dod": "Existing approval policy rechecked at dispatch; deny protected targets, redaction and hostile UI tests.",
+      "dod": "Existing approval policy rechecked at dispatch; deny protected targets, redaction and hostile UI tests. Approval is a click in the acting device's authenticated session, bound to digest and observation with a 60-second expiry; cross-device, spoken and model approvals are rejected.",
       "files_hint": [
         "dodaios/agent_chat/permissions.py",
         "dodaios/cu/target_guard.py"
@@ -234,7 +238,7 @@
       "acs": [
         "AC-13"
       ],
-      "dod": "Esc/stop/mouse/lock/revoke invalidate lease before cleanup; late callback and crash tests.",
+      "dod": "Esc/stop/mouse/lock/revoke invalidate lease before cleanup; late callback and crash tests. Takeover is a physical move over 8 px from Pilot's last position or any physical click or key, with Pilot's synthetic input excluded; the cursor is left where the person put it.",
       "files_hint": [
         "dodaios/cu/",
         "dodaios/speech/barge_in.py"
@@ -298,7 +302,7 @@
         "AC-15",
         "AC-16"
       ],
-      "dod": "Separate scopes and per-device token hashes, challenge TTL/one use, rotation/revoke, CSRF/origin and PWA regression tests.",
+      "dod": "Separate scopes and per-device token hashes, challenge TTL/one use, rotation/revoke, CSRF/origin and PWA regression tests. Owner-session `GET /api/nelson/native/devices` lists every paired phone without tokens.",
       "files_hint": [
         "dodaios/mobile/devices.py",
         "dodaios/ui/web/mobile_routes.py"
@@ -393,7 +397,7 @@
         "AC-19",
         "AC-23"
       ],
-      "dod": "Visible press-to-talk, stop on lifecycle, configured route, optional local model only after capability/download consent; permission and offline tests.",
+      "dod": "Visible press-to-talk, stop on lifecycle, configured route, optional local model only after capability/download consent; permission and offline tests. Phone turns go to the paired desktop under its provider policy; the phone discloses possible cloud use before pairing completes.",
       "files_hint": [
         "android/nelson-companion/"
       ],
@@ -432,7 +436,7 @@
         "AC-22",
         "AC-23"
       ],
-      "dod": "Protected app/field blocks, fresh exact local approval, effect verification, stop and stale callbacks; adversarial device tests.",
+      "dod": "Protected app/field blocks, fresh exact local approval, effect verification, stop and stale callbacks; adversarial device tests. Local approval is a click on the phone with a 60-second expiry; desktop approvals do not count.",
       "files_hint": [
         "android/nelson-companion/"
       ],
@@ -537,6 +541,26 @@
         "docs/ci-pipeline.md"
       ],
       "file": "docs/features/nelson-voice-pilot-android/tasks/t26.md",
+      "status": "pending"
+    },
+    {
+      "id": "T27",
+      "title": "Recognize the erase-my-voice command",
+      "layer": "backend",
+      "deps": [
+        "T03",
+        "T06"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-06"
+      ],
+      "dod": "A turn matched to profile P that says the erase-my-voice command erases P's voiceprint with no further confirmation, in every supported locale; unknown or ambiguous turns erase nothing; memory rows stay; idempotent replay and false-match tests.",
+      "files_hint": [
+        "dodaios/live/",
+        "dodaios/speech/speaker_identity/"
+      ],
+      "file": "docs/features/nelson-voice-pilot-android/tasks/t27.md",
       "status": "pending"
     }
   ]

@@ -20,3 +20,16 @@ Rebased onto `main` 55b78c96a6 and checked in a local checkout:
 - `tasks.json`: 26 tasks, no dangling dependency, every AC-01 to AC-26 mapped to a task.
 
 Still not done: clarify pass, independent review, model license audit, measurements.
+
+## Design revisit after clarify, 2026-12-31
+
+Based on `main` 6288430ae3. Two further owner answers (spec §8): an unrecognized voice turn uses no personal memory, the owner's included, and "erase my voice" deletes the voiceprint only.
+
+- New [ADR 0006](adr/0006-per-speaker-memory.md): per-speaker memory as a nullable subject column on the existing vault `memory` and recall `messages` tables; NULL keeps today's owner behaviour.
+- `sad.md` §5, §6 (F1, F2, F3, F4, F5), §8, §9 and §11, `data-model.md`, `ux-flows.md`, `screens.md` (SCR-05, new SCR-09), `threat-model.md` and the glossary follow the clarify decisions.
+- Staged `migrations/0002-speaker-subject.*`: `up`, `down`, `up` runs on SQLite 3.45.1 against the real vault `memory` and recall schemas. An empty subject is rejected, and `down` deletes member rows (the FTS index follows) instead of turning them into owner rows.
+- OpenAPI: added `GET /api/nelson/native/devices` and the optional `subject` filter on the existing `/api/memory/vault/items`; Redocly recommended rules pass with only the `license` warning.
+- Mermaid: all 17 blocks parse with the frontend's mermaid 11.17.2.
+- Tasks: new T27 (erase-my-voice command), T06 rewritten for the memory partition, DoDs of T03, T07, T09, T11, T12, T15, T20 and T22 updated. 27 tasks, no dangling dependency, every AC mapped. The AC quotes in the task files and the test-plan oracles were regenerated from the spec, and the test plan gained `test_erase_my_voice_command` and `test_speaker_memory_partition`.
+
+Still not done: independent review, model license audit, the four deferred §8 questions, measurements.

@@ -187,11 +187,11 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
 
 ## BL-010 · Nelson voice identity, incremental Pilot and native Android companion
 
-- Status: Idea
+- Status: SDD done
 - Slug: nelson-voice-pilot-android
 - Added: 2026-12-31
 - Updated: 2026-12-31
-- PR: none
+- PR: #176, #178
 - Idea: Bring three capabilities inspired by the open-source OpenUltron assistant
   (reference pinned at `codeWithNitish01/OpenUltron@b17508f0b3`) into Dodaios
   without replacing its brain, memory, POAV, voice engine or restricted mobile PWA:
@@ -226,6 +226,14 @@ Statuses: `Idea` → `SDD done` → `Implemented`.
     4 deferred with owner and due task. Stays `Idea`: per-speaker memory and
     voice erasure are new scope, so `design`, `data-model` and the later stages
     must be revisited before `SDD done`.
+  - 2026-12-31: design revisit for that scope with two more owner answers (an
+    unrecognized voice uses no personal memory; erasing a voice keeps the
+    speaker's memory for the owner). ADR 0006 adds a nullable subject column to
+    the vault and message stores; SAD, data model, staged migration 0002, UX
+    flows, screens (SCR-09), threat model, OpenAPI (device list, memory subject
+    filter), 27 tasks (new T27) and test plan updated and validated. Every SDD
+    stage has now run for the slug, so the status is `SDD done`; four §8
+    questions stay deferred to the tasks that need them.
 
 ## BL-011 · Show which room each phone is in on the "casa viva" 3D view
 
