@@ -11,11 +11,19 @@ from typing import Any
 
 import pytest
 
+from dodaios.core.events import CUControlEnded, CUControlStarted
 from dodaios.core.nelson_receipts import ReceiptLedger
 from dodaios.cu.direct import DirectComputer
 from dodaios.cu.pilot import PilotRunner
-from dodaios.harness.computer_use_context import register_active_cu_token
-from tests.fakes.fake_computer import FakeActuator, FakeForeground, FakeFrame, FakeScreen, probes
+from dodaios.harness.computer_use_context import cancel_active_cu, register_active_cu_token
+from tests.fakes.fake_computer import (
+    FakeActuator,
+    FakeBus,
+    FakeForeground,
+    FakeFrame,
+    FakeScreen,
+    probes,
+)
 
 SCOPE = "home"
 SESSION = "pilot-1"
@@ -217,6 +225,68 @@ async def test_a_cancelled_session_presses_nothing(tmp_path: Path) -> None:
     assert result["success"] is False
     assert result["error_code"] == "inactive_generation"
     assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_a_pending_model_stream_before_dispatch(tmp_path: Path) -> None:
+    env = _setup(tmp_path)
+    frame_id = await _frame(env)
+    started = asyncio.Event()
+
+    async def stalled_model() -> AsyncIterator[bytes]:
+        started.set()
+        await asyncio.Event().wait()
+        yield b'{"action":"key","keys":"enter"}\n'
+
+    waiting = asyncio.create_task(_pilot(env, stalled_model(), frame_id))
+    await asyncio.wait_for(started.wait(), 1)
+    assert cancel_active_cu("user_stop", suppress_new=False)
+
+    result = await asyncio.wait_for(waiting, 1)
+    assert result["stopped"] is True
+    assert env.actuator.events == []
+    assert not cancel_active_cu("late_stop", suppress_new=False)
+    late = await _pilot(env, Model({"action": "key", "keys": "enter"}), frame_id)
+    assert late["error_code"] == "inactive_generation"
+    assert env.actuator.events == []
+
+
+@pytest.mark.asyncio
+async def test_stop_after_dispatch_reports_uncertain_effect(tmp_path: Path) -> None:
+    env = _setup(tmp_path)
+    frame_id = await _frame(env)
+    original = env.computer._with_frame
+
+    async def stop_before_verification(*args, **kwargs):
+        assert cancel_active_cu("user_stop", suppress_new=False)
+        return await original(*args, **kwargs)
+
+    env.computer._with_frame = stop_before_verification
+    result = await _pilot(env, Model({"action": "key", "keys": "enter"}), frame_id)
+
+    assert env.actuator.events == [("key", ("enter",))]
+    assert result["stopped"] is True
+    assert result["receipt"] == "UNCERTAIN"
+
+
+@pytest.mark.asyncio
+async def test_stream_arms_and_releases_the_existing_escape_indicator(tmp_path: Path) -> None:
+    env = _setup(tmp_path)
+    frame_id = await _frame(env)
+    bus = FakeBus()
+    started = asyncio.Event()
+
+    async def stalled_model() -> AsyncIterator[bytes]:
+        started.set()
+        await asyncio.Event().wait()
+        yield b'{"action":"key","keys":"enter"}\n'
+
+    waiting = asyncio.create_task(_pilot(env, stalled_model(), frame_id, bus=bus))
+    await asyncio.wait_for(started.wait(), 1)
+    assert any(isinstance(event, CUControlStarted) for event in bus.events)
+    assert cancel_active_cu("user_escape", suppress_new=False)
+    await asyncio.wait_for(waiting, 1)
+    assert any(isinstance(event, CUControlEnded) for event in bus.events)
 
 
 @pytest.mark.asyncio

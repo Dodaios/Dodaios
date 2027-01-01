@@ -24,9 +24,12 @@ import dataclasses
 import hashlib
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterable, Callable
 from typing import Any
 
+from dodaios.control.cancel import CancelToken
+from dodaios.core.events import CUControlEnded, CUControlStarted
 from dodaios.core.nelson_receipts import ReceiptConflict, ReceiptLedger, State
 from dodaios.cu.direct import (
     ACTIONS,
@@ -187,43 +190,96 @@ class PilotRunner:
             result = _failure("pilot_disabled", "Pilot is off, so nothing was done.")
             result["blocked"] = "pilot_disabled"
             return result
-        stream = PilotStream(self._allowed)
-        try:
-            steps = await self._read(stream, chunks)
-        except PilotProtocolError as exc:
-            log.info("[pilot] response refused: %s", exc)
-            return _failure(str(exc), "The Pilot response was invalid, so nothing was done.")
-        mutation = next((s for s in steps if s.action not in _OBSERVE), None)
-        waits = [s for s in steps[: steps.index(mutation) if mutation else None]
-                 if s.action == "wait"]
-        if waits or mutation is None:
-            # A wait changes the screen the rest was planned on: run it, then re-plan.
-            result = await self._computer.run_steps(
-                owner, waits or [Step("screenshot")], frame_id=frame_id, bus=bus
-            )
-        else:
-            result = await self._mutate(owner, session, generation, turn_id, mutation,
-                                        frame_id, bus)
-        finished = stream.finished and mutation is None
-        result["finished"] = finished
-        result["replan"] = not finished
-        return result
+        from dodaios.harness.computer_use_context import (  # noqa: PLC0415
+            register_active_cu_token,
+            unregister_active_cu_token,
+        )
 
-    async def _read(self, stream: PilotStream, chunks: AsyncIterable[bytes]) -> list[Step]:
+        token = CancelToken()
+        register_active_cu_token(token)
+        mission_id = "pilot-" + uuid.uuid4().hex[:10]
+        announced = False
+        try:
+            if bus is not None:
+                announced = True
+                await bus.publish(CUControlStarted(mission_id=mission_id))
+            stream = PilotStream(self._allowed)
+            try:
+                steps = await self._read(stream, chunks, token)
+            except PilotProtocolError as exc:
+                log.info("[pilot] response refused: %s", exc)
+                return _failure(str(exc), "The Pilot response was invalid, so nothing was done.")
+            if steps is None or token.is_cancelled():
+                await asyncio.to_thread(self._ledger.cancel, self._scope, session, generation)
+                result = _failure("pilot_stopped", "The user stopped Pilot; nothing more was done.")
+                result["stopped"] = True
+                return result
+            mutation = next((s for s in steps if s.action not in _OBSERVE), None)
+            waits = [s for s in steps[: steps.index(mutation) if mutation else None]
+                     if s.action == "wait"]
+            if waits or mutation is None:
+                # A wait changes the screen the rest was planned on: run it, then re-plan.
+                result = await self._computer.run_steps(
+                    owner, waits or [Step("screenshot")], frame_id=frame_id, bus=bus
+                )
+            else:
+                result = await self._mutate(owner, session, generation, turn_id, mutation,
+                                            frame_id, bus, token)
+            if token.is_cancelled():
+                await asyncio.to_thread(self._ledger.cancel, self._scope, session, generation)
+                result["stopped"] = True
+            finished = stream.finished and mutation is None
+            result["finished"] = finished
+            result["replan"] = not finished
+            return result
+        finally:
+            unregister_active_cu_token(token)
+            if announced:
+                await bus.publish(CUControlEnded(
+                    mission_id=mission_id, reason=token.reason or "finished"
+                ))
+
+    async def _read(
+        self, stream: PilotStream, chunks: AsyncIterable[bytes], token: CancelToken
+    ) -> list[Step] | None:
         steps: list[Step] = []
         iterator = aiter(chunks)
+        stop = asyncio.create_task(token.wait_until_cancelled())
+        next_chunk: asyncio.Future[bytes] | None = None
         try:
-            async for chunk in iterator:
+            while not token.is_cancelled():
+                next_chunk = asyncio.ensure_future(anext(iterator))
+                done, _ = await asyncio.wait(
+                    {next_chunk, stop}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if stop in done:
+                    await self._drop_pending_chunk(next_chunk)
+                    return None
+                try:
+                    chunk = next_chunk.result()
+                except StopAsyncIteration:  # The model ended normally; validate its final line.
+                    stream.finish()
+                    break
                 steps += stream.feed(chunk)
                 if stream.mutated or stream.finished:
                     break
-            else:
-                stream.finish()
+            return None if token.is_cancelled() else steps
         finally:
+            stop.cancel()
+            if next_chunk is not None and not next_chunk.done():
+                await self._drop_pending_chunk(next_chunk)
             close = getattr(iterator, "aclose", None)
             if close is not None:
                 await close()
-        return steps
+
+    @staticmethod
+    async def _drop_pending_chunk(chunk: asyncio.Future[bytes]) -> None:
+        chunk.cancel()
+        (outcome,) = await asyncio.gather(chunk, return_exceptions=True)
+        if isinstance(outcome, asyncio.CancelledError):
+            log.debug("[pilot] pending model chunk cancelled after Stop")
+        elif isinstance(outcome, BaseException):
+            log.warning("[pilot] pending model chunk failed during Stop: %s", outcome)
 
     async def _mutate(
         self,
@@ -234,6 +290,7 @@ class PilotRunner:
         step: Step,
         frame_id: str,
         bus: Any,
+        token: CancelToken,
     ) -> dict[str, Any]:
         ledger, scope = self._ledger, self._scope
         try:
@@ -254,8 +311,10 @@ class PilotRunner:
 
         async def claim() -> bool:
             gate["called"] = True
+            if token.is_cancelled():
+                return False
             gate["claimed"] = await asyncio.to_thread(ledger.claim, scope, session, op, generation)
-            return gate["claimed"]
+            return gate["claimed"] and not token.is_cancelled()
 
         try:
             result = await self._computer.run_steps(
