@@ -71,9 +71,10 @@ const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cl
 export function ThreadView({ onScreen, column }: {
   onScreen: boolean;
   /** A side column's thread; absent for the main column, which shows what the sidebar picked. */
-  column?: SplitThread;
+  column?: SplitThread | { projectId: string; sessionId: string | null; folder: string };
 }) {
   const t = useT();
+  const panelFolder = column && "folder" in column ? column.folder : null;
   // The main column's store, or the side column's own (from its provider).
   const chatStore = useThreadChat();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -88,8 +89,8 @@ export function ThreadView({ onScreen, column }: {
     () => (column ? { projectId: column.projectId, sessionId: column.sessionId } : picked),
     [column?.projectId, column?.sessionId, picked],
   );
-  // A terminal agent in front of this thread: the side panel and the drawer are on its folder.
-  const covered = useIdeThreadsStore((state) => state.pane !== null);
+  // A terminal agent or the grid owns the workspace while it is in front.
+  const covered = useIdeThreadsStore((state) => state.layout !== "threads" || state.pane !== null);
   const projectOf = useIdeThreadsStore((state) => state.projectOf);
   const sidebarFocus = useIdeThreadsStore((state) => state.focusNonce);
   // A side column never takes the focus a sidebar click asks for.
@@ -141,9 +142,11 @@ export function ThreadView({ onScreen, column }: {
   // An agent that reads slash commands: a sent "/goal" shows in the command blue.
   const slashCommands = Boolean(sessionRow?.typeahead?.includes("/"));
   const fallbackProject = visible.find((project) => project.workspaces.some((workspace) => workspace.id === activeWorkspaceId)) ?? visible[0] ?? null;
-  const project = visible.find((entry) => entry.id === selection.projectId)
+  const selectedProject = visible.find((entry) => entry.id === selection.projectId)
     ?? (session ? visible.find((entry) => entry.id === projectIdFor(session, visible, projectOf)) : undefined)
     ?? fallbackProject;
+  const project = useMemo(() => selectedProject && panelFolder
+    ? { ...selectedProject, path: panelFolder } : selectedProject, [selectedProject, panelFolder]);
   const folder = session?.cwd || project?.path || "";
   // A team thread on screen is neither a thread nor a thread's draft.
   const isDraft = selection.sessionId === null && !selection.team;
@@ -163,10 +166,11 @@ export function ThreadView({ onScreen, column }: {
   // folder, not whatever workspace the grid has in front.
   const openWorkspaces = useIdeChatStore((state) => state.workspaces);
   const projectName = project?.name ?? "";
-  useEffect(() => {
-    if (column || covered || !onScreen) return;
+  // Even behind an open editor, a sidebar pick must move all three panels together.
+  useLayoutEffect(() => {
+    if (column || covered) return;
     useIdeChatStore.getState().setThreadWorkspace(threadPanelWorkspace(folder, projectName, openWorkspaces));
-  }, [column, covered, onScreen, folder, projectName, openWorkspaces]);
+  }, [column, covered, folder, projectName, openWorkspaces]);
   useEffect(() => (column ? undefined : () => useIdeChatStore.getState().setThreadWorkspace(null)), [column]);
 
   // Keep the store on what the sidebar picked. A layout effect runs before
@@ -176,6 +180,10 @@ export function ThreadView({ onScreen, column }: {
   // being created; then it only remembers where it belongs, and the thread they
   // picked is what shows.
   useLayoutEffect(() => {
+    if (panelFolder) {
+      if (activeSessionId) startingIn.current = null;
+      return;
+    }
     const store = chatStore.getState();
     const threads = useIdeThreadsStore.getState();
     const pending = startingIn.current;
@@ -200,7 +208,7 @@ export function ThreadView({ onScreen, column }: {
     if (startingIn.current) return; // the draft's first message is on its way
     if (selection.team) return; // a team thread shows; the thread store keeps what it has
     if (store.activeSessionId || store.timeline.items.length > 0) store.newChat();
-  }, [selection.sessionId, selection.projectId, selection.team, activeSessionId]);
+  }, [selection.sessionId, selection.projectId, selection.team, activeSessionId, panelFolder]);
 
   // The agents are listed the moment the view opens, not when a menu is.
   useEffect(() => {
@@ -413,7 +421,8 @@ export function ThreadView({ onScreen, column }: {
     return () => controller.abort();
   }, [currentIsCloud, project?.id]);
 
-  const threadKey = selection.sessionId ?? `draft:${project?.id ?? ""}`;
+  const threadKey = panelFolder ? JSON.stringify(["panel", project?.id, panelFolder, selection.sessionId])
+    : selection.sessionId ?? `draft:${project?.id ?? ""}`;
   const handleQuote = useCallback((selectedText: string) => {
     useComposerQuotesStore.getState().addQuote(threadKey, selectedText);
   }, [threadKey]);
@@ -508,7 +517,7 @@ export function ThreadView({ onScreen, column }: {
     viewBox.height - BAR_PX * (memberOf ? 2 : 1) - 2 * OVERVIEW_GAP_PX);
 
   // The bar tucks under the composer card, so it must come right after it.
-  const strip = project && <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
+  const strip = project && <ThreadBranchBar fixedFolder={Boolean(panelFolder)} caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
     remoteSessionId={isRemoteComputer ? session?.session_id : undefined}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
@@ -529,7 +538,7 @@ export function ThreadView({ onScreen, column }: {
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view" data-find-scope="">
     {memberOf && project && <BackToTeam teamId={memberOf} projectId={project.id} />}
-    {session && project && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
+    {!panelFolder && session && project && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
       overview={overviewAvailable ? { shown: overviewShown, onToggle: toggleOverview } : undefined} />}
     {/* No height of its own: the card hangs from the title bar's lower edge, over the column's right margin. */}
     {session && overviewShown && <div className="relative z-20 h-0 shrink-0">
@@ -540,13 +549,13 @@ export function ThreadView({ onScreen, column }: {
     {empty && project
       // One tree for both looks: the composer keeps its words, files and errors if the send fails.
       ? <div className={sendingFirst ? "flex min-h-0 flex-1 flex-col pt-9" : "flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16"}>
-        {sendingFirst ? <ThreadTimeline items={draftItems} sessionId={null} bottomInset={0} folder={folder} /> : <h2 className={cn("font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong transition-transform duration-300 ease-out motion-reduce:transition-none sm:text-[38px]", calling && "-translate-y-12")}>
+        {sendingFirst ? <ThreadTimeline items={draftItems} sessionId={null} bottomInset={0} folder={folder} /> : <h2 className={cn("font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong transition-transform duration-300 ease-out motion-reduce:transition-none sm:text-[38px]", panelFolder && "text-2xl sm:text-2xl [overflow-wrap:anywhere]", calling && "-translate-y-12")}>
           {buildBefore}
-          <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
+          {panelFolder ? <span>{project.name}</span> : <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
             className="inline-flex items-center gap-1 rounded-lg px-1.5 font-normal text-foreground-strong underline decoration-border-strong underline-offset-4 transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="thread-project-picker">
             {isCloud && effectiveCloudRepo ? effectiveCloudRepo : project.name}<ChevronDown aria-hidden className="h-5 w-5 text-muted-foreground" />
-          </button>{buildAfter}
+          </button>}{buildAfter}
         </h2>}
         <ThreadPopover anchor={projectAnchor} open={projectMenu} onClose={() => setProjectMenu(false)} label={t("ide_threads.projects")} width={260}>
           <div role="menu">

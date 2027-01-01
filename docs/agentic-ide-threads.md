@@ -459,13 +459,23 @@ marks the pull request ready or merges it.
   computer only; it works for every coding agent, whatever its CLI
   (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).
 - **Caption buttons:** at the right end of the window caption, beside the
-  window buttons. Chat and Grid both have the terminal drawer button just
-  left of the side panel button. Over the assistant's conversation the same place holds
+  window buttons. Chat and Grid both show the coding chat, terminal drawer
+  and side panel buttons in that order. Over the assistant's conversation the same place holds
   the button of the assistant's own panel. That panel starts shut; a badge at
   the top centre of the conversation (the assistant's pet above its name)
   opens and shuts it too, and the choice is kept in `localStorage`. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
+- **Coding chat panel:** the speech bubble lights up when a chat is visible,
+  including the main conversation. The button opens or hides a separate
+  column to the left of the workspace, even with the side panel maximized.
+  The column uses the same `ThreadView`, agent picker and first-message
+  workflow as a regular thread. Its own chat store keeps the main
+  selection and composer intact. New drafts use the editor or grid's
+  checkout. The picker follows the sidebar's project assignments and groups,
+  omitting archived chats, team members and already visible conversations.
+  Changing folders scopes the panel and unsent text to the new checkout.
+  The panel width is stored locally. Narrow windows use an overlay.
 - **Terminal drawer:** the first press opens a plain shell in the folder
   shown by the IDE. The drawer gets its own space below the editor, grid
   and side panel, even when the panel is maximized. Type directly into the

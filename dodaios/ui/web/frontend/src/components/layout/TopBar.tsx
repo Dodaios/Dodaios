@@ -6,7 +6,7 @@ import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
 import { IdeSidePanelToggle } from "@/components/agentic/sidePanel/IdeSidePanelToggle";
-import { setThreadActionsHost } from "@/store/threadActionsHost";
+import { setProjectChatHost, setThreadActionsHost } from "@/store/threadActionsHost";
 import { ThreadTerminalToggle } from "@/components/agentic/threads/ThreadTerminalToggle";
 import { showCodingGrid, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { useT } from "@/i18n";
@@ -22,7 +22,7 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  * One thin row at the top of the window: back/forward and the Chat/Grid mode
  * switch at the left, the empty middle to drag the window, and minimize,
  * maximize and close at the right. Beside the window buttons stand the toggles
- * of what the main area shows: the IDE's terminal drawer and side
+ * of what the main area shows: the IDE's chat, terminal drawer and side
  * panel, or the assistant's panel beside its conversation.
  */
 export function TopBar() {
@@ -132,7 +132,7 @@ function IdeModeToggle() {
 
 /**
  * The toggles that belong to what the main area shows, always at the same
- * place. In every IDE layout: the terminal drawer, then the side panel.
+ * place. In every IDE layout: chat, terminal drawer, then the side panel.
  * The project actions belong only to the visible thread. Over the assistant's
  * conversation: its panel. A page with no panel of its own shows none.
  */
@@ -149,6 +149,7 @@ function CaptionPanelToggles() {
   return (
     <div className="flex items-center gap-0.5">
       {threads && !panelCovers && <div ref={setThreadActionsHost} />}
+      <div ref={setProjectChatHost} className="contents" />
       <ThreadTerminalToggle />
       <IdeSidePanelToggle />
     </div>

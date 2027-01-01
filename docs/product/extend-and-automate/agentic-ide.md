@@ -24,6 +24,19 @@ own sign-in, skills, and settings. The switch at the top of the window changes
 between **Chat**, described here, and **Grid**, the same programs as live terminals.
 See [Terminal Grid](terminal-grid).
 
+To work beside a file, choose **Show coding chat** just left of the terminal
+button at the top right. A highlighted speech bubble means a chat is visible.
+In **Chat**, choose **Open another coding chat** to keep both conversations
+on screen. In the panel, use the top menu to find a chat in this project or
+**+** for a new one. Pick the agent and model below the message box. The
+first message starts the thread in the folder or worktree you are viewing
+unless you choose a new worktree. An existing chat keeps its original folder.
+
+Drag the divider or focus it and use the arrow keys to resize. Double-click
+to reset the width. On a small screen the panel floats over the workspace.
+Close it with **×** or **Esc**. Reopening it in the same folder brings your
+draft back.
+
 To run a shell command yourself, open a project and choose **Show terminal**
 just left of the side panel button at the top right. The shell opens below
 the editor and **Folder** in both Chat and Grid. Choose **Hide terminal**
