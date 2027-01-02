@@ -1,6 +1,6 @@
 """Dodaios — a voice-driven, cross-platform meta-orchestrator."""
 
-__version__ = "7.4.1"
+__version__ = "8.0.0"
 
 # Helpers for a package's PEP 562 lazy exports (``dodaios/<pkg>/__init__.py``).
 # They live here, not in a module of their own, because ``dodaios`` is always

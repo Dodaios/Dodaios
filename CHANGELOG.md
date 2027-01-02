@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [8.0.0] — 2027-01-02
+
 Linux AppImage users, choose Later. Keep Dodaios open. Chats in the old app folder may be lost on exit. Save a consistent backup before updating. See the v8.0.0 release page for instructions.
 
 ### Added
