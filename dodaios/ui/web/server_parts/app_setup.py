@@ -84,6 +84,15 @@ def _include_synced_routes(app: FastAPI) -> None:
         app.include_router(router)
 
 
+def _include_skills_routes(app: FastAPI) -> None:
+    """Keep CLI skill endpoints ahead of the skill-name detail route."""
+    from ..skills_cli_routes import router as skills_cli_router
+    from ..skills_routes import router as skills_router
+
+    app.include_router(skills_cli_router)
+    app.include_router(skills_router)
+
+
 class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
@@ -190,8 +199,6 @@ class AppSetupMixin(_HostBase):
         from ..settings_html_link_routes import router as settings_html_link_router
         from ..settings_routes import router as settings_router
         from ..setup_report_routes import router as setup_report_router
-        from ..skills_cli_routes import router as skills_cli_router
-        from ..skills_routes import router as skills_router
         from ..slack_channel_routes import router as slack_channel_router
         from ..socials_routes import router as socials_router
         from ..society_browser_routes import router as society_browser_router
@@ -296,8 +303,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(self_mod_router)
         app.include_router(routine_hooks_router)
         app.include_router(tasks_router)
-        app.include_router(skills_cli_router)
-        app.include_router(skills_router)
+        _include_skills_routes(app)
         app.include_router(docs_router)
         app.include_router(cli_router)
         # Spend & Tokens — a read model over sessions/missions/agent-chat.
