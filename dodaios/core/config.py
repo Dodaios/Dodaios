@@ -2775,13 +2775,15 @@ class RsiConfig(BaseModel):
     verify: Literal["off", "observe", "enforce"] = "off"
     #: For a held run, ``triggered`` has one model review an output when a fixed
     #: trigger asks (``dodaios.orchestrator.verification.review``).
-    review: Literal["off", "triggered"] = "off"
+    review: Literal["off", "triggered"] = "triggered"
     #: A review may use an API key (and so cost money); otherwise only a
     #: subscription that is signed in.
     review_paid: bool = False
+    #: Absolute checkout paths where the person allows tests to run with their OS rights.
+    local_check_repos: list[str] = Field(default_factory=list)
     #: Give every coding thread its own git worktree and branch. Off by default:
     #: the worktree starts from the remote default branch, so unpushed work and
-    #: dependencies are absent. Shared-checkout runs use start/end snapshots.
+    #: dependencies are absent. Parallel orders also try an isolated local checkout.
     worktree_per_run: bool = False
     #: Repositories whose threads keep running in the project folder, by the
     #: id the run report shows (``github.com/owner/name``).

@@ -257,7 +257,7 @@ def test_a_noted_order_that_does_not_hold_is_over_with_its_turn(checking):
 def test_without_a_holding_policy_or_a_record_nothing_changes(checking, tmp_path):
     assert probe.shape("job_unknown", COMPLETED) is COMPLETED
     assert probe.shape("", COMPLETED) is COMPLETED
-    # Judged, but its policy (the factory one) does not hold it.
+    # A run without a bound policy can report before its verdict.
     _run(checking, "checking", hold=False, heartbeat_ms=int(time.time() * 1000))
     assert probe.shape("job_1", COMPLETED) is COMPLETED
     rec.set_recorder(None)

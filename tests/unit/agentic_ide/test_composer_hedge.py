@@ -11,12 +11,15 @@ ALONGSIDE the first, and the first valid brief wins.
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
 from dodaios.agentic_ide import file_index, prompt_composer
+from dodaios.briefs import engineering
+from tests.fakes.fake_runtime_brain import ReplayRuntimeBrain
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +65,50 @@ def workspace(tmp_path: Path) -> _Session:
     file_index.reset_cache()
     file_index._CACHE[str(tmp_path)] = file_index.build_index(tmp_path)  # noqa: SLF001
     return _Session(folder=str(tmp_path))
+
+
+@pytest.mark.usefixtures("briefs_on")
+async def test_parallel_writers_share_one_preflight_for_each_order(
+    workspace: _Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    primary, rescue = ReplayRuntimeBrain(), ReplayRuntimeBrain()
+    reads: list[int] = []
+    wishes: list[int] = []
+    messages: list[str] = []
+
+    def evidence(folder: str, request: str) -> str:
+        assert folder == workspace.folder and request
+        reads.append(threading.get_ident())
+        return f"Source snapshot {len(reads)}"
+
+    def preferences() -> str:
+        wishes.append(threading.get_ident())
+        return f"Preference snapshot {len(wishes)}"
+
+    async def write(*, brain: object, user_block: str, **_kwargs: object) -> str:
+        messages.append(user_block)
+        if brain is primary:
+            await asyncio.Event().wait()
+        return HEDGE_BRIEF
+
+    monkeypatch.setattr(engineering, "evidence", evidence)
+    monkeypatch.setattr(prompt_composer, "_brief_wishes", preferences)
+    monkeypatch.setattr(prompt_composer, "HEDGE_AFTER_S", 0.05)
+    monkeypatch.setattr(prompt_composer, "_resolve_writer", lambda: (primary, "subscription:test"))
+    monkeypatch.setattr(
+        prompt_composer, "_rescue_writer", lambda tried: (rescue, "tool_model:test"),
+    )
+    monkeypatch.setattr(prompt_composer, "_llm_compose", write)
+    for turn in (1, 2):
+        result = await prompt_composer.compose(
+            "make the wake path faster", session=workspace, terminal_name="Kai",
+        )
+        assert result.composed_by == "llm"
+        assert len(reads) == turn and reads[-1] != threading.get_ident()
+        assert len(wishes) == turn and wishes[-1] != threading.get_ident()
+        assert len(messages) == 2 * turn
+        assert all(f"Source snapshot {turn}" in m for m in messages[-2:])
+        assert all(f"Preference snapshot {turn}" in m for m in messages[-2:])
 
 
 async def test_a_stalled_writer_gets_a_parallel_second_and_the_fast_one_wins(

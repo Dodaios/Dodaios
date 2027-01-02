@@ -84,6 +84,7 @@ class Delivery:
     effort: str = ""
     effort_source: str = ""
     job_size: str = ""
+    intent: str = ""
 
 
 def enabled() -> bool:
@@ -140,10 +141,20 @@ def order_from(
     args: dict[str, Any], recipient: Recipient, *, writer: str = "", session: str = ""
 ) -> Order:
     """The order a hand-off's arguments describe, for one recipient."""
+    from dodaios.core.coding_plan import CodingPlan
+
     asked_by, conversation, words = who_asks(args)
+    draft = _draft(args)
+    plan = args.get("_plan")
+    if isinstance(plan, CodingPlan):
+        # The short parent title alone can hide a risky assignment or a conflicting change.
+        parts = [draft.task]
+        for task in plan.assignments:
+            parts.extend((task.task, ", ".join(task.owns)))
+        draft = BriefDraft("\n".join(parts), draft.context, draft.criteria)
     return Order(
         writer=writer or asked_by,
-        draft=_draft(args),
+        draft=draft,
         recipient=recipient,
         person_words=words,
         wishes=_wishes(),
@@ -300,6 +311,26 @@ def effort_for(
     )
 
 
+def _user_intent(order: Order) -> str:
+    from dodaios.briefs.model import WRITER_SYNTHESIZER
+
+    too_long = len(order.person_words) > assemble_module.MAX_QUOTE_CHARS
+    if order.writer == WRITER_SYNTHESIZER or too_long:
+        return ""
+    return order.person_words.strip()
+
+
+def _with_decisions(decision: gate.Decision, text: str, profile: Profile, limit: int) -> str:
+    from dodaios.briefs.decisions import for_brief
+
+    block = for_brief(decision.kit.decisions)
+    if not block:
+        return text
+    if limit and len(text) + len(block) + 2 > limit:
+        return text
+    return f"{block}\n\n{text}" if profile.task_last else f"{text}\n\n{block}"
+
+
 def delivery_for(
     decision: gate.Decision,
     *,
@@ -326,6 +357,7 @@ def delivery_for(
     if max_chars and len(text) > max_chars:
         text = decision.order.draft.text()
     advice = decision.kit.advice
+    text = _with_decisions(decision, text, profile, max_chars)
     if advice and advice not in text and (
         not max_chars or len(text) + len(advice) + 2 <= max_chars
     ):
@@ -334,6 +366,7 @@ def delivery_for(
     return Delivery(
         text=text,
         ticket=decision.ticket(),
+        intent=_user_intent(decision.order),
         cli=cli,
         model=model,
         family=profile.key,
@@ -456,6 +489,8 @@ def note_delivery(delivery: Delivery | None, job_id: str, *, thread_id: str = ""
 def receipt(decision: gate.Decision, deliveries: Sequence[Delivery] = ()) -> dict[str, Any]:
     """What a hand-off's result says about the brief it sent."""
     out: dict[str, Any] = {"brief_id": decision.brief_id}
+    if decision.kit.decisions:
+        out["decision_refs"] = [item.id for item in decision.kit.decisions]
     remarks = decision.remarks()
     if remarks:
         out["check_found"] = remarks

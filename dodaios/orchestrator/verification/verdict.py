@@ -9,7 +9,8 @@ the run left behind.
   change, or the checks on the run's commit fail.
 * ``verified``: the turn ended well, the scan found nothing at all, the work
   area held nothing beyond the commit, and the checks on that commit (for
-  merged work: on the merge commit) pass.
+  merged work: on the merge commit) pass. A recorded ``local_verified``
+  instead names the checks the app ran on the local tree, without claiming CI.
 * ``unverified``: everything else. A clean scan alone does not prove the change
   works. A run the record judged ``self_checked`` (no repository checks, a
   clean scan, and the agent's own checks passed) is ``unverified`` here too,
@@ -24,9 +25,10 @@ from typing import Any
 from dodaios.core.delegate_verify import Check, Verification
 
 from . import driver, evidence, gates
+from .senior_contracts import SeniorHandoffSummary
 from .store import ENDED
 
-__all__ = ["for_job", "from_run"]
+__all__ = ["for_job", "for_job_with_handoff", "from_run"]
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +88,22 @@ def _checks_check(found: dict[str, Any] | None) -> Check:
     return Check("checks", None, reason)
 
 
+def _local_check(
+    run: dict[str, Any], scan: dict[str, Any], steps: list[dict[str, Any]]
+) -> Check | None:
+    step = next((s for s in reversed(steps) if s.get("step") == "local_checks"), None)
+    if not step:
+        return None
+    results = (step.get("detail") or {}).get("checks") or []
+    failed, decision = driver.local_result(run, scan, results)
+    if failed:
+        return Check("local_checks", False, "local checks failed: " + ", ".join(failed))
+    if decision is None:
+        return Check("local_checks", None, "no local check ran")
+    passed = decision.verdict == driver.LOCAL_VERIFIED
+    return Check("local_checks", True if passed else None, decision.reason)
+
+
 def from_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> Verification:
     """The verdict the record of ``run`` supports."""
     job_id = str(run.get("run_id") or "")
@@ -103,6 +121,7 @@ def from_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> Verification:
             job_id, "coding", "unverified", f"{said}: {reason}.",
             [Check("turn", None, reason)],
         )
+    steps = [s for s in steps if s.get("iteration", 0) == run.get("iteration", 0)]
     if judged == driver.SELF_CHECKED:
         own = next(
             (step for step in reversed(steps) if step.get("step") == "self_checks"), None
@@ -123,19 +142,47 @@ def from_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> Verification:
                 Check("checks", None, "no repository checks could be read"),
             ],
         )
+    return _judged(run, steps, job_id, judged)
+
+
+def _judged(
+    run: dict[str, Any], steps: list[dict[str, Any]], job_id: str, judged: str
+) -> Verification:
     turn = str(run.get("turn_status") or "")
     checks = [Check("turn", turn == "done", f"the thread's turn ended as {turn or 'unknown'}")]
     gate = next((step for step in reversed(steps) if step.get("step") == "gates"), None)
     checks.append(_scan_check(gate))
     found = next((step for step in reversed(steps) if evidence.is_step(step)), None)
     checks.append(_checks_check(found))
-    if any(check.ok is False for check in checks):
-        failed = next(check for check in checks if check.ok is False)
+    scan = (gate or {}).get("detail") or {}
+    local = _local_check(run, scan, steps)
+    if local is not None:
+        checks.append(local)
+    failed = next((check for check in checks if check.ok is False), None)
+    if failed:
         return Verification(
             job_id, "coding", "failed", "The claim does not hold: " + failed.detail, checks
         )
-    scan = (gate or {}).get("detail") or {}
-    if all(check.ok for check in checks):
+    reason = str(run.get("verdict_reason") or judged)
+    if judged == driver.FAILED:
+        return Verification(job_id, "coding", "failed", reason, checks)
+    if judged == driver.UNVERIFIED:
+        return Verification(job_id, "coding", "unverified", reason, checks)
+    if judged == driver.LOCAL_VERIFIED:
+        if local and local.ok:
+            return Verification(
+                job_id, "coding", "verified",
+                f"Verified locally by the app (local_verified). {local.detail}. "
+                "This does not establish a CI pass.", checks,
+            )
+        return Verification(
+            job_id, "coding", "unverified", "Missing local evidence for this output.", checks,
+        )
+    return _ci_verdict(job_id, scan, checks)
+
+
+def _ci_verdict(job_id: str, scan: dict[str, Any], checks: list[Check]) -> Verification:
+    if all(check.ok for check in checks[:3]):
         if str(scan.get("status") or "") != gates.CLEAN:
             hold = "the scan left points someone has to look at"
         elif not scan.get("committed"):
@@ -160,16 +207,33 @@ def from_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> Verification:
 
 def for_job(job_id: str) -> Verification | None:
     """The verdict for a thread job, or ``None`` when no run is on record for it."""
+    return for_job_with_handoff(job_id)[0]
+
+
+def for_job_with_handoff(
+    job_id: str,
+) -> tuple[Verification | None, SeniorHandoffSummary | None]:
+    """Build both views from the same iteration and evidence."""
     from .recorder import recorder
 
     current = recorder()
     if current is None:
-        return None
+        return None, None
     try:
         run = current.store.get(job_id)
         if run is None:
-            return None
-        return from_run(run, current.store.steps(job_id))
+            return None, None
+        steps = current.store.steps(job_id)
+        answer = from_run(run, steps)
     except Exception:  # noqa: BLE001 - an unreadable record leaves the tool's own answer
         log.warning("verification verdict: record of %s unreadable", job_id, exc_info=True)
-        return None
+        return None, None
+    if run.get("state") != ENDED:
+        return answer, None
+    try:
+        from . import handoff_summary
+
+        return answer, handoff_summary.build(run, steps)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        log.warning("verification verdict: handoff of %s unavailable", job_id, exc_info=True)
+        return answer, None

@@ -324,6 +324,8 @@ class DelegateTool:
         "reads (work_board, society_status). For independent parts of a Git change, "
         "use one coding_agent call with top-level tasks and a final review. Choose each "
         "task's model from available runners. Preserve explicit choices. Simple jobs omit tasks. "
+        "For parallel orders, name each agent's exclusive files or directories on an "
+        "'Owned paths:' line. Wait for conflicting work to finish before assigning it again. "
         + AGENT_BRIEF_RULE
         + " options by target: coding_agent: cli, model (omit both to auto-pick the best "
         "healthy subscription using usage, preferences and live quota state), effort, speed "
@@ -331,6 +333,9 @@ class DelegateTool:
         "accepted top-level; pass relevant visual reference IDs or [] when no attached image "
         "is needed), mode grid only when a terminal, pane or grid was asked for; pane: "
         "workspace_id, request_id, while_busy, image_refs; "
+        "For an explicit project rule the person asks to remember, call coding_agent with "
+        "options.folder and options.project_decision={rule, reason, paths?, supersedes?}. "
+        "Quote rule and reason from their message. This saves only, starting no work. "
         "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "
@@ -411,7 +416,8 @@ class DelegateTool:
     # -- approval tier follows the implementation ---------------------------------
 
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
-        if "tasks" in (args or {}):
+        options = (args or {}).get("options")
+        if "tasks" in (args or {}) or (isinstance(options, dict) and "project_decision" in options):
             return "ask"
         parsed = parse_target((args or {}).get("target"))
         if isinstance(parsed, tuple) and parsed[0] == "team_thread":
@@ -430,6 +436,12 @@ class DelegateTool:
             "target": str((args or {}).get("target") or ""),
             "task": str((args or {}).get("task") or "")[:240],
         }
+        options = (args or {}).get("options") or {}
+        choice = options.get("project_decision") if isinstance(options, dict) else None
+        if isinstance(choice, dict):
+            summary["project"] = str(options.get("folder") or "")[:400]
+            summary["rule"] = str(choice.get("rule") or "")[:240]
+            summary["reason"] = str(choice.get("reason") or "")[:240]
         if "tasks" in (args or {}):
             try:
                 plan = CodingPlan.parse(args["tasks"])
@@ -458,7 +470,11 @@ class DelegateTool:
             return _answer(
                 target, "failed", None, False, error=f"The {kind} hand-off is not available here."
             )
-        options = args.get("options") if isinstance(args.get("options"), dict) else {}
+        options = args["options"] if isinstance(args.get("options"), dict) else {}
+        if kind == "coding_agent" and "project_decision" in options:
+            from dodaios.briefs.record_decision import save
+
+            return await save(target, options)
         if options.get("prepare") and kind in _BRIEFED_KINDS:
             # Look first, then brief: the facts for this request, nothing sent.
             return await self._prepare(kind, ref, tool, args, ctx)
@@ -688,7 +704,7 @@ class DelegateTool:
                 or "The pane did not resolve.",
                 detail=data or None,
             )
-        found = data.get("target") if isinstance(data.get("target"), dict) else {}
+        found = data["target"] if isinstance(data.get("target"), dict) else {}
         send: dict[str, Any] = {
             "action": "send",
             **found,
@@ -729,7 +745,7 @@ class DelegateTool:
                      if options.get(k)}
             resolved = await _run(tool, {"action": "resolve", "terminal_id": ref, **scope}, ctx)
             data = resolved.output if isinstance(resolved.output, dict) else {}
-            found = data.get("target") if isinstance(data.get("target"), dict) else {}
+            found = data["target"] if isinstance(data.get("target"), dict) else {}
             if not resolved.success or not found:
                 return _answer(
                     target, "needs_clarification", None, False,

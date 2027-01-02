@@ -417,6 +417,9 @@ class TurnHostClient:
                 await self._kill_unattached_session_turns(session_id)
             if cancel is not None and cancel.is_set():
                 raise _SpawnCancelled
+            if keep_stdin and stdin is None:
+                # The host treats None as EOF. Request a pipe without sending any bytes.
+                stdin = ""
             reply = await self._request(
                 {
                     "op": "spawn",

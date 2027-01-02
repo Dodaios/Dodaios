@@ -1,3 +1,4 @@
+import { seniorNotices } from "./chatNotice";
 import type { InternalRunItem } from "./InternalMessageRun";
 import type { NoticeItem, TimelineItem } from "./reduce";
 import { isRoutineResult } from "./routineResult";
@@ -31,6 +32,7 @@ export const OWN_NOTICE_KINDS: ReadonlySet<string> = new Set([
   "message_dequeued",
   "side_thread_started",
   "chain_result",
+  ...seniorNotices,
   "report",
   "coding_result",
   "seat_trouble",

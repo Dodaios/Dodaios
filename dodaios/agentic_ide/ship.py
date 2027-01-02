@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -212,9 +213,15 @@ async def conduct(token: str, run: Run) -> AsyncGenerator[dict[str, Any], None]:
         if cycle > 1:
             await asyncio.to_thread(_current, token, run)
         yield {"stage": "reviewing", "round": cycle}
+        # No reviewer starts until the three independent sessions are ready.
+        # A failed setup cancels the other jobs in the finally block below.
+        ready = asyncio.Barrier(len(FOCUS))
         jobs = [
             asyncio.create_task(
-                _inspect(role, seats[role], patches, language, reports.get(role), feedback)
+                _inspect(
+                    role, replace(seats[role], ready=ready), patches, language,
+                    reports.get(role), feedback,
+                )
             )
             for role in FOCUS
         ]

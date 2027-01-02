@@ -6,8 +6,8 @@ person. Every change goes on trial by itself, the selector's gate decides on
 the measured runs, and the person keeps stop, undo and lock (Trust → Self-changes,
 and the Self-improvement page).
 
-1. **No candidate on trial, and the active policy does not hold** (the factory
-   policy): holding, with the factory's follow-up limits, is the candidate.
+1. **No candidate on trial, and a stored policy does not hold**: holding,
+   with the factory's follow-up limits, is the candidate.
    Whether Dodaios should wait for the checks and order fixes is learned like
    any other control. The record cannot replay the follow-up orders a hold
    would have sent (:func:`replay.replay_hold`); it only bounds the gain. When
@@ -327,7 +327,7 @@ class Trainer:
         claim = selector.Claim(cell, "B", "cost")
         for shape in GRID:
             # A candidate differs from the active policy in its steering only.
-            candidate = replace(shape, hold=active.hold)
+            candidate = replace(active, p_max=shape.p_max, evidence_wait_s=shape.evidence_wait_s)
             if candidate == active or self._tried_lately(cell, candidate, now):
                 continue
             outcome = replay_cell(claim, recorded, candidate)
@@ -405,6 +405,16 @@ class Trainer:
         candidate = self._policies.policy(trial.cell, CANDIDATE)
         if candidate is None or candidate.id != trial.candidate:
             self._close(trial, "withdrawn", now)  # rolled back or replaced by the owner
+            return "trial withdrawn"
+        if candidate == active:
+            # A pre-upgrade hold trial can now match the factory control. No
+            # randomized comparison remains. Never score one run in both arms.
+            ended = self._registry().propose(self._draft(
+                target_for(trial.cell, CANDIDATE), None, "candidate already equals active policy"
+            ))
+            if ended.state.value not in ("trial", "live"):
+                return "trial goes on"
+            self._close(trial, "withdrawn", now)
             return "trial withdrawn"
         rows = self._cell_runs(trial.cell, since_ms=trial.t0_ms)
         metrics = [m for m in (selector.metrics_of(r) for r in rows) if m is not None]

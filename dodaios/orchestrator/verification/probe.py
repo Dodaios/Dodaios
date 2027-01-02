@@ -2,7 +2,7 @@
 
 A coding thread's job counts as done the moment its turn ended, unless the
 coding policy its run is bound to holds it (``Policy.hold``; the factory policy
-does not). For a run that holds, :func:`shape` answers from the run's record
+holds). For a run that holds, :func:`shape` answers from the run's record
 instead:
 
 * the run is still open (its output is being checked, checks are waited for, a
@@ -45,6 +45,11 @@ def _final(run: dict[str, Any], said: str) -> dict[str, Any]:
             "status": "completed", "detail": "verified", "report": said,
             "evidence": f"Checked by the app, independent of the agent's report: {reason}",
         }
+    if verdict == driver.LOCAL_VERIFIED:
+        return {
+            "status": "completed", "detail": "local_verified", "report": said,
+            "evidence": f"Checked locally by the app. No CI confirmation. {reason}",
+        }
     if verdict == driver.SELF_CHECKED:
         return {
             "status": "completed", "detail": "self_checked", "report": said,
@@ -67,6 +72,16 @@ def _final(run: dict[str, Any], said: str) -> dict[str, Any]:
         "status": "completed", "detail": "unverified", "report": said,
         "evidence": f"Not verified by the app: {reason or 'nothing proves that it works'}",
     }
+
+
+def _report(store: Any, run: dict[str, Any], found: dict[str, Any] | None) -> str:
+    """The job probe can still hold the first answer after a corrective turn."""
+    if not run.get("iteration"):
+        return str((found or {}).get("report") or "")
+    for step in reversed(store.steps(run["run_id"])):
+        if step["step"] == "turn_finished" and step["iteration"] == run["iteration"]:
+            return str(step.get("detail", {}).get("outcome") or "")
+    return ""
 
 
 def shape(job_id: str, found: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -97,7 +112,7 @@ def shape(job_id: str, found: dict[str, Any] | None) -> dict[str, Any] | None:
         return found
     state = str(run.get("state") or "")
     if state == ENDED and run.get("verdict"):
-        return _final(run, str((found or {}).get("report") or ""))
+        return _final(run, _report(current.store, run, found))
     if status == "running":
         return found  # a turn runs: the thread's own progress keeps the wait alive
     if state in (RUNNING, CHECKING):

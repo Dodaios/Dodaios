@@ -153,6 +153,29 @@ def test_a_grown_record_sends_only_its_new_rows(repository: Path, worker: None):
     assert asked == [0, 80]
 
 
+@pytest.mark.parametrize("incremental", [True, False])
+def test_one_board_refresh_uses_one_consistent_worker_read(
+    repository: Path, worker: None, monkeypatch: pytest.MonkeyPatch, incremental: bool,
+) -> None:
+    from dodaios.agentic_ide import github_link, github_status
+
+    monkeypatch.setattr(github_link, "credential", lambda: None)
+    thread = BusyThread("shared-evidence", repository)
+    thread.grow(40)
+    reads = []
+
+    def follow(after_seq: int = 0) -> list[dict[str, Any]]:
+        reads.append(after_seq)
+        return thread.list_events(after_seq)
+
+    record = replace(thread.record(), events=follow, events_after=follow if incremental else None)
+    github_status.statuses([record])
+    assert reads == [0]
+    thread.grow(2)
+    github_status.statuses([record])
+    assert reads == [0, 80 if incremental else 0]
+
+
 def test_without_a_worker_the_read_happens_here(repository: Path, tmp_path: Path):
     evidence_worker_client.enable(
         [sys.executable, "-c", "raise SystemExit(3)"], log_path=tmp_path / "worker.log"

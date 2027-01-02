@@ -275,6 +275,7 @@ class SessionsMixin(_HostBase):
         *,
         display_text: str | None = None,
         author: dict[str, str] | None = None,
+        expected_turn_id: str | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
 
@@ -295,9 +296,11 @@ class SessionsMixin(_HostBase):
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
         asks = await asyncio.to_thread(self.taken_mid_turn, session_id)
-        if asks is None:
+        if asks is None or self._steerers.get(session_id) is not entry:
             return False
         turn_id, writer = entry
+        if expected_turn_id is not None and turn_id != expected_turn_id:
+            return False
         receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
         if asks:  # whatever goes on with this turn later reads it here (``turn_order``)
             receipt[ASKS_FIRST_KEY] = asks

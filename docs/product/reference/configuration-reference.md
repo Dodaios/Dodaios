@@ -8,7 +8,7 @@ order: 3
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 phase: "-"
 audience: end-user
 tags: [configuration, settings, defaults, environment, restart, reference]
@@ -89,22 +89,11 @@ control exists, for lists and objects. Environment changes require a restart.
 
 ## Trace the Value That Wins
 
-When a setting is surprising, compare each layer instead of treating one file
-or response as the effective value. First note the value shown by the
-feature's current `GET` operation. Then inspect the active TOML path, the
-selected profile, and matching `DODAIOS__...` variables in that order. Check
-whether the route reports an active component, a pending change, or a required
-restart. Finally, verify that the required device, permission, credential, or
-optional package is available.
-
-These observations answer different questions. `dodaios config get <path>`
-reports the persistent base value, while a feature-specific endpoint may
-report the value currently used by a running component. An environment value
-can win at startup without changing TOML. Conversely, a live route can update
-the running component before the persisted value is used again. Record both
-the save result and the apply result when diagnosing a mismatch. Do not paste
-credentials or complete environment dumps into bug reports; report only the
-source layer, non-secret value, and status fields involved.
+Compare the live feature's `GET` response with the active TOML, selected
+profile and environment overrides. `dodaios config get <path>` reads only
+the persistent base value. Check the save and apply results separately,
+including any restart requirement. In bug reports, share only the source
+layer, non-secret value and status fields.
 
 ## Defaults and Current Values
 
@@ -125,12 +114,9 @@ name, default, or option from an older document:
 | Persistent base value for one allowlisted path | `dodaios config get <path>`; this reads the active TOML file, not a profile or environment overlay |
 | Curated CLI and stable cross-surface actions | [CLI Reference](cli-reference) and [App Command Reference](app-command-reference) |
 
-The schema is a validation boundary, not a catalog of desktop controls. The
-generated mutable list contains scalar schema leaves except protected sections;
-it excludes lists and maps. OpenAPI lists mounted routes, while App Commands are
-a smaller stable catalog. None proves that an optional package, device,
-permission, credential, or model capability is available. Provider cards load
-models separately because catalogs can change without changing a connection.
+The mutable list covers unprotected scalar fields. OpenAPI describes
+mounted routes. App Commands expose a smaller stable catalog. Check the
+provider card for available models.
 
 ## User-Facing Settings Groups
 
@@ -154,6 +140,22 @@ and startup sections, credentials, and single switches such as
 `computer_use.enabled` are protected from the generic Control API. Many other
 fields are advanced only. Configuration cannot install a plugin or create a
 missing host capability.
+
+## Delegated Coding Checks
+
+Edit these advanced TOML settings and restart Dodaios.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `[briefs] check` | `"revise"` | Return risky orders once for clarification |
+| `[rsi] review` | `"triggered"` | Review selected changes. A subscription may receive your brief and diff and use quota. Choose `"off"` to disable reviews. |
+| `[rsi] review_paid` | `false` | Allow paid API reviews when enabled |
+| `[rsi] local_check_repos` | `[]` | Absolute checkout paths trusted for pytest when CI is unavailable |
+| `[rsi] worktree_per_run` | `false` | Request isolation for every delegated thread. Even when off, parallel work can get separate checkouts. |
+| `[rsi] shared_checkout_repos` | `[]` | Repository identities that keep their project folder, such as `github.com/example/project` |
+
+**Pytest runs project code with your OS permissions.** Trust each checkout
+separately. A declared read-only Ruff check can run without this opt-in.
 
 ## Apply and Restart Behavior
 

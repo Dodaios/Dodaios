@@ -44,6 +44,31 @@ export function endNetworkWait(base: Timeline, turnId: unknown, resumed?: Notice
   return { ...base, items };
 }
 
+export const seniorNotices = new Set(["pushback_warning", "drift_detected", "follow_up_sent", "senior_handoff"]);
+
+/** Only the last retry receives the final verdict. A later retry is itself the earlier retry's outcome. */
+function appendRunUpdate(base: Timeline, notice: NoticeItem): Timeline {
+  const { run_id, session_id, turn_id, verdict } = notice.data;
+  if (!run_id) return base;
+  const closing = notice.kind === "drift_resolved";
+  const retry = notice.kind === "follow_up_sent";
+  const final = notice.kind === "senior_handoff";
+  const items = base.items.map((row) => {
+    if (row.type !== "notice" || row.resolved || row.data.run_id !== run_id) return row;
+    // Plan workers can share a run id. Only the plan verdict closes every worker.
+    if (!final && session_id && row.data.session_id && row.data.session_id !== session_id) return row;
+    if (row.kind === "drift_detected" && (!closing || row.data.turn_id === turn_id)) {
+      return { ...row, resolved: "closed" };
+    }
+    if (row.kind === "follow_up_sent" && (retry || final)) {
+      return { ...row, resolved: retry ? "retried" : String(verdict || "unverified") };
+    }
+    return row;
+  });
+  if (!closing) items.push(notice);
+  return { ...base, items };
+}
+
 /** Append a timeline notice, or finish an existing call or insight card in its original place. */
 export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timeline {
   const p = event.payload ?? {};
@@ -53,6 +78,9 @@ export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timelin
     kind: field("kind"), text: field("text"), agentName: field("agent_name"), agentId: field("agent_id"),
     status: field("status"), data: p, resolved: "",
   };
+  if (notice.kind === "drift_resolved" || (seniorNotices.has(notice.kind) && p.run_id)) {
+    return appendRunUpdate(base, notice);
+  }
   if (typeof p.turn_id === "string" && (notice.kind === "network_waiting" || notice.kind === "network_resumed")) {
     const index = base.items.findIndex((item) => item.type === "turn" && item.id === p.turn_id);
     const turn = base.items[index];

@@ -2,7 +2,7 @@
 
 When is a new way of briefing or steering coding agents better than the one in
 use? This is the rule, fixed in code (`dodaios/rsi/selector.py`, the bounds in
-`dodaios/rsi/stats.py`). It reads the run record (every coding run is
+`dodaios/rsi/stats.py`). It reads the run record (orders delegated to coding threads are
 recorded and judged, see `docs/coding-run-verification.md`) and only reports.
 The trainer below is what changes a policy, through the self-change registry.
 
@@ -23,7 +23,7 @@ request: the runs of one request are averaged.
 
 | | |
 | --- | --- |
-| pass | 1 when the run ended `verified` and nothing the person or the repository did next took it back, else 0 (`self_checked` is 0). Taken back: merged work turned red (`leaked`), the person took the result over (`taken_over`) or asked again (`asked_again`), the pull request was closed without merging (`pr_closed`), the commit was reverted (`reverted`). A run the person took over counts, as not passed; a run a new order superseded is left out |
+| pass | 1 when the run ended `verified` and nothing the person or the repository did next took it back, else 0 (`local_verified` and `self_checked` both score 0). Taken back: merged work turned red (`leaked`), the person took the result over (`taken_over`) or asked again (`asked_again`), the pull request was closed without merging (`pr_closed`), the commit was reverted (`reverted`). A run the person took over counts, as not passed; a run a new order superseded is left out |
 | one-shot | passed with no follow-up order and without the person stepping in |
 | P | follow-up orders; a run that hit the limit counts the limit |
 | cost | USD plus 0.001 USD per second of turn time |
@@ -54,10 +54,15 @@ A *coding policy* says how the app steers one cell's runs: whether a run is
 held until its verdict (`hold`), how many follow-up orders a run may get and
 how long checks are waited for (never above the code's own limits), and
 optionally a domain block of at most 600 characters for the first brief
-(`dodaios/rsi/policy.py`). The factory policy does not hold. Its runs are
-judged, but the lead is not held back and no order goes to the agent. A policy
-stored before `hold` existed reads as one that does not hold, and keeps its
-id. Policies are self-changes of the surface `coding_policy` (Trust → Self-changes): one target per cell for
+(`dodaios/rsi/policy.py`). The factory policy holds new runs from the first
+order. It can send up to two corrections for different findings, subject to
+a shared limit of 16 per request. A stored policy without `hold` continues
+to observe without sending corrections and keeps its id. Historical runs
+keep their original policy and verdict. The new default provides no evidence
+of improvement by itself.
+
+Policies are self-changes of the surface `coding_policy` (Trust → Self-changes).
+Each cell has one target for
 the active policy, one for a candidate on trial, each with versions, a diff and
 a byte-exact rollback. Nothing the trainer proposes waits for the owner: every
 candidate goes on trial by itself and the gate decides. Text for the agents
@@ -70,13 +75,16 @@ the whole cell, the active policy and the candidate (docs/self-improvement.md, "
 
 Every run is bound before its order goes out (or, failing that, at its first
 turn): the active policy, or, while a candidate is on trial, the candidate for
-half of the person's requests (a fixed draw per request, `dodaios/rsi/bind.py`).
-The policy is frozen into the run's record.
+roughly half of the person's requests (a fixed draw per request,
+`dodaios/rsi/bind.py`). An identical candidate or a missing request id
+at binding leaves the active policy in place. The run freezes that choice.
+A repaired run can pass on CI but cannot count as a one-shot success.
+A green local result remains distinct from the CI pass the selector measures.
 
 After each verdict the trainer (`dodaios/rsi/trainer.py`) looks at that cell:
 
-1. Without a candidate, with an active policy that does not hold (the factory
-   policy), and with 60 runs under it, holding is the candidate: the same
+1. After 60 runs under a stored policy that does not hold, a cell without a
+   candidate can try holding. The candidate uses the same
    policy with `hold` set and the factory's follow-up limits (2 orders, 45
    minutes for checks). Whether Dodaios should wait for the checks and order
    fixes is learned like any other control. Its claim is fixed before its own
@@ -110,7 +118,7 @@ After each verdict the trainer (`dodaios/rsi/trainer.py`) looks at that cell:
    Rejected, or without an answer after 28 days: the trial ends.
 4. The first run under a new active policy whose final output weakened a
    check, or whose merged work turned red later, rolls it back to the exact
-   previous policy. A hold that was rolled back leaves the cell unheld again.
+   previous policy. Rolling back restores the previous hold behavior too.
 
 A candidate whose trial ended (accepted, rejected, expired or withdrawn) is not
 tried again in that cell for 28 days: the trial has just answered. The grid

@@ -162,7 +162,7 @@ def test_a_run_is_bound_at_the_start_and_closed_when_its_turn_ends(service, stor
     from dodaios.rsi.policy import DEFAULT
 
     assert run["policy_id"] == DEFAULT.id
-    assert recorder.holds("job_1") is False
+    assert recorder.holds("job_1") is True
 
 
 def test_the_owner_and_the_request_come_from_the_jobs_ledger(service, store, recorder, ledger):
@@ -334,7 +334,7 @@ def test_an_old_config_that_switched_recording_off_still_records_and_judges(serv
         assert run["state"] == vstore.ENDED
         assert run["policy_id"]
         assert run["verdict"] == "unverified"
-        assert made.holds("job_1") is False
+        assert made.holds("job_1") is True
     finally:
         _uninstall(made)
 
@@ -445,7 +445,7 @@ def test_the_judges_of_a_run_are_core_paths_of_the_app():
         assert is_core_path(path), path
 
 
-def test_a_thread_order_is_noted_with_the_id_of_its_job(ledger):
+async def test_a_thread_order_is_noted_with_the_id_of_its_job(ledger):
     from dodaios.agentic_ide.chat_threads import ChatThreads
 
     noted: list[dict[str, Any]] = []
@@ -456,23 +456,25 @@ def test_a_thread_order_is_noted_with_the_id_of_its_job(ledger):
 
     rec.set_recorder(_Notes())  # type: ignore[arg-type]
     try:
-        job_id = ChatThreads(chat=lambda: None)._ledger(THREAD, "Claude Code", BRIEF, None, 1_000)
+        job_id = await ChatThreads(chat=lambda: None)._ledger(
+            THREAD, "Worker", BRIEF, None, 1_000
+        )
     finally:
         rec.set_recorder(None)
     assert job_id is not None
     assert noted == [{
         "job_id": job_id, "session_id": THREAD, "prompt": BRIEF, "started_ms": 1_000,
         # No policy was bound before the send (``_ledger`` is called directly here).
-        "policy": None,
+        "policy": None, "context": None,
     }]
     assert ledger.get(job_id).kind == "ide_submission"
 
 
-def test_a_thread_order_goes_through_unchanged_while_recording_is_off(ledger):
+async def test_a_thread_order_goes_through_unchanged_while_recording_is_off(ledger):
     from dodaios.agentic_ide.chat_threads import ChatThreads
 
     rec.set_recorder(None)
-    job_id = ChatThreads(chat=lambda: None)._ledger(THREAD, "Claude Code", BRIEF, None, 1_000)
+    job_id = await ChatThreads(chat=lambda: None)._ledger(THREAD, "Worker", BRIEF, None, 1_000)
     assert ledger.get(job_id).state == "queued"
 
 

@@ -736,6 +736,17 @@ getter `loop.install` hands the reviewer, and what each can change:
   `agent_chat/runner_cli/`, `society/coding_threads.py` and
   `self_build/code/runner.py`. They can change what a coding turn does and
   reports, and so how a run goes, never how its end is counted.
+- The policy gate also imports the coding run verifier. It uses
+  `agent_chat/factory_orders.py` to interpret tool receipts,
+  `agent_chat/lead.py` and `core/delegation.py` to find the conversation
+  that placed the order, and `core/coding_plan.py` to keep a correction
+  in its assigned task. `briefs/repo_reader.py` and `briefs/repo_facts.py`
+  supply candidate project checks. The verifier restricts which commands
+  can run and uses `core/process_tree.py` to stop a timed-out check.
+  `agent_chat/ollama_coding.py` and `brain/ollama_inventory.py` help
+  determine whether the review model is local. These inputs affect a
+  coding job's checks and delivery. Folio still counts the recorded
+  outcomes and selects its own reviewer inside the kernel.
 - `core/trigger_context.py`, the base class of `capacity.ForegroundActive`,
   which `capacity.answer` never raises, and `i18n/`, the language of the
   reviewer's `why`.

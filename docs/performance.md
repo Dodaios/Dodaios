@@ -15,6 +15,8 @@ is the architecture that keeps it fast; it is the default for new code.
      clock; never cache a file changed in the last two seconds.
    - Lookups that miss: negative cache with backoff, reset when the file appears.
    - Shared files (account store, metadata caches): parse once per change.
+   - In one pane refresh, branch ownership and pull requests use one worker
+     response for that record. The next refresh can see new activity.
 2. **The window asks once.** Per-row requests go through a batched endpoint
    (`/api/agentic-ide/git/thread-status/batch` is the pattern). While `/ws` is
    connected, views take socket events; HTTP polling is a slow fallback.

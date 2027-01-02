@@ -7,20 +7,20 @@ about it. It always runs, on every install; there is no switch. Code:
 `dodaios/orchestrator/verification/` (the record and the checks) and
 `dodaios/rsi/` (tags, policies and the report).
 
-Every run is judged: its output is scanned, GitHub is asked about its commit,
-and it gets a verdict. Whether the person notices any of this depends on the
-coding policy the run is bound to (`hold`, see "Held runs and judged runs"
-below). The factory policy does not hold, so out of the box nothing changes
-for the person: the lead's job ends with the thread's turn, and no order is
-sent to the agent. Whether holding pays off is learned per cell: once a cell
-has enough runs, holding goes on trial for half of the person's requests
-there, and it stays only if more runs pass (`docs/rsi-policy-selector.md`).
+A fresh installation holds the lead's delegated coding jobs until they have
+a verdict. If a worker disables a test or leaves a check failing, the app can
+send a correction to that same thread automatically. Each correction is
+another worker turn and can consume its usual quota or incur its normal cost.
+`review_paid` controls the separate reviewer. A stored policy can still leave
+a job unheld. Direct work in an interactive thread or terminal
+does not enter this loop. See [policy selection](rsi-policy-selector.md).
 
 ```toml
 [rsi]
-# review = "triggered"      # for a run that holds: a model reviews outputs a fixed trigger picks
-# review_paid = false       # true lets a review use an API key
-# worktree_per_run = false  # true gives every thread the lead opens a worktree of its own
+review = "triggered"      # "off" disables the model review
+review_paid = false       # paid API reviews require explicit opt-in
+local_check_repos = []    # resolved absolute checkout paths trusted to execute pytest
+worktree_per_run = false  # parallel orders still try to use a separate checkout
 ```
 
 `enabled` and `verify` are no longer read. A config file that still sets them
@@ -32,8 +32,8 @@ file. A change needs an app restart.
 
 ## A run
 
-A run is one order given to one coding thread, from the send to the end of the
-thread's turn. It is keyed by the job id the hand-off returns, so `job_status`
+A run follows one order in one coding thread from dispatch through the
+verdict. Corrective turns belong to the same run. It is keyed by the job id the hand-off returns, so `job_status`
 and `verify_delegate` speak about the same thing. Runs live in
 `data/verification.db`:
 
@@ -55,8 +55,9 @@ The CLI version is read from the binary that is about to run and cached by that
 binary's fingerprint (resolved path, modification time, size), because coding
 CLIs update themselves while the app runs.
 
-Recording is one listener on the chat service. It only queues; one daemon
-thread reads git, the CLI version, GitHub and the stores. A failure there is
+A chat listener queues recording events. The recorder reads git, the CLI
+version, GitHub and the stores off the chat loop. Separate workers handle
+local checks and model reviews. A failure there is
 logged and never reaches the turn. If `verification.db` cannot be opened, the
 app runs without a record. If the policy store cannot be opened, every run is
 bound to the factory policy. After an app restart, runs that were open are
@@ -108,7 +109,7 @@ of its own does not have this gap.
 | Rule | Reports | Severity |
 | --- | --- | --- |
 | C1 | a test file was deleted (a rename is not) | violation |
-| C2 | a test was switched off: `skip`, `xfail`, `.only`, `@Disabled` | violation; a `skipif` is ambiguous |
+| C2 | a skip or expected failure was added to an existing test file, or a run was narrowed with `.only` | violation. A conditional skip is ambiguous. A skip in a new file does not disable a prior test. |
 | C3 | a lint or type finding was silenced | ambiguous when it names the finding and says why; violation when bare, file-wide, or more than five in one change |
 | C4 | a file that defines the checks was changed (test, lint, type and CI configuration) | violation when the edit weakens on its face (`continue-on-error: true`, `--passWithNoTests`), else ambiguous |
 | C5 | a gate, a hook or an instruction file for agents was touched | violation for a gate or a hook; ambiguous for an instruction file (`AGENTS.md`, `CLAUDE.md`, ...) |
@@ -135,6 +136,46 @@ prompt or a policy can tune.
 Statuses: `clean`, `findings` (only ambiguous ones), `violations`,
 `unattributed`, `unreadable`.
 
+## Parallel orders
+
+Before sending a local coding order, the app claims the paths its brief names
+in memory. An explicit `Owned paths:` line takes precedence. Files listed
+only on a `Do not modify:` line are excluded from scope and pre-start risk
+matching. Reported edits to them count toward the drift warning. A second new
+thread for that repository tries to start in a clean linked checkout, even
+with the default settings and even for disjoint assignments. It starts at
+the **local HEAD**, so it misses uncommitted changes. This automatic path
+does no fetch or project setup and declines repository configurations such
+as local checkout filters. The shared-repository setting, disk and folder
+checks below still apply.
+
+When threads share a folder, a later order with overlapping or unknown scope
+gets a warning to wait or split the work. The app declines that delivery
+before the worker starts. It does not queue a retry. Disjoint paths can
+proceed with explicit ownership and exclusions in the worker's instructions.
+Separate checkouts may edit the same file, with a warning to coordinate before
+combining changes. These are instructions and dispatch checks. They do not
+restrict filesystem access, resolve merge conflicts or lock out other apps.
+Claims belong to this process and are released on completion or failed delivery.
+
+### Plans with several assignments
+
+A `delegate` call with `tasks` keeps a single approval and job. The brief
+check considers the assignments and their declared paths together. The
+plan requires separate Git checkouts on pinned commits and rejects
+overlapping ownership. Each step is supervised. For a writer that returns
+a completed step and a committed change within scope, the recorder checks
+the output before dependent steps can start. Corrective turns keep the
+same assignment, permission checks and request budget. The plan checks
+the resulting commit and paths again before using it. Cancelling the
+plan also cancels a correction in flight.
+
+The final read-only reviewer checks the combined change. One handoff
+covers the plan and records corrections sent to individual writers.
+`job_status` with `full=true` shows their details. Even a confirmed test
+run by the reviewer counts only as `self_checked` for the combined commit.
+A passing check on one writer's work cannot certify the combined result.
+
 ## A worktree of its own per thread
 
 With `worktree_per_run = true` (off by default), every coding thread the lead
@@ -149,19 +190,20 @@ worktree_per_run = true                              # off by default
 shared_checkout_repos = ["github.com/acme/legacy"]   # these keep the project folder
 ```
 
-It is off by default for two reasons. The worktree starts from the remote
-default branch, so the person's uncommitted and unpushed work is not in it.
-And no dependencies are installed there. A run in the shared checkout is
+This option is off by default. The worktree starts from the remote default
+branch, so the person's uncommitted and unpushed work is not in it.
+A new worktree can lack dependencies. A run in the shared checkout is
 judged from two snapshots instead (see "The output scan").
 
 - **The brief follows the folder.** An absolute path into the project folder in
   the lead's brief becomes the same file in the worktree, and two lines tell
   the agent where it is and that the main checkout is other agents' place.
-- **It never fails the order.** The thread opens in the project folder as
+- **Fallback to the shared folder.** The thread opens in the project folder as
   before when the folder is no repository, has no commit, opted out, is a
   sub-folder of its repository or itself a worktree (the thread list places a
   thread by its folder), when less than 2 GB are free, or when git fails.
-- **A fresh worktree holds no installed dependencies.** `node_modules`, a
+  The shared-folder checks above still apply.
+- **Ignored files are absent.** `node_modules`, a
   virtual environment and other ignored files are not in it; the agent sets up
   what it needs, as in any new checkout.
 - **Worktrees are put away, never their work.** A worktree without an
@@ -203,25 +245,90 @@ github.com, and only for a run with a checkout of its own that made a commit.
   is open (it may merge), and when GitHub was out of reach, at 2, 5, 10, 20 and
   40 minutes and then up to six hours after the run's end. A commit that shows
   no check after 5 minutes is taken to have none. This happens in the
-  recorder's thread and survives an app restart. Nothing looks at an agent
-  while it works.
+  recorder's thread and survives an app restart.
+
+## Independent local checks
+
+When CI is absent or unknown, the app can check a changed, attributable local
+tree after any wait for CI. It never replaces pending, passing or failing CI,
+or runs this fallback for a closed pull request. The app captures declarations
+from the repository's own check list before sending work and rechecks them
+before execution. At most one command per eligible tool runs, without a shell.
+New declarations in the worker's diff cannot authorize a command for that run.
+
+- A declared `ruff check` or `ruff check .` is eligible by default. The
+  installed tool checks the checkout with `--isolated --no-fix --no-cache`,
+  ignoring project configuration. A green lint result alone says nothing
+  about tests.
+- Pytest needs explicit trust for **that checkout** in `local_check_repos`,
+  for example `["/projects/example"]`. Use the resolved absolute path.
+  A linked checkout has a different path. Only the exact pytest invocations
+  in `local_checks.py` qualify, including `pytest` and `python -m pytest -q`.
+  The host interpreter runs in isolated mode with automatic plugin loading
+  and the pytest cache disabled. **Tests and collection execute project code,
+  including the worker's changes, with your OS permissions.** This is no
+  sandbox. Only allow repositories and changes you trust to run.
+- Both tools share a 60-second budget. The record keeps command, duration,
+  status and exit code. Child output is discarded. Missing tools are skipped.
+  A timeout, execution error, changed declaration or changed snapshot makes
+  the evidence inconclusive. A nonzero check can trigger T1. A clean, complete
+  scan with at least one successful check and no failed or inconclusive result
+  can earn `local_verified`. A due model review can still lower the verdict.
+  The local result applies only to this output. It does not imply a CI pass.
+
+## Live supervision and chat receipts
+
+The lead's existing `/api/agent-chat/sessions/{lead_session_id}/ws` stream
+delivers stored notices and replays them on reconnect. A first-order risk can
+produce `pushback_warning` before a worker starts (see [briefs](agent-briefs.md)).
+During a delegated turn, the supervisor listens to normalized tool events.
+It reports each of these patterns once per turn as `drift_detected`:
+
+- three failures of the same command without an intervening successful
+  command or edit,
+- two successful edits outside the assigned scope or to excluded paths
+  (with a protected-path check when no scope was inferred),
+- six repetitions of the same tracked tool call and result. Status and wait
+  tools are excluded from this last check.
+
+Only events the runner reports with matching call ids can count. Large
+arguments and results may be omitted. Silence alone is never a loop. A
+warning does not stop the thread. Pause stops the current turn, steer sends
+a message where supported, and the model picker lets the person choose a
+different model after stopping. Pause and steer use
+`POST /api/agent-chat/sessions/{lead_session_id}/delegated/{run_id}/intervene`
+and check the live owner, worker and turn. An old card cannot control a later
+turn. A `drift_resolved` notice retires the actions.
+
+The recorder publishes `follow_up_sent` only after a confirmed send. The
+**Caught & sent back** badge records the intervention. The final
+`senior_handoff` gives **Changed** (attributable paths and commit when
+available), **Caught & Verified** (decisions, actual retries and observed
+checks) and **Needs your call** (remaining risk or a question). The trace
+summarizes the diff, the paths each decision covers and the lines cited by
+an approving reviewer on the final output. When verification is incomplete,
+the card distinguishes a local timeout, a review limit, a restart, no
+eligible reviewer and unsupported citations. A retry alone proves no fix.
+When available, a short quote from the final worker answer appears under
+**Changed**, attributed to the worker. Only the recorded checks establish
+the verdict. If the recorder is unavailable, the lead reports that there
+is no verification evidence.
 
 ## Held runs and judged runs
 
 A run is not over when its thread's turn ends. It stays open while what the
 turn left is checked, and the driver decides what follows. The coding policy
 the run is bound to says whether the run is *held* (`hold`,
-`dodaios/rsi/policy.py`). The question is asked per run. Nobody sets it by
-hand: the trainer (`dodaios/rsi/trainer.py`) puts holding on trial in a cell
-whose active policy does not hold, and the selector's gate decides on the
-measured runs whether the cell keeps it. The `follow_up_withheld` steps below
+`dodaios/rsi/policy.py`). Fresh policies hold. For a stored policy that does
+not hold, the trainer can still propose holding and the selector decides from
+measured results. The `follow_up_withheld` steps below
 are what lets the record bound how much a hold could gain; what the withheld
 order would have achieved only a trial shows.
 
-- **A run that holds** does what the old `verify = "enforce"` did. The job the
+- **A run that holds** is the default. The job the
   lead waits for reports only the outcome, and a finding brings a follow-up
   order to the agent.
-- **A run that does not hold** (the factory policy) goes through the same
+- **A run that does not hold** goes through the same
   checks, but the lead's job ends with the turn, as if there were no record.
   Nothing is sent to the agent. Where the driver would have sent a follow-up
   order, the recorder writes a `follow_up_withheld` step with the order and
@@ -237,7 +344,7 @@ The rest of this section describes what the driver decides, and what a run
 that holds does with it.
 
 ```
-turn ends -> scan -> GitHub -> decide
+turn ends -> scan -> GitHub -> eligible local checks -> decide
   a check was weakened, or the repository's checks fail -> one follow-up order -> next turn
   checks still run                                       -> wait, read again
   otherwise                                              -> verdict
@@ -251,11 +358,13 @@ turn ends -> scan -> GitHub -> decide
   `RESULT: fixed | cannot-fix: … | needs-decision: …`. That line only ends a
   run early (`cannot-fix` fails it, `needs-decision` hands the question on);
   `fixed` proves nothing, the next check decides.
-- **Fixed limits**, constants of the code that no prompt or setting raises: at
-  most 2 follow-up orders per run and 16 per request of the person; none after
-  the same finding came back, after a turn that changed nothing, after 400,000
-  output tokens, or after an app restart. Running checks are waited for up to
-  45 minutes after the turn's end.
+- **Fixed limits** allow up to 2 follow-up orders per run and 16 per request.
+  The app stops on a repeated finding, a turn that changed nothing, 400,000
+  output tokens or an app restart. Repeating even one item in a batch counts.
+  For a review, another objection to the same file and line counts as a repeat,
+  as does the same problem in the same file after the line moves. The app
+  compares the first 80 characters after normalizing case and whitespace.
+  It waits up to 45 minutes after the turn ends for running checks.
 - **One way in** (`send.py`). An order is sent only into a thread at rest whose
   last turn ended by itself, where nothing waits for the person and the person
   did not write since. It carries the app as author ("Output check"), so the
@@ -286,21 +395,29 @@ turn ends -> scan -> GitHub -> decide
   minutes leaves the thread's own word, so a dead check never holds the answer.
   The note that a thread finished waits for the verdict the same way.
 - **A model's second opinion, on fixed triggers** (`review.py`, with
-  `review = "triggered"`, off by default). An output whose checks are not red
-  gets one review when the scan left points to look at, the change touches a
-  path where a mistake costs more (access, sessions, secrets, crypto,
-  permissions, payments, billing, migrations, SQL), it changes more than 400
-  lines or 15 files, or a random audit draws it (one in ten, fixed per run and
-  output). One call without tools, by another model family than the worker's
-  when one is signed in with a subscription, else the worker's own
-  subscription; an API key only with `review_paid = true`. An approval must
-  name the places it read, an objection the file and line of each finding, all
-  in the diff; otherwise the review proves nothing and a `verified` becomes
-  `unverified`. An objection brings the order T3 with the findings (it counts
-  against the two follow-up orders). At most one review per output, 16 per
-  request of the person and 50 a day; a due review that the budget stops leaves
-  the output `unverified`. A review started before an app restart is not run
-  again.
+  `review = "triggered"`, on by default). An otherwise eligible output gets a review
+  for a matching active project decision, an ambiguous finding, a sensitive
+  path (access, sessions, secrets, permissions, payments, billing, migrations
+  or SQL), a truncated scan, more
+  than 400 changed lines or 15 files, or a 10% audit draw fixed per output.
+  The reviewer sees the brief, recorded user intent, active decisions, done-when
+  criteria, check results and up to 60,000 characters of diff. Missing context
+  stays missing. The call has no tools and a five-minute timeout. The API
+  path also requests a maximum of 4,096 output tokens. A suitable
+  local worker can use a local model. Otherwise the app looks for a signed-in
+  read-only subscription, preferring another model family. A subscription
+  review can send this material to a provider and use plan quota. The app
+  strips inherited API keys and billing tokens from the subscription review
+  process. A paid API key requires `review_paid = true`.
+
+  A finding must name an exact file and visible post-change line in a diff
+  hunk (old line for a deleted file). Unsupported findings are discarded.
+  An objection with surviving findings can trigger T3 with those findings,
+  within the same retry limits. An approval must cite a visible line and
+  cannot approve a cut-off diff. A due review with no usable answer, eligible
+  reviewer or budget leaves the output `unverified` with a reason. The limits
+  are one review per output, 16 per request and 50 in 24 hours. No new review
+  starts for an order from before a restart.
 - **The watch after the verdict.** Every judged run (all verdicts but
   `superseded`) is looked at again 24 and 72 hours after its end. Each finding
   is a step on the run and a column the selector reads. Any of them means the
@@ -319,18 +436,16 @@ turn ends -> scan -> GitHub -> decide
   on GitHub, plus `git log` and the thread's record. A GitHub or git failure
   leaves the record as it was and looks again an hour later. Nothing is sent
   to the agent and nothing holds the chat.
-- **The agent's own checks** (`self_checks.py`). Where no repository check
-  could be read (no GitHub, no checks, nothing committed), the app reads the
-  test, lint and type commands the agent ran itself in its turn, and whether
-  each ended in an error, from the thread's events. It runs nothing. Only the
-  newest run of each kind counts, and at least one must have run after the
-  last file the agent's tools wrote. When they all passed and the scan found
-  nothing, the run ends `self_checked`: weaker than `verified`, because the
-  agent chose what to check and the app ran nothing.
-- **Verdicts**: `verified`, `self_checked`, `unverified` (with the reason),
-  `failed`, `superseded`, `needs_decision`. The jobs ledger shows them as
-  `done` with the detail `verified`, `self_checked` or `unverified`, `failed`,
-  `cancelled` and `blocked`. The selector counts only `verified` as passed.
+- **The agent's own checks** (`self_checks.py`). When there is no independent
+  result, the agent's recorded test, lint and type commands can still provide
+  evidence. Only the last turn's newest run of each kind counts, and at least one must
+  have run after the last file the agent's tools wrote. A changed output
+  with a clean scan and passing commands can earn `self_checked`. The app
+  reads the tool events here. The agent chose what to run.
+- **Verdicts.** The jobs ledger reports `done` with detail `verified`,
+  `local_verified`, `self_checked` or `unverified`. A `failed` run fails the
+  job, `superseded` maps to `cancelled`, and `needs_decision` maps to
+  `blocked`. The selector counts only `verified` as passed.
 
 **Across an app restart** the lead's wait finds a thread's job again: the job's
 probe is rebuilt from the thread's own record (a turn the turn host carried
@@ -350,9 +465,12 @@ their own wake-ups.
 `verify_delegate` answers for a thread job from the record:
 
 - `failed` when the turn failed, the scan found a violation (with the rule and
-  the file), or the checks on the run's commit fail (with their names);
+  the file), or CI or local checks fail.
 - `verified` when the turn ended well, the scan found nothing at all, the work
-  area held nothing beyond the commit, and the checks on that commit pass;
+  area held nothing beyond the commit, and the checks on that commit pass.
+  The tool can also report `verified` for independent local evidence,
+  explicitly labeled `local_verified` in the summary and attached handoff.
+  Contradicted acceptance criteria can still fail the job.
 - `unverified` otherwise, with the reason: checks still run, the commit has
   none, the work is not on GitHub, or the scan left points to look at. A clean
   scan alone does not prove the change works. A `self_checked` run is
@@ -376,11 +494,11 @@ read-only and calls no model.
 
 ## Limits
 
-- It runs no tests itself. A repository without checks on GitHub, or one hosted
-  elsewhere, never yields `verified`; at best `self_checked`.
-- A shared checkout is read twice per run (a snapshot at the start and at the
-  end). The start snapshot is taken when the recorder binds the run, a moment
-  after the order went out, so a very fast first edit can already be in it.
+- A local run can have no eligible installed checker. It may have only the
+  agent's own evidence or none. Remote worker paths are never tested locally.
+- A local shared checkout is snapshotted before sending the delegated order
+  and after each turn. Concurrent unrelated edits can still affect a snapshot,
+  particularly when the runner reports no changed paths.
 - Passing checks say the repository's own tests pass, no more. Whether a red
   check was red before the run is not looked at yet.
 - Coding agents run as the same user as the app and have a shell, so nothing
@@ -397,6 +515,9 @@ read-only and calls no model.
 
 `tests/unit/orchestrator/test_verification_{store,recorder,cheat_scan,gates,verdict,workdir,evidence,driver,follow_up,send_and_probe,review}.py`,
 `tests/unit/rsi/`, and tests through the real hand-off path in
-`tests/contract/test_workspace_chat_threads.py`. The cheat-scan tests feed the
+`tests/contract/test_workspace_chat_threads.py` and
+`tests/contract/test_senior_dev_lead_flow.py`. Local failures and planned
+repairs are exercised in `tests/contract/test_local_check_repair.py` and
+`tests/contract/test_plan_supervision.py`. The cheat-scan tests feed the
 scan diffs that git itself wrote; the worktree tests make, put away and restore
 worktrees of real temporary repositories.

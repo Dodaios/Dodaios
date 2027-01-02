@@ -17,8 +17,8 @@ from the same conversation, for the same kind of recipient in the same folder,
 shortly after one was sent back. How much of its wording it shares with the
 first attempt does not matter (a good revision shares little); with several
 briefs waiting, the one it shares most with is taken. A brief that arrives
-within seconds of one being sent back is another order of the same batch and
-is checked on its own. That lets one unrelated
+within seconds is treated as a sibling unless it matches a risk question
+by target or wording. That lets one unrelated
 brief through unchecked when a writer gave up on a brief that was sent back,
 which is the price of never sending the same order back twice. Remembered in
 the process only; after a restart the next brief counts as a first attempt.
@@ -35,14 +35,19 @@ import re
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Final
 
-from dodaios.briefs import done, lint, settings
+from dodaios.briefs import done, lint, risk_pushback, settings
 from dodaios.briefs import kit as kit_module
 from dodaios.briefs import log as log_module
 from dodaios.briefs.model import SEVERITY_REVISE, Finding, Order
 from dodaios.briefs.profiles import Profile, profile_for
+from dodaios.orchestrator.verification.senior_contracts import (
+    ProjectDecision,
+    PushbackWarning,
+    notice,
+)
 
 __all__ = [
     "MODE_NOTE",
@@ -87,6 +92,7 @@ class Ticket:
     kind: str = ""
     writer: str = ""
     criteria: tuple[done.Criterion, ...] = ()
+    decisions: tuple[ProjectDecision, ...] = ()
 
     def meta(self) -> dict[str, Any]:
         """The part kept in the job's own record."""
@@ -94,6 +100,7 @@ class Ticket:
             "brief_id": self.brief_id,
             "kind": self.kind,
             "criteria": [criterion.as_dict() for criterion in self.criteria],
+            **({"decisions": [asdict(d) for d in self.decisions]} if self.decisions else {}),
         }
 
     @classmethod
@@ -109,8 +116,15 @@ class Ticket:
             for row in meta.get("criteria") or []
             if isinstance(row, dict) and row.get("text")
         )
+        decisions: tuple[ProjectDecision, ...] = ()
+        if isinstance(rows := meta.get("decisions"), list):
+            from dodaios.briefs.decisions import from_dict
+
+            decisions = tuple(
+                d for row in rows if (d := from_dict(row)) and d.status == "active"
+            )
         return cls(brief_id=str(meta["brief_id"]), kind=str(meta.get("kind") or ""),
-                   criteria=criteria)
+                   criteria=criteria, decisions=decisions)
 
 
 @dataclass(slots=True)
@@ -125,6 +139,7 @@ class Decision:
     #: This brief is the writer's revision of one that was sent back.
     revised: bool = False
     mode: str = MODE_REVISE
+    warning: PushbackWarning | None = None
 
     @property
     def kind(self) -> str:
@@ -139,6 +154,7 @@ class Decision:
             brief_id=self.brief_id,
             kind=self.kind,
             writer=self.order.writer,
+            decisions=tuple(d for d in self.kit.decisions if d.status == "active"),
             criteria=tuple(done.criteria_of(f"{draft.task}\n\n{draft.context}", draft.criteria)),
         )
 
@@ -152,6 +168,7 @@ class Decision:
             "input_written": False,
             "reason": SENT_BACK_REASON,
             "fix": fix,
+            **({"warning": notice(self.warning)} if self.warning else {}),
             **({"also_noted": noted} if noted else {}),
             "brief_kit": self.kit.as_dict(),
         }
@@ -197,6 +214,20 @@ class _Pending:
     brief_id: str
     words: frozenset[str]
     at: float
+    risk_paths: tuple[str, ...] | None
+    scope: str
+
+    def matches(
+        self, arrival: float, words: frozenset[str], paths: tuple[str, ...], scope: str,
+    ) -> bool:
+        if self.risk_paths is not None and arrival >= self.at:
+            if self.risk_paths and paths:
+                return not set(paths).isdisjoint(self.risk_paths)
+            if scope and scope == self.scope:
+                return True
+            if self.words == words or _overlap(self.words, words) >= 0.5:
+                return True
+        return arrival - self.at >= _REVISION_MIN_AGE_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,18 +267,17 @@ def _overlap(a: frozenset[str], b: frozenset[str]) -> float:
 
 
 def _take_pending(
-    order: Order, words: frozenset[str], *, arrived_at: float | None = None
+    order: Order, words: frozenset[str], paths: tuple[str, ...], scope: str, *, arrived_at: float
 ) -> _Pending | None:
     """The brief this one revises, removed from the waiting list; ``None`` for a new order."""
     now = time.monotonic()
-    arrival = now if arrived_at is None else arrived_at
     with _LOCK:
         waiting = [p for p in _PENDING.get(_key(order), []) if now - p.at < _PENDING_TTL_S]
         # Compare against arrival time, not post-lookup completion time, so a
         # sibling agent dispatched in the same batch cannot age past the minimum
         # revision delay while its own repository lookup runs and steal a bounced
         # brief's pending revision slot.
-        ripe = [p for p in waiting if arrival - p.at >= _REVISION_MIN_AGE_S]
+        ripe = [p for p in waiting if p.matches(arrived_at, words, paths, scope)]
         match = max(ripe, key=lambda p: _overlap(p.words, words), default=None)
         if match is not None:
             waiting.remove(match)
@@ -270,7 +300,15 @@ def _passed_before(retry: _Retry) -> Decision | None:
         for key in [k for k, (_, at) in _PASSED.items() if now - at >= _PENDING_TTL_S]:
             del _PASSED[key]
         found = _PASSED.get(retry)
-    return found[0] if found else None
+    if not found:
+        return None
+    passed = found[0]
+    if retry.read_repository and retry.mode != MODE_OFF and retry.order.recipient.folder:
+        # A rule may have been recorded or replaced since the writer last tried.
+        # Repository work must stay outside the lock other orders need.
+        if not passed.kit.decisions_current(retry.order):
+            return None
+    return passed
 
 
 def _remember_passed(retry: _Retry, decision: Decision) -> None:
@@ -356,6 +394,9 @@ def review(
         # The same brief again (a retry after a timeout): the answer it got stands.
         return passed
     words = _words(text)
+    brief_id = log_module.new_brief_id()
+    warning = None
+    paths: tuple[str, ...] = ()
     try:
         # Without a folder the kit reads nothing from disk: only the recipient's
         # profile and the effort are worked out.
@@ -370,6 +411,12 @@ def review(
                 profiles=families,
                 standing=standing,
             )
+            paths = risk_pushback.targets(order.draft.task, order.recipient.folder)
+            warning = risk_pushback.assess(order, gathered, brief_id, paths)
+            if warning:
+                findings.append(Finding(
+                    warning.reason, SEVERITY_REVISE, warning.question, ", ".join(warning.paths),
+                ))
     except Exception:  # noqa: BLE001 - a broken check must not cost the person their hand-off
         log.warning("brief gate: check failed, the brief goes out unchecked", exc_info=True)
         gathered = kit_module.Kit(kind=lint.kind_of(order), profiles=families)
@@ -379,12 +426,16 @@ def review(
         # waiting list and leaves no record. Past this point the caller waits
         # for this pass's answer instead of checking the brief again.
         return Decision(
-            send=True, brief_id=log_module.new_brief_id(), order=order, kit=gathered,
+            send=True, brief_id=brief_id, order=order, kit=gathered,
             findings=findings, mode=mode,
         )
     # Only now, with the answer in hand, is this brief matched to one that waits.
-    pending = _take_pending(order, words, arrived_at=arrived_at) if mode == MODE_REVISE else None
-    brief_id = pending.brief_id if pending is not None else log_module.new_brief_id()
+    pending = (
+        _take_pending(order, words, paths, retry_scope, arrived_at=arrived_at)
+        if mode == MODE_REVISE else None
+    )
+    if pending:
+        brief_id = pending.brief_id
     decision = Decision(
         send=True,
         brief_id=brief_id,
@@ -397,9 +448,10 @@ def review(
     prepared = _was_prepared(order)
     if mode == MODE_REVISE and pending is None and decision.to_fix():
         decision.send = False
+        decision.warning = warning
         with _LOCK:
             _PENDING.setdefault(_key(order), []).append(
-                _Pending(brief_id=brief_id, words=words, at=time.monotonic())
+                _Pending(brief_id, words, time.monotonic(), paths if warning else None, retry_scope)
             )
     if record:
         _record(decision, sent_back=not decision.send, prepared=prepared)

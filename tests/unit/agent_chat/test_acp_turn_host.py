@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -210,6 +211,58 @@ def app_host_mode() -> Any:
     host_mode.enable()
     yield
     host_mode.reset()
+
+
+async def _first_input_after_start(proc: Any) -> None:
+    """The first byte must come from the later message, with no synthetic prompt."""
+    try:
+        assert proc.stdin is not None and not proc.stdin.is_closing()
+        proc.stdin.write(b'{"jsonrpc":"2.0","id":9,"method":"initialize","params":{}}\n')
+        await proc.stdin.drain()
+        line = await asyncio.wait_for(proc.stdout.readline(), timeout=10)
+        assert json.loads(line.decode("utf-8"))["id"] == 9
+        proc.stdin.close()
+        assert await asyncio.wait_for(proc.wait(), timeout=10) == 0
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await asyncio.wait_for(proc.wait(), timeout=10)
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+async def test_steerable_turn_can_start_without_an_initial_input_frame(
+    tmp_path: Path, hosted: bool,
+) -> None:
+    from dodaios.agent_chat.runner_cli.drive import _spawn_child
+    from tests.fakes import fake_acp_agent
+
+    argv = [sys.executable, "-u", fake_acp_agent.__file__]
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ}
+    env["PYTHONUTF8"] = "1"
+    if not hosted:
+        plan = CliPlan(
+            argv=argv, env=env, stdin_text=None, keep_stdin=True,
+            shape="text", vendor_session=None,
+        )
+        proc = await _spawn_child(plan, tmp_path, None, "test")
+        assert isinstance(proc, asyncio.subprocess.Process)
+        await _first_input_after_start(proc)
+        return
+
+    host, task, port = await _start_host(tmp_path)
+    try:
+        client = await _client(port)
+        cli = await client.spawn(
+            argv, cwd=str(tmp_path), env=env, stdin=None, keep_stdin=True,
+            meta={"turn_id": "waiting", "keep_stdin": True},
+        )
+        try:
+            await _first_input_after_start(cli)
+        finally:
+            cli.release()
+            client.detach()
+    finally:
+        await _stop(host, task)
 
 
 async def test_acp_thread_turn_spawns_in_turn_host_and_carries_on_across_restart(

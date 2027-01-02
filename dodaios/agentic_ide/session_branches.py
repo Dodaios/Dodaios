@@ -32,6 +32,8 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -456,14 +458,33 @@ def _delegated(record: PaneBranchRecord) -> list[_Found] | None:
 offload: Callable[[PaneBranchRecord], _Found | None] | None = None
 
 
+_reading: ContextVar[tuple[PaneBranchRecord, _Found | None] | None] = ContextVar(
+    "pane_evidence_read", default=None
+)
+
+
+@contextmanager
+def shared_evidence(record: PaneBranchRecord) -> Iterator[None]:
+    """Keep one snapshot for the branches and pull requests in one pane refresh."""
+    token = _reading.set((record, None))
+    try:
+        yield
+    finally:
+        _reading.reset(token)
+
+
 def _evidence(record: PaneBranchRecord) -> _Found:
     """What this session's records say it created, where it wrote and what it opened."""
+    current = _reading.get()
+    if current is not None and current[0] is record and current[1] is not None:
+        return current[1]
     reader = offload
-    if reader is not None:
-        found = reader(record)
-        if found is not None:
-            return found
-    return local_evidence(record)
+    found = reader(record) if reader is not None else None
+    if found is None:
+        found = local_evidence(record)
+    if current is not None and current[0] is record:
+        _reading.set((record, found))
+    return found
 
 
 def local_evidence(record: PaneBranchRecord) -> _Found:

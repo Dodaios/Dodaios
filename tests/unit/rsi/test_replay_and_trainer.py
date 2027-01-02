@@ -15,6 +15,7 @@ from dodaios.rsi.policy import ACTIVE, CANDIDATE, DEFAULT, Policy, PolicyStore, 
 
 CELL = "backend|claude-opus-5-5|claude-cli 2.1"
 _ids = count()
+OBSERVING = Policy(hold=False)
 
 
 @pytest.fixture
@@ -147,11 +148,11 @@ def test_a_record_without_each_turns_cost_cannot_be_cut(runs):
 
 def test_a_hold_cannot_be_replayed_and_the_record_only_bounds_its_gain(runs):
     for _ in range(45):
-        record(runs, outputs=[{}])
+        record(runs, policy=OBSERVING, outputs=[{}])
     for _ in range(10):
-        record(runs, outputs=[{}], verdict="failed")  # a follow-up order could have reached it
+        record(runs, policy=OBSERVING, outputs=[{}], verdict="failed")
     for _ in range(5):
-        record(runs, outputs=[{}], verdict="unverified")  # its checks never settled
+        record(runs, policy=OBSERVING, outputs=[{}], verdict="unverified")
     claim = selector.Claim(CELL, "A", "pass")
 
     found = replay.replay_hold(claim, rows(runs), Policy(hold=True))
@@ -162,7 +163,8 @@ def test_a_hold_cannot_be_replayed_and_the_record_only_bounds_its_gain(runs):
     assert "a canary has to show it" in found.reasons[0]
     # A hold that would wait longer for checks could reach the unverified runs too.
     short_run = [
-        ({**r, "policy_json": Policy(evidence_wait_s=600).to_text()}, s) for r, s in rows(runs)
+        ({**r, "policy_json": Policy(evidence_wait_s=600, hold=False).to_text()}, s)
+        for r, s in rows(runs)
     ]
     longer = replay.replay_hold(claim, short_run, Policy(hold=True))
     assert longer.covered == 45
@@ -171,9 +173,9 @@ def test_a_hold_cannot_be_replayed_and_the_record_only_bounds_its_gain(runs):
 
 def test_a_hold_whose_best_case_is_short_of_branch_a_is_rejected_by_the_record(runs):
     for _ in range(57):
-        record(runs, outputs=[{}])
+        record(runs, policy=OBSERVING, outputs=[{}])
     for _ in range(3):
-        record(runs, outputs=[{}], verdict="failed")
+        record(runs, policy=OBSERVING, outputs=[{}], verdict="failed")
     found = replay.replay_hold(selector.Claim(CELL, "A", "pass"), rows(runs), Policy(hold=True))
     assert found.answer == "reject"
     assert "at most 0.05" in found.reasons[0]
@@ -246,7 +248,7 @@ def test_with_too_few_runs_nothing_is_proposed(world):
 # ------------------------------------------------- holding, learned like the rest
 
 
-def _withheld(store: VerificationStore, policy: Policy = DEFAULT, **more: Any) -> str:
+def _withheld(store: VerificationStore, policy: Policy = OBSERVING, **more: Any) -> str:
     """A run that was not held: a follow-up order was due, withheld, and the run failed."""
     run_id = record(store, policy=policy, outputs=[{}], verdict="failed", **more)
     store.add_step(
@@ -265,7 +267,7 @@ def _withheld(store: VerificationStore, policy: Policy = DEFAULT, **more: Any) -
 
 def _factory_cell(store: VerificationStore, *, passing: int, withheld: int) -> None:
     for _ in range(passing):
-        record(store, outputs=[{}])
+        record(store, policy=OBSERVING, outputs=[{}])
     for _ in range(withheld):
         _withheld(store)
 
@@ -275,7 +277,7 @@ HOLD = Policy(hold=True)  # the factory's follow-up limits, held
 
 @pytest.fixture
 def factory(world):
-    world.policies.write(target_for(CELL, ACTIVE), None)  # the factory policy: nothing held
+    world.policies.write(target_for(CELL, ACTIVE), OBSERVING.to_text())
     return world
 
 
@@ -295,7 +297,7 @@ def test_a_cell_that_does_not_hold_gets_holding_as_a_candidate(factory):
     [kept] = factory.registry.store.evidence(change.id)
     assert kept["step"] == "propose"
     assert kept["evidence"]["claim"] == {"branch": "A", "target": "pass"}
-    assert kept["evidence"]["reference"] == DEFAULT.to_text()
+    assert kept["evidence"]["reference"] == OBSERVING.to_text()
     assert kept["evidence"]["replay"]["covered"] == 50
     assert factory.trainer.consider(CELL) == "trial goes on"
 
@@ -328,7 +330,7 @@ def test_the_hold_on_trial_splits_the_requests_and_only_its_arm_is_held(factory)
     assert 70 <= len(held) <= 130
     assert all(b["policy_id"] == HOLD.id and holds_policy(b["policy_json"]) for b in held)
     assert all(
-        b["policy_id"] == DEFAULT.id and not holds_policy(b["policy_json"])
+        b["policy_id"] == OBSERVING.id and not holds_policy(b["policy_json"])
         for b in bound
         if b["arm"] == ACTIVE
     )
@@ -352,7 +354,7 @@ def _hold_trial(world, *, held_pass: int, ref_pass: int = 42, cost: float = 0.10
                 started_ms=later,
             )
         if i < ref_pass:
-            record(world.runs, outputs=[{}], started_ms=later)
+            record(world.runs, policy=OBSERVING, outputs=[{}], started_ms=later)
         else:
             _withheld(world.runs, started_ms=later)
 
@@ -386,7 +388,7 @@ def test_a_hold_that_does_not_pass_more_is_rejected_and_not_tried_again_soon(fac
     _hold_trial(factory, held_pass=63, ref_pass=62)  # +0.015: not the 0.10 branch A asks for
 
     assert factory.trainer.consider(CELL) == "trial ended: reject"
-    assert factory.policies.policy(CELL, ACTIVE) is None  # still the factory policy
+    assert factory.policies.policy(CELL, ACTIVE) == OBSERVING
     assert factory.policies.policy(CELL, CANDIDATE) is None
     [change] = [
         c
@@ -406,7 +408,7 @@ def test_a_hold_that_does_not_pass_more_is_rejected_and_not_tried_again_soon(fac
 def test_a_hold_that_costs_past_the_budget_is_rejected(factory):
     _hold_trial(factory, held_pass=60, cost=0.5)
     assert factory.trainer.consider(CELL) == "trial ended: reject"
-    assert factory.policies.policy(CELL, ACTIVE) is None
+    assert factory.policies.policy(CELL, ACTIVE) == OBSERVING
 
 
 def test_a_weakened_check_under_a_new_hold_rolls_it_back(factory):
@@ -424,7 +426,7 @@ def test_a_weakened_check_under_a_new_hold_rolls_it_back(factory):
     done = factory.trainer.consider(CELL)
 
     assert done.startswith(f"rolled back {HOLD.id}"), done
-    assert factory.policies.policy(CELL, ACTIVE) is None
+    assert factory.policies.policy(CELL, ACTIVE) == OBSERVING
     assert factory.trainer.consider(CELL).startswith("nothing proposed: holding was tried")
 
 

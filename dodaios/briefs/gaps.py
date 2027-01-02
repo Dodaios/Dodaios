@@ -24,7 +24,7 @@ from dodaios.briefs.lenses import Lens
 from dodaios.briefs.repo_facts import RepoFacts
 from dodaios.briefs.terms import OpenPhrase
 
-__all__ = ["HOW_TO_SETTLE", "Gap", "find", "has_expectation"]
+__all__ = ["HOW_TO_SETTLE", "Gap", "find", "has_expectation", "missing_intent", "scope_fork"]
 
 #: What a writer does with an open point, said once for all of them.
 HOW_TO_SETTLE: Final[str] = (
@@ -150,3 +150,46 @@ def find(
             question="Which part of the app do you mean?",
         ))
     return found
+
+
+# A scope choice needs both options and a fork. "Fix it without a refactor"
+# and "refactor X, then fix Y" have already made the choice.
+_PATCH = re.compile(
+    r"(?i)\b(?:fix|hotfix|patch|workaround|quick[- ]?fix|schnellfix"  # i18n-allow: input
+    r"|parche|arreglo rápido|correção rápida)\b|快速修复|补丁"
+)
+_REDESIGN = re.compile(
+    r"(?i)\b(?:refactor\w*|refator\w*|restructur\w*|rewrite|redesign|overhaul"
+    r"|umbau|umstrukturier\w*)\b|重构|重写"  # i18n-allow: input vocabulary
+)
+_FORK = re.compile(
+    r"(?i)\b(?:or|versus|vs|maybe|possibly|if needed|oder|o|ou)\b|\s/\s|或"  # i18n-allow
+)
+_UNSPECIFIED = re.compile(
+    r"(?i)(?:please\s+)?(?:fix|improve|update|change|clean up|make)\s+"
+    r"(?:it|this|that|things|everything|stuff|the (?:bug|issue|problem|app))"
+    r"(?:\s+(?:work|better|please|properly))?[.!?]*"
+)
+
+
+def scope_fork(task: str) -> bool:
+    """An unresolved patch versus redesign choice in the writer's assignment."""
+    patch = _PATCH.search(task)
+    redesign = _REDESIGN.search(task)
+    if not patch or not redesign:
+        return False
+    first, second = sorted((patch.start(), redesign.start()))
+    return bool(_FORK.search(task, first, second))
+
+
+_BARE_SPOKEN = re.compile(
+    r"(?i)(?:(?:bitte )?(?:mach(?:e)? (?:es|das) besser|beheb(?:e)? das"  # i18n-allow: input
+    r"|verbessere (?:es|das)|fix das)|(?:mejora|arregla) (?:esto|eso|todo)"  # i18n-allow: input
+    r"|(?:melhore|corrija) (?:isso|isto|tudo)|(?:请)?(?:改好它|修复一下|优化一下))[.!?。！？]*"
+)
+
+
+def missing_intent(task: str) -> bool:
+    """A bare request with neither a target nor an observable outcome."""
+    text = " ".join(task.split())
+    return bool(_UNSPECIFIED.fullmatch(text) or _BARE_SPOKEN.fullmatch(text))

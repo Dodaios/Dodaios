@@ -22,6 +22,7 @@ Id forms (the lead's own conversation is implied for ``ev:<seq>``):
 ``trg:<event_id>``                     a trigger event and what was decided
 ``artifact:<id>``                      a page or deliverable a job produced
 ``agent:<id>``                         a named agent of the team
+``decision:<id>``                      a stored project rule and its source
 
 Nothing here caps what the model may read: the card sizes only decide what is
 pasted up front. The tool's pages and the structural bound are the provider
@@ -34,7 +35,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Final
 
@@ -298,7 +299,7 @@ def parse_id(raw: str, *, default_session: str = "") -> tuple[str, str, str]:
         session, _, seq = rest.rpartition(":")
         if seq.isdigit():
             return "ev", session or default_session, seq
-    elif head in ("turn", "thread", "job", "trg", "artifact", "agent") and rest:
+    elif head in ("turn", "thread", "job", "trg", "artifact", "agent", "decision") and rest:
         return head, "", rest
     return "", "", value
 
@@ -349,6 +350,16 @@ class Recall:
                 return self._unknown(raw_id, "that is not from your own chats or work")
             if kind == "ev":
                 card = await asyncio.to_thread(self._event, session, int(key), more)
+            elif kind == "decision":
+                from dodaios.briefs.decisions import by_id
+
+                decision = await asyncio.to_thread(by_id, f"decision:{key}")
+                if decision is not None:
+                    return {
+                        **asdict(decision), "type": "decision", "summary": one_line(decision.rule),
+                        "related": {"source": decision.source_ev},
+                    }
+                card = None
             elif kind == "turn":
                 card = await asyncio.to_thread(self._turn, self._session, key)
             elif kind == "thread":
@@ -415,6 +426,7 @@ class Recall:
                 "trg:<event id>",
                 "artifact:<id>",
                 "agent:<id>",
+                "decision:<id>",
             ],
         }
 
@@ -797,8 +809,7 @@ def live_sources() -> Sources | None:
     from dodaios.society.runtime import current_runtime
 
     runtime = current_runtime()
-    svc = runtime.chat_service() if runtime is not None else None
-    if svc is None:
+    if runtime is None or (svc := runtime.chat_service()) is None:
         return None
 
     async def triggers(event_key: str) -> dict[str, Any] | None:

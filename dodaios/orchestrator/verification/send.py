@@ -17,9 +17,11 @@ recorder nor the result hand-back reads it as the person stepping in.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from typing import Any
 
 from . import prompts
+from .run_context import RunContext
 
 __all__ = ["Refused", "follow_up", "is_follow_up"]
 
@@ -61,21 +63,62 @@ def _why_not(service: Any, session_id: str) -> str:
 
 
 async def follow_up(
-    service: Any, session_id: str, prompt: str, *, run_id: str, iteration: int
+    service: Any, session_id: str, prompt: str, *, run_id: str, iteration: int,
+    expected_turn: str = "", context: RunContext | None = None,
 ) -> str:
     """Send one follow-up order into ``session_id``. Returns the id of the turn it started."""
+    reason = await asyncio.to_thread(_why_not, service, session_id)
+    if reason:
+        raise Refused(reason)
+    last = await asyncio.to_thread(service.store.latest_turn_event, session_id) or {}
+    checked = str((last.get("payload") or {}).get("turn_id") or "")
+    if expected_turn and (checked != expected_turn or last.get("kind") != "turn_finished"):
+        raise Refused("the thread moved on to another turn")
+    # It goes on with the work it checked, so it asks as whoever ordered that does.
+    order = await asyncio.to_thread(service.turn_order, session_id, checked)
+    if context and context.plan:
+        return await _planned_order(
+            service, session_id, prompt, context, run_id, iteration, order
+        )
+    return await _send(service, session_id, prompt, context, run_id, iteration, order)
+
+
+async def _planned_order(
+    service: Any, sid: str, prompt: str, context: RunContext, run_id: str,
+    iteration: int, order: Any,
+) -> str:
+    from dodaios.core.coding_plan import planned_session
+
+    plan = context.plan
+    if not plan or plan.result.done():
+        raise Refused("the plan stopped")
+    scoped = (
+        "Keep this task in its assigned checkout. Edit and commit only these paths: "
+        + ", ".join(context.paths)
+        + ". Do not delegate, push, publish or modify other branches. Give an updated "
+        "team-step report before the closing RESULT line.\n\n" + prompt
+    )
+    token = planned_session.set(sid)
+    try:
+        turn = await _send(service, sid, scoped, context, run_id, iteration, order)
+        plan.retry_turn = turn
+        if plan.result.cancelled():
+            await service.cancel(sid, expected_turn_id=turn)
+        return turn
+    finally:
+        planned_session.reset(token)
+
+
+async def _send(
+    service: Any, session_id: str, prompt: str, context: RunContext | None, run_id: str,
+    iteration: int, order: Any,
+) -> str:
     from dodaios.agent_chat.service import NoSuchSession, SessionBusy
     from dodaios.safety.bypass import as_ordered
 
-    reason = _why_not(service, session_id)
-    if reason:
-        raise Refused(reason)
-    last = service.store.latest_turn_event(session_id) or {}
-    checked = str((last.get("payload") or {}).get("turn_id") or "")
-    # It goes on with the work it checked, so it asks as whoever ordered that does.
-    order = await asyncio.to_thread(service.turn_order, session_id, checked)
     try:
-        with as_ordered(order):
+        watch = context.watching(service, run_id, session_id) if context else nullcontext()
+        with as_ordered(order), watch:
             return str(
                 await service.send(
                     session_id,

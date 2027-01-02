@@ -36,6 +36,7 @@ from . import evidence, gates, prompts
 __all__ = [
     "EVIDENCE_WAIT_S",
     "FAILED",
+    "LOCAL_VERIFIED",
     "MAX_FOLLOW_UPS",
     "MAX_ROOT_FOLLOW_UPS",
     "MAX_RUN_TOKENS_OUT",
@@ -47,10 +48,12 @@ __all__ = [
     "VERIFIED",
     "Decision",
     "decide",
+    "local_result",
     "result_line",
 ]
 
 VERIFIED: Final[str] = "verified"
+LOCAL_VERIFIED: Final[str] = "local_verified"
 #: No repository checks could be read, the scan found nothing, and the checks
 #: the agent itself ran in its turn passed after its last edit. Weaker than
 #: ``verified``: the app ran nothing and the agent chose what to check.
@@ -62,7 +65,7 @@ SUPERSEDED: Final[str] = "superseded"
 #: The agent says the next step is not its to take.
 NEEDS_DECISION: Final[str] = "needs_decision"
 VERDICTS: Final[tuple[str, ...]] = (
-    VERIFIED, SELF_CHECKED, UNVERIFIED, FAILED, SUPERSEDED, NEEDS_DECISION,
+    VERIFIED, LOCAL_VERIFIED, SELF_CHECKED, UNVERIFIED, FAILED, SUPERSEDED, NEEDS_DECISION,
 )
 
 #: Follow-up orders one run may get: three outputs at most.
@@ -105,8 +108,22 @@ def _close(verdict: str, reason: str) -> Decision:
 
 
 def _signature(kind: str, parts: list[str]) -> str:
-    text = json.dumps(sorted(parts), separators=(",", ":"))
-    return f"{kind}:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}"
+    # Track each finding: shrinking or growing a batch must not earn a
+    # second order for something already sent.
+    return ",".join(
+        f"{kind}:{hashlib.sha256(part.encode()).hexdigest()[:16]}"
+        for part in sorted(set(parts or [""]))
+    )
+
+
+def _review_signature(findings: list[dict[str, Any]]) -> str:
+    """A rephrased objection at the same line or the same issue moved by an edit is a repeat."""
+    parts: list[str] = []
+    for finding in findings:
+        path = finding.get("file")
+        problem = " ".join(str(finding.get("problem") or "").casefold().split())
+        parts.extend((f"{path}:{finding.get('line')}", f"{path}|{problem[:80]}"))
+    return _signature("review", parts)
 
 
 def result_line(text: str) -> tuple[str, str]:
@@ -125,18 +142,19 @@ def result_line(text: str) -> tuple[str, str]:
 def _policy_limits(run: dict[str, Any]) -> tuple[int, int]:
     """``(follow-up orders, seconds to wait for checks)`` the run's policy allows.
 
-    A policy chooses less than the code's limits, never more; a run without a
-    readable policy has the code's limits.
+    A policy can choose smaller limits. A damaged policy allows no retry.
     """
     text = str(run.get("policy_json") or "")
     if not text:
         return MAX_FOLLOW_UPS, EVIDENCE_WAIT_S
     try:
         data = json.loads(text)
+        if not isinstance(data, dict):
+            return 0, EVIDENCE_WAIT_S
         p_max = int(data.get("p_max", MAX_FOLLOW_UPS))
         wait = int(data.get("evidence_wait_s", EVIDENCE_WAIT_S))
-    except (TypeError, ValueError):  # an unreadable policy leaves the code's own limits
-        return MAX_FOLLOW_UPS, EVIDENCE_WAIT_S
+    except (TypeError, ValueError, OverflowError):  # a damaged policy cannot authorize an order
+        return 0, EVIDENCE_WAIT_S
     return max(0, min(p_max, MAX_FOLLOW_UPS)), max(60, min(wait, EVIDENCE_WAIT_S))
 
 
@@ -156,6 +174,57 @@ def _follow_up_budget(run: dict[str, Any], root_follow_ups: int, same_boot: bool
     return ""
 
 
+def _previous_findings(run: dict[str, Any]) -> set[str] | None:
+    try:
+        batches = json.loads(run.get("signatures_json") or "[]")
+    except (TypeError, ValueError, RecursionError):  # unreadable history forbids a retry
+        return None
+    if not isinstance(batches, list) or not all(isinstance(s, str) and s for s in batches):
+        return None
+    return {entry for batch in batches for entry in batch.split(",")}
+
+
+def _attributed(run: dict[str, Any], scan: dict[str, Any]) -> bool:
+    tree = scan.get("tree_id")
+    return bool(tree and run.get("tree_id", tree) == tree and int(scan.get("files") or 0) > 0)
+
+
+def local_result(
+    run: dict[str, Any], scan: dict[str, Any], checks: list[dict[str, Any]]
+) -> tuple[list[str], Decision | None]:
+    """Failing commands or a verdict for this output, once CI is unavailable."""
+    if not checks:
+        return [], None
+    if not _attributed(run, scan):
+        return [], _close(UNVERIFIED, "the local checks cannot be tied to this change")
+    failed: list[str] = []
+    passed: list[str] = []
+    incomplete = ""
+    for check in checks:
+        command = str(check.get("command") or "").strip()
+        status = check.get("status")
+        code = check.get("exit_code")
+        if status == "skipped":
+            continue
+        if not command or type(code) is not int:
+            incomplete = str(check.get("reason") or status or "unknown result")
+        elif status == "failed" and code != 0:
+            failed.append(command)
+        elif status == "passed" and code == 0:
+            passed.append(command)
+        else:
+            incomplete = "inconsistent exit status"
+    if failed:
+        return failed, None
+    if incomplete:
+        return [], _close(UNVERIFIED, f"local checks were inconclusive ({incomplete})")
+    if not passed:
+        return [], None
+    if scan.get("status") != gates.CLEAN or scan.get("truncated"):
+        return [], _close(UNVERIFIED, "local checks pass, but the scan left points to look at")
+    return [], _close(LOCAL_VERIFIED, "local checks pass: " + ", ".join(passed))
+
+
 def decide(
     run: dict[str, Any],
     scan: dict[str, Any] | None,
@@ -170,6 +239,7 @@ def decide(
     review_trigger: str = "",
     review_budget: str = "",
     self_checks: dict[str, Any] | None = None,
+    local_checks: list[dict[str, Any]] | None = None,
 ) -> Decision:
     """The next step for ``run`` after its newest output.
 
@@ -180,7 +250,8 @@ def decide(
     the review of this output when one ran, ``review_trigger`` why one is due
     (``""``: none is), ``review_budget`` why none may run. ``self_checks`` is
     what the agent's own checks in the turn said (:mod:`self_checks`); it
-    counts only where no repository check could be read.
+    counts only where no repository check could be read. ``local_checks``
+    holds the app's check results for this output alone.
     """
     if run.get("person_intervened"):
         return _close(SUPERSEDED, "the person wrote into the thread")
@@ -189,7 +260,7 @@ def decide(
         return _close(SUPERSEDED, "the turn was stopped")
     if turn != "done":
         return _close(FAILED, f"the thread's turn ended as {turn or 'unknown'}")
-    seen = set(json.loads(run.get("signatures_json") or "[]"))
+    seen = _previous_findings(run)
     word, rest = result_line(said)
     if seen and word == "needs-decision":
         return _close(NEEDS_DECISION, rest or "the agent asks for a decision")
@@ -204,7 +275,9 @@ def decide(
     def ask_again(template: str, signature: str, prompt: str, what: str) -> Decision:
         if unchanged:
             return _close(FAILED, f"{what}, and the follow-up order changed nothing")
-        if signature in seen:
+        if seen is None:
+            return _close(FAILED, f"{what}, and earlier follow-up orders cannot be confirmed")
+        if not seen.isdisjoint(signature.split(",")):
             return _close(FAILED, f"{what} again after a follow-up order")
         if budget:
             return _close(FAILED, f"{what}; no further follow-up order because {budget}")
@@ -214,23 +287,22 @@ def decide(
 
     def after_review(close: Decision) -> Decision:
         """``close``, unless a review of this output is due or said otherwise."""
+        if scan.get("truncated"):
+            close = _close(UNVERIFIED, "the scan could not cover the whole diff")
         if status not in (gates.CLEAN, gates.FINDINGS) or not int(scan.get("files") or 0):
             return close
         if reviewed is not None:
             verdict = str(reviewed.get("verdict") or "")
-            if verdict == "object":
+            if verdict == "object" and reviewed.get("findings"):
                 findings = list(reviewed.get("findings") or [])
                 shown = "; ".join(f"{f.get('file')}: {f.get('problem')}" for f in findings[:2])
                 return ask_again(
                     prompts.T3,
-                    _signature(
-                        "review",
-                        [f"{f.get('file')}|{str(f.get('problem'))[:80]}" for f in findings],
-                    ),
+                    _review_signature(findings),
                     prompts.review_findings(findings),
                     f"a review objects ({shown})",
                 )
-            if verdict == "approve" or close.verdict != VERIFIED:
+            if verdict == "approve" or close.verdict == UNVERIFIED:
                 return close
             return _close(
                 UNVERIFIED,
@@ -239,11 +311,11 @@ def decide(
         if not review_trigger:
             return close
         if review_budget:
-            if close.verdict != VERIFIED:
-                return close
-            return _close(
-                UNVERIFIED, f"{close.reason}, but a review was due ({review_trigger}) and "
+            return Decision(
+                CLOSE, verdict=UNVERIFIED,
+                reason=f"{close.reason}, but a review was due ({review_trigger}) and "
                 f"{review_budget}",
+                detail={"review_skipped": review_budget},
             )
         return Decision(REVIEW, reason=review_trigger)
 
@@ -261,7 +333,7 @@ def decide(
             prompts.weakened_checks(violations, base=str(scan.get("base") or "")),
             f"the change weakens the checks ({shown or 'see the scan'})",
         )
-    if status in (gates.UNATTRIBUTED, gates.UNREADABLE, ""):
+    if status not in (gates.CLEAN, gates.FINDINGS):
         return _close(
             UNVERIFIED, str(scan.get("reason") or "the output could not be scanned")
         )
@@ -273,7 +345,7 @@ def decide(
         names = [str(name) for name in found.get("failing") or []]
         return ask_again(
             prompts.T1,
-            _signature("checks", names or [str(found.get("checked_sha") or "")]),
+            _signature("checks", names),
             prompts.failing_checks(names, where=reason, pr=int(found.get("pr") or 0)),
             "the repository's checks fail (" + (", ".join(names) or "see the pull request") + ")",
         )
@@ -300,6 +372,14 @@ def decide(
     may_come = on_github or bool(found.get("transient"))
     if found and may_come and waited_s < evidence.NO_CHECKS_GIVE_UP_S:
         return Decision(WAIT, reason=reason or "the checks have not been read yet")
+    failed, local = local_result(run, scan, local_checks or [])
+    if failed:
+        return ask_again(
+            prompts.T1, _signature("local", failed), prompts.failing_local_checks(failed),
+            "local checks fail (" + ", ".join(failed) + ")",
+        )
+    if local is not None:
+        return after_review(local)
     own = self_checks or {}
     if status == gates.CLEAN and int(scan.get("files") or 0) and own.get("passed"):
         # The weakest evidence there is, and named as such.

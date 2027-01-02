@@ -43,6 +43,7 @@ def test_a_policy_is_named_by_its_content():
         "domain_block": "",
         "evidence_wait_s": 2700,
         "p_max": 1,
+        "hold": True,
     }
 
 
@@ -64,25 +65,25 @@ def test_a_policy_can_never_ask_for_more_than_the_code_allows_or_weaken_checks(f
         Policy(**fields)
 
 
-def test_the_factory_policy_does_not_hold():
-    assert DEFAULT.hold is False
-    assert "hold" not in json.loads(DEFAULT.to_text())
+def test_the_factory_policy_holds_by_default():
+    assert DEFAULT.hold is True
+    assert json.loads(DEFAULT.to_text())["hold"] is True
 
 
 def test_a_policy_stored_before_hold_existed_still_parses_and_keeps_its_id():
     old = '{"domain_block":"","evidence_wait_s":1200,"p_max":1}'
     parsed = Policy.from_text(old)
-    assert parsed == Policy(p_max=1, evidence_wait_s=1200)
+    assert parsed == Policy(p_max=1, evidence_wait_s=1200, hold=False)
     assert parsed.hold is False
     assert parsed.to_text() == old
     assert Policy.from_text('{"domain_block":"","evidence_wait_s":2700,"p_max":2}').id == (
-        DEFAULT.id
+        Policy(hold=False).id
     )
 
 
 def test_a_policy_that_holds_is_its_own_policy():
     held = Policy(hold=True)
-    assert held != DEFAULT and held.id != DEFAULT.id
+    assert held == DEFAULT and held.id != Policy(hold=False).id
     assert json.loads(held.to_text())["hold"] is True
     assert Policy.from_text(held.to_text()) == held
     with pytest.raises(PolicyError):
@@ -298,7 +299,7 @@ def test_a_run_is_bound_at_its_first_turn_and_keeps_its_policy(tmp_path, store):
     linked = tmp_path / "linked"
     base._git(main, "worktree", "add", "-q", "-b", "work", str(linked))
     rig = base.Rig(tmp_path, linked)
-    rig.recorder = rig.new_recorder(hold=False)  # bound from the store, as in the app
+    rig.recorder = rig.new_recorder(hold=None)  # bound from the store, as in the app
     cell = "other|m|claude-cli 2.1"
     held = Policy(p_max=1, hold=True)
     store.write(target_for(cell, ACTIVE), held.to_text())
@@ -322,17 +323,17 @@ def test_a_run_is_bound_at_its_first_turn_and_keeps_its_policy(tmp_path, store):
         rig.store.close()
 
 
-def test_every_run_is_bound_and_the_factory_policy_holds_nothing(tmp_path):
+def test_every_run_is_bound_and_the_factory_policy_holds_new_runs(tmp_path):
     from tests.unit.orchestrator import test_verification_follow_up as base
 
     main = tmp_path / "main"
     main.mkdir()
     base._git(main, "init", "-q", "-b", "main")
     rig = base.Rig(tmp_path, main)
-    rig.recorder = rig.new_recorder(hold=False)
+    rig.recorder = rig.new_recorder(hold=None)
     try:
         rig.order()
         assert rig.store.get("job_1")["policy_id"] == DEFAULT.id
-        assert rig.recorder.holds("job_1") is False
+        assert rig.recorder.holds("job_1") is True
     finally:
         rig.store.close()

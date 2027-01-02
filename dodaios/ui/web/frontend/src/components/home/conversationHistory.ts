@@ -1,3 +1,4 @@
+import { seniorNotices } from "@/components/agentchat/chatNotice";
 import { createContext } from "react";
 import type { TimelineItem, TurnBlock, TurnItem, UserItem } from "@/components/agentchat/reduce";
 import { isNodeSlug } from "@/components/nodes/nodeModel";
@@ -70,6 +71,10 @@ export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
       continue;
     }
     if (item.type !== "notice") continue;
+    if (seniorNotices.has(item.kind)) {
+      visible.push(item);
+      continue;
+    }
     // Some real messages arrive through the notice stream. Default to
     // excluding new system events instead of rendering their raw text.
     switch (item.kind) {

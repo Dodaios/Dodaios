@@ -757,16 +757,36 @@ async def test_the_grid_is_used_when_the_request_names_it(rig: Rig):
     assert rig.threads() == []
 
 
-async def test_several_agents_are_several_threads_with_names_to_tell_apart(rig: Rig):
+async def test_several_agents_are_several_threads_with_names_to_tell_apart(
+    rig: Rig, own_worktrees,
+):
     result = await create(rig, cli=None, agents=[{"cli": "Codex", "count": 2}])
 
     assert [a["name"] for a in result["agents"]] == ["Codex 1", "Codex 2"]
     assert len(rig.threads()) == 2
     assert result["requested"] == 2 and result["capped"] is False
     await rig.settle()
-    assert sorted(prompt for _sid, prompt in rig.service.prompts) == [
+    assert sorted(prompt.split("\n", 1)[0] for _sid, prompt in rig.service.prompts) == [
         "Fix the failing tests", "Fix the failing tests",
     ]
+    assert len({thread.cwd for thread in rig.threads()}) == 2
+
+
+async def test_a_shared_folder_sequences_orders_with_unknown_scope(rig: Rig):
+    result = await create(rig, count=2)
+    await rig.settle()
+    first, second = result["deliveries"]
+    assert first["status"] == "accepted"
+    assert second["status"] == "not_accepted" and not second["input_written"]
+    assert "Wait for the earlier order" in second["reason"]
+    assert len(rig.service.prompts) == 1
+    # The first order is finished, so the deferred thread may now take the same task.
+    receipt = await rig.orchestrator.run({
+        "action": "send", "terminal_id": result["agents"][1]["terminal_id"],
+        "prompt": "Fix the failing tests",
+    })
+    await rig.settle()
+    assert receipt["status"] == "accepted" and len(rig.service.prompts) == 2
 
 
 async def test_a_named_project_needs_no_open_workspace(rig: Rig, tmp_path):
@@ -853,7 +873,11 @@ async def test_a_retried_creation_reads_its_receipt_and_opens_no_second_thread(r
 
 
 async def test_one_request_opens_a_thread_for_each_of_its_tasks(rig: Rig):
-    tasks = [("Telegram", "Fix the routing"), ("Updater", "Fix the updater")]
+    from pathlib import Path
+
+    for name in ("routing.py", "update.py"):
+        (Path(rig.workspace.folder) / name).touch()
+    tasks = [("Routing", "Fix routing.py"), ("Updater", "Fix update.py")]
     first = await asyncio.gather(*(
         create(rig, name=name, prompt=prompt, _dispatch_scope="turn-1") for name, prompt in tasks
     ))
@@ -922,6 +946,9 @@ async def test_a_typed_conversation_gets_a_card_and_the_result_in_its_chat(rig: 
     notices = [e for e in rig.service.store.list_events(lead.session_id) if e["kind"] == "notice"]
     assert notices[0]["payload"]["kind"] == "coding_thread"
     assert notices[0]["payload"]["thread_id"] == sid
+    [card] = [e["payload"] for e in notices if e["payload"]["kind"] == "senior_handoff"]
+    assert card["verdict"] == "unverified" and card["reason_code"] == "no_evidence"
+    assert card["run_id"] == result["deliveries"][0]["job_id"]
     [report] = rig.results()
     assert isinstance(report, DelegationResultReady)
     assert report.session_id == lead.session_id and report.status == "completed"
@@ -1307,7 +1334,9 @@ async def test_an_order_to_a_thread_is_recorded_and_judged_as_a_run(
     try:
         result = await create(rig, prompt="Fix the failing tests in tests/unit/test_app.py")
         await rig.settle()
+        assert not rig.results()
         made.process_pending()
+        await rig.settle()
         job_id = result["deliveries"][0]["job_id"]
         run = store.get(job_id)
         assert run is not None
@@ -1318,9 +1347,7 @@ async def test_an_order_to_a_thread_is_recorded_and_judged_as_a_run(
         assert run["primary_domain"] == "testing"
         assert run["turn_id"]
         assert run["harness_version"] == "1.2.3"
-        # Judged under the factory policy, bound before the send: the folder is
-        # no repository, so nothing proves the work, and nothing held the
-        # lead's result back.
+        # The default holds until the verdict, even when the folder is not a repository.
         assert [s["step"] for s in store.steps(job_id)] == [
             "bound", "turn_started", "turn_finished", "gates", "self_checks", "verdict",
         ]
@@ -1486,8 +1513,7 @@ async def test_a_project_that_is_no_repository_keeps_its_threads_in_the_folder(
 def _checking(rig: Rig, own_worktrees, monkeypatch, *, hold: bool) -> Any:
     """The app checks what each turn left; GitHub and the scan are stand-ins the test sets.
 
-    ``hold``: every run is bound to a policy that holds it (the old enforce
-    mode); else to the factory policy, which judges and holds nothing.
+    ``hold`` selects the fresh policy or a stored observing control.
     """
     import json
     from dataclasses import replace
@@ -1557,7 +1583,7 @@ def judging(rig: Rig, own_worktrees, monkeypatch):
         run_recorder.set_recorder(None)
 
 
-async def test_with_the_factory_policy_the_result_is_told_at_once_and_judged_later(
+async def test_with_an_observing_policy_the_result_is_told_at_once_and_judged_later(
     rig: Rig, judging
 ):
     from dodaios.orchestrator.verification import evidence

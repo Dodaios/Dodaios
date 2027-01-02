@@ -22,7 +22,7 @@ Whether a run is *held* is a question of the coding policy it is bound to
 * **A run that holds** behaves as the old ``verify = "enforce"``: the lead's
   job is over only with the verdict, and a finding brings one follow-up order
   to the same thread (:mod:`send`), within the driver's limits.
-* **A run that does not hold** (the factory policy) changes nothing the person
+* **A run whose stored policy does not hold** changes nothing the person
   sees: the lead's job ends with the turn, and nothing is sent to the agent.
   Where the driver would have sent a follow-up order or asked for a review,
   the recorder writes a step that says which one was withheld and why, and the
@@ -54,7 +54,9 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -62,7 +64,8 @@ from typing import Any, Final
 from dodaios.rsi import domains, harness_probe, repo_identity
 from dodaios.rsi.policy import Policy
 
-from . import driver, evidence, review, send
+from . import driver, evidence, review, run_context, send
+from .run_context import RunContext
 from .store import CHECKING, ENDED, INTERRUPTED, RUNNING, VerificationStore
 
 log = logging.getLogger(__name__)
@@ -105,7 +108,7 @@ AFTER_SIGNALS: Final[tuple[str, ...]] = (
 def holds_policy(text: Any) -> bool:
     """True when the frozen policy text of a run holds it. Never raises.
 
-    No text, or one that does not parse, is the factory policy: it does not hold.
+    Unbound and unreadable historical records never authorize an order.
     """
     if not text:
         return False
@@ -113,6 +116,14 @@ def holds_policy(text: Any) -> bool:
         return Policy.from_text(str(text)).hold
     except Exception:  # noqa: BLE001 - an unreadable policy must never hold the person's work
         return False
+
+
+def _owner(job: Any, context: RunContext | None) -> str:
+    return str(getattr(job, "owner_session", "") or (context.lead if context else ""))
+
+
+def _result_line(finished: dict[str, Any] | None) -> str:
+    return str((finished or {}).get("result") or "")
 
 
 def _int(value: Any) -> int | None:
@@ -129,7 +140,7 @@ def _float(value: Any) -> float | None:
 
 def _usage(payload: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
     """``(tokens_in, tokens_out, tokens_cached)`` of a ``turn_finished`` payload."""
-    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    usage = payload["usage"] if isinstance(payload.get("usage"), dict) else {}
     cached = usage.get(
         "cache_read_input_tokens", usage.get("cached_input_tokens", usage.get("cached_tokens"))
     )
@@ -157,6 +168,8 @@ class _Open:
     expect_turn: str = ""
     #: The newest output ended and what it left is being checked.
     checking: bool = False
+    context: RunContext | None = None
+    pending: Future[dict[str, Any]] | None = None
 
 
 class RunRecorder:
@@ -175,6 +188,7 @@ class RunRecorder:
         send_follow_up: Callable[[str, str, str, int], str] | None = None,
         review_mode: str = "off",
         review_paid: bool = False,
+        local_check_repos: tuple[str, ...] = (),
         review_call: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
         policy_for: Callable[[str, str], dict[str, Any]] | None = None,
         snapshot: Callable[[str], str | None] | None = None,
@@ -182,8 +196,10 @@ class RunRecorder:
         self.store = store
         self._service = service
         self._probe = probe
-        self._describe = describe
-        self._boot_id = boot_id
+        self.describe_checkout = describe
+        self.local_check_repos = local_check_repos
+        self._workers: ThreadPoolExecutor | None = None
+        self._boot_id = boot_id or uuid.uuid4().hex
         #: ``(cell, request) -> run columns`` of the policy a run is bound to;
         #: ``dodaios.rsi.bind.binding_fields`` unless a test or host says otherwise.
         self._policy_for = policy_for
@@ -204,7 +220,7 @@ class RunRecorder:
         self._review_mode = review_mode
         self._review_paid = review_paid
         #: ``(run row, scan detail) -> review detail``; blocks while the review runs.
-        self._review_call = review_call or self._review_via_service
+        self._review_call = review_call
         self._verdict_listeners: list[Callable[[str, str], None]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
@@ -231,6 +247,7 @@ class RunRecorder:
         prompt: str,
         started_ms: int,
         policy: dict[str, Any] | None = None,
+        context: RunContext | None = None,
     ) -> None:
         """A thread took an order. Inline: remembers the thread and queues the rest.
 
@@ -247,7 +264,13 @@ class RunRecorder:
             self._watched.add(session_id)
             self._noted.add(job_id)
             self._remember_hold(job_id, holding)
-        self._queue.put(("start", job_id, session_id, prompt, int(started_ms), policy or {}))
+        self._queue.put((
+            "start", job_id, session_id, prompt, int(started_ms), policy or {}, context,
+        ))
+
+    def discard_member(self, run_id: str, session_id: str) -> None:
+        """A cancelled plan never earns more work from a late check."""
+        self._queue.put(("discard_member", run_id, session_id))
 
     def is_noted(self, job_id: str) -> bool:
         """True for an order that was noted and whose run is not on record yet."""
@@ -268,6 +291,14 @@ class RunRecorder:
     def judging(self) -> bool:
         """Every run is scanned, its evidence read and a verdict written. Always true."""
         return True
+
+    def drift(self, run_id: str) -> dict[str, Any] | None:
+        """Current alert, if the delegated worker is still on the same turn."""
+        from .live_watch import latest
+        from .senior_contracts import notice
+
+        alert = latest(self._service, run_id)
+        return notice(alert) if alert else None
 
     def _remember_hold(self, job_id: str, holding: bool) -> None:
         """Keep whether ``job_id`` holds (caller holds ``_watched_lock``)."""
@@ -310,6 +341,11 @@ class RunRecorder:
         self._queue.put(_STOP)
         self._thread.join(timeout=5)
         self._thread = None
+        if self._workers is not None:
+            self._workers.shutdown(wait=False, cancel_futures=True)
+            self._workers = None
+        for run in self._runs_open():
+            self._release(run.run_id)
 
     def _drain(self) -> None:
         while True:
@@ -362,6 +398,12 @@ class RunRecorder:
                 self._start_run(*item[1:])
             elif item[0] == "event":
                 self._apply(item[1], item[2])
+            elif item[0] == "discard_member":
+                run = self._open.get(item[2])
+                if run and run.run_id == item[1]:
+                    self._finish(run, driver.SUPERSEDED, "the plan was stopped")
+            elif item[0] == "result":
+                self._worker_result(*item[1:])
             elif item[0] == "resume":
                 self._resume()
         except Exception:  # noqa: BLE001 - the record is best effort, never the turn's problem
@@ -386,16 +428,22 @@ class RunRecorder:
     def _start_run(
         self, job_id: str, session_id: str, prompt: str, started_ms: int,
         policy: dict[str, Any] | None = None,
+        context: RunContext | None = None,
     ) -> None:
         try:
-            self._bind(job_id, session_id, prompt, started_ms, policy or {})
+            self._bind(job_id, session_id, prompt, started_ms, policy or {}, context)
+        except Exception:  # broad-except: unwind ownership on any failed binding, then propagate
+            self._release(job_id)
+            if context and context.plan:
+                context.plan.complete(None)
+            raise
         finally:
             with self._watched_lock:
                 self._noted.discard(job_id)
 
     def _bind(
         self, job_id: str, session_id: str, prompt: str, started_ms: int,
-        policy: dict[str, Any],
+        policy: dict[str, Any], context: RunContext | None = None,
     ) -> None:
         earlier = self._open.get(session_id)
         # The run this order follows: the open one, or one already detached
@@ -421,18 +469,14 @@ class RunRecorder:
                 verdict=driver.SUPERSEDED, reason="the thread took a new order",
             )
         session = self._session(session_id)
-        cwd = str(getattr(session, "cwd", "") or "")
-        ref = self._describe(cwd) if cwd else repo_identity.RepoRef("", "", False)
-        # A shared checkout: what it holds now, so the run's own change can be
-        # told from what was there before (``gates.shared_area``).
-        start_tree = self._take_snapshot(cwd) if cwd and not ref.isolated else ""
+        cwd, ref, start_tree = self._baseline(session, context)
         found, main, source = domains.pre_classify(prompt)
-        job = self._job(job_id)
+        job = self._job(context.plan.job_id if context and context.plan else job_id)
         created = self.store.start_run(
             job_id,
             session_id,
             root_span_id=str(getattr(job, "root_span_id", "") or ""),
-            owner_session=str(getattr(job, "owner_session", "") or ""),
+            owner_session=_owner(job, context),
             owner_turn=str(getattr(job, "owner_turn", "") or ""),
             repo_id=ref.repo_id,
             workdir=cwd,
@@ -453,14 +497,28 @@ class RunRecorder:
         if not created:
             return  # this order is already on record (a repeated note)
         self.store.add_step(
-            job_id, 0, "bound", detail={"domains": found, "source": source}, ts_ms=started_ms
+            job_id, 0, "bound", ts_ms=started_ms,
+            detail={"domains": found, "source": source, **(context.bound() if context else {})},
         )
-        run = _Open(run_id=job_id, session_id=session_id, started_ms=started_ms)
+        run = _Open(run_id=job_id, session_id=session_id, started_ms=started_ms, context=context)
         self._open[session_id] = run
         with self._watched_lock:
             # Closing or detaching the earlier run let go of the thread.
             self._watched.add(session_id)
         self._catch_up(run)
+
+    def _baseline(
+        self, session: Any, context: RunContext | None,
+    ) -> tuple[str, repo_identity.RepoRef, str]:
+        empty = repo_identity.RepoRef("", "", False)
+        cwd = str(getattr(session, "cwd", "") or "")
+        if not cwd or getattr(session, "computer_id", False):
+            return "", empty, ""
+        if context is not None:
+            return cwd, context.repo or empty, context.start_tree
+        # Older callers that report only after delivery have no pre-send snapshot.
+        ref = self.describe_checkout(cwd)
+        return cwd, ref, "" if ref.isolated else self.snapshot(cwd)
 
     def _bind_policy(self, run: _Open, runner: str, line: str) -> None:
         """Freeze the run's policy (``rsi.bind``) once its cell is known: at its first turn."""
@@ -486,6 +544,7 @@ class RunRecorder:
         if self._open.get(run.session_id) is run:
             del self._open[run.session_id]
         self._background[run.run_id] = run
+        self._release(run.run_id)
         with self._watched_lock:
             if run.session_id not in self._open:
                 self._watched.discard(run.session_id)
@@ -591,7 +650,7 @@ class RunRecorder:
             return  # already applied by the catch-up read
         run.last_seq = max(run.last_seq, seq)
         kind = event.get("kind")
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = event["payload"] if isinstance(event.get("payload"), dict) else {}
         ts_ms = float(event.get("ts_ms") or time.time() * 1000)
         turn_id = str(payload.get("turn_id") or "")
         if kind == "turn_started":
@@ -780,7 +839,17 @@ class RunRecorder:
         if judged:
             self._tell(run)
 
+    def _release(self, run_id: str) -> None:
+        from . import live_watch, scope_guard
+
+        scope_guard.release(run_id)
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(live_watch.release, self._service, run_id)
+
     def _let_go(self, run: _Open) -> None:
+        self._release(run.run_id)
+        if run.pending is not None:
+            run.pending.cancel()
         if self._open.get(run.session_id) is run:
             del self._open[run.session_id]
         self._background.pop(run.run_id, None)
@@ -791,6 +860,10 @@ class RunRecorder:
         self._decide_at.pop(run.run_id, None)
 
     def _tell(self, run: _Open) -> None:
+        run_context.publish(
+            self._service, self._loop, self.store, run.run_id, sent=False,
+            plan=run.context.plan if run.context else None,
+        )
         for listener in list(self._verdict_listeners):
             try:
                 listener(run.run_id, run.session_id)
@@ -801,9 +874,12 @@ class RunRecorder:
 
     def _output_ended(self, run: _Open, payload: dict[str, Any], ts_ms: float) -> None:
         """A turn of a run ended: record it, check what it left, decide."""
+        from .handoff_summary import reported_outcome
+
         row = self.store.get(run.run_id) or {}
         tokens_in, tokens_out, tokens_cached = _usage(payload)
-        changed = self._changed_files(run)
+        events = self._output_events(run.session_id)
+        changed = self._changed_files(run, events)
         status = str(payload.get("status") or "")
         self.store.update_run(
             run.run_id,
@@ -827,6 +903,7 @@ class RunRecorder:
             detail={
                 "status": status, "error": str(payload.get("error") or "")[:400],
                 "changed_files": len(changed),
+                **reported_outcome(events, run.turn_id),
                 # This turn's own share, so a replay can cut the run at any output.
                 "tokens_out": tokens_out,
                 "cost_usd": _float(payload.get("cost_usd")),
@@ -836,7 +913,7 @@ class RunRecorder:
         )
         run.checking = True
         if status == "done":
-            self._check_output(run)
+            self._check_output(run, events)
         self._decide(run.run_id)
 
     def _decide(self, run_id: str, now_ms: int | None = None) -> None:
@@ -847,8 +924,12 @@ class RunRecorder:
         run = self._open.get(str(row["session_id"]))
         if run is None or run.run_id != run_id:
             run = self._background.get(run_id)
-        if run is None:
+        if run is None or run.pending is not None:
             return
+        self._judge(run, row, now_ms)
+
+    def _judge(self, run: _Open, row: dict[str, Any], now_ms: int | None) -> None:
+        run_id = run.run_id
         # A detached run's thread moved on: no order goes into it any more.
         moved_on = run_id in self._background
         holding = holds_policy(row.get("policy_json")) and not moved_on
@@ -866,30 +947,37 @@ class RunRecorder:
         def is_scan(step: dict[str, Any]) -> bool:
             return step.get("step") == "gates"
 
-        before = detail_of(is_scan, output - 1) if output else None
+        finished = detail_of(lambda step: step.get("step") == "turn_finished", output)
+        before = detail_of(is_scan, output - 1)
         scan = detail_of(is_scan, output) or {}
+        local = detail_of(lambda step: step.get("step") == "local_checks", output)
+        found = detail_of(evidence.is_step, output)
         reviewed = detail_of(lambda step: step.get("step") == "review", output)
-        started = any(
-            step.get("step") == "review_intent" and int(step.get("iteration") or 0) == output
-            for step in steps
-        )
-        if reviewed is None and started:
+        started = detail_of(lambda step: step.get("step") == "review_intent", output)
+        if reviewed is None and started is not None:
             # Started and never answered (the app stopped meanwhile): no second call.
             reviewed = {"verdict": review.NONE, "reason": "the review did not finish"}
         trigger = ""
         if self._review_mode == "triggered":
-            trigger = review.trigger(run_id, output, scan, list(scan.get("paths") or []))
+            trigger = review.trigger(
+                run_id, output, scan, list(scan.get("paths") or []),
+                decisions=run.context.decisions if run.context else (),
+            )
         spent = review.budget(
             root_reviews=self.store.root_reviews(str(row.get("root_span_id") or "")),
             day_reviews=self.store.reviews_since(review.day_window(now)),
         ) if trigger else ""
+        if row.get("boot_id") != self._boot_id:
+            spent = "the app restarted since the run began"
+
         def decided(review_trigger: str) -> driver.Decision:
             return driver.decide(
                 row,
-                detail_of(is_scan, output),
-                detail_of(evidence.is_step, output),
+                scan,
+                found,
+                local_checks=(local or {}).get("checks"),
                 now_ms=now,
-                said=self._said(run.session_id),
+                said=_result_line(finished),
                 root_follow_ups=self.store.root_follow_ups(str(row.get("root_span_id") or "")),
                 same_boot=str(row.get("boot_id") or "") == self._boot_id,
                 previous_tree=str((before or {}).get("tree_id") or ""),
@@ -900,6 +988,8 @@ class RunRecorder:
             )
 
         decision = decided(trigger)
+        if local is None and not moved_on and self._local_check(run, scan, found, decision, now):
+            return
         if decision.action == driver.REVIEW and not holding:
             # A review is a model call made to steer the run; this run is not
             # steered. Judged as if no review were due.
@@ -907,7 +997,23 @@ class RunRecorder:
                 run, output, "review_withheld", {"trigger": decision.reason}, now, why_not
             )
             decision = decided("")
+        self._act(run, row, scan, decision, holding, why_not, now)
+
+    def _act(
+        self, run: _Open, row: dict[str, Any], scan: dict[str, Any], decision: driver.Decision,
+        holding: bool, why_not: str, now: int,
+    ) -> None:
+        run_id, output = run.run_id, run.iteration
         self.store.update_run(run_id, heartbeat_ms=now)
+        if reason := decision.detail.get("review_skipped"):
+            restarted = row.get("boot_id") != self._boot_id
+            self.store.add_step(
+                run_id, output, "review_skipped", status=review.NONE,
+                detail={
+                    "reason": reason,
+                    "reason_code": "review_restart" if restarted else "review_limit",
+                }, ts_ms=now,
+            )
         if decision.action == driver.FOLLOW_UP and not holding:
             self._withheld(
                 run, output, "follow_up_withheld",
@@ -948,21 +1054,12 @@ class RunRecorder:
             detail={**detail, "why": why}, ts_ms=now,
         )
 
-    def _said(self, session_id: str) -> str:
-        from dodaios.society.coding_threads import last_turn
-
-        try:
-            return str(last_turn(self._events(session_id))[1] or "")
-        except Exception:  # noqa: BLE001 - without the closing line the checks still decide
-            log.debug("run recorder: last answer of %s unreadable", session_id, exc_info=True)
-            return ""
-
     def _follow_up(
         self, run: _Open, row: dict[str, Any], decision: driver.Decision, now: int
     ) -> None:
         """Send one follow-up order, exactly once: the intent is on record before it goes."""
         output = int(row.get("iteration") or 0)
-        self.store.add_step(
+        fresh = self.store.add_step(
             run.run_id, output, "follow_up_intent", status=decision.template,
             detail={
                 "prompt": decision.prompt, "signature": decision.signature,
@@ -970,9 +1067,17 @@ class RunRecorder:
             },
             ts_ms=now,
         )
+        if not fresh:
+            self._finish(run, driver.FAILED, "a follow-up was already attempted", now_ms=now)
+            return
+        # Reserve the request's budget before dispatch. A timeout can mean
+        # the order arrived, so release the slot only on a definite refusal.
+        prior = int(row.get("follow_ups") or 0)
+        self.store.update_run(run.run_id, follow_ups=prior + 1)
         try:
             turn_id = self._send_follow_up(run.session_id, decision.prompt, run.run_id, output)
         except send.Refused as exc:  # the thread is not the agent's: the run ends, said why
+            self.store.update_run(run.run_id, follow_ups=prior)
             self._finish(
                 run, driver.FAILED,
                 f"{decision.reason}; no follow-up order was sent because {exc}", now_ms=now,
@@ -992,7 +1097,6 @@ class RunRecorder:
             run.run_id,
             state=RUNNING,
             iteration=output + 1,
-            follow_ups=int(row.get("follow_ups") or 0) + 1,
             signatures_json=json.dumps([*seen, decision.signature]),
             evidence_due_ms=None,
             heartbeat_ms=now,
@@ -1004,17 +1108,84 @@ class RunRecorder:
         self._due.pop(run.run_id, None)
         self._decide_at.pop(run.run_id, None)
         run.iteration, run.turn_id, run.expect_turn, run.checking = output + 1, "", turn_id, False
+        run_context.publish(
+            self._service, self._loop, self.store, run.run_id, sent=True,
+            plan=run.context.plan if run.context else None,
+        )
+
+    def _work(
+        self, run: _Open, step: str, work: Callable[[], dict[str, Any]],
+    ) -> None:
+        """Never hold another run's events behind a test suite or model call."""
+        if self._workers is None:
+            self._workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="verify-output")
+        self._decide_at.pop(run.run_id, None)
+        run.pending = self._workers.submit(work)
+        run.pending.add_done_callback(
+            lambda future: self._queue.put(("result", run, step, future))
+        )
+
+    def _worker_result(self, run: _Open, step: str, future: Future[dict[str, Any]]) -> None:
+        if run.pending is not future or not run.checking:
+            return
+        run.pending = None
+        row = self.store.get(run.run_id)
+        if not row or row["state"] != CHECKING or row["iteration"] != run.iteration:
+            return  # the person or a later order took over while the worker was busy
+        try:
+            detail = future.result()
+        except Exception as exc:  # broad-except: workers must report all failures to the driver
+            log.warning("run recorder: %s failed", step, exc_info=True)
+            reason = f"{step} unavailable ({type(exc).__name__})"
+            detail = {"verdict": review.NONE, "reason": reason}
+            if step == "local_checks":
+                detail = {"checks": [{"command": "", "exit_code": None, "duration_ms": 0,
+                                      "status": "error", "reason": reason}]}
+        self.store.add_step(
+            run.run_id, run.iteration, step, turn_id=run.turn_id,
+            status=str(detail.get("verdict") or "recorded"), detail=detail,
+            ts_ms=int(self._clock() * 1000),
+        )
+        self._decide(run.run_id)
+
+    def _local_check(
+        self, run: _Open, scan: dict[str, Any], found: dict[str, Any] | None,
+        decision: driver.Decision, now: int,
+    ) -> bool:
+        from . import local_evidence
+
+        context = run.context
+        if not context or not local_evidence.eligible(context, scan, found, decision):
+            return False
+        tree = str(scan["tree_id"])
+        self.store.update_run(run.run_id, heartbeat_ms=now)
+        self._work(
+            run, "local_checks", lambda: local_evidence.measure(context, tree, self.snapshot)
+        )
+        return True
 
     def _review(
         self, run: _Open, row: dict[str, Any], scan: dict[str, Any], decision: driver.Decision,
         now: int,
     ) -> None:
-        """One model's review of the newest output, then the decision again."""
+        """Reserve the review budget before dispatch, once per output."""
         output = int(row.get("iteration") or 0)
         self.store.add_step(
             run.run_id, output, "review_intent", status="triggered",
             detail={"trigger": decision.reason}, ts_ms=now,
         )
+        if self._review_call is None:
+            results = run_context.review_checks(self.store.steps(run.run_id), output)
+            context = run.context or RunContext("", "")
+
+            def call() -> dict[str, Any]:
+                return {
+                    **self._review_via_service(row, scan, context, results),
+                    "trigger": decision.reason,
+                }
+
+            self._work(run, "review", call)
+            return
         try:
             found = self._review_call(row, scan)
         except Exception as exc:  # noqa: BLE001 - a review that failed proves nothing
@@ -1026,36 +1197,50 @@ class RunRecorder:
         )
         self._decide(run.run_id)
 
-    def _review_via_service(self, row: dict[str, Any], scan: dict[str, Any]) -> dict[str, Any]:
-        """Run the review on the chat service's loop, from the writer thread."""
+    def _review_via_service(
+        self, row: dict[str, Any], scan: dict[str, Any], context: RunContext,
+        results: dict[str, Any],
+    ) -> dict[str, Any]:
         loop = self._loop
         if loop is None or loop.is_closed():
             return {"verdict": review.NONE, "reason": "no model could be reached for a review"}
-
-        async def job() -> dict[str, Any]:
-            seat = await asyncio.to_thread(
-                review.pick_seat, str(row.get("provider") or ""), paid=self._review_paid
-            )
-            diff = await asyncio.to_thread(gates_diff, scan)
-            found = await review.run(
-                seat, brief=str(row.get("brief_text") or ""), diff=diff,
-                findings=list(scan.get("findings") or []),
-            )
-            return found.to_detail()
-
-        reviewing = asyncio.run_coroutine_threadsafe(job(), loop)
-        return reviewing.result(timeout=review.REVIEW_TIMEOUT_S + _SEND_TIMEOUT_S)
+        seat = review.pick_seat(
+            str(row.get("provider") or ""), paid=self._review_paid,
+            worker_model=str(row.get("model_requested") or row.get("model_resolved") or ""),
+        )
+        diff = gates_diff(scan) if seat is not None else ""
+        checking = review.run(
+            seat, brief=str(row.get("brief_text") or ""), diff=diff,
+            findings=list(scan.get("findings") or []), intent=context.intent,
+            decisions=context.decisions, done_when=context.done_when, checks=results,
+            truncated=bool(scan.get("truncated")),
+        )
+        reviewing = asyncio.run_coroutine_threadsafe(checking, loop)
+        try:
+            return reviewing.result(timeout=review.REVIEW_TIMEOUT_S + _SEND_TIMEOUT_S).to_detail()
+        except TimeoutError:
+            reviewing.cancel()
+            raise
 
     def _send_via_service(self, session_id: str, prompt: str, run_id: str, output: int) -> str:
         """Hand the order to the chat service on its own loop, from the writer thread."""
         loop = self._loop
         if loop is None or loop.is_closed():
             raise send.Refused("the chat service cannot be reached")
+        run = self._open.get(session_id)
+        if run is None or run.run_id != run_id:
+            raise send.Refused(_MOVED_ON)
         sending = asyncio.run_coroutine_threadsafe(
-            send.follow_up(self._service, session_id, prompt, run_id=run_id, iteration=output),
-            loop,
+            send.follow_up(
+                self._service, session_id, prompt, run_id=run_id, iteration=output,
+                expected_turn=run.turn_id, context=run.context,
+            ), loop,
         )
-        return sending.result(timeout=_SEND_TIMEOUT_S)
+        try:
+            return sending.result(timeout=_SEND_TIMEOUT_S)
+        except TimeoutError:
+            sending.cancel()
+            raise
 
     def _finish(
         self, run: _Open, verdict: str, reason: str, *, now_ms: int | None = None
@@ -1189,7 +1374,7 @@ class RunRecorder:
             at = int(event.get("ts_ms") or 0)
             if at <= since or (until is not None and at >= until):
                 continue
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payload = event["payload"] if isinstance(event.get("payload"), dict) else {}
             if event.get("kind") != "user_message" or payload.get("author") or payload.get(
                 "steered"
             ):
@@ -1218,7 +1403,7 @@ class RunRecorder:
                 # Whoever waits for the run sees that its check is alive.
                 self.store.update_run(run.run_id, heartbeat_ms=now)
 
-    def _take_snapshot(self, folder: str) -> str:
+    def snapshot(self, folder: str) -> str:
         """The tree id of ``folder`` as it is now, or ``""``. Never raises."""
         try:
             if self._snapshot is None:
@@ -1230,14 +1415,14 @@ class RunRecorder:
             log.warning("run recorder: no snapshot of %s", folder, exc_info=True)
             return ""
 
-    def _neighbours(self, row: dict[str, Any]) -> dict[str, list[str]]:
+    def _neighbours(self, row: dict[str, Any]) -> dict[str, Iterable[str]]:
         """Files each other run open in the same shared checkout meanwhile touched."""
         from . import gates
 
         if row.get("isolated") or not row.get("start_tree"):
             return {}
         now = int(self._clock() * 1000)
-        out: dict[str, list[str]] = {}
+        out: dict[str, Iterable[str]] = {}
         for other in self.store.neighbours(
             str(row["run_id"]), str(row.get("workdir") or ""),
             int(row.get("started_ms") or 0), int(row.get("ended_ms") or now),
@@ -1255,13 +1440,19 @@ class RunRecorder:
             out[str(other["run_id"])] = touched
         return out
 
-    def _check_output(self, run: _Open) -> None:
+    def _output_events(self, session_id: str) -> list[dict[str, Any]]:
+        try:
+            return self._events(session_id)
+        except Exception:  # noqa: BLE001 - a missing event log does not erase the finished turn
+            log.warning("run recorder: events of %s unavailable", session_id, exc_info=True)
+            return []
+
+    def _check_output(self, run: _Open, events: list[dict[str, Any]]) -> None:
         """Scan what the ended output left behind, and read its first evidence."""
         from . import gates, self_checks
 
         try:
             row = self.store.get(run.run_id) or {}
-            events = self._events(run.session_id)
             result = gates.check_run(
                 row, events, snapshot=self._snapshot,
                 reported=gates.written_paths(events, run.started_ms),
@@ -1282,7 +1473,11 @@ class RunRecorder:
             return
         try:
             # What the agent's own checks said: read from its record, never run here.
-            own = self_checks.read(events, run.started_ms)
+            own = self_checks.read(
+                (event for event in events
+                 if (event.get("payload") or {}).get("turn_id") == run.turn_id),
+                run.started_ms,
+            )
             self.store.add_step(
                 run.run_id, run.iteration, "self_checks", turn_id=run.turn_id,
                 status="passed" if own["passed"] else "not_passed", detail=own,
@@ -1364,11 +1559,15 @@ class RunRecorder:
             ts_ms=now,
         )
 
-    def _changed_files(self, run: _Open) -> list[str]:
+    def _changed_files(
+        self, run: _Open, events: list[dict[str, Any]] | None = None,
+    ) -> list[str]:
         from dodaios.society.coding_threads import changed_files
 
         try:
-            return changed_files(self._events(run.session_id), run.turn_id)
+            return changed_files(
+                self._events(run.session_id) if events is None else events, run.turn_id,
+            )
         except Exception:  # noqa: BLE001 - the domain after the fact is a nicety
             log.debug("run recorder: changed files of %s unreadable", run.run_id, exc_info=True)
             return []
@@ -1457,26 +1656,28 @@ def note_submission(
     prompt: str,
     started_ms: int,
     policy: dict[str, Any] | None = None,
-) -> None:
+    context: RunContext | None = None,
+) -> bool:
     """Tell the recorder a thread took an order. A no-op while recording is off."""
     current = _recorder
     if current is None:
-        return
+        return False
     try:
         current.note_submission(
             job_id=job_id, session_id=session_id, prompt=prompt, started_ms=started_ms,
-            policy=policy,
+            policy=policy, context=context,
         )
+        return True
     except Exception:  # noqa: BLE001 - recording must never fail the hand-off
         log.warning("run recorder: order %s not noted", job_id, exc_info=True)
+        return False
 
 
 def _install_workdirs(store: VerificationStore, service: Any, section: Any) -> None:
     """Serve thread folders: restore worktrees put away earlier, make new ones on request.
 
-    New worktrees are made only with ``[rsi] worktree_per_run = true`` (off by
-    default). A worktree made earlier and put away is restored for its thread
-    either way.
+    Parallel orders may get separate checkouts even when worktree_per_run
+    is off. A thread returns to its worktree after it was put away.
     """
     from . import workdir
 
@@ -1513,8 +1714,7 @@ def _install_policies(
 ) -> None:
     """Bind runs to the stored coding policies, and let the trainer change them.
 
-    Without the policy store every run is bound to the factory policy, which
-    does not hold: the chat runs as before.
+    Without the policy store every new run is bound to the factory policy.
     """
     try:
         from dodaios.rsi import bind
@@ -1542,7 +1742,7 @@ def install(
 
     ``[rsi] enabled`` and ``[rsi] verify`` are not read any more (an old config
     that sets them still loads). Whether a run is held is its coding policy's
-    question (``Policy.hold``); the factory policy does not hold. Returns the
+    question (``Policy.hold``). New runs hold by default. Returns the
     recorder, or ``None`` when it could not start: the chat then runs as
     without it.
     """
@@ -1555,6 +1755,7 @@ def install(
             store, service, boot_id=BOOT_ID,
             review_mode=str(getattr(section, "review", "off") or "off"),
             review_paid=bool(getattr(section, "review_paid", False)),
+            local_check_repos=tuple(getattr(section, "local_check_repos", ()) or ()),
         )
     except Exception:  # noqa: BLE001 - a recorder that cannot start leaves the chat as it was
         log.warning("run recorder: not started", exc_info=True)
