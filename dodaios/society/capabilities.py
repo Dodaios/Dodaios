@@ -113,7 +113,6 @@ _CORE_TOOLS: Final[frozenset[str]] = frozenset(
         "remember",
         "whoami",
         "run-skill",
-        "list-skills",
         "inspect-pointer",
         "open-app",
         "type-text",
