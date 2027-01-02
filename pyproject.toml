@@ -152,10 +152,8 @@ dependencies = [
     # extras group per the cloud-first doctrine (docs/os-parity.md). The base install must
     # boot on a headless Linux VPS without them.
     "psutil>=6.1",
-    # Floor 13.0.0: the October 2026 Pillow decoder advisory batch (41 OSV /
-    # Dependabot alerts) affects every release through 12.3.0 and is fixed in
-    # 13.0.0. Never resolve lower (Dependabot Pillow alerts).
-    "pillow>=13.0.0",
+    # Pillow 13.1.0 fixes the ImageMath crash (CVE-2026-137940).
+    "pillow>=13.1.0",
     # Ceiling <1.46: opentelemetry-api 1.46.0 made every get_logger() parameter
     # after `name` keyword-only, breaking fastapi 0.165.1's native ASGI
     # telemetry middleware (_logs.get_logger("fastapi", __version__, provider,

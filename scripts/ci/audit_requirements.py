@@ -32,7 +32,7 @@ LOCK = "requirements.txt"
 EXCEPTIONS = "osv-scanner.toml"
 PRODUCT = ("dodaios", "install", "packaging", "sdk")
 #: Accepted because nothing calls the vulnerable code: advisory -> its name.
-MUST_STAY_UNUSED = {"CVE-2026-137940": "ImageMath"}
+MUST_STAY_UNUSED: dict[str, str] = {}
 
 
 def accepted_until(root: Path = ROOT) -> dict[str, datetime.date]:

@@ -227,7 +227,7 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
-    "pypi:pillow@13.0.0": {
+    "pypi:pillow@13.1.0": {
       "declared": "MIT-CMU",
       "reasons": [
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
