@@ -14,6 +14,16 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _SHA = "1" * 40
 _FAKES = r"""
+uname() { printf '%s\n' "$PLATFORM"; }
+mkdir() { :; }
+hdiutil() { printf 'hdiutil %s\n' "$*" >> "$TRACE_FILE"; }
+function dist/installers/Dodaios-Linux-x86_64.AppImage {
+  printf 'AppImage %s\n' "$*" >> "$TRACE_FILE"
+}
+bash() {
+  test "$1" = scripts/ci/smoke_desktop_package.sh
+  source ./smoke.sh "$2"
+}
 git() {
   printf 'git %s\n' "$*" >> "$TRACE_FILE"
   case "$1" in
@@ -26,6 +36,7 @@ git() {
         *--quiet*) return "$BUNDLE_DIFF_EXIT" ;;
         *--name-only*) printf "$STAGED_PATHS" ;;
       esac ;;
+    write-tree) printf '%s\n' "$FAKE_TREE" ;;
     show-ref) return "$TAG_EXISTS" ;;
     show) printf '[project]\n' ;;
     checkout) : > checked-out ;;
@@ -127,6 +138,8 @@ def _exercise(
             "LAND_EXIT": "0",
             "ADMIT_EXIT": "0",
             "ANCESTOR_EXIT": "0",
+            "TREE": "a" * 40,
+            "FAKE_TREE": "a" * 40,
             "FAKE_SHA": _SHA,
             "RESUME_SHA": _SHA,
             "BASE_VERSION": "1.2.3",
@@ -196,15 +209,15 @@ _DISPATCH = "Dispatch the publishing workflows on the tag"
 _PUBLISHERS = "python scripts/ci/release_assets.py dispatch --repo example/project --tag v1.2.3"
 
 
-def _release_cut_jobs() -> dict:
+def _workflow_jobs(filename: str = "release-cut.yml") -> dict:
     root = Path(__file__).resolve().parents[3]
-    workflow = yaml.safe_load((root / ".github/workflows/release-cut.yml").read_text("utf-8"))
+    workflow = yaml.safe_load((root / ".github/workflows" / filename).read_text("utf-8"))
     return workflow["jobs"]
 
 
 def test_a_tag_that_does_not_get_published_is_reported():
     # v3.1.0, v4.0.0 and v4.1.0 stayed drafts behind a pushed tag, unnoticed (#522).
-    jobs = _release_cut_jobs()
+    jobs = _workflow_jobs()
     assert jobs["tag"]["outputs"]["tagged"] == "${{ steps.tag.outcome == 'success' }}"
     stranded = jobs["stranded"]
     assert stranded["needs"] == ["cut", "tag", "publish"]
@@ -373,14 +386,14 @@ def test_resume_names_the_version_commit_when_given_a_later_one(tmp_path):
 
 
 _TAG = "Tag the admitted release"
-_ADD = "git add -f -A -- dodaios/ui/web/dist"
+_ADD = "git add --chmod=-x -f -A -- dodaios/ui/web/dist"
 _COMMIT = "git commit -q -m chore(release): frontend bundle for v1.2.3"
 
 
 def test_tag_carries_a_bundle_commit_on_the_admitted_commit(tmp_path):
     result, commands = _exercise(
         tmp_path,
-        [_TAG],
+        ["Prepare the candidate tree", _TAG],
         job_id="tag",
         BUNDLE_DIFF_EXIT="1",
         STAGED_PATHS="dodaios/ui/web/dist/index.html\\n",
@@ -422,5 +435,100 @@ def test_bundle_job_builds_without_secrets():
     assert bundle["permissions"] == {"contents": "read"}
     assert "environment" not in bundle
     assert "secrets." not in yaml.safe_dump(bundle)
-    assert jobs["tag"]["needs"] == ["cut", "bundle"]
+    assert jobs["tag"]["needs"] == ["cut", "bundle", "installers"]
     assert "npm" not in yaml.safe_dump(jobs["tag"])
+
+
+def test_tag_refuses_a_different_tree(tmp_path):
+    result, commands = _exercise(tmp_path, [_TAG], FAKE_TREE="b" * 40)
+    assert result.returncode != 0
+    assert "Candidate tree changed" in result.stdout
+    assert not any(command.startswith(("git tag ", "git push ")) for command in commands)
+
+
+def test_every_desktop_target_checks_the_same_candidate_before_tagging():
+    jobs = _workflow_jobs()
+    candidate = jobs["installers"]
+    assert candidate["needs"] == ["cut", "bundle"]
+    assert candidate["permissions"] == {"contents": "read"}
+    assert "environment" not in candidate and "secrets." not in yaml.safe_dump(candidate)
+    assert "if" not in jobs["tag"] and "if" not in candidate
+    assert not candidate.get("continue-on-error")
+    publishers = _workflow_jobs("desktop-installers.yml")
+    assert candidate["strategy"]["matrix"]["include"] == [
+        {"runner": publishers["windows"]["runs-on"], "arch": "x64"},
+        {"runner": publishers["linux"]["runs-on"], "arch": "x86_64"},
+        *publishers["macos"]["strategy"]["matrix"]["include"],
+    ]
+    for job in (candidate, jobs["tag"]):
+        steps = job["steps"]
+        downloads = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
+        assert len(downloads) == 1
+        assert downloads[0]["with"]["artifact-ids"] == "${{ needs.bundle.outputs.artifact }}"
+        assert downloads[0]["with"]["path"] == "dodaios/ui/web/dist"
+    runs = "\n".join(step.get("run", "") for step in candidate["steps"])
+    for script in ("windows/build.ps1", "linux/build.sh", "macos/build.sh"):
+        assert "packaging/" + script in runs
+    assert runs.index("git write-tree") < runs.index("install_locked.py")
+    assert "run_setup(" in runs and "check_frozen_browser.py" in runs
+    assert "smoke_desktop_package.sh" in runs
+
+
+@pytest.mark.parametrize(
+    "platform,arch", [("Linux", "x86_64"), ("Darwin", "arm64"), ("Darwin", "x64")]
+)
+@pytest.mark.parametrize("exit_code", ["0", "1"])
+def test_packaged_probe_propagates_failure_and_unmounts(tmp_path, platform, arch, exit_code):
+    root = Path(__file__).resolve().parents[3]
+    shutil.copyfile(root / "scripts/ci/smoke_desktop_package.sh", tmp_path / "smoke.sh")
+    result, commands = _exercise(
+        tmp_path, ["Boot the packaged app twice"], job_id="installers",
+        PLATFORM=platform, ARCH=arch, ADMIT_EXIT=exit_code,
+    )
+    assert result.returncode == int(exit_code), result.stderr
+    if platform == "Darwin":
+        assert commands[0].startswith(f"hdiutil attach dist/installers/Dodaios-macOS-{arch}.dmg ")
+        assert commands[-1] == "hdiutil detach ./jarvis-browser-dmg"
+        executable = "./jarvis-browser-dmg/Dodaios.app/Contents/MacOS/DodaiosApp"
+    else:
+        assert commands[0] == "AppImage --appimage-extract"
+        executable = "squashfs-root/AppRun"
+    assert commands[1] == (
+        f"python scripts/ci/check_frozen_browser.py --executable {executable} "
+        "--output frozen-browser-proof"
+    )
+
+
+@pytest.mark.parametrize("job", ["bundle", "installers", "tag"])
+@pytest.mark.parametrize(
+    "overrides,allowed",
+    [
+        ({}, True),
+        ({"SHA": "refs/heads/main"}, False),
+        ({"SHA": "-b unsafe"}, False),
+        ({"ANCESTOR_EXIT": "1"}, False),
+        ({"FAKE_SHA": "2" * 40}, False),
+    ],
+)
+def test_release_jobs_only_run_the_admitted_commit_from_main(tmp_path, job, overrides, allowed):
+    checkout, select = _workflow_jobs()[job]["steps"][:2]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {
+        "ref": "refs/heads/main",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
+    assert select["env"]["SHA"] == "${{ needs.cut.outputs.sha }}"
+    assert select["shell"] == "bash"
+    result, commands = _exercise(tmp_path, [select["name"]], job_id=job, **overrides)
+    assert (result.returncode == 0) is allowed, result.stderr
+    if "SHA" in overrides:
+        assert not commands
+    elif "ANCESTOR_EXIT" in overrides:
+        assert commands == [f"git merge-base --is-ancestor {_SHA} HEAD"]
+    else:
+        assert commands == [
+            f"git merge-base --is-ancestor {_SHA} HEAD",
+            f"git checkout --quiet --detach {_SHA}",
+            "git rev-parse HEAD",
+        ]
