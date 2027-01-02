@@ -41,7 +41,11 @@ that follows what is happening.
 | `act` | make changes that stay inside `limits`; anything outside them is prepared and asked |
 
 Raising the level or changing `limits` needs the owner. Lowering the level, pausing and
-changing the pace or the wording do not.
+changing the pace or the wording do not. Work nobody watches changes neither the wording nor
+the notes of a task at the level `act`, except the task's own run, and work an event from
+outside or somebody else's words started does so for no task: what a mail says would otherwise
+be the next run's order. A proposal is not changed at all without the owner: they accept what
+its card shows, the goal and the way to it in full.
 
 ## What a run does
 
@@ -69,12 +73,15 @@ the owner has one, gets a section on what the standing tasks did since the last 
 - The level is not only wording. A `watch` or `prepare` run gets a chat in the `ask`
   permission mode. An `act` run gets at most the mode of the chat the task was accepted in,
   and less when that chat has been narrowed since. A task the owner writes by hand on the
-  profile page gets what an ordinary lead routine gets.
+  profile page runs in the app's own mode, read again at each run, like an ordinary lead routine.
 - Nobody watches a run's chat, so an approval card raised there is answered at once instead
-  of being left open. A call that only looks is let through: reading a file, searching,
-  fetching a page, and every read of Dodaios' own tools and connected accounts. A level above
-  `watch` may also write files inside the run's own folder (a draft, a table). Everything else
-  is refused with the reason; the run then prepares the step and asks the owner in its report.
+  of being left open. A call that only looks is let through: reading a file inside the run's
+  own folder, searching, and every read of Dodaios' own tools and connected accounts. A level
+  above `watch` may also write files inside the run's own folder (a draft, a table), but never
+  under a dot name (`.git`, `.claude`, `.mcp.json`), where a later program finds what it
+  runs. At the level `act` a coding CLI's own question about one of Dodaios' tools passes too:
+  that tool's gate then judges the call, as in an ordinary routine. Everything else is refused
+  with the reason; the run then prepares the step and asks the owner in its report.
 - A tool the app cannot tell to be read-only (a shell command, a tool of an MCP server the
   owner added to their coding CLI) is refused in a `watch` or `prepare` run. The owner's
   standing rules on the Trust page still apply, so a call they allow there runs; otherwise
@@ -82,7 +89,11 @@ the owner has one, gets a section on what the standing tasks did since the last 
 - The run's own report (`standing_task` with `action: "report"`) never needs a card, on a
   brain seat or a CLI seat.
 - Risk tiers, approvals, the reversibility rule for unattended work and the owner's stop holds
-  apply to every call of a run, as for any routine.
+  apply to every call of a run, as for any routine. The level `act` with its limits is the
+  owner's word that such a run may make changes, and one that runs in Bypass (accepted in a
+  Bypass chat, or written by hand while the app is in Bypass) asks nothing, deleting for good,
+  credentials, money and a first message to someone new included. `watch` and `prepare` stay
+  limits there.
 - A run whose model cannot ask for an approval in a background chat does not start when its
   level requires asking. It is logged as `failed` with that reason.
 - What the code does not enforce: the difference between `watch` and `prepare` (both run in
@@ -172,6 +183,9 @@ All under `/api/agent-chat/lead/standing`.
 | `GET /{id}` | `{task, runs}`; `?runs=N` (default 20, at most 100) |
 | `PATCH /{id}` | changes the fields that are sent |
 | `POST /{id}/{action}` | `accept`, `decline`, `pause`, `resume`, `end` or `run` |
+
+What is sent here counts as the owner's click, so the three routes that change something are
+not app actions: a search for one points the assistant to its tool.
 
 A refusal keeps the service's sentence as `detail`: unknown id 404, invalid input 422, a state
 or limit conflict 409, the scheduler not running 503.

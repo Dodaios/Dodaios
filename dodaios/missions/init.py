@@ -32,6 +32,7 @@ from typing import Any
 # A lazy import via the TYPE_CHECKING pattern would be preferred, but EventBus is
 # lightweight and already imported everywhere in the project.
 from dodaios.core.bus import EventBus as _SpeechEventBus
+from dodaios.core.events import KillRequested
 
 from .budget import BudgetTracker
 from .capacity import (
@@ -312,9 +313,14 @@ def _assemble_worker_mcp_servers(  # noqa: ANN201
                 logger.warning("missions: mcp.json read failed (%s)", exc)
                 mcp_json_servers = {}
         try:
+            from dodaios.mcp.agents.export import is_own_entry
             from dodaios.mcp.claude_export import mcp_json_to_claude_servers
 
-            extra = mcp_json_to_claude_servers(mcp_json_servers)
+            # Never the app's own agents surface: through it a worker could start
+            # agents and answer approvals (ADR-0025).
+            extra = mcp_json_to_claude_servers(
+                {k: v for k, v in (mcp_json_servers or {}).items() if not is_own_entry(v)}
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("missions: mcp.json -> claude config failed (%s)", exc)
             extra = {}
@@ -614,18 +620,24 @@ def _positive_subscription_login() -> bool:
     subscription login (never a classic key) or codex over the ChatGPT login.
 
     Offline: file reads and the process-cached CLI login probes. A merely
-    installed CLI is not a login.
+    installed CLI is not a login. A login that works is remembered, so an
+    install stays a subscription install once it expires.
     """
+    from dodaios.brain.background_policy import note_connected
     from dodaios.missions.workers.claude_direct_worker import _resolve_claude_binary
 
     try:
         if _resolve_claude_binary() is not None and _claude_subscription_login_state() is True:
+            note_connected("claude-cli")
             return True
     except Exception:  # broad-except: an unreadable probe is "no positive login", logged
         logger.debug("missions: claude subscription login probe failed", exc_info=True)
     from dodaios.missions.workers.codex_direct_worker import _codex_oauth_available
 
-    return bool(_codex_oauth_available())
+    if not _codex_oauth_available():
+        return False
+    note_connected("codex")
+    return True
 
 
 def install_is_pinned() -> bool:
@@ -1127,6 +1139,17 @@ def _resolve_codex_dead_login_worker(
     if cross is not None:
         return cross
     return ClaudeDirectWorker(capability_inventory=inventory)
+
+
+def _end_missions_on_stop(bus: _SpeechEventBus | None, controller: Controller) -> None:
+    """The emergency stop, which "stop everything" fires too, ends running missions."""
+    if bus is None:
+        return
+
+    async def _on_kill(_event: KillRequested) -> None:
+        await controller.cancel_all_running(reason="owner_stop")
+
+    bus.subscribe(KillRequested, _on_kill)
 
 
 async def bootstrap_missions(
@@ -1668,10 +1691,10 @@ async def bootstrap_missions(
         paid_option=ApiKeyPaidOption(),
     )
 
-    # 8. VoiceListener / Announcer — mutually exclusive (2026-05-27 finding
-    # #6): exactly one readback path runs, else every completion is spoken
-    # twice. The announcer wins when a speech_bus is present (production),
-    # the listener is the direct-TTS fallback.
+    _end_missions_on_stop(speech_bus, controller)
+
+    # 8. VoiceListener / Announcer: exactly one readback path runs, else every
+    # completion is spoken twice (2026-05-27 finding #6).
     _readback_mode = _resolve_readback_mode(tts_speak_fn=tts_speak_fn, speech_bus=speech_bus)
 
     # The spoken line is the mission's own signed summary or a fixed status

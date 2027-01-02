@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 
 from dodaios.core.config import delete_secret, set_secret
+from dodaios.core.credential_file import unreadable_copy
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,8 @@ def on_telegram_connected(token: str, allowed_user_id: int | None = None) -> Non
 
 
 def on_telegram_disconnected() -> None:
-    """Clear the bot token + disable the channel."""
-    delete_secret(_SECRET_KEY)
+    """Disable the channel + clear the bot token. Raises when the token cannot be removed."""
     _set_telegram_enabled(False)
+    if delete_secret(_SECRET_KEY) is False and unreadable_copy(_SECRET_KEY) is None:
+        raise RuntimeError("could not remove telegram_bot_token from the credential store")
     log.info("telegram disconnected via marketplace — channel disabled")

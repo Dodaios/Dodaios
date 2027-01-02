@@ -200,7 +200,8 @@ export function onlyAnAddress(words: string): boolean {
 /**
  * A coding agent named in a chat answer, with the coding agent's logo and live
  * status indicator behind the words. A click opens the thread in the Agentic
- * IDE; resting the pointer on it names the thread and its current state.
+ * IDE; resting the pointer on it names the thread, its current state and the
+ * access mode it runs in.
  *
  * `threadRef` is the thread's session id or its code. `words` are what the
  * answer wrote inside its sentence ("A [Claude Code agent](thread:…) is on
@@ -268,7 +269,8 @@ export function CodingAgentLink({ threadRef, label, words = "" }: { threadRef: s
     void readThreadLink(threadRef).then((next) => { if (next.session_id) openCodingThread(next.session_id); }).catch(() => undefined);
   };
   const baseHint = fill(t("ide_threads.agent_link.open"), { thread: title, agent: info?.agent_label || t("ide_threads.agent_link.agent") });
-  const hint = statusLabel ? `${baseHint} · ${statusLabel}` : baseHint;
+  const access = info?.access ? `${t("agent_chat.pick_permission")}: ${info.access}` : "";
+  const hint = [baseHint, statusLabel, access].filter(Boolean).join(" · ");
   return <button type="button" onClick={open} title={hint} aria-label={hint} data-testid="coding-agent-link"
     data-thread-status={status ?? undefined}
     className={cn(

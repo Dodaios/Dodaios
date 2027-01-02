@@ -21,8 +21,6 @@ from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 from dodaios.core.tool_call_ids import reserve_tool_call_id
 from dodaios.core.tools_rejection import tools_rejection_hint
 
-from . import _agent_profile
-
 log = logging.getLogger(__name__)
 
 #: Shared HTTP timeout for every openai-SDK-based brain (openai / grok /
@@ -568,16 +566,11 @@ async def stream_complete(
     extra_body: dict[str, Any] | None = None,
     supports_vision: bool = True,
     assistant_tool_call_extra_content: dict[str, Any] | None = None,
-    send_temperature: bool | None = None,
     tools_fallback: bool = False,
     hold_think_prefix: bool = False,
     on_reasoning: Callable[[str], None] | None = None,
 ) -> AsyncIterator[BrainDelta]:
     """Streaming run against OpenAI-compatible Chat-Completions.
-
-    ``send_temperature`` ``None`` follows the agent request profile (an agent
-    that chose no temperature sends none); ``True`` always sends it — a
-    provider's own per-model temperature setting.
 
     ``tools_fallback`` (local servers): a server that refuses the request
     because it carries tools (llama.cpp without ``--jinja``, vLLM without
@@ -619,14 +612,8 @@ async def stream_complete(
         "messages": messages,
         "max_tokens": req.max_tokens,
         "stream": True,
+        "temperature": req.temperature,
     }
-    if send_temperature or (send_temperature is None and _agent_profile.sends_temperature()):
-        kwargs["temperature"] = req.temperature
-    # An agent call may legitimately stay silent for minutes (a reasoning
-    # model thinking, a local server prefilling); the client's voice-tuned
-    # read timeout would cut it off. Unset for every other caller.
-    if (timeout := _agent_profile.http_timeout()) is not None:
-        kwargs["timeout"] = timeout
     # stream_options only exists since openai>=1.30. On old SDKs (e.g. 1.10)
     # the unconditional call would raise a TypeError and crash the plugin
     # chain with "AsyncCompletions.create() got an unexpected keyword argument"
@@ -650,6 +637,13 @@ async def stream_complete(
     effort = getattr(req, "reasoning_effort", None)
     if effort is not None and not (extra_body and "reasoning" in extra_body):
         kwargs["reasoning_effort"] = effort
+    limit = getattr(req, "timeout_s", None)
+    if limit:
+        # This call may stay silent that long; connecting keeps the client's limit.
+        own = httpx.Timeout(getattr(client, "timeout", None))
+        kwargs["timeout"] = httpx.Timeout(
+            connect=own.connect, read=limit, write=own.write, pool=own.pool
+        )
     if extra_body:
         # As ``extra_body`` — merged into the request JSON by the SDK. A
         # top-level ``kwargs.update(extra_body)`` raises TypeError on every

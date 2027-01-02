@@ -32,7 +32,6 @@ _STORE_IMPLEMENTATIONS = {
     "dodaios.core.keychain_bundle": "the macOS vault wrapper",
     "dodaios.core.identity_migration": "the copy engine, keys come from secret_slots",
     "dodaios.core.identity_credentials": "runs the copy over secret_slots' names",
-    "dodaios.board.sync": "its own service (jarvis-board), outside the renamed one",
 }
 
 

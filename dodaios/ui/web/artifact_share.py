@@ -17,9 +17,10 @@ are drawn by a headless Chrome over the DevTools protocol. The page is not
 fetched from the app's server: Chrome is pointed at an address that does not
 exist (``https://artifact.invalid/``) and every request is intercepted — the
 page itself is answered from the file with the same locked-down policy the
-in-app frame uses (:data:`ARTIFACT_PAGE_CSP`), every other request fails. So a
-page that tries to load anything from the network gets nothing, exactly as on
-the stage.
+in-app frame uses (:data:`ARTIFACT_PAGE_CSP`), every other request fails. What
+is no request (a name looked up ahead, an early connection, WebRTC, the page
+leaving for another address) finds a browser without a way out
+(:data:`OFFLINE_FLAGS`). So a page reaches nothing on the network.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,6 +69,15 @@ SLIDE_WIDTH: Final = 1280
 SLIDE_HEIGHT: Final = 720
 #: Time a deck gets after load before a slide is captured (fonts, charts).
 _SLIDE_SETTLE_S: Final = 0.35
+
+#: A browser that reaches nothing but its DevTools socket: no name resolves, and
+#: every connection, WebRTC's included, has to go through a proxy nobody runs.
+OFFLINE_FLAGS: Final = (
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    "--proxy-server=http://127.0.0.1:1",
+    "--proxy-bypass-list=<-loopback>",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+)
 
 _T = TypeVar("_T")
 
@@ -122,10 +133,27 @@ def _prune(folder: Path, now: float) -> None:
             log.debug("artifact_share: could not prune %s: %s", entry, exc)
 
 
+def is_private_folder(folder: Path) -> bool:
+    """Whether ``folder`` is a real folder of this account.
+
+    Its name is known in advance and ``/tmp`` is shared: another account can make
+    it first, or put a link there, and then owns what is staged in it.
+    """
+    try:
+        info = folder.lstat()
+    except OSError:  # not there: nothing was staged
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    return os.name == "nt" or info.st_uid == os.geteuid()  # type: ignore[attr-defined]  # POSIX only
+
+
 def new_stage_dir() -> tuple[str, Path]:
     """A fresh private folder for one share, after clearing out old ones."""
     folder = share_folder()
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not is_private_folder(folder):
+        raise PermissionError(f"{folder} belongs to another account on this computer; remove it")
     if os.name != "nt":
         os.chmod(folder, 0o700)
     _prune(folder, time.time())
@@ -138,6 +166,8 @@ def new_stage_dir() -> tuple[str, Path]:
 def staged_file(token: str, name: str) -> Path | None:
     """The staged file a download link names, or None for anything else."""
     if not _TOKEN_RE.match(token) or name != Path(name).name or name in ("", ".", ".."):
+        return None
+    if not is_private_folder(share_folder()):
         return None
     folder = os.path.realpath(share_folder())
     candidate = os.path.realpath(os.path.join(folder, token, name))
@@ -431,6 +461,7 @@ def _in_browser(browser: str, draw: Callable[[str], Awaitable[_T]]) -> _T:
             "--disable-sync",
             "--mute-audio",
             "--hide-scrollbars",
+            *OFFLINE_FLAGS,
             "--remote-debugging-port=0",
             f"--user-data-dir={profile}",
             "about:blank",

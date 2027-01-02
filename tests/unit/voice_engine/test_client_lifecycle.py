@@ -154,3 +154,19 @@ async def test_cancelling_one_closer_does_not_cancel_worker_cleanup(
         await closer
     await asyncio.wait_for(client.close(), 1)
     assert process.killed and client._process is None and client._reader_task is None
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_stops_reading_is_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    process = Process()
+
+    async def never_drains() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(process.stdin, "drain", never_drains)
+    monkeypatch.setattr("dodaios.voice_engine.client.WRITE_TIMEOUT_S", 0.01)
+    client = EngineClient("python")
+    client._process = process
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(client._write(b"audio"), timeout=5)
+    assert process.killed

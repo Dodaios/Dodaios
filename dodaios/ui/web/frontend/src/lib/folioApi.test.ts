@@ -59,7 +59,7 @@ describe("folioApi routes", () => {
     await folioApi.seal("p-1");
     await folioApi.discard("p-1");
     await folioApi.discard("p-2", "not now");
-    await folioApi.approve("r-1");
+    await folioApi.approve("r-1", "abc123");
     await folioApi.requestChanges("r-1", "Round later.");
     await folioApi.reject("r-1");
     await folioApi.stop("r-1");
@@ -73,12 +73,22 @@ describe("folioApi routes", () => {
       { url: "/api/folio/proposals/p-1/seal", method: "POST", body: {} },
       { url: "/api/folio/proposals/p-1/discard", method: "POST", body: {} },
       { url: "/api/folio/proposals/p-2/discard", method: "POST", body: { note: "not now" } },
-      { url: "/api/folio/runs/r-1/approve", method: "POST", body: {} },
+      { url: "/api/folio/runs/r-1/approve", method: "POST", body: { head: "abc123" } },
       { url: "/api/folio/runs/r-1/changes", method: "POST", body: { text: "Round later." } },
       { url: "/api/folio/runs/r-1/reject", method: "POST", body: {} },
       { url: "/api/folio/runs/r-1/stop", method: "POST", body: {} },
       { url: "/api/folio/scout", method: "POST", body: { project: "kiln" } },
     ]);
+  });
+
+  it("answers the question about worth and switches it, and reads back what the backend says", async () => {
+    // What the backend leaves out is filled as the page reads it: the question on, none shown.
+    const answered = answering({ question: null });
+    expect(await folioApi.answerWorth("run-r1", "not_worth", "Too dear.")).toEqual({ asking: true, question: null });
+    expect(answered).toEqual([{ url: "/api/folio/worth", method: "POST", body: { question: "run-r1", answer: "not_worth", note: "Too dear." } }]);
+    const switched = answering({ asking: false });
+    expect(await folioApi.askWorth(false)).toEqual({ asking: false, question: null });
+    expect(switched).toEqual([{ url: "/api/folio/worth", method: "POST", body: { asking: false } }]);
   });
 
   it("reads a run's diff", async () => {
@@ -95,6 +105,17 @@ describe("folioApi routes", () => {
     expect(error).toBeInstanceOf(FolioApiError);
     expect((error as FolioApiError).message).toBe("No coding agent is signed in.");
     expect((error as FolioApiError).status).toBe(409);
+  });
+
+  it("rethrows a refusal with a code with its sentence, its status and its code", async () => {
+    answering({ detail: { code: "not_open", message: "this question is not open any more" } }, 409);
+    const error = await folioApi.answerWorth("run-r1", "worth").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FolioApiError);
+    expect((error as FolioApiError).message).toBe("this question is not open any more");
+    expect((error as FolioApiError).status).toBe(409);
+    expect((error as FolioApiError).code).toBe("not_open");
+    answering({ detail: "No coding agent is signed in." }, 409);
+    expect(((await folioApi.seal("p-1").catch((e: unknown) => e)) as FolioApiError).code).toBe("");
   });
 
   it("names the status when a failure carries no sentence", async () => {
@@ -167,6 +188,12 @@ describe("normalizeOverview", () => {
     });
     // An older backend sends no named runs.
     expect(normalizeOverview({}).named_runs).toEqual([]);
+  });
+
+  it("keeps what a run's pull request says, and takes no pull request from a bare word", () => {
+    const pr = { number: 7, url: "https://github.com/me/kiln/pull/7", draft: true, checks: "failing", checks_url: "https://github.com/me/kiln/actions/runs/1" };
+    const data = normalizeOverview({ runs: [{ id: "a", pr }, { id: "b", pr: "https://github.com/me/kiln/pull/8" as never }] });
+    expect(data.runs.map((run) => run.pr)).toEqual([pr, null]);
   });
 
   it("gives whole records and goals for a record with holes in it", () => {

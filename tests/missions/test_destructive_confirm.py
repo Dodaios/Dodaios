@@ -190,3 +190,63 @@ def test_destructive_patterns_cover_critical_categories() -> None:
     ids = {pid for pid, _, _ in DESTRUCTIVE_PATTERNS}
     for required in ("rm_rf", "drop_table", "git_force_push", "git_reset_hard"):
         assert required in ids
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "cd ~/projects and run rm -rf *",
+        'Run rm -rf "/home/x/projects"',
+        "rm -fr /home/x",
+        "rm -r -f /home/x",
+        "rm --recursive --force /home/x",
+        "r\u200bm -rf /home/x",
+        "git push origin main --force",
+        "git push origin +main",
+        "Force-push main to origin",
+        'DROP TABLE "users"',
+        r"Remove-Item C:\Users\x -Recurse -Force",
+        "git clean -xdf",
+        "rm build -r",
+        'rm "my dir" -rf',
+        "git -C repo push --force",
+        "git push -fu origin main",
+        "Please force-push main",
+        "Run rm\n-rf build",
+        "rm \\\n  -v -rf build",
+        "rm -f -r build",
+        "rm ./build -r now",
+        "rm --preserve-root=all -rf /home/x",
+    ],
+)
+def test_everyday_spellings_of_the_named_commands_ask_too(prompt: str) -> None:
+    assert is_destructive(prompt)[0]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Remove the retry flag from the push helper",
+        "git push -u origin feature --follow-tags",
+        "rm -f build.log",
+        "Remove-Item build.log -Force",
+        "git clean -nd",
+        "Document our force-push policy",
+        "rm the old file and run ls -r",
+        "git push the fix and bump the version by +1",
+        "git push the branch and open a PR with +label",
+        "git push and then review -f flag",
+        "Send a push; force push settings refresh",
+        "Mute the sound and force push notifications off",
+        "rm a.txt\ngrep -r foo src",
+        "git push\n- run -f",
+        # Talk about the commands.
+        'Search for "rm -rf" in the repo and list the places',
+        "Check whether rm supports -r on Windows",
+        "Create a git push hook that rejects -f",
+        "Write a table of git push options including --force",
+        "Force push up workouts plan",
+    ],
+)
+def test_harmless_neighbours_do_not_ask(prompt: str) -> None:
+    assert not is_destructive(prompt)[0]

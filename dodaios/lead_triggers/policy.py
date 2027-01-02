@@ -54,7 +54,8 @@ class Verdict:
 
 def _quote(text: str) -> str:
     # Keep the fence unforgeable: no event text can close or reopen the block.
-    return json.dumps(text.replace("<<<", "< < <").replace(">>>", "> > >"), ensure_ascii=False)
+    spaced = re.sub(r"[<>]{2,}", lambda run: " ".join(run.group()), text)
+    return json.dumps(spaced, ensure_ascii=False)
 
 
 def build_prompt(policies: Sequence[Policy], events: Sequence[TriggerEvent]) -> str:
@@ -76,7 +77,7 @@ def _json_object(text: str) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(match.group(0))
-    except ValueError:  # not JSON: the caller reads it as no decisions, i.e. ignore
+    except (ValueError, RecursionError):  # not JSON: read as no decisions, i.e. ignore
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -93,7 +94,7 @@ def parse(
             continue
         try:
             index = int(item.get("event"))  # type: ignore[arg-type]
-        except (TypeError, ValueError):  # a malformed item is skipped; its event stays ignore
+        except (TypeError, ValueError, OverflowError):  # malformed: its event stays ignore
             continue
         if not 1 <= index <= len(events) or index in chosen:
             continue

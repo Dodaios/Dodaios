@@ -48,9 +48,11 @@ exits.
 ## Wire protocol
 
 Newline-delimited JSON over one loopback TCP connection, authenticated by a
-random token the client generated and handed over in the environment. One
-client at a time — a new, authenticated client replaces the old one, which is
-exactly what an app restart looks like from here.
+random token the client generated and handed over in the environment. Any
+program of the account can read that token, so the host looks who connects and
+takes no program of an agent (:func:`dodaios.core.calling_program.an_agents`).
+One client at a time — a new, authenticated client replaces the old one, which
+is exactly what an app restart looks like from here.
 
 Requests carry ``rid`` and are answered with ``{"rid", "ok", ...}``. Events
 the host sends unprompted carry ``ev``: ``o`` (output) and ``exit``. Output is
@@ -72,6 +74,8 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+from dodaios.core.calling_program import ANYBODY, an_agents, can_look, remember, remember_the_app
 
 #: Bumped only for an incompatible change. A client refuses a host speaking
 #: another version rather than guessing — and must then leave it alone, since
@@ -148,10 +152,11 @@ class _Client:
 class PtyHost:
     """The server: a :class:`PtyManager` plus replay buffers plus one client."""
 
-    def __init__(self, token: str, *, idle_exit_s: float = IDLE_EXIT_S) -> None:
+    def __init__(self, token: str, *, idle_exit_s: float = IDLE_EXIT_S, app: str = "") -> None:
         from dodaios.terminal.pty_manager import PtyManager
 
         self._token = token
+        self._app = app
         self._manager = PtyManager()
         self._terminals: dict[str, HostedTerminal] = {}
         #: Exit codes of terminals that ended while nobody was attached, so an
@@ -165,6 +170,8 @@ class PtyHost:
     # ------------------------------------------------------------ lifecycle
     async def serve(self, state_path: Path) -> None:
         """Listen on a loopback port, publish it, and run until idle."""
+        remember_the_app(self._app)
+        can_look()  # while this process still has files to spare
         server = await asyncio.start_server(
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
@@ -235,6 +242,10 @@ class PtyHost:
             )
             client.close()
             return
+        if self._app != ANYBODY and await asyncio.to_thread(an_agents, writer):
+            logger.warning("PTY host: refused a program an agent started")
+            client.close()
+            return
 
         previous = self._client
         if previous is not None and not previous.closed:
@@ -295,6 +306,9 @@ class PtyHost:
                 return
             elif op == "close":
                 self._close(str(frame.get("id", "")))
+                return
+            elif op == "told":
+                remember(int(frame.get("pid") or 0), frame.get("told"))
                 return
             elif op == "list":
                 reply = {"terminals": self._listing()}
@@ -517,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Read the token from this file and delete it (a start that cannot pass env).",
     )
+    parser.add_argument("--app", default="", help="The process that started this host.")
     args = parser.parse_args(argv)
 
     token = os.environ.pop(TOKEN_ENV, "")
@@ -535,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         print("PTY host: no token in the environment — refusing to start.", file=sys.stderr)
         return 2
     _configure_logging(Path(args.log) if args.log else None)
-    host = PtyHost(token, idle_exit_s=args.idle_exit)
+    host = PtyHost(token, idle_exit_s=args.idle_exit, app=args.app)
     try:
         asyncio.run(host.serve(Path(args.state)))
     except KeyboardInterrupt:

@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.agentic_ide import git_changes, git_ops, scm
+from dodaios.agentic_ide import fork, git_changes, git_ops, scm
 from dodaios.agentic_ide.git_ops import GitError
+from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV, ASSISTANT_IN_BYPASS
+from dodaios.core.app_call import BY_AGENT
+from dodaios.safety.bypass import ORDER, asks_first
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -169,6 +172,31 @@ def test_commit_amend_all_and_undo(repo: Path) -> None:
     assert _git(repo, "rev-list", "--count", "HEAD") == "1"
 
 
+def test_a_hook_is_told_whose_work_runs_it(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repository's own program: what it calls in the app counts as that work's."""
+    monkeypatch.delenv(ASSISTANT_CALLER_ENV, raising=False)
+    log = repo.parent / "told.txt"
+    for name in ("pre-commit", "post-checkout"):
+        hook = repo / ".git" / "hooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(
+            f'#!/bin/sh\necho "${{{ASSISTANT_CALLER_ENV}:--}}" >> "{log.as_posix()}"\n',
+            encoding="utf-8", newline="\n",
+        )
+        hook.chmod(0o755)
+    for name, by_agent, asks in (("a", False, ""), ("b", True, ""), ("c", True, ORDER)):
+        (repo / "app.py").write_text(name, encoding="utf-8")
+        token = BY_AGENT.set(by_agent)
+        try:
+            with asks_first(asks):
+                scm.commit(repo, f"feat: {name}", all_changes=True)
+                fork.create_worktree(repo, name)
+        finally:
+            BY_AGENT.reset(token)
+    told = log.read_text(encoding="utf-8").split()
+    assert told == ["-", "-", *[ASSISTANT_IN_BYPASS] * 2, *[ASSISTANT] * 2]
+
+
 def test_undo_the_first_commit_keeps_the_files_staged(tmp_path: Path) -> None:
     root = tmp_path / "fresh"
     root.mkdir()
@@ -242,6 +270,34 @@ def test_stash_round_trip(repo: Path) -> None:
     assert scm.list_stashes(repo) == []
     with pytest.raises(GitError):
         scm.stash_drop(repo, "HEAD")
+
+
+def test_putting_new_files_aside_leaves_the_apps_data(repo: Path, monkeypatch) -> None:
+    """A source checkout holds the running app's data; git took the audit log with it."""
+    log = repo / "data" / "trust" / "audit.db"
+    log.parent.mkdir(parents=True)
+    log.write_bytes(b"kept")
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", repo / "data")
+    (repo / "app.py").write_text("changed\n", encoding="utf-8")
+    for aside in (
+        lambda: scm.stash(repo, include_untracked=True),
+        lambda: scm.discard_all(repo, untracked=True),
+    ):
+        with pytest.raises(GitError, match="does not ignore it"):
+            aside()
+    with pytest.raises(GitError, match="record Dodaios keeps"):
+        scm.discard(repo, ["data/trust/audit.db"])
+    _git(log.parent, "init", "-q")  # the folder of the log as a checkout of its own
+    with pytest.raises(GitError, match="does not ignore it"):
+        scm.stash(log.parent, include_untracked=True)
+    assert log.read_bytes() == b"kept"
+    assert (repo / "app.py").read_text(encoding="utf-8") == "changed\n"
+
+    (repo / ".gitignore").write_text("/data/\n", encoding="utf-8")  # as in the shipped checkout
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "chore: ignore the data")
+    scm.stash(repo, include_untracked=True)
+    assert log.exists() and scm.read_status(repo).changes == []
 
 
 def test_graph_commit_details_and_file_diff(repo: Path) -> None:

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
-from dodaios.core.path_safety import UnsafePathError, contained_path, is_safe_name, safe_child
+from dodaios.core.path_safety import (
+    UnsafePathError,
+    contained_path,
+    is_link,
+    is_safe_name,
+    safe_child,
+)
 
 
 @pytest.mark.parametrize("name", ["a.md", "u0123abcd.webp", "My File-1_x.json", "figure-ab12.glb"])
@@ -49,3 +56,17 @@ def test_contained_path_rejects_sibling_prefix(tmp_path: Path) -> None:
     (tmp_path / "root").mkdir()
     with pytest.raises(UnsafePathError):
         contained_path(tmp_path / "root", str(tmp_path / "root-evil" / "x"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has junctions")
+def test_a_junction_is_a_link_and_goes_without_its_target(tmp_path: Path) -> None:
+    import _winapi
+
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "kept.txt").write_text("kept", encoding="utf-8")
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "junction"))
+    assert is_link(tmp_path / "junction")
+    assert not is_link(tmp_path / "real") and not is_link(tmp_path / "nothing")
+    (tmp_path / "junction").unlink()
+    assert not (tmp_path / "junction").exists()
+    assert (tmp_path / "real" / "kept.txt").exists()

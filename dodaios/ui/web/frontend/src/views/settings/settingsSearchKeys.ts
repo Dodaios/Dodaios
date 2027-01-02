@@ -54,7 +54,7 @@ export const SEARCH_PAGES = [
       "settings_hub.app_recordings", "appshots.recording_title", "appshots.recording_shortcut_label",
       "appshots.recording_quality",
       "appshots.recording_resolution", "appshots.recording_fps", "appshots.recording_bitrate",
-      "appshots.recording_system_audio", "appshots.recording_start",
+      "appshots.recording_microphone", "appshots.recording_system_audio", "appshots.recording_start",
     ],
   },
   { id: "pets", keys: ["pets"] },

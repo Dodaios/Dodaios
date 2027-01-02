@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import shutil
 import stat
-import subprocess
 import textwrap
 import threading
 from pathlib import Path
@@ -14,9 +13,8 @@ from typing import Any
 from loguru import logger
 
 from dodaios.agentic_ide.git_ops import GitError
-from dodaios.core.git_safe import safe_git_env, safe_git_prefix
+from dodaios.agentic_ide.git_ops import _run as _run_git
 from dodaios.core.paths import user_data_dir
-from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 PLAYGROUND_NAME = "Dodaios Playground"
 STARTER_PROMPT = (
@@ -24,7 +22,6 @@ STARTER_PROMPT = (
     "re-run `python -m unittest`, and summarize the diff."
 )
 
-_GIT_TIMEOUT_S = 30.0
 _LOCK = threading.Lock()
 _COMMIT_IDENTITY: tuple[str, ...] = (
     "-c", "user.name=Dodaios",
@@ -110,20 +107,6 @@ def playground_dir() -> Path:
     return user_data_dir() / "playground"
 
 
-def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    command = [*safe_git_prefix(allow_network=False), *args]
-    try:
-        return subprocess.run(  # noqa: S603
-            command, cwd=str(cwd), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=_GIT_TIMEOUT_S,
-            check=False, env=safe_git_env(), creationflags=NO_WINDOW_CREATIONFLAGS,
-        )
-    except FileNotFoundError as exc:
-        raise GitError("Git is not installed.", code="missing") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise GitError("Git did not answer in time.", code="timeout") from exc
-
-
 def _run_git_ok(args: list[str], cwd: Path, what: str) -> str:
     result = _run_git(args, cwd)
     if result.returncode != 0:
@@ -160,10 +143,10 @@ def _matches_template(target: Path) -> bool:
 
 
 def _reset_to_initial_commit(target: Path) -> bool:
-    roots = _run_git(["rev-list", "--max-parents=0", "HEAD"], target)
-    if roots.returncode != 0 or not roots.stdout.strip():
+    commits = _run_git(["rev-list", "--topo-order", "HEAD"], target, passive=True)
+    if commits.returncode != 0 or not commits.stdout.strip():
         return False
-    root = roots.stdout.strip().splitlines()[-1]
+    root = commits.stdout.strip().splitlines()[-1]
     steps = (["checkout", "-B", "main", root], ["reset", "--hard", root], ["clean", "-fdx"])
     return all(_run_git(s, target).returncode == 0 for s in steps) and _matches_template(target)
 

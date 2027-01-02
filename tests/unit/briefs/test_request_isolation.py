@@ -131,6 +131,15 @@ async def test_a_later_chat_turn_rechecks_identical_words(briefs_on: Any) -> Non
     assert await send("turn-2") is not first
 
 
+def test_text_the_app_composed_is_not_quoted_as_the_persons_words() -> None:
+    for typed, words in ((True, _TASK), (False, "")):
+        token = current_chat_turn.set(ChatTurn("chat", "t", _TASK, True, "trace", typed=typed))
+        try:
+            assert handoff.who_asks({})[2] == words
+        finally:
+            current_chat_turn.reset(token)
+
+
 @pytest.mark.parametrize("latest", ["Fix the upload.", "", None])
 async def test_workspace_uses_only_the_latest_live_caption(
     latest: str | None, briefs_on: Any,

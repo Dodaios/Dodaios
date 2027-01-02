@@ -178,8 +178,9 @@ healthy — it only decides what happens when it is not.
 An on-device recognizer (Parakeet, Whisper or Nemotron) keeps recognition
 audio on this computer; the stand-in behind it is on-device too and never
 uploads it. Automatic wording also stays local and uses the
-unpolished text if no local model answers. Choosing a cloud wording model is an
-explicit exception.
+unpolished text if no local model answers. The same holds while no hosted
+recognizer has a key, because every dictation is then read on this computer.
+Choosing a cloud wording model is an explicit exception.
 
 ## Retention and Deletion
 
@@ -234,7 +235,8 @@ of invented text.
    as missing, and the recording is kept so you can transcribe it again.
 4. Fixed rules remove pause marks and hesitation sounds, apply spoken
    paragraph and line commands, and repair punctuation. The Speech Dictionary
-   corrects known terms.
+   corrects known terms, including names split across speech segments
+   when the recognizer discards silence.
 5. Optional wording or translation produces the delivered version.
 6. Dodaios inserts that version or preserves it on the clipboard.
 7. Local history records both versions, the outcome, and recovery audio only

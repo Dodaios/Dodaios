@@ -100,6 +100,8 @@ COMMAND_INDEX: dict[str, tuple[str, ...]] = {
     "docs": ("list", "tree", 'search "<query>"', "show <path>"),
     "costs": ("summary", "entries", "rates"),
     "system": ("restart", "audio-devices", "status"),
+    # For a terminal agent; the assistant has the same two as tools of its own.
+    "actions": ("find (you: the find-app-action tool)", "run"),
     "auth": ("login", "status", "logout"),
     "clis": (
         "list",
@@ -179,6 +181,42 @@ COMMAND_INDEX: dict[str, tuple[str, ...]] = {
     "telephony": ("status", "config", "outbound"),
 }
 
+#: What the app keeps from the assistant (``app_actions.catalog.is_kept``), and what
+#: asks the person first outside Bypass, which a command cannot (``route_classes``). Only the
+#: assistant's tool shows this index, so it leaves these out.
+KEPT_COMMANDS: dict[str, frozenset[str]] = {
+    "brain": frozenset({"switch"}),
+    "clis": frozenset({"connect", "disconnect"}),
+    "computer-use": frozenset({"start", "cancel", "cancel-all"}),
+    "config": frozenset({"get", "list", "set", "confirm", "reject"}),
+    "contacts": frozenset({"delete"}),
+    "friends": frozenset({"delete", "message"}),
+    "ide": frozenset({"close-terminals"}),
+    "marketplace": frozenset({"install", "connect-pat", "remove", "disconnect"}),
+    "mcps": frozenset({"enable", "check", "import-claude-desktop", "delete"}),
+    "missions": frozenset({"approve-tool", "deny-tool", "dispatch", "cancel", "rerun", "kill"}),
+    "permissions": frozenset({"request", "open-settings"}),
+    "sessions": frozenset({"command", "delete"}),
+    "skills": frozenset({"enable", "catalog-install"}),
+    "socials": frozenset({"delete"}),
+    "system": frozenset({"restart"}),
+    "tasks": frozenset({"create", "cancel", "delete"}),
+    "telephony": frozenset({"config", "outbound"}),
+    "workflows": frozenset({"create", "delete"}),
+}
+
+#: Of these, what the person does themselves: refused to the assistant in every mode.
+PERSONS_COMMANDS: dict[str, frozenset[str]] = {
+    "brain": frozenset({"switch"}),
+    "clis": frozenset({"connect"}),
+    "config": frozenset({"get", "list", "set", "confirm", "reject", "language"}),
+    "marketplace": frozenset({"install", "connect-pat"}),
+    "mcps": frozenset({"enable", "check", "import-claude-desktop"}),
+    "missions": frozenset({"approve-tool", "deny-tool"}),
+    "skills": frozenset({"enable"}),
+    "telephony": frozenset({"config"}),
+}
+
 #: Top-level commands that are not in a group.
 TOP_LEVEL_COMMANDS: tuple[str, ...] = ("version", "refresh")
 
@@ -195,9 +233,19 @@ def render_command_index() -> str:
         " directly; do not spend rounds on --help):",
     ]
     for group, commands in COMMAND_INDEX.items():
-        lines.append(f"  {group}: " + ", ".join(commands))
+        kept = KEPT_COMMANDS.get(group, frozenset())
+        lines.append(
+            f"  {group}: " + ", ".join(c for c in commands if c.split(" ", 1)[0] not in kept)
+        )
     lines.append("  top-level: " + ", ".join(TOP_LEVEL_COMMANDS))
     return "\n".join(lines)
 
 
-__all__ = ["COMMAND_INDEX", "TOP_LEVEL_COMMANDS", "command_names", "render_command_index"]
+__all__ = [
+    "COMMAND_INDEX",
+    "KEPT_COMMANDS",
+    "PERSONS_COMMANDS",
+    "TOP_LEVEL_COMMANDS",
+    "command_names",
+    "render_command_index",
+]

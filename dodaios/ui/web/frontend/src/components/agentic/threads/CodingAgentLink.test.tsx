@@ -98,6 +98,12 @@ describe("a coding agent linked in a chat answer", () => {
     expect(chip.querySelector("[data-testid='coding-agent-link-status']")).toBeTruthy();
   });
 
+  it("says in which access mode the agent runs", async () => {
+    answerWith({ found: true, session_id: ID, code: "3f9a2c", title: "Login page", agent: "codex", agent_label: "Codex", access: "Auto" });
+    render(<ChatMarkdown text={`[Login page](thread:${ID})`} />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-link").getAttribute("title")).toMatch(/: Auto$/));
+  });
+
   it("opens the thread in the Agentic IDE on a click", async () => {
     answerWith({ found: true, session_id: ID, code: "3f9a2c", title: "Login page", agent: "codex", agent_label: "Codex" });
     render(<ChatMarkdown text={`[Login page](thread:${ID})`} />);

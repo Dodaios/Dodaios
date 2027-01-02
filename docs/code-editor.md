@@ -30,8 +30,8 @@ terminals back without closing a file.
 
 Every file type opens:
 
-- Text and code open in the editor (Monaco, bundled locally and loaded only
-  when the first file opens), with completions, hovers and syntax errors for
+- Text and code open in the locally bundled Monaco editor. It offers
+  completions, hovers and syntax errors for
   JSON, CSS/SCSS/Less, HTML and TypeScript/JavaScript, and completions,
   hovers and go-to-definition for Python (the workspace is the import root,
   so its own packages resolve). **Ctrl+Space** asks for suggestions.
@@ -44,6 +44,38 @@ Every file type opens:
 
 Non-text files also offer **Open on this computer** for editing them in their
 own app.
+
+## Syntax highlighting
+
+The File tab and Folder can show source while the editor downloads. The
+preview and editor use the same local TextMate grammar and VS Code Dark+
+or Light+ syntax colors. The app's theme still controls the background,
+default text, selection and widgets. A theme change recolors open files.
+The editor keeps its language services and bracket colors. A project or
+extension that supplies semantic colors in VS Code can produce different
+results here.
+
+A conversation can prepare the first referenced grammar. After a link
+click the browser can prepare the next visible link’s grammar on idle.
+Neither step reads a file. A visible Folder can prepare the shared
+tokenizer. When the pointer stays on a file, idle callbacks can warm
+scanners on up to 12 lines from the existing hover read. Moving away or
+opening a file stops that work. No tokenized file content is cached.
+Folder previews use only a fresh or pending read for a clean edit tab.
+They never request a second copy or replace an unsaved buffer.
+Grammars are shared by language from Shiki's bundled set. The preview
+processes at most 100 source lines. Deeper links go to the editor, which
+tracks multiline state as the file changes. Languages without a matching
+grammar use Monaco's own tokenizer. Unknown files remain plain text.
+
+To check the first frame, build the frontend, install Playwright with
+Chromium and run `node scripts/bench/editor_open.cjs` from the repository
+root with the project Python environment active. Set `CHROMIUM` for a
+system browser or `PYTHON` for a specific interpreter. The test creates a
+temporary project and clicks actual chat links. It holds the editor module
+back until it sees a colored preview, then checks the first editable
+frames. It also opens `hello.c` from Folder, checks the first frame in
+both themes and prints timings for comparison on the same machine.
 
 ## Nothing typed is lost
 

@@ -37,6 +37,7 @@ __all__ = [
     "ARTIFACT_TOOL_NAME",
     "CapabilityKind",
     "CapabilityRow",
+    "LEAD_ONLY",
     "NEVER_GRANTED",
     "build_catalog",
     "capability_id_for_tool",
@@ -54,10 +55,25 @@ class CapabilityKind(StrEnum):
     CORE = "core"
 
 
+#: Banned for every agent but the lead, which keeps them in its unattended runs: work
+#: for other agents, the app's own CLI and settings (``SELF_MOD_TOOL_NAMES``), and the
+#: user's memory (ADR-0044: an agent's briefing carries the preferences it may know).
+LEAD_ONLY: Final[frozenset[str]] = frozenset(
+    {
+        "delegate_to_agent",
+        "cli_jarvisctl",
+        "list_mutable_settings",
+        "get_config_value",
+        "set_config_value",
+        "memory-search",
+    }
+)
+
 #: Tool names that never enter any society tool set. Dispatch is the
 #: scheduler's privilege; app control stays with Jarvis.
 NEVER_GRANTED: Final[frozenset[str]] = frozenset(
     {
+        *(name.replace("_", "-") for name in LEAD_ONLY),
         "spawn-worker",
         "spawn-subagents",
         "multi-spawn",
@@ -114,9 +130,6 @@ _CORE_TOOLS: Final[frozenset[str]] = frozenset(
         "describe-app-settings",
         "contact-lookup",
         "contact-upsert",
-        "start-preview-server",
-        "verify-localhost",
-        "verify-via-curl",
         "Read",
         "Write",
         "Edit",
@@ -166,13 +179,13 @@ def is_never_granted(tool_name: str, tool: Any = None) -> bool:
     return tool_name in NEVER_GRANTED or tool_name.replace("_", "-") in NEVER_GRANTED
 
 
-def capability_id_for_tool(tool_name: str, tool: Any = None) -> str | None:
+def capability_id_for_tool(tool_name: str, tool: Any = None, *, lead: bool = False) -> str | None:
     """The catalog id of a brain tool name; ``None`` for never-granted tools."""
     if tool_name == "society_sandbox":
         return "core:sandbox"
     if tool_name in {"society_browser", "society_browser_action"}:
         return "core:browser"
-    if is_never_granted(tool_name, tool):
+    if is_never_granted(tool_name, tool) and not (lead and tool_name in LEAD_ONLY):
         return None
     if tool_name.startswith("cli_"):
         return f"cli:{tool_name[4:]}"
@@ -310,6 +323,7 @@ def select_tools(
     grants: Iterable[str],
     focus: Iterable[str],
     denies: Iterable[str],
+    lead: bool = False,
 ) -> dict[str, Any]:
     """The agent's tool dict per agent-definition §3.2, in deterministic order.
 
@@ -325,7 +339,7 @@ def select_tools(
     focus_list = list(equivalent_grants(focus))
     keep: dict[str, Any] = {}
     for name, tool in tools.items():
-        cap_id = capability_id_for_tool(name, tool)
+        cap_id = capability_id_for_tool(name, tool, lead=lead)
         if cap_id is None or cap_id in denied:
             continue
         if grant_mode == "allowlist" and cap_id not in granted:

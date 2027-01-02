@@ -73,6 +73,11 @@ ASSET_SUFFIXES = frozenset(
 )
 
 
+def odd_static_name(name: str) -> bool:
+    """Whether ``name`` could be read as more than names under the served folder."""
+    return any(ch in name for ch in "\\:\x00")
+
+
 def dist_file(dist_root: Path, rel: str) -> Path | None:
     """The real file ``rel`` names under ``dist_root``, or ``None``.
 
@@ -83,7 +88,7 @@ def dist_file(dist_root: Path, rel: str) -> Path | None:
     refused before any filesystem call; the resolved target must then still
     lie under ``dist_root``. Shared with the real app's SPA fallback.
     """
-    if not rel or rel.startswith("/") or any(ch in rel for ch in "\\:\x00"):
+    if not rel or rel.startswith("/") or odd_static_name(rel):
         return None
     try:
         root = dist_root.resolve()
@@ -155,8 +160,9 @@ class FastBootstrap:
         Reads need a trusted Host and no foreign Origin. Writes (Terms consent,
         completion) additionally need the app's own Origin plus local open
         access or a session this bootstrap issued — the bar the real boundary
-        sets for a browser-made change. A request that misses it is held for
-        the real app instead, which judges it with its full credential set.
+        sets for a browser-made change — and no control key: a browser never
+        sends one. A request that misses it is held for the real app instead,
+        which judges it with its full credential set.
         """
         guard = self._secured_app
         if not guard.host_is_trusted(scope):
@@ -164,6 +170,8 @@ class FastBootstrap:
         method = str(scope.get("method", "GET") or "GET").upper()
         if method in ("GET", "HEAD"):
             return guard.origin_is_trusted(scope) and not foreign_site_initiated(scope)
+        if any(name == b"authorization" for name, _value in scope.get("headers") or ()):
+            return False  # a program with a key: ``lifecycle_guard`` answers it
         local_user = open_access_granted(scope) or guard.issued_session_presented(scope)
         return local_user and guard.origin_is_trusted(scope, required=True)
 
@@ -587,13 +595,11 @@ class FastBootstrap:
 
         # Requests from here arrive on a real socket: local open access is
         # for this user's own processes, not for every account on loopback.
-        from . import peer_owner
-
-        _asgi3 = peer_owner.from_socket(_asgi3)
+        from dodaios.core.calling_program import on_a_socket
 
         self._server = uvicorn.Server(
             uvicorn.Config(
-                app=_asgi3,
+                **on_a_socket(_asgi3),
                 host=host,
                 port=port,
                 log_level="warning",

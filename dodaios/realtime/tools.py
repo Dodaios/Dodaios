@@ -1397,8 +1397,10 @@ class RealtimeToolBridge:
                 utterance = self._effective_user_text()
                 if self._interactive_approval_ref:
                     # A vendor agent's task wording cannot waive an approval or confirm
-                    # an earlier action on the user's behalf.
+                    # an earlier action on the user's behalf. What a tool may want to
+                    # know of the user's words goes apart (the remember tool).
                     snapshot = {
+                        "user_words": utterance,
                         "output_language": self._language,
                         "approval_surface": "interactive",
                         "approval_ref": self._interactive_approval_ref,

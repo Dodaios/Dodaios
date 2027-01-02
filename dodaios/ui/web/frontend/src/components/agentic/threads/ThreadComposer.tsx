@@ -5,7 +5,6 @@ import { userAttachments } from "@/components/agentchat/userAttachment";
 import { outboxEntry } from "@/components/agentchat/outbox";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { DEFAULT_HANDOVER_CONTINUE_PROMPT, pendingHandover, type PendingHandover } from "@/components/agentchat/contextHandover";
-import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
@@ -13,7 +12,7 @@ import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, ty
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
-import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
+import { useThreadCommands } from "./useThreadCommands";
 import { usePromptSuggestion } from "@/components/agentchat/usePromptSuggestion";
 import { fill, useT } from "@/i18n";
 import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type ChatAttachment, type PlanDecision, type SendDelivery } from "@/lib/agentChatApi";
@@ -28,7 +27,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { defaultHarness, rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
+import { defaultHarness, rememberPick, rememberedSeat, threadAgents, useDraggedThread, useThreadChat } from "./threadModel";
 import { asDraft } from "./sentDraft";
 import { usePromptRecall } from "./usePromptRecall";
 import { mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
@@ -277,7 +276,7 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
   // Build goes to the mode the permission pill shows now; the card's own mode
   // is what it showed when the plan was finished.
   const buildMode = (draft.permissionMode === "plan" ? planReturnMode(draft, provider) : draft.permissionMode) || turn.plan.buildMode;
-  const mode = provider?.permission_modes?.find((row) => row.id === buildMode);
+  const mode = [...(provider?.permission_modes ?? []), ...(provider?.other_modes ?? [])].find((row) => row.id === buildMode);
   const buildHint = mode ? fill(t("ide_threads.build_switches"), { mode: mode.label }) : t("ide_threads.build_starts");
   const decide = async (decision: PlanDecision) => {
     if (sending) return;
@@ -599,13 +598,9 @@ export function ThreadComposer({
   });
   const fileComments = useComposerFileComments(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
   const debugContext = useComposerDebugContext(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
-  const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
-  const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
-    surface: "agent",
-    provider: draft.provider,
-    cwd: draft.cwd,
-    triggers,
-  });
+  const { typeahead, triggers, intercept, menu } = useThreadCommands(
+    textareaRef, cardRef, value, setValue, draft, providers, threadKey, activeSessionId,
+  );
   // "ultrathink" / "ultracode" change how Claude Code runs the turn: the
   // words show in its rainbow. A slash command the agent knows (and a known
   // $skill or a picked @file) shows in the command blue. Both are drawn by a
@@ -733,6 +728,7 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
+    if (intercept(drafts.get(threadKey) ?? value)) return;
     const typedText = prMentionsToLinks(
       fileMentionsToLinks(
         mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
@@ -887,7 +883,7 @@ export function ThreadComposer({
   const pick = async (patch: Partial<Pick<ComposerDraft, "provider" | "model" | "effort" | "speed" | "permissionMode">>) => {
     const store = chat.getState();
     await store.setDraft(patch);
-    rememberSeat(chat.getState().draft);
+    rememberPick(chat.getState(), patch);
   };
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
@@ -1011,7 +1007,7 @@ export function ThreadComposer({
               onOpen={() => chat.getState().refreshCatalog()}
               onPick={(nextProvider, model) => {
                 if (started && activeSessionId && !working && nextProvider !== draft.provider) {
-                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberPick(chat.getState(), {}));
                 } else {
                   void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
                 }
@@ -1051,8 +1047,6 @@ export function ThreadComposer({
       </div>
     </div>
     {strip}
-    <ComposerTypeahead anchorRef={cardRef} open={typeahead.open} trigger={typeahead.token?.trigger ?? null}
-      items={typeahead.items} loading={typeahead.loading} activeIndex={typeahead.activeIndex}
-      onHover={typeahead.setActiveIndex} onPick={typeahead.pick} />
+    {menu}
   </div>;
 }

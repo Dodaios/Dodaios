@@ -108,9 +108,9 @@ def _check_stop_held() -> bool:
         from dodaios.safety.stop_hold import stop_holds
 
         return stop_holds().blocking(trigger="*") is not None
-    except Exception:  # broad-except: unreadable stop holds must not silently bypass an error
+    except Exception:  # broad-except: a stop that cannot be checked counts as in force
         log.warning("proactive engine: stop holds unreadable", exc_info=True)
-        return False
+        return True
 
 
 def _resolve_quiet_hours(

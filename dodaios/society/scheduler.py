@@ -38,7 +38,7 @@ from .events import SCHEDULER_ACTOR as _SCHEDULER
 from .events import USER_ACTOR as _USER
 from .events import MsgType, SocietyEnvelope, Tier
 from .failure_reasons import FailureReason, classify_error, retry_action
-from .roster import AgentRecord, AgentState, Roster
+from .roster import AgentRecord, AgentState, Roster, RosterError
 from .store import SocietyStore
 
 log = logging.getLogger(__name__)
@@ -196,12 +196,11 @@ class SocietyScheduler:
         depth = 1
         parent_id = env.parent_event_id
         seen: set[str] = set()
-        events = {e.event_id: e for e in await self._store.events_for_trace(env.trace_id)}
-        while parent_id and parent_id not in seen:
+        while parent_id and parent_id not in seen and depth <= MAX_DEPTH:
             seen.add(parent_id)
-            parent = events.get(parent_id)
-            if parent is None:
-                break
+            parent = await self._store.get_event(parent_id)
+            if parent is None:  # what it hangs from is not known: no further
+                return MAX_DEPTH + 1
             if parent.msg_type is MsgType.ASSIGN:
                 depth += 1
             parent_id = parent.parent_event_id
@@ -219,18 +218,31 @@ class SocietyScheduler:
             return FailureReason.TARGET_PAUSED
         return target
 
+    async def _sender_refusal(self, env: SocietyEnvelope) -> tuple[FailureReason, str] | None:
+        # The person first: an agent may have taken the id "user" before it was reserved.
+        if env.from_agent == _USER:
+            return None
+        sender = await self._roster.resolve(env.from_agent)
+        if sender is None or not sender.may_assign:
+            return FailureReason.TIER_NOT_ALLOWED, "only the lead and orchestrators may assign"
+        if sender.tier is Tier.SPECIALIST:
+            return FailureReason.TIER_NOT_ALLOWED, "a specialist cannot assign"
+        if sender.state is not AgentState.ACTIVE:
+            return FailureReason.BLOCKED_BY_POLICY, "a paused agent hands out no work"
+        return None
+
+    async def _dispatch_failure(self, exc: Exception, stops: int) -> FailureReason:
+        if await self._store.stopped_since(stops):
+            return FailureReason.KILL_SWITCH
+        return exc.reason if isinstance(exc, RosterError) else classify_error(exc)
+
     async def _on_assign(self, env: SocietyEnvelope) -> None:
+        stops = self._store.stops
         if await self._store.kill_switch():
             await self._veto(env, FailureReason.KILL_SWITCH, "the society is halted")
             return
-        sender = await self._roster.resolve(env.from_agent)
-        if env.from_agent != "user" and (sender is None or not sender.may_assign):
-            await self._veto(
-                env, FailureReason.TIER_NOT_ALLOWED, "only the lead and orchestrators may assign"
-            )
-            return
-        if sender is not None and sender.tier is Tier.SPECIALIST:
-            await self._veto(env, FailureReason.TIER_NOT_ALLOWED, "a specialist cannot assign")
+        if refusal := await self._sender_refusal(env):
+            await self._veto(env, *refusal)
             return
         depth = await self._depth(env)
         if depth > MAX_DEPTH:
@@ -276,10 +288,14 @@ class SocietyScheduler:
             if problem is not None:
                 await self._veto(env, problem.reason, problem.text)
                 return
+        if await self._store.stopped_since(stops):  # pressed while the seat was checked
+            await self._veto(env, FailureReason.KILL_SWITCH, "the society is halted")
+            return
         try:
             run_id = await self._dispatch(target, env)
         except Exception as exc:  # noqa: BLE001 — a failed spawn is a typed veto, never a crash
-            await self._veto(env, classify_error(exc), f"dispatch failed: {exc}")
+            reason = await self._dispatch_failure(exc, stops)
+            await self._veto(env, reason, f"dispatch failed: {exc}")
             return
         self._running[run_id] = target.agent_id
         await self._store.append_and_publish(

@@ -663,6 +663,19 @@ async def test_files_changed_in_a_reading_step_are_called_out(tmp_path: Path) ->
     assert changed == [{"code": "files_changed", "step": "draft", "files": ["app.py"]}]
 
 
+async def test_a_look_that_changed_no_file_is_not_called_out(tmp_path: Path) -> None:
+    """Two snapshots also differ when git looked at a file with the repository's filter."""
+    workspace = FakeWorkspace(files=())
+
+    def script(provider: str, step: str, nth: int):
+        if provider == "gpt" and step == "draft":
+            workspace.touch()
+        return None
+
+    snap = await _run(_engine(FakeTurns(script), workspace=workspace), tmp_path)
+    assert "files_changed" not in _codes(snap)
+
+
 async def test_the_reviewers_read_the_change_since_the_build_started(tmp_path: Path) -> None:
     workspace = FakeWorkspace()
 

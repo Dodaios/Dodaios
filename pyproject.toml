@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "7.4.0"
+version = "7.4.1"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -67,7 +67,9 @@ classifiers = [
 dependencies = [
     "tzdata>=2025.2",  # IANA rules on Windows and minimal Linux installs
     "anthropic>=0.96",
-    "openai>=1.30",  # 1.30+ is the minimum version required for stream_options (June 2024)
+    # 1.30 brought stream_options. 3.0 moved to httpx2 and refuses the
+    # httpx.Timeout the OpenAI-compatible brains hand it: no turn is ever sent.
+    "openai>=1.30,<3",
     "google-genai>=1.0",
     # Async client and web-stack security fixes from AnyIO 4.14.2 onward.
     "anyio>=4.14.2",
@@ -85,9 +87,7 @@ dependencies = [
     # supplies Intel macOS and Windows ARM64 wheels without end-user compilers.
     "cryptography>=50.0.2",
     "pydantic>=2.9,<3.0",
-    "pydantic-settings>=2.6",
     "pyyaml>=6.0",
-    "structlog>=24.4",
     "loguru>=0.7",
     "keyring>=25.5",
     # SSH to the user's own servers and virtual machines (Settings -> Computers).
@@ -117,7 +117,6 @@ dependencies = [
     # ARM64 install fails before Jarvis can offer its cloud/browser fallbacks.
     "numpy>=1.26,<2.2; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
     "numpy>=2.3.5,<2.4; python_version >= '3.14' or (sys_platform == 'win32' and platform_machine == 'ARM64')",
-    "scipy>=1.14",
     # Browser voice reuses dodaios.telephony.audio's streaming resampler even
     # when Twilio is not installed. Python 3.13 removed stdlib audioop, so the
     # backport belongs in BASE rather than only in the [telephony] extra.
@@ -162,6 +161,7 @@ dependencies = [
     # fresh-install smoke's macOS leg 2026-07-07). 0.3.44 is the newest release
     # with wheels for ALL supported OSes (macosx_10_6_universal2 + linux + win).
     "vosk>=0.3.44,<0.3.45; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "scipy>=1.14",
     # The default VAD runs the bundled Silero ONNX model through base CPU
     # onnxruntime. WebRTC VAD and the local Whisper path (faster-whisper) stay
     # in the [local-voice] extra per the cloud-first doctrine (docs/os-parity.md). All
@@ -170,7 +170,6 @@ dependencies = [
     # Local STT removed 2026-05-18 — Groq Whisper API is the new default.
     # google-cloud-texttospeech was removed: no runtime module imports it, and
     # its unused gRPC stack prevented compiler-free Windows ARM64 installs.
-    "elevenlabs>=1.5",  # cloud TTS (pure-Python HTTP SDK) — safe in base
     # chromadb removed 2026-06-28: it had ZERO importers in dodaios/ (vestige of the
     # soft-disabled legacy curator), pulled a large transitive tree, and carried a
     # critical advisory with no fixed release. The Wiki is the live memory tier.
@@ -191,16 +190,11 @@ dependencies = [
     # telemetry middleware (_logs.get_logger("fastapi", __version__, provider,
     # schema_url=...)) on every HTTP request. Lift once FastAPI adapts.
     "opentelemetry-api>=1.45.1,<1.46",  # security floor (OSV alert)
-    "opentelemetry-sdk>=1.28,<1.46",
-    "prometheus-client>=0.21",
     "httpx>=0.27",
     # 9.14.4 newly requires Brotli, which has no Windows ARM64 wheel. 9.14.3
     # retains the same key-free multi-engine search surface without that native
     # dependency; bump only when the full target matrix proves the replacement.
     "ddgs==9.14.3",
-    "aiofiles>=24.1",
-    "aiolimiter>=1.1",
-    "tenacity>=9.0",
     # Floor 1.28.1: three high-severity advisories in the MCP SDK's HTTP/WS
     # transports (missing Host/Origin validation, unverified session
     # principal, cross-client task access) are fixed there — never resolve
@@ -499,17 +493,6 @@ cuda = [
     "nvidia-cublas-cu12>=12.4,<13; sys_platform != 'darwin'",
     "nvidia-cudnn-cu12>=9,<10; sys_platform != 'darwin'",
 ]
-# Objective TTS evaluation suite (dodaios/speech/tts_eval): round-trip ASR WER via
-# faster-whisper (CPU). onnxruntime + numpy are already in base; the DNSMOS MOS
-# and speaker-drift backends attach their own models at runtime. Opt-in dev/CI
-# tooling — never on the voice hot path, never in the base install (faster-whisper
-# pulls ctranslate2, which the lockfile guard bans from base).
-tts-eval = [
-    "faster-whisper>=1.0; (sys_platform != 'win32' or platform_machine != 'ARM64') and (sys_platform != 'darwin' or python_version < '3.14')",
-    # Same Apple-Silicon macOS 13 floor as [local-voice]; see the note there for
-    # why this carries no python_version guard.
-    "av==15.1.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
-]
 
 [project.scripts]
 # `dodaios` starts the app (and `dodaios update` updates it). The names below it
@@ -648,8 +631,6 @@ screenshot = "dodaios.plugins.harness.computer_use:ComputerUseHarness"
 
 [project.entry-points."jarvis.channel"]
 # Transport adapter between the UI layer and the orchestrator (Plan §17.3).
-# Web channel is the first; Telegram/WhatsApp follow in Phase 8+.
-web = "dodaios.channels.web:WebChannel"
 # === F-FRIENDS [F1] · feature/friends-section · ruben-2026-04-30 ===
 # Phase F1 — bidirectional Telegram bot channel (long polling).
 # Token via Credential Manager (Key "telegram_bot_token" / ENV TELEGRAM_BOT_TOKEN).
@@ -788,20 +769,11 @@ dispatch-to-harness = "dodaios.plugins.tool.dispatch_to_harness:DispatchToHarnes
 # ROUTER_TOOLS); a direct safe-gated action, never a spawn (AP-5/AP-14).
 computer-use = "dodaios.plugins.tool.computer_use_tool:ComputerUseTool"
 whoami = "dodaios.plugins.tool.whoami:WhoAmITool"
-# Phase 5 — privileged operations through named-pipe IPC to the UAC helper.
-dispatch-to-admin = "dodaios.plugins.tool.dispatch_to_admin:DispatchToAdminTool"
 # Phase 5.5 — tiered routing (Router Brain -> heavy worker and parallel harnesses).
 # spawn-worker dispatches a Mission-Manager-backed direct Opus worker
 # (ClaudeDirectWorker). Legacy names: spawn-sub-jarvis -> spawn-openclaw (internal
 # name only, never a live entry point) -> spawn-worker.
-# Deprecated: never offered to a model (the router set leaves it out, every chat
-# withholds it). The entry point stays for the guard tests that expect it as a
-# hidden vehicle. The lead hands work off through ``delegate``.
-multi-spawn = "dodaios.plugins.tool.multi_spawn:MultiSpawnTool"
 spawn-worker = "dodaios.plugins.tool.spawn_worker:SpawnWorkerTool"
-# Deprecated legacy Phase-8.4 review entry point. It is intentionally not model-visible;
-# production review belongs to the Mission Manager lifecycle (ADR-0011).
-dispatch-with-review = "dodaios.plugins.tool.dispatch_with_review:DispatchWithReviewTool"
 # CLI integration: the virtual loader expands to one CliTool instance per
 # connected CLI (cli_gcloud, cli_gh, cli_supabase, and so on).
 # Router-tier only (in ROUTER_TOOLS); the loader resolves the shared,
@@ -823,10 +795,6 @@ mcp-tools = "dodaios.mcp.loader:McpToolLoader"
 # mission worker has shell + CLI access). A dedicated spawn-cli-worker would be
 # redundant surface and a new D9 recursion vector to police, so it was dropped
 # rather than re-implemented.
-# Self-Verification-Tools (Phase 5.5)
-verify-via-curl = "dodaios.plugins.tool.verify_via_curl:VerifyViaCurlTool"
-verify-localhost = "dodaios.plugins.tool.verify_localhost:VerifyLocalhostTool"
-start-preview-server = "dodaios.plugins.tool.start_preview_server:StartPreviewServerTool"
 # AI Pointer — resolve the element under the mouse cursor via the OS
 # accessibility tree (router-tier, read-only). Pull path for deictic questions.
 inspect-pointer = "dodaios.plugins.tool.inspect_pointer:InspectPointerTool"
@@ -911,7 +879,7 @@ run-app-action = "dodaios.plugins.tool.app_action:RunAppActionTool"
 delegate-to-agent = "dodaios.plugins.tool.delegate_to_agent:DelegateToAgentTool"
 society-status = "dodaios.plugins.tool.delegate_to_agent:SocietyStatusTool"
 message-agent = "dodaios.plugins.tool.message_agent:LeadMessageAgentTool"
-# Skills-Brain-Integration — Brain-callable executor and catalog for installed skills.
+# Skills-Brain-Integration — Brain-callable executor for installed user skills.
 run-skill = "dodaios.plugins.tool.run_skill:RunSkillTool"
 list-skills = "dodaios.skills.list_tool:ListSkillsTool"
 # Personal memory vault (ADR-0044) — search and forget (router-tier).
@@ -923,13 +891,6 @@ reminders = "dodaios.plugins.tool.reminders:RemindersTool"
 # clusters (the Knowledge matrix + per-turn system-prompt source). Router-tier,
 # write, monitor. Closes the gap left by the soft-disabled legacy Curator.
 update-profile = "dodaios.plugins.tool.profile_update:UpdateProfileTool"
-# NOTE (2026-07-25): `spawn-skill-author` used to be registered here and was a
-# PHANTOM — a registration that made three docs claim the tool was live while it
-# could never load. It is absent from ROUTER_TOOLS (the only allow-set, so
-# factory.py filtered it out), and its __init__ requires a `runner=` argument
-# the entry-point loader cannot supply, so the tempting one-line "just add it to
-# ROUTER_TOOLS" fix raises TypeError at tool load. Enforced by
-# tests/unit/brain/test_router_tool_entrypoint_parity.py.
 # create-skill (2026-08-18) — the brain-reachable authoring path that note
 # said was unnecessary. It was: the voice turn "erstell mir einen neuen Skill
 # …" (2026-08-18 17:51) had no tool to write a skill and died on three
@@ -963,7 +924,7 @@ contact-lookup = "dodaios.plugins.tool.contact_lookup:ContactLookupTool"
 contact-upsert = "dodaios.plugins.tool.contact_upsert:ContactUpsertTool"
 call-contact = "dodaios.plugins.tool.call_contact:CallContactTool"
 
-# The package list (dodaios, conductor and the legacy ``jarvis`` alias built
+# The package list (dodaios, ui and the legacy ``jarvis`` alias built
 # from dodaios/_legacy_alias) is in setup.py: a ``packages`` table here would
 # override it, and ``packages.find`` cannot publish a folder under another name.
 
@@ -995,21 +956,13 @@ dodaios = [
     # so one broad glob is safe (audited 2026-07-07: 9 files total).
     "**/*.sql",
     # Voice persona (brain/persona_loader.py), skill-authoring import
-    # allowlist (skills/authoring/draft_writer.py), Jarvis-Agent critic
-    # verdict JSON-schema (core/review/spawns.py).
+    # allowlist (skills/authoring/draft_writer.py).
     "brain/DODAIOS_PERSONA.md",
     "skills/safe_imports.txt",
-    "core/review/verdict_schema.json",
     # The New-agent dialog's starter gallery (society/starters.py).
     "society/starters/*.json",
-    # The Hermes / OpenClaw releases setup installs and accepts
-    # (agent_runtimes/versions.py); without it setup falls back to latest.
-    "agent_runtimes/runtime-versions.json",
     # Translated system phrases, one file per language (dodaios/i18n/catalog.py).
     "i18n/locales/*.json",
-    # The researched settings of every game in Settings -> Game settings
-    # (dodaios/games/catalog.py reads it via Path(__file__)).
-    "games/catalog.json",
     # The seed suite of the assistant's own benchmark (dodaios/rsi/bench/seedsuite.py).
     "rsi/bench/seed/*.json",
     # Seed catalogs (CLI tools / skills / marketplace plugins) — named

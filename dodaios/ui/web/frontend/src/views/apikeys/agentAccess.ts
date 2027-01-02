@@ -20,7 +20,7 @@ import { toggled } from "@/lib/agentProviderPrefs";
 import type { AgentRowStatus, ProviderFamily } from "@/lib/providerFamilies";
 import type { FamilyState } from "./providers/familyState";
 
-export type Access = "subscription" | "api_key" | "local";
+export type Access = "subscription" | "api_key" | "local" | "cli";
 
 export interface FamilyAccess {
   family: ProviderFamily;
@@ -36,8 +36,14 @@ export interface FamilyAccess {
   access: Access;
   /** The rows the chosen access runs on (one, or every local row). */
   rows: AgentRowStatus[];
+  /** Every catalog provider id this family turns on or off in `prefs.disabled`. */
+  toggleIds: string[];
+  /** Catalog provider ids whose model lists belong to the active access. */
+  modelIds: string[];
   /** The chosen access can run an agent right now. */
   ready: boolean;
+  /** Switched on in `prefs.disabled` (standardly true for every provider). */
+  enabled: boolean;
   /** On for the agents: chosen, ready and not turned off. */
   on: boolean;
 }
@@ -50,8 +56,14 @@ function apiRow(rows: AgentRowStatus[]): AgentRowStatus | undefined {
   return rows.find((row) => row.billing === "api") ?? rows.find((row) => row.billing === "subscription_or_api");
 }
 
-export function accessReady(access: Access, family: ProviderFamily, state: FamilyState | undefined): boolean {
+export function accessReady(
+  access: Access,
+  family: ProviderFamily,
+  state: FamilyState | undefined,
+  cliInstalled?: boolean | null,
+): boolean {
   if (access === "local") return true;
+  if (access === "cli") return cliInstalled !== false;
   if (access === "subscription") return Boolean(state?.subscriptionOn);
   return family.key_present || Boolean(state?.viaProject);
 }
@@ -61,15 +73,20 @@ export function familyAccess(
   allRows: AgentRowStatus[],
   prefs: AgentProviderPrefs,
   state: FamilyState | undefined,
+  cliInstalled?: boolean | null,
 ): FamilyAccess {
   const rows = allRows.filter((row) => family.agent_ids.includes(row.jarvis));
   const localRows = family.local ? rows.filter((row) => row.billing === "local") : [];
   const subRow = family.subscription ? subscriptionRow(rows) : undefined;
   const keyRow = !family.local && family.key_slot ? apiRow(rows) : undefined;
   const dual = Boolean(subRow && keyRow && subRow.jarvis === keyRow.jarvis);
+  const hasSub = Boolean(subRow || family.subscription);
+  const hasKey = Boolean(keyRow || (!family.local && family.key_slot));
   const choices: Access[] = family.local
     ? ["local"]
-    : [...(subRow ? (["subscription"] as const) : []), ...(keyRow ? (["api_key"] as const) : [])];
+    : hasSub || hasKey
+      ? [...(hasSub ? (["subscription"] as const) : []), ...(hasKey ? (["api_key"] as const) : [])]
+      : ["cli"];
   const disabled = new Set(prefs.disabled);
 
   let access: Access = choices[0] ?? "api_key";
@@ -85,21 +102,31 @@ export function familyAccess(
     }
   }
 
-  const chosen = access === "local" ? localRows : [access === "subscription" ? subRow : keyRow].filter(Boolean) as AgentRowStatus[];
-  const ready = chosen.length > 0 && accessReady(access, family, state);
-  const on = ready && chosen.some((row) => !disabled.has(row.jarvis));
-  return { family, subRow, keyRow, localRows, dual, choices, access, rows: chosen, ready, on };
-}
-
-function allIds(fa: FamilyAccess): string[] {
-  return [...new Set([fa.subRow, fa.keyRow, ...fa.localRows].filter(Boolean).map((row) => row!.jarvis))];
+  const chosen = access === "local"
+    ? localRows
+    : access === "cli"
+      ? []
+      : ([access === "subscription" ? subRow : keyRow].filter(Boolean) as AgentRowStatus[]);
+  const mappedIds = [...new Set([subRow, keyRow, ...localRows].filter(Boolean).map((row) => row!.jarvis))];
+  const fallbackIds = family.agent_ids.length ? family.agent_ids : [family.id];
+  const toggleIds = mappedIds.length ? mappedIds : fallbackIds;
+  const chosenIds = chosen.length ? chosen.map((row) => row.jarvis) : toggleIds;
+  const modelIds = chosen.length
+    ? chosen.map((row) => row.jarvis)
+    : access === "api_key" && !family.local
+      ? [family.id]
+      : toggleIds;
+  const ready = chosenIds.length > 0 && accessReady(access, family, state, cliInstalled);
+  const enabled = chosenIds.some((id) => !disabled.has(id));
+  const on = ready && enabled;
+  return { family, subRow, keyRow, localRows, dual, choices, access, rows: chosen, toggleIds, modelIds, ready, enabled, on };
 }
 
 /** What turning the company on or off saves. */
 export function onPatch(fa: FamilyAccess, on: boolean, prefs: AgentProviderPrefs): Partial<AgentProviderPrefs> {
-  if (!on) return { disabled: toggled(prefs.disabled, allIds(fa), false) };
-  const chosen = fa.rows.map((row) => row.jarvis);
-  const others = allIds(fa).filter((id) => !chosen.includes(id));
+  if (!on) return { disabled: toggled(prefs.disabled, fa.toggleIds, false) };
+  const chosen = fa.rows.length ? fa.rows.map((row) => row.jarvis) : fa.toggleIds;
+  const others = fa.toggleIds.filter((id) => !chosen.includes(id));
   return { disabled: toggled(toggled(prefs.disabled, others, false), chosen, true) };
 }
 

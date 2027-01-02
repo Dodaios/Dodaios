@@ -22,6 +22,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dodaios.core.secret_files import is_own_secret_file
+
 from .file_editing import (
     EditConflict,
     EditError,
@@ -208,6 +210,8 @@ def search_workspace(root: str | os.PathLike[str], options: SearchOptions) -> di
             for match in pattern.finditer(line.rstrip("\r\n")):
                 if match.end() == match.start():
                     continue  # an empty match marks nothing
+                if hits is None and is_own_secret_file(base / path):
+                    break  # the app's own keys are in no answer
                 if hits is None:
                     hits = _FileHits(path)
                     results.append(hits)

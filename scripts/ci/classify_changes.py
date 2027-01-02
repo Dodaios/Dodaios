@@ -16,13 +16,18 @@ never be skipped when the change could break it:
 * ``python`` is a DENYLIST: it is off only when every path is provably
   outside what the test suite reads. Tests read docs/, the frontend source,
   install/ and assets/, so those keep it on.
+* ``folio`` (the Folio mutation check) is the one exception to the pipeline
+  rule: it follows ``WATCHED`` in ``scripts/ci/folio_mutation_check.py``, the one
+  list of what can turn that check red, pipeline files included. ``--full`` and
+  an empty change set still turn it on.
 * ``--proven`` is the one way every lane goes off: the caller verified that
   the merge queue already passed this exact commit (``plan_run.py proven``),
   so nothing is left to prove on the push that lands it.
 
 Outputs beyond the lanes:
 
-* ``full``           — every lane forced on (the caller also widens matrices).
+* ``full``           — every lane forced on, ``folio`` as above (the caller also
+  widens matrices).
 * ``changed_count``  — number of changed paths (0 = unknown).
 
 Usage::
@@ -43,7 +48,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci import _route_sources, _split_origins, agent_runtime_suite  # noqa: E402
+from scripts.ci import _route_sources, _split_origins, folio_mutation_check  # noqa: E402
 
 # Trees the Python suite never reads (verified by grepping tests/ for each).
 # Everything NOT listed keeps the python lane on — unknown means relevant.
@@ -78,7 +83,9 @@ _DEPS_FILES = {
     "pyproject.toml",
     "requirements.in",
     "requirements.txt",
+    "requirements-full.txt",
     "uv.lock",
+    "packaging/full-constraints.txt",
     "packaging/native-crypto.json",
     "packaging/native-crypto-uv.toml",
     "dodaios/assets/browser/pyproject.toml",
@@ -139,13 +146,12 @@ _BROWSER_FILES = {
 # control (dodaios/platform/: permissions.py, permission_service.py,
 # window_state.py). Packaging is covered too: the spec, packaging/macos/ and the
 # single usage-string table both bundles load. The tool plugins that capture or
-# type (screenshot, type_text, verify_localhost), the appshot gesture, the speech
+# type (screenshot, type_text), the appshot gesture, the speech
 # diagnosis, the screen-context routes, the CLI relay and the bundle-id constants
 # are consumers too and are listed by file.
 _MACOS_PREFIXES = (
     "dodaios/ui/web/settings_routes/",
     "install/",
-    "dodaios/admin/",
     "dodaios/appshot/",
     "dodaios/audio/",
     "dodaios/autostart/",
@@ -184,7 +190,6 @@ _MACOS_FILES = {
     "dodaios/plugins/harness/computer_use.py",
     "dodaios/plugins/tool/screen_snapshot.py",
     "dodaios/plugins/tool/type_text.py",
-    "dodaios/plugins/tool/verify_localhost.py",
     "dodaios/plugins/wake/macos_output.py",
     "dodaios/speech/diagnose.py",
     "dodaios/speech/pipeline.py",
@@ -207,6 +212,7 @@ _INSTALLER_PREFIXES = ("install/",)
 _INSTALLER_FILES = {
     "pyproject.toml",
     "requirements.txt",
+    "requirements-full.txt",
     "dodaios/__main__.py",
     "dodaios/setup/prefetch.py",
     "dodaios/setup/model_report.py",
@@ -257,7 +263,7 @@ LANES = (
     "macos_desktop",
     "installer",
     "updater",
-    "agent_runtimes",
+    "folio",
 )
 
 
@@ -293,10 +299,11 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         return {**{lane: False for lane in LANES}, "full": False}
     # A file split out of another is judged as that other file too (``_split_origins``).
     changed = _split_origins.with_origins(_normalize(paths))
-    force = full or not changed or _any(changed, _PIPELINE_PREFIXES)
-    if force:
+    unknown = full or not changed
+    folio = unknown or bool(folio_mutation_check.watched(changed))
+    if unknown or _any(changed, _PIPELINE_PREFIXES):
         result = {lane: True for lane in LANES}
-        result["full"] = True
+        result.update(folio=folio, full=True)
         return result
     return {
         "python": any(_python_relevant(p) for p in changed),
@@ -310,10 +317,7 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         "macos_desktop": _any(changed, _MACOS_PREFIXES, _MACOS_FILES),
         "installer": _any(changed, _INSTALLER_PREFIXES, _INSTALLER_FILES),
         "updater": _any(changed, _UPDATER_PREFIXES, _UPDATER_FILES),
-        # Hermes / OpenClaw agents, proven on all three OSes and with the
-        # real runtimes (scripts/ci/agent_runtime_suite.py owns the table).
-        "agent_runtimes": any(agent_runtime_suite.touches(p) for p in changed)
-        or _any(changed, (), _DEPS_FILES),
+        "folio": folio,
         "full": False,
     }
 

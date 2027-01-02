@@ -48,11 +48,11 @@ def repo(tmp_path: Path) -> Path:
         "base",
         isolated=True,
     )
-    git(root, "remote", "add", "origin", "https://github.com/example/checkpoint.git")
+    git(root, "remote", "add", "origin", "https://github.com/example/checkpoint.git", isolated=True)
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     (root / "old.txt").unlink()
     (root / "app.txt").write_text("staged\n", encoding="utf-8")
-    git(root, "add", "app.txt")
+    git(root, "add", "app.txt", isolated=True)
     (root / "app.txt").write_text("working\n", encoding="utf-8")
     (root / "extra.txt").write_text("untracked\n", encoding="utf-8")
     return root
@@ -60,12 +60,13 @@ def repo(tmp_path: Path) -> Path:
 
 def test_snapshot_is_private_and_index_untouched(repo: Path, tmp_path: Path) -> None:
     (repo / ".env").write_text("private", encoding="utf-8")
+    (repo / "prod.env").write_text("no pattern knows this", encoding="utf-8")
     (repo / "notes").write_text("token = 'long-value'", encoding="utf-8")
     (repo / ".gitignore").write_text("ignore\n", encoding="utf-8")
     (repo / "ignore").write_text("private", encoding="utf-8")
     before = (repo / ".git" / "index").read_bytes()
     snap = collect(str(repo), delta=False)
-    assert sorted(snap.omitted) == [".env", "notes"]
+    assert sorted(snap.omitted) == [".env", "notes", "prod.env"]
     target = tmp_path / "copy"
     target.mkdir()
     snap.materialize(target)
@@ -91,6 +92,19 @@ def test_published_delta_round_trip(repo: Path, tmp_path: Path) -> None:
     assert (dest / "extra.txt").read_text() == "untracked\n"
     assert (dest / "app.txt").read_text() == "working\n"
     (repo / "app.txt").write_text("password=hidden-value", encoding="utf-8")
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=True)
+
+
+def test_an_ordinary_file_with_a_secret_like_name_does_not_stop_the_hand_off(repo: Path) -> None:
+    """What stays here on a copy to a server is named there; here one such file refused it all."""
+    names = ("docker/test.env", "templates/secret.yaml", "ansible/vault.yml", "infra/main.tfstate")
+    for name in names:
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text("PORT: 8080\n", encoding="utf-8")
+    patch = collect(str(repo), delta=True).patch
+    assert [name for name in names if f"+++ b/{name}" not in patch] == []
+    (repo / "server.key").write_text("x\n", encoding="utf-8")
     with pytest.raises(Refused, match="unsafe"):
         collect(str(repo), delta=True)
 
@@ -448,7 +462,7 @@ def test_export_follows_the_threads_own_worktree(
     client, _, sid, _ = api
     path = f"/api/agent-chat/sessions/{sid}/handoff"
     worktree = tmp_path / "feature"
-    git(repo, "worktree", "add", "-q", "-b", "feature", str(worktree), "HEAD")
+    git(repo, "worktree", "add", "-q", "-b", "feature", str(worktree), "HEAD", isolated=True)
     (worktree / "feature.txt").write_text("only in the worktree\n", encoding="utf-8")
     stranger = tmp_path / "stranger"
     stranger.mkdir()
@@ -637,9 +651,60 @@ def test_current_agent_reads_full_history(
     assert client.post(path, json=preview).json()["detail"] == "changed"
 
 
+@pytest.mark.parametrize("delta", [True, False])
+def test_the_recovery_patch_carries_nothing_the_export_leaves_here(repo: Path, delta: bool) -> None:
+    """Git writes a binary file in base85: the secret check saw none in there."""
+    (repo / "s.db").write_bytes(b"v1\0staged\n")
+    git(repo, "add", "s.db", isolated=True)
+    (repo / "s.db").write_bytes(b"\0hdr password = 'canary-hunter2-value'\n")
+    with pytest.raises(Refused, match="unsafe") as refused:
+        collect(str(repo), delta=delta)
+    assert refused.value.files == ["s.db"]
+
+
+def test_the_recovery_patch_carries_no_file_that_stays_here_for_its_name(repo: Path) -> None:
+    (repo / "prod.env").write_text("STAGE=1\n", encoding="utf-8")
+    git(repo, "add", "prod.env", isolated=True)
+    (repo / "prod.env").write_text("STAGE=2\n", encoding="utf-8")
+    with pytest.raises(Refused, match="unsafe") as refused:
+        collect(str(repo), delta=False)
+    assert refused.value.files == ["prod.env"]
+
+
+def test_the_recovery_patch_names_no_link_target(repo: Path) -> None:
+    try:
+        (repo / "l.txt").symlink_to("/home/alice/client-list.txt")
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    git(repo, "add", "l.txt", isolated=True)
+    (repo / "l.txt").unlink()
+    (repo / "l.txt").write_text("ok\n", encoding="utf-8")
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=False)
+
+
+def test_a_link_that_git_writes_as_a_file_stays_here(repo: Path) -> None:
+    """Without ``core.symlinks``, so on Windows, that file holds the target of the link."""
+    git(repo, "config", "core.symlinks", "false", isolated=True)
+    (repo / "l.txt").write_bytes(b"/home/alice/client-list.txt")
+    blob = git(repo, "hash-object", "-w", "l.txt", isolated=True).decode().strip()
+    git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},l.txt", isolated=True)
+    name = ("-c", "user.name=Test", "-c", "user.email=test@localhost")
+    git(repo, *name, "commit", "-qm", "link", isolated=True)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD", isolated=True)
+    work = collect(str(repo), delta=False)
+    assert "l.txt" in work.omitted and "app.txt" in work.files
+    (repo / "l.txt").write_bytes(b"ok\n")
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=True)
+    git(repo, "config", "core.symlinks", "true", isolated=True)  # now a file replaced the link
+    assert collect(str(repo), delta=False).files["l.txt"][0] == b"ok\n"
+
+
 def test_local_commit_rename_binary_and_staging(repo: Path, tmp_path: Path) -> None:
-    git(repo, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "local")
-    git(repo, "mv", "app.txt", "renamed.txt")
+    name = ("-c", "user.name=Test", "-c", "user.email=test@localhost")
+    git(repo, *name, "commit", "-qm", "local", isolated=True)
+    git(repo, "mv", "app.txt", "renamed.txt", isolated=True)
     (repo / "image.bin").write_bytes(b"\0\xffbinary")
     before = (repo / ".git/index").read_bytes()
     work = collect(str(repo), delta=True)

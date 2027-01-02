@@ -34,6 +34,7 @@ import { ThreadSearch } from "./ThreadSearch";
 import { EnvironmentStrip } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useComputerChoices } from "@/hooks/useComputers";
+import { useProjectChatSidebar } from "@/store/threadActionsHost";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
@@ -132,6 +133,8 @@ export function ThreadTree() {
   const isGrid = layout === "grid";
   const onStage = !isGrid && onCoding;
   // Its button stands in the sidebar's head.
+  const panel = useProjectChatSidebar();
+  const gridProject = isGrid ? panel?.selection.projectId : undefined;
   const searchOpen = useThreadSearchStore((state) => state.open);
   const setSearchOpen = useThreadSearchStore((state) => state.setOpen);
   const pushToast = useEventStore((state) => state.pushToast);
@@ -146,6 +149,10 @@ export function ThreadTree() {
   const act = useIdeThreadsStore.getState;
   const openThread = (sessionId: string, projectId: string) => { act().openThread(sessionId, projectId); showCodingThreads(); };
   const newThread = (projectId: string, target?: string) => {
+    if (panel?.selection.projectId === projectId && target === undefined && envFilter === "all") {
+      panel.pick(null);
+      return;
+    }
     const computerId = target ?? (envFilter === "local" ? "" : envFilter === "all" || paired ? undefined : envFilter);
     if (computerId !== undefined) {
       // Clear the old selection first. setDraft on a live thread would move it.
@@ -199,7 +206,7 @@ export function ThreadTree() {
   const subagentRows = useThreadSubagentsStore((state) => state.rows);
   const openSubagent = useThreadSubagentsStore((state) => openSubagentOf(state.open, selection.sessionId));
   // The draft and the team a row would mark as "here", only while the main area shows them.
-  const staged = onStage ? selection : null;
+  const staged = panel?.selection ?? (onStage ? selection : null);
   const menuAnchor = useRef<HTMLElement | null>(null);
   // A project's own menu: right-click on its row (at the pointer) or its ⋯ button (under it).
   const [projectMenu, setProjectMenu] = useState<{ projectId: string; point: { x: number; y: number } | null } | null>(null);
@@ -274,7 +281,7 @@ export function ThreadTree() {
   }, [sessions]);
   // With a terminal agent in front of it, no thread is the one on screen.
   const paneOpen = useIdeThreadsStore((state) => state.pane !== null);
-  const openSessionId = onStage && !paneOpen ? selection.sessionId ?? activeSessionId : null;
+  const openSessionId = panel ? panel.selection.sessionId : onStage && !paneOpen ? selection.sessionId ?? activeSessionId : null;
   // Which project each listed thread belongs to, for the list that crosses projects.
   const projectOfRow = useMemo(() => {
     const map = new Map<string, IdeProject>();
@@ -311,9 +318,9 @@ export function ThreadTree() {
   }, [onCoding, showProgress]);
   const pinnedRows = useMemo(
     () => listed
-      .filter((session) => session.session_id in pinned && (!filterActive || matchesSidebarFilter(session, activeFilter, threadFlags, seen, openSessionId, filterNowMs)))
+      .filter((session) => session.session_id in pinned && (!gridProject || projectOfRow.get(session.session_id)?.id === gridProject) && (!filterActive || matchesSidebarFilter(session, activeFilter, threadFlags, seen, openSessionId, filterNowMs)))
       .sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
-    [listed, pinned, filterActive, activeFilter, threadFlags, seen, openSessionId, filterNowMs],
+    [listed, pinned, gridProject, projectOfRow, filterActive, activeFilter, threadFlags, seen, openSessionId, filterNowMs],
   );
 
   const review = useSidebarReview();
@@ -458,6 +465,7 @@ export function ThreadTree() {
   };
 
   const projectActions: ProjectMenuActions = {
+    newGroup: () => { /* groups opened from upstream ThreadTree */ },
     newThread: (project) => { setProjectOpen(project.id, true); newThread(project.id); },
     newTeam: (project) => { setProjectOpen(project.id, true); newTeam(project.id); },
     // Answered by the coding view's own dialog, in front of the terminal grid.
@@ -608,7 +616,7 @@ export function ThreadTree() {
         onClick={() => {
           // The thread's own row leads back from a sub-agent to the main conversation.
           useThreadSubagentsStore.getState().openAgent(session.session_id, null);
-          openThread(session.session_id, project.id);
+          if (panel?.selection.projectId === project.id) panel.pick(session.session_id); else openThread(session.session_id, project.id);
         }}
         onKeyDown={(event) => {
           if (!inProject || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -874,7 +882,7 @@ export function ThreadTree() {
               setMenu({ sessionId: session.session_id, projectId: project.id, list: "project" });
             }}>
             <button type="button" aria-current={reviewing ? "true" : selected ? "page" : undefined}
-              onClick={() => openThread(session.session_id, project.id)} title={threadTitle(session)}
+              onClick={() => { if (panel?.selection.projectId === project.id) { panel.pick(session.session_id); } else { openThread(session.session_id, project.id); } }} title={threadTitle(session)}
               className={cn(ROW, "flex-1 text-muted-foreground", TITLE_INSET, FOCUS_RING)}>
               <span className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
               <ThreadFlagMark sessionId={session.session_id} />
@@ -914,7 +922,7 @@ export function ThreadTree() {
     {review.focus && !reviewedId && <ReviewLocation focus={review.focus} reveal={review.reveal}/>}
     {/* Both Chat threads and Grid workspaces stay mounted so switching between
         Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
-    <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn("sidebar-chat-list", (isGrid || paired) && "hidden")}>
+    <div data-testid="sidebar-chat-list" hidden={(isGrid && !panel) || paired} className={cn("sidebar-chat-list", ((isGrid && !panel) || paired) && "hidden")}>
     <SidebarActiveFilterBar matchedCount={matchedFilterable} totalCount={totalFilterable} />
     {filterActive && matchedFilterable === 0 && (projectsLoaded || visible.length > 0) && <SidebarFilteredEmpty />}
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}

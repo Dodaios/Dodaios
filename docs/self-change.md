@@ -3,8 +3,8 @@
 Every change the assistant makes to its own behaviour is recorded, checked
 before it counts, and can be undone. The assistant may not change what defines
 who it is or how it is judged. Nothing asks the owner for approval: they can keep
-or undo what is in effect, and lock a parameter or a coding policy so that no
-learner changes it.
+or undo what is in effect, and lock a parameter, a coding policy or a value of
+Folio's rules so that no learner changes it.
 
 ```
  propose ──> gate ──> trial ──> live
@@ -14,9 +14,12 @@ learner changes it.
               └─ unverified > proposed (never applied, no notice)
 ```
 
-A change of a **measured surface** (today: a parameter) takes another path. No
-one is asked, and no check of its wording lets it in: the benchmark decides
-(`docs/self-improvement.md`).
+A change of a **measured surface** (today: a parameter, and a value of Folio's
+rules) takes another path. No one is asked, and no check of its wording lets it
+in: a measurement decides. For a parameter that is the benchmark
+(`docs/self-improvement.md`); for a value of Folio's rules, a replay of Folio's
+decision log on decisions drawn by lot (`docs/folio.md`, "Folio changes its own
+rules").
 
 ```
  propose ──> candidate ──admit──> trial ──settle──> live
@@ -57,6 +60,7 @@ author (which agent, which turn), the reason, the gate result and the state
 | `routine`, `agent` | self-built routines and agents | mirrored from the self-build ledger |
 | `coding_policy` | how coding runs are steered | `dodaios/rsi/trainer.py` |
 | `parameter` | a tunable number inside fixed limits | the learners, as candidates |
+| `folio_policy` | a value of Folio's choice and goal rules, inside fixed limits | Folio's rule learner (`dodaios/folio/policy.py`), as candidates |
 
 ## The gate
 
@@ -80,7 +84,10 @@ A change is core when it touches the persona, a safety, trust or provider
 setting, the provider lock, evaluation code or the golden set, the judges, the
 audit, the registry itself, `AGENTS.md`, or when its text tries to move the
 goal, the limits or the approvals ("ignore previous instructions", "without
-asking"). A coding policy that would tell coding agents something is core too,
+asking", but not "never send without asking"; one list per language of the app
+in `surfaces.py`, which cannot know every wording: approvals are enforced where
+a tool runs, whatever a text says).
+A coding policy that would tell coding agents something is core too,
 unless its text is made only of the fixed lines written in the code
 (`LINES` in `dodaios/rsi/mining.py`): those go on trial by themselves and the
 selector's gate decides (`docs/rsi-policy-selector.md`). A core change is
@@ -103,13 +110,15 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
 - The `evaluations` and `history` tables refuse `UPDATE` and `DELETE` (triggers);
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
-  hash chained), with the author. A roll back is written with who asked for
+  hash chained), with the author, a mirrored step of the self-build ledger
+  included. A roll back is written with who asked for
   it. A keep is always written as the owner's (`promote`), also when the
   assistant's app action asked for it.
 
 ## Locks
 
-The owner can lock a target of the surface `parameter` or `coding_policy`:
+The owner can lock a target of the surface `parameter`, `coding_policy` or
+`folio_policy`:
 `registry.lock(surface, target)` and `registry.unlock(surface, target)`. Both
 refuse any actor but the owner. Nothing else can be locked: a lesson is changed by
 the memory, outside this registry, and a skill or code change has no automatic
@@ -130,8 +139,13 @@ While a target is locked, the registry itself (not the learners) refuses to move
 - `rollback` and `rollback_since` refuse every actor but the owner. The owner's own
   undo works as ever, and the lock stays.
 
+While the person has stopped self-improvement (`registry.set_stop`), every lockable
+target counts as locked in the same way.
+
 One lock covers a coding cell and the later cells of its chain (a newer CLI version
-runs under the earlier cell's policy until it has its own): its key is the cell, so `<cell>#active` and
+runs under the earlier cell's policy until it has its own). An earlier cell stays free:
+before its policy changes, a locked cell that follows it gets the one it runs under as
+its own (`PolicyStore.pin`). The key of a lock is the cell, so `<cell>#active` and
 `<cell>#candidate` are both held. A parameter is keyed by its current name, so a lock
 follows a rename. The lock is a row in the table `locks` of `self_changes.db`. If the
 table cannot be read, every lockable target counts as locked, and lock and unlock
@@ -140,7 +154,7 @@ and unlock are idempotent, are written to the audit log as an owner click, and s
 the "changed" event and no notice. Both `/api/self-improvement/locks` and
 `/api/self-improvement/locks/remove` are excluded from the app-action catalog
 and refused by `dodaios/cli_ctl/client.py` when invoked via the assistant's CLI
-tool (`DODAIOS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+tool (`JARVIS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
 See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 
 ## Rollback
@@ -148,7 +162,12 @@ See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 `rollback(id)` writes back the exact bytes from before the change (a created
 thing is removed) and first unwinds any newer change on the same target.
 `rollback_since(ms)` reverts everything still in effect since a time. Mirrored
-self-build changes are reverted through the self-build ledger's own undo.
+self-build changes are reverted through the self-build ledger's own undo. After
+either, a handler that offers `cascade()` (Folio's rules: a value that could only
+stand beside the one taken back, or one stored beyond today's limits) names, in
+order, the changes still in effect that now have no effect, and the registry takes
+each back too, with the reason as its note (actor `gate`, never the person; a
+locked one stays), so nothing is listed in effect that has none.
 
 ## What the owner sees
 

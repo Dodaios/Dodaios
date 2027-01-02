@@ -340,3 +340,20 @@ async def test_a_finished_voice_turn_on_the_bus_is_filed(world: Any) -> None:
     (turn,) = world.loop.store.recent_turns(since_ms=0)
     assert turn.channel == "voice" and turn.conversation == "voice:call-1"
     assert turn.tools == ("calendar_list",) and turn.ref == "voice:call-1/t1"
+
+
+@pytest.mark.parametrize("gap", [60, 25 * 60, 5 * 3600])
+async def test_a_brief_that_waited_in_a_busy_pane_is_still_the_ides(
+    world: Any, typed: Path, tmp_path: Path, gap: int
+) -> None:
+    at = _days_ago(1, 10) / 1000
+    history = tmp_path / "prompt_history"
+    history.mkdir(parents=True)
+    entry = PromptHistoryEntry("x", 1, PROMPT, at - gap, False)
+    (history / path_for(PANE).name).write_text(json.dumps(asdict(entry)) + "\n", encoding="utf-8")
+    _enter(world, at - 1)  # an Enter of the person that had nothing to do with it
+    _report(typed, PROMPT, at)
+    assert await world.loop.ingest_typed_prompts([PANE]) == 0
+    _enter(world, at + 3599)  # later the person types the same words themselves
+    _report(typed, PROMPT, at + 3600)
+    assert await world.loop.ingest_typed_prompts([PANE]) == 1

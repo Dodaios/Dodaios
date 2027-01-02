@@ -44,6 +44,7 @@ class _ArchiveMixin(_HostBase):
           Falls back to a fresh `git diff HEAD` of the worktree when no
           per-iter captures exist (rare: only when this helper is called
           out-of-band from a test fixture).
+        - ``current.patch`` — the work as it is now, byte for byte, for a resume.
         - ``files/<rel>`` — a synchronized snapshot of the latest deliverable
           files. Earlier iteration content remains recoverable from the
           ``diff.iter<N>.patch`` history, but a deleted or renamed draft must
@@ -52,11 +53,13 @@ class _ArchiveMixin(_HostBase):
         ``drain_iteration_diffs=False`` creates a crash-safe draft snapshot
         while retaining the in-memory per-iteration history for later critic
         rounds. The final cleanup call uses the default ``True`` and releases
-        that history. All git operations are best-effort with a 10s cap.
+        that history. All git operations are best-effort with a time cap.
         Returns the artifacts directory on success, ``None`` on irrecoverable
-        failure (the upstream finally still runs the worktree cleanup either
-        way).
+        failure (the upstream finally then keeps the worktree).
         """
+        if _o.is_replaced_by_link(worktree):
+            _o.logger.warning("workspace %s was replaced by a link, nothing is archived", worktree)
+            return None
         try:
             artifacts = mission_dir / "tasks" / task_id[:13] / "artifacts"
             artifacts.mkdir(parents=True, exist_ok=True)
@@ -96,11 +99,8 @@ class _ArchiveMixin(_HostBase):
                     best_diff = diff_text
                     best_iter = it_idx
 
-            # Order matters: enumerate untracked files BEFORE `git add -N`,
-            # because `add -N` enters them into the index and `ls-files
-            # --others` then stops listing them. We still need the list
-            # later to copy file contents verbatim — diff format only
-            # records paths for new files, not their bytes.
+            # Untracked files are listed to copy their contents verbatim: the
+            # diff format only records paths for new files, not their bytes.
             #
             # TWO enumerations, unioned (2026-05-27 hardening audit):
             #   1. `--others --exclude-standard` → untracked, NOT ignored.
@@ -111,37 +111,9 @@ class _ArchiveMixin(_HostBase):
             #      to the staged diff, so without (2) it is silently lost when
             #      the worktree is removed (MEDIUM finding
             #      `archive-untracked-copy-relies-on-git-enumeration`).
-            # `-c core.quotepath=false` keeps non-ASCII names raw UTF-8.
-            r_unt = _o.subprocess.run(  # noqa: S603
-                ["git", "-c", "core.quotepath=false",
-                 "ls-files", "--others", "--exclude-standard"],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
-            r_unt_ign = _o.subprocess.run(  # noqa: S603
-                ["git", "-c", "core.quotepath=false",
-                 "ls-files", "--others", "--ignored", "--exclude-standard"],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
+            others = ("ls-files", "--others", "--exclude-standard")
+            r_unt = _o.worktree_git(worktree, *others)
+            r_unt_ign = _o.worktree_git(worktree, *others, "--ignored")
             untracked: list[str] = []
             for _src in (r_unt.stdout or "", r_unt_ign.stdout or ""):
                 for ln in _src.splitlines():
@@ -163,81 +135,34 @@ class _ArchiveMixin(_HostBase):
             # untracked-only behaviour.
             archive_base = _o.read_worktree_base_sha(worktree)
             if archive_base:
-                r_committed = _o.subprocess.run(  # noqa: S603
-                    ["git", "-c", "core.quotepath=false", "diff",
-                     "--name-only", "--diff-filter=ACMR", archive_base, "HEAD"],
-                    cwd=str(worktree),
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=10.0,
-                    creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-                )
+                names = ("diff", "--name-only", "--diff-filter=ACMR", archive_base, "HEAD", "--")
+                r_committed = _o.worktree_git(worktree, *names)
                 for ln in (r_committed.stdout or "").splitlines():
                     rel = ln.strip()
                     if rel and rel not in untracked:
                         untracked.append(rel)
 
-            # `git add -A .` stages full-content blobs so new files show
-            # up in `git diff HEAD` with their bytes (2026-05-24: was
-            # `add -N`, whose empty intent-to-add blob made new files
-            # invisible to `git diff HEAD` on Windows git). `ls-files
-            # --others` above already captured the untracked names for the
-            # verbatim copies below, so the copy path is unaffected.
-            _o.subprocess.run(  # noqa: S603
-                ["git", "add", "-A", "."],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
+            # Against the recorded base (fork-point) when present, so the fallback
+            # diff.patch includes files the worker committed.
+            exact = _o._strip_managed_persona_hunks(
+                _o.worktree_diff(
+                    worktree, archive_base or "HEAD", errors="surrogateescape", whole=True
+                )
             )
-            r_diff = _o.subprocess.run(  # noqa: S603
-                # `--cached HEAD` (index vs HEAD) after `git add -A` shows
-                # newly-created files reliably; plain `git diff HEAD`
-                # (working-tree vs HEAD) returned EMPTY for freshly-staged
-                # new files on Windows git, even though the blob was real
-                # (live proof mission_019e5a16: `git diff --cached` showed
-                # "+opus direct works" while `git diff HEAD` was empty).
-                # `-c core.quotepath=false` keeps non-ASCII paths raw UTF-8
-                # instead of octal-escaping them (HIGH finding 2026-05-27).
-                # Diff against the recorded base (fork-point) when present so the
-                # fallback diff.patch includes files the worker committed; else
-                # HEAD (unchanged pre-fix behaviour).
-                ["git", "-c", "core.quotepath=false", "diff", "--cached",
-                 archive_base or "HEAD"],
-                cwd=str(worktree),
-                check=False,
-                capture_output=True,
-                text=True,
-                # Force UTF-8: Windows subprocess defaults to cp1252, which
-                # mojibakes git's UTF-8 path/content output and breaks
-                # non-ASCII deliverable round-trip (HIGH finding 2026-05-27).
-                encoding="utf-8",
-                errors="replace",
-                timeout=10.0,
-                creationflags=_o.NO_WINDOW_CREATIONFLAGS,
-            )
-            current_diff = _o._strip_managed_persona_hunks(r_diff.stdout or "")
+            raw = exact.encode("utf-8", "surrogateescape")
+            (artifacts / "current.patch").write_bytes(raw)
+            current_diff = raw.decode("utf-8", "replace")
             final_diff = (
                 best_diff
                 if best_diff is not None
                 else current_diff
             )
             # best_diff is already stripped (it comes from _capture_diff); the
-            # r_diff fallback is not — strip managed contract files either way
+            # current_diff fallback is not — strip managed contract files either way
             # so the archived diff.patch never shows AGENTS.md etc.
             final_diff = _o._strip_managed_persona_hunks(final_diff)
             (artifacts / "diff.patch").write_text(
-                final_diff, encoding="utf-8"
+                final_diff, encoding="utf-8", newline="\n"
             )
             # Recover current new-file paths the ``git ls-files --others`` call
             # missed because earlier ``_capture_diff`` invocations had
@@ -254,6 +179,11 @@ class _ArchiveMixin(_HostBase):
             # enumerate, so this filter keeps artifacts/files/ to genuine
             # deliverables (no Outputs-UI garbage, the Wave-3 invariant).
             untracked = [rel for rel in untracked if _o._is_deliverable_path(rel)]
+            # And an ignored .env or key file: it is in no diff, so no guard saw it.
+            extra = getattr(self, "_extra_blocked_globs", ())
+            untracked = _o.own_files(
+                worktree, untracked, lambda rel: _o.is_blocked(rel, extra_globs=extra)
+            )
             # Drop generator/build scripts whose only purpose is to emit a
             # sibling DOCUMENT deliverable that survives in the set (e.g. a
             # generate_guide.py that writes city_guide.html as an embedded
@@ -268,6 +198,10 @@ class _ArchiveMixin(_HostBase):
                 )
                 if _generators:
                     untracked = [r for r in untracked if r not in _generators]
+            # The diff only names these edits, and the worktree goes. A key file stays among
+            # them: the guard saw its name there, and a resume needs it.
+            left_out = _o.edits_no_diff_has(worktree) - _o._MANAGED_PERSONA_FILES
+            untracked += _o.own_files(worktree, sorted(left_out.difference(untracked)))
             files_root = artifacts / "files"
             # ``files`` is the canonical latest snapshot. Rebuild it on every
             # draft/final archive so deleted and renamed first drafts cannot be
@@ -321,7 +255,7 @@ class _ArchiveMixin(_HostBase):
                 if staged_root.exists():
                     _o.shutil.rmtree(staged_root, ignore_errors=True)
             return artifacts
-        except (_o.subprocess.TimeoutExpired, OSError) as exc:
+        except (_o.subprocess.SubprocessError, OSError) as exc:
             _o.logger.warning(
                 "artifact archive failed in %s: %s", worktree, exc
             )
@@ -341,16 +275,32 @@ class _ArchiveMixin(_HostBase):
     def _restore_task_workspace(self, worktree: Path, artifacts: Path) -> bool:
         """Put a parked step's archived work back into its fresh workspace.
 
-        ``diff.patch`` first (it carries edits to existing files and the full
+        ``current.patch`` first (it carries edits to existing files and the full
         content of new ones); when it does not apply — the repository moved
-        on since — the ``files/`` deliverable snapshot is copied instead.
+        on since — the ``files/`` deliverable snapshot is copied instead. New
+        files and those behind the repository's own filter always come from
+        ``files/``: the patch can hold only their names.
         Worker thread only. Returns True when anything was restored.
         """
         try:
-            patch = artifacts / "diff.patch"
+            files_root = artifacts / "files"
+            wanted = {
+                src.relative_to(files_root).as_posix()
+                for src in files_root.rglob("*") if src.is_file()
+            }
+            new = {rel for rel in wanted if not (worktree / rel).exists()}
+            applied = False
+            patch = artifacts / "current.patch"
+            if not patch.is_file():  # an archive from before it was written
+                patch = artifacts / "diff.patch"
             if patch.is_file() and patch.stat().st_size > 0:
+                # The agent goes on in there: a passive call would write Git LFS
+                # pointers in place of its files.
+                # Git refuses all of it for one file that is not as the patch has it: whole.
+                whole = _o.keep_whole(worktree)
+                command = [*whole, "apply", "--whitespace=nowarn", str(patch)]
                 result = _o.subprocess.run(  # noqa: S603
-                    ["git", "apply", "--whitespace=nowarn", str(patch)],
+                    [*_o.person_git_prefix(hooks=True), *command],
                     cwd=str(worktree),
                     check=False,
                     capture_output=True,
@@ -360,29 +310,33 @@ class _ArchiveMixin(_HostBase):
                     timeout=30.0,
                     creationflags=_o.NO_WINDOW_CREATIONFLAGS,
                 )
-                if result.returncode == 0:
+                applied = result.returncode == 0
+                if applied:
                     _o.logger.info("Restored partial work into %s from %s", worktree, patch)
-                    return True
-                _o.logger.warning(
-                    "Partial-work patch %s does not apply (%s) — restoring the "
-                    "file snapshot instead",
-                    patch, (result.stderr or "").strip()[:200],
-                )
-            files_root = artifacts / "files"
+                else:
+                    # The next archive replaces the patch, and nothing else has these edits.
+                    kept = artifacts / f"not-restored-{_o.time.time_ns()}.patch"
+                    _o.shutil.copy2(patch, kept)
+                    _o.logger.warning(
+                        "Partial-work patch %s does not apply (%s) — restoring the "
+                        "file snapshot instead",
+                        kept, (result.stderr or "").strip()[:200],
+                    )
+            if applied:
+                wanted = new | _o.unchecked_files(worktree, wanted)
             copied = 0
-            if files_root.is_dir():
-                for src in files_root.rglob("*"):
-                    if not src.is_file():
-                        continue
-                    dst = worktree / src.relative_to(files_root)
-                    if not _o._path_is_within(dst, worktree):
-                        continue
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    _o.shutil.copy2(src, dst)
-                    copied += 1
+            root = worktree.resolve()
+            for rel in wanted:
+                dst = root / rel
+                # A link can lead to a file somebody went on with. The patch has put it back.
+                if _o.Path(_o.os.path.realpath(dst)) != dst:
+                    continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                _o.shutil.copy2(files_root / rel, dst)
+                copied += 1
             if copied:
                 _o.logger.info("Restored %d saved file(s) into %s", copied, worktree)
-            return copied > 0
+            return applied or copied > 0
         except (OSError, _o.subprocess.SubprocessError):
             # The worker then starts from a clean workspace; the archived work
             # stays on disk untouched.

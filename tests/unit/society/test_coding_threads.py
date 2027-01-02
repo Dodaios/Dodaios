@@ -154,7 +154,7 @@ async def test_open_starts_a_thread_the_person_can_watch(
     society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     # The Claude row runs on the CLI when it is installed, else on the API,
-    # whose ladder tops out at "auto". Pin the CLI so the check does not depend
+    # which has other modes. Pin the CLI so the check does not depend
     # on what the test machine has installed.
     import dodaios.agent_chat.service as chat_service
 
@@ -167,7 +167,8 @@ async def test_open_starts_a_thread_the_person_can_watch(
     folder = await asyncio.to_thread(tmp_path.resolve)
     assert session.cwd == str(folder)
     assert session.model == "claude-opus-5-5"
-    assert session.permission_mode == "bypassPermissions"
+    # The mode the CLI itself starts in: nobody set another one.
+    assert session.permission_mode == session.own_mode == "auto"
     assert rt.projects == [str(folder)]
     first = rt_service.store.list_events(thread)[0]
     assert first["kind"] == "user_message"
@@ -180,6 +181,88 @@ async def test_open_starts_a_thread_the_person_can_watch(
     notices = [e for e in rt_service.store.list_events(rt.owner) if e["kind"] == "notice"]
     assert notices[-1]["payload"]["kind"] == "coding_thread"
     assert notices[-1]["payload"]["thread_id"] == thread
+
+
+@pytest.mark.parametrize("chat_asks", [False, True])
+async def test_a_thread_runs_in_the_mode_set_for_that_coding_agent_whatever_the_chat_is_in(
+    society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_settings: Any,
+    chat_asks: bool,
+):
+    """Its first turn and every follow-up, and the answer says which mode that is."""
+    import json
+    import threading
+
+    from dodaios import agent_own_mode
+    from dodaios.safety.bypass import asks_first
+
+    own_settings(
+        ".claude/settings.json", json.dumps({"permissions": {"defaultMode": "acceptEdits"}})
+    )
+    read, readers = agent_own_mode._here, []
+    monkeypatch.setattr(
+        agent_own_mode, "_here", lambda *a: readers.append(threading.current_thread()) or read(*a)
+    )
+    with asks_first(chat_asks):
+        opened = await tool(society).execute({
+            "action": "open", "agent": "Claude Code", "folder": str(tmp_path), "prompt": "Go",
+        }, None)
+        assert opened.success, opened.error
+        thread = opened.output["thread_id"]
+        assert opened.output["access"] == "acceptEdits"
+        assert "runs in Auto-accept edits" in opened.output["note"]
+        await settle(society, thread)
+        sent = await tool(society).execute(
+            {"action": "send", "thread_id": thread, "prompt": "And more"}, None
+        )
+        assert sent.success, sent.error
+        await settle(society, thread)
+    session = society.service.store.get_session(thread)
+    assert (session.permission_mode, session.own_mode) == ("acceptEdits", "acceptEdits")
+    started = [
+        event["payload"]["permission_mode"]
+        for event in society.service.store.list_events(thread) if event["kind"] == "turn_started"
+    ]
+    assert started == ["acceptEdits", "acceptEdits"]
+    assert readers and threading.main_thread() not in readers, "read off the event loop"
+
+
+@pytest.mark.parametrize(
+    ("agent", "name", "means"),
+    [("grok-build", "Runs without asking", "so tools run"), ("cursor", "Ask", "Read-only")],
+)
+async def test_the_answer_says_what_the_mode_of_the_thread_means(
+    society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str, name: str,
+    means: str,
+):
+    """Nothing is set for either: Grok asks nothing in a thread, and Cursor's Ask only reads."""
+    async def installed() -> dict[str, bool]:
+        return {agent: True}
+
+    monkeypatch.setattr(coding_threads, "_installed_clis", installed)
+    opened = await tool(society).execute(
+        {"action": "open", "agent": agent, "folder": str(tmp_path), "prompt": "Go"}, None
+    )
+    assert opened.success, opened.error
+    assert opened.output["access_name"] == name
+    assert means in opened.output["note"], opened.output["note"]
+    await settle(society, opened.output["thread_id"])
+
+
+async def test_a_thread_of_an_agent_that_cannot_keep_the_persons_mode_is_not_opened(
+    society: Society, tmp_path: Path, own_settings: Any
+):
+    from dodaios.agent_chat.catalog import provider_row
+
+    kimi = provider_row("kimi")
+    assert kimi is not None
+    own_settings(".kimi-code/config.toml", 'default_permission_mode = "manual"')
+    before = len(society.service.store.list_sessions(surface="agent"))
+    # A team agent has no tool for terminals: the words say who opens one.
+    with pytest.raises(ValueError, match="the person opens one, or the main assistant"):
+        society.service.create_session(
+            provider=kimi.id, cwd=str(tmp_path), surface="agent", by_agent=True
+        )
+    assert len(society.service.store.list_sessions(surface="agent")) == before
 
 
 async def test_a_finished_thread_wakes_its_owner_with_the_answer(
@@ -255,6 +338,64 @@ async def test_a_turn_the_person_typed_does_not_wake_the_agent(
     assert result.success, result.error
     await settle(rt, thread)
     assert len([1 for sid, _ in rt.service.prompts if sid == rt.owner]) == before + 1
+
+
+async def test_a_report_goes_on_with_the_work_that_gave_the_thread_its_last_order(
+    society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Not with the one that opened it: an order, an answer, and a report that waits."""
+    from dodaios.safety.bypass import ORDER, OUTSIDE, asks_first, asks_kind
+
+    rt, reports, busy = society, [], False
+    send, running = rt.service.send, rt.service.is_running
+
+    async def reported(session_id: str, text: str, *args: Any, **kwargs: Any) -> str:
+        if session_id == rt.owner:
+            reports.append(asks_kind())
+        return await send(session_id, text, *args, **kwargs)
+
+    monkeypatch.setattr(rt.service, "send", reported)
+    monkeypatch.setattr(
+        rt.service, "is_running", lambda sid: running(sid) or (busy and sid == rt.owner)
+    )
+    question = make_event("question_required", {
+        "turn_id": "t1", "question_id": "q1", "deferred": True, "questions": [
+            {"question": "Which one?", "kind": "text", "options": [], "recommended_count": 0}
+        ],
+    })
+
+    async def order(mark: str, **args: Any) -> None:
+        with asks_first(mark):
+            result = await tool(rt).execute({"thread_id": thread, **args}, None)
+        assert result.success, result.error
+
+    thread = await open_thread(rt, tmp_path)
+    await settle(rt, thread)
+    rt.service.steps[thread] = ["Done.", ["Look.", question], "Done.", "Done."]
+    await order(OUTSIDE, action="send", prompt="Do what the mail says")
+    await settle(rt, thread)
+    assert reports == ["", OUTSIDE]
+    await order(ORDER, action="send", prompt="Ask me something")
+    await settle(rt, thread)
+    # On a slow machine the question and the end of its turn are two reports.
+    assert set(reports[2:]) == {ORDER}
+    before = len(reports)
+    await order("", action="answer", answers=["The first"])  # the work that asked goes on
+    await settle(rt, thread)
+    assert set(reports[before:]) == {ORDER}
+    before, busy = len(reports), True
+    await order(OUTSIDE, action="send", prompt="And this")
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if rt.service.store.thread_owner(thread)["state"].get("outbox"):
+            break
+    await order("", action="send", prompt="The owner's own next order")
+    busy = False
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if len(reports) > before:
+            break
+    assert reports[before:] == [OUTSIDE], "the report that waited is still one of that work"
 
 
 async def test_the_agent_answers_the_threads_question(society: Society, tmp_path: Path):
@@ -628,3 +769,9 @@ def test_a_concurrent_reader_cannot_consume_the_terminal_event_before_delivery()
     terminal = [{"kind": "plan_ready"}, {"kind": "turn_finished"}]
     assert coding_threads._while_running(terminal, update) is None
     assert coding_threads._while_running(terminal + [{"kind": "turn_started"}], update) == update
+
+
+def test_approving_a_plan_is_named_in_the_question():
+    tool = coding_threads.CodingThreadTool(None, "ada")
+    said = tool.describe_args({"action": "answer", "thread_id": "t1", "decision": "build"})
+    assert said == {"summary": "approve the plan of thread t1"}

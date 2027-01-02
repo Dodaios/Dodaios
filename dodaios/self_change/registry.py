@@ -40,14 +40,15 @@ anyone else is refused (blocked, "the person locked this"), ``admit`` refuses a 
 declines the candidates that wait. The checks sit here, under the registry's own lock, so
 a learner that ignores locks still cannot get through. The owner's own ``rollback`` works
 as ever and leaves the lock in place. While the record of locks cannot be read, every
-lockable target counts as locked (fail safe). docs/self-improvement.md, "Locks".
+lockable target counts as locked (fail safe), and so it does while the person has
+stopped self-improvement (:meth:`SelfChangeRegistry.set_stop`).
+docs/self-improvement.md, "Locks".
 """
 
 from __future__ import annotations
 
 import contextlib
 import difflib
-import json
 import logging
 import sqlite3
 import threading
@@ -56,6 +57,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
+
+from dodaios.core.redact import redact_json
 
 from .gate import FAIL, UNAVAILABLE, Draft, Gate, GateReport
 from .store import DB_NAME, Change, ChangeStore
@@ -77,6 +80,8 @@ MIRROR_PREFIX: Final = "build:"
 LOCKED_REASON: Final = "the person locked this"
 #: Why nothing lockable changes while the record of locks cannot be read.
 UNREADABLE_REASON: Final = "the record of the person's locks cannot be read"
+#: Why nothing lockable changes while the person has stopped self-improvement.
+STOPPED_REASON: Final = "the person stopped self-improvement"
 
 Notify = Callable[[dict[str, Any]], None]
 ExternalReverter = Callable[[Change], None]
@@ -112,12 +117,14 @@ class LockSnapshot:
     #: False when the record could not be read: every lockable target then counts as locked.
     readable: bool
     key_of: Callable[[Surface, str], str]
+    #: The person stopped self-improvement: every lockable target counts as locked too.
+    stopped: bool = False
 
     def covers(self, surface: Surface, target: str) -> bool:
         """True when nothing but the person may change ``target`` (also while unreadable)."""
         if surface not in LOCKABLE:
             return False
-        if not self.readable:
+        if self.stopped or not self.readable:
             return True
         key = self.key_of(surface, target)
         if (surface, key) in self.held:
@@ -139,11 +146,19 @@ class LockSnapshot:
         """Why ``target`` may not change, or "" when it may."""
         if not self.covers(surface, target):
             return ""
-        return LOCKED_REASON if self.readable else UNREADABLE_REASON
+        if not self.readable:
+            return UNREADABLE_REASON
+        return STOPPED_REASON if self.stopped else LOCKED_REASON
 
 
 class Handler(Protocol):
-    """Reads and writes the live text of one surface. ``None`` means "does not exist"."""
+    """Reads and writes the live text of one surface. ``None`` means "does not exist".
+
+    A handler may also offer ``cascade(active, locked) -> list[tuple[Change, str]]``: after
+    a take-back, the changes of ``active`` (its surface's, in effect) whose stored text has
+    no effect beside the others then, in the order to take them back, each with why;
+    ``locked(target)`` says whether the person locked one. The registry takes them back.
+    """
 
     def read(self, target: str) -> str | None: ...
 
@@ -210,6 +225,8 @@ class SelfChangeRegistry:
         #: ``ref`` prefix -> what takes back a change another store applied.
         self._reverters: dict[str, ExternalReverter] = {}
         self._notify = notify
+        #: Has the person stopped self-improvement? (``dodaios.rsi.night.Night.paused``)
+        self._stopped: Callable[[], bool] = lambda: False
         self._audit = audit
         self._lock = threading.RLock()
 
@@ -231,6 +248,10 @@ class SelfChangeRegistry:
             if change.ref.startswith(prefix):
                 return reverter
         return None
+
+    def set_stop(self, stopped: Callable[[], bool]) -> None:
+        """The person's stop, asked here because every learner passes the registry."""
+        self._stopped = stopped
 
     def set_notifier(self, notify: Notify | None) -> None:
         self._notify = notify
@@ -422,6 +443,7 @@ class SelfChangeRegistry:
     ) -> Change:
         handler = handler or self._handler(change.surface, change.target)
         try:
+            self._pin_locked(change)
             handler.write(change.target, change.after)
         except Exception as exc:  # noqa: BLE001 — a failed write leaves the old version in place
             log.warning("self_change: apply failed for %s", change.id, exc_info=True)
@@ -433,6 +455,17 @@ class SelfChangeRegistry:
             self._say(moved, f"I did not change my {self._label(moved)}: it could not be written.")
             return moved
         return self.store.move(change.id, to, actor=actor, note=note)
+
+    def _pin_locked(self, change: Change) -> None:
+        """A locked coding cell without a policy of its own runs under an earlier cell's.
+
+        Before a policy changes, each locked cell gets the one it runs under as its own.
+        """
+        pin = getattr(self._handlers.get(change.surface), "pin", None)
+        if callable(pin):
+            for surface, key in self.lock_snapshot().held:
+                if surface is change.surface and key != self._key(surface, change.target):
+                    pin(key)
 
     # --------------------------------------------------- owner decisions
 
@@ -465,7 +498,7 @@ class SelfChangeRegistry:
     # ------------------------------------------- decided by measurement
 
     def _record(self, change: Change, step: str, evidence: Any) -> None:
-        body = json.dumps(evidence.public(), sort_keys=True, default=str)
+        body = redact_json(evidence.public(), labels=False, sort_keys=True)
         self.store.record_evidence(change.id, step, evidence.verdict.value, body)
 
     def _candidate(self, change_id: str) -> Change:
@@ -505,7 +538,8 @@ class SelfChangeRegistry:
             self._record(change, "admit", evidence)
             note = evidence.reason or "measured better; on trial"
             applied = self._apply(change, actor=GATE, to=State.TRIAL, note=note)
-            self._log(applied, "admit", "executed", GATE, note)
+            done = applied.state is State.TRIAL
+            self._log(applied, "admit", "executed" if done else "failed", GATE, applied.note)
             return self._tell(applied)
 
     def decline(self, change_id: str, evidence: Any) -> Change:
@@ -605,6 +639,7 @@ class SelfChangeRegistry:
             self._external(change)
         else:
             handler = self._handler(change.surface, change.target)
+            self._pin_locked(change)
             handler.write(change.target, change.before)
         moved = self.store.move(change.id, State.REVERTED, actor=actor, note="rolled back")
         self._log(moved, "rollback", "executed", actor)
@@ -620,7 +655,31 @@ class SelfChangeRegistry:
             done = [self._revert_one(c, actor) for c in newer]
             done.append(self._revert_one(change, actor))
             self._say(done[-1], f"I put my {self._label(change)} back to how it was before.")
+            self._revert_resting(change.surface)
             return done
+
+    def _revert_resting(self, surface: Surface) -> list[Change]:
+        """After a take-back: every learned change still in effect whose value its handler now
+        says has no effect (``cascade``, as a value of Folio's rules that could only stand
+        beside the one taken back) is taken back too, in the handler's order, with its
+        reason, so nothing is called in effect that has none. The take-back is the
+        assistant's, not the person's. A locked one stays. A handler without ``cascade`` has
+        nothing that rests."""
+        cascade = getattr(self._handlers.get(surface), "cascade", None)
+        if cascade is None:
+            return []
+        active = [
+            c
+            for c in self.store.list(states=tuple(ACTIVE_STATES), limit=500)
+            if c.surface is surface
+        ]
+        done: list[Change] = []
+        for found, why in cascade(active, lambda target: bool(self.lock_reason(surface, target))):
+            note = f"no effect once another value was taken back: {why}"[:500]
+            moved = self._revert_one(found, GATE)
+            self.store.set_note(moved.id, note)
+            done.append(moved)
+        return done
 
     def rollback_since(self, since_ms: int, actor: str = OWNER) -> list[Change]:
         """Revert every change still in effect that was recorded at or after ``since_ms``."""
@@ -638,6 +697,8 @@ class SelfChangeRegistry:
                     done.append(self._revert_one(change, actor))
             if done:
                 self._say(done[0], f"I reverted {len(done)} of my own changes since you asked.")
+            for surface in {c.surface for c in done}:
+                self._revert_resting(surface)
             return done
 
     # ------------------------------------------------------------- locks
@@ -667,7 +728,14 @@ class SelfChangeRegistry:
                 continue
             slot = (surface, self._key(surface, key))
             held[slot] = min(held.get(slot, set_ms), set_ms)
-        return LockSnapshot(held, readable, self._key)
+        return LockSnapshot(held, readable, self._key, self._stop_set())
+
+    def _stop_set(self) -> bool:
+        try:
+            return self._stopped()
+        except Exception:  # noqa: BLE001  # broad-except: an unreadable stop holds, like an unreadable lock
+            log.warning("self_change: the person's stop could not be read; it holds", exc_info=True)
+            return True
 
     def lock_reason(self, surface: Surface, target: str) -> str:
         """Why nothing but the person may change ``target`` right now; "" when it may be."""
@@ -877,7 +945,7 @@ class SelfChangeRegistry:
                 if why:
                     raise TargetLocked(why)
             if existing is None:
-                return self.store.add(
+                added = self.store.add(
                     surface=surface,
                     target=ref,
                     before=None,
@@ -892,11 +960,22 @@ class SelfChangeRegistry:
                     gate=gate or {},
                     ref=ref,
                 )
+                outcome = "executed" if state in ACTIVE_STATES else state.value
+                self._log(added, "propose", outcome, author, title)
+                return added
             if existing.state is not state:
                 if gate:
                     self.store.set_gate(existing.id, gate)
-                return self.store.move(existing.id, state, actor=author, note=title[:200])
+                return self.move_external(existing.id, state, actor=author, note=title[:200])
             return existing
+
+    def move_external(self, change_id: str, state: State, *, actor: str, note: str) -> Change:
+        """A mirrored change moved in the ledger that owns it: kept in step, and audited."""
+        with self._lock:
+            moved = self.store.move(change_id, state, actor=actor, note=note)
+            action = {State.LIVE: "promote", State.REVERTED: "rollback"}.get(state, "settle")
+            self._log(moved, action, "executed", actor, note)
+            return moved
 
     # ------------------------------------------------------------- reads
 

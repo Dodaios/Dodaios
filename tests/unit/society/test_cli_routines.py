@@ -170,6 +170,21 @@ async def test_untrusted_or_cross_session_calls_cannot_apply(world, direct_user,
         unregister_turn(session, registered)
 
 
+async def test_a_turn_the_app_started_quotes_nobody(world):
+    """After a Connect click the turn's text can be a teammate's assignment."""
+    quote = "Check comments every hour"
+    origin = ChatTurn("society:scout", "turn-1", quote, True, "trace", typed=False)
+    token = current_chat_turn.set(origin)
+    registered = register_turn(origin.session_id)
+    current_chat_turn.reset(token)
+    try:
+        result = await call(world, "society_propose_change", args(quote))
+        assert "exact current user request" in result
+        assert world.tasks.rows == []
+    finally:
+        unregister_turn(origin.session_id, registered)
+
+
 async def test_read_only_session_can_inspect_but_not_schedule(world):
     world.store.update_session("society:scout", permission_mode="plan")
     catalog = {t.name for t in await world.gateway.session_catalog("society:scout")}

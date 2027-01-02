@@ -109,7 +109,8 @@ async def update_browser_profile(profile_id: str, body: ProfileUpdate, request: 
 async def share_browser_profile(profile_id: str, body: SharingBody, request: Request) -> dict:
     """Share with all current and future agents, or exactly the selected agents."""
     rt = await _runtime(request)
-    agents = await rt.roster.list()
+    # A retired agent loses the profile too, or it comes back to its old account.
+    agents = await rt.roster.list(include_archived=True)
     await _configuration(
         rt.browser.live,
         rt.browser.live.profiles.share,

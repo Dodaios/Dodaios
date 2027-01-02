@@ -2,23 +2,25 @@
 
 Three sources, cheapest first:
 
-* **Live** — every Claude Code message reports its usage. The tokens the model
-  read for the newest message of the main agent (fresh input, cache reads,
-  cache writes) plus what it wrote are the conversation as the next message
-  will see it. ``runner_cli`` sends that number with each ``usage_delta`` and
-  stores it once per turn as a ``context_usage`` event, with the window size
-  the turn's ``result`` line names (``modelUsage[model].contextWindow``).
-* **Record** — a thread that ran before this existed, or whose last turn was
-  cut off, still has the CLI's own session file; its last main-chain
-  ``assistant`` row carries the same usage (:func:`read_recorded`).
-* **Breakdown** — Claude Code's local ``/context`` command splits the window
-  into system prompt, tools, skills, memory files, messages, free space and
-  the auto-compact buffer. It runs headless against a FORK of the session
+* **Live** — every coding-agent runner with token/context telemetry reports its
+  usage and newest context reading with ``usage_delta`` (from the stream, ACP
+  ``usage_update``, the runtime gateway, or a live local-record watcher in
+  :mod:`dodaios.agent_chat.usage_watch`) and stores one ``context_usage`` event
+  per turn.
+* **Record** — a reopened thread whose events predate ``context_usage``, or
+  whose last turn was cut off, reads the CLI's own session record via
+  :func:`read_recorded_for_runner` (Claude/GLM JSONL, Codex rollout JSONL,
+  Antigravity ``gen_metadata`` SQLite protobuf, OpenCode ``opencode.db``,
+  Grok Build ``updates.jsonl``, Kimi ``wire.jsonl``).
+* **Breakdown** — Claude Code / GLM's local ``/context`` command splits the
+  window into system prompt, tools, skills, memory files, messages, free space
+  and the auto-compact buffer. It runs headless against a FORK of the session
   that is never written (``--fork-session --no-session-persistence``): no
   model call, no change to the thread (:func:`probe_breakdown`).
 
-Only Claude Code is read here; other CLIs publish no window size, and an
-empty spot is more honest than a guessed number.
+Every runner declares its capability explicitly in
+:data:`CONTEXT_WINDOW_CAPABILITIES` so routes and the UI gate on capabilities
+instead of hardcoding a single CLI name.
 """
 
 from __future__ import annotations
@@ -36,6 +38,111 @@ from typing import Any, Final
 
 log = logging.getLogger(__name__)
 
+#: Shared capability contract for context-window reporting across EVERY runner
+#: (``CLI_RUNNERS``, external ACP runtimes, ``api``, and ``brain``).
+#: ``supported``: the runner can report real context usage/window readings.
+#: ``breakdown``: the runner supports headless ``/context`` category breakdown.
+#: ``source``: where readings come from (``stream_and_record`` | ``stream`` | ``none``).
+#: ``reason``: documented genuine CLI limit when ``supported`` is False.
+CONTEXT_WINDOW_CAPABILITIES: Final[dict[str, dict[str, Any]]] = {
+    "claude-cli": {
+        "supported": True,
+        "breakdown": True,
+        "source": "stream_and_record",
+    },
+    "glm-cli": {
+        "supported": True,
+        "breakdown": True,
+        "source": "stream_and_record",
+    },
+    "codex-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "agy-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "opencode-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "grok-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "kimi-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "cursor-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "devin-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "devin-cloud-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "api": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "brain": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "dsh-cli": {
+        "supported": False,
+        "breakdown": False,
+        "source": "none",
+        "reason": (
+            "dsh --profile headless prints final plain text with no token or window telemetry."
+        ),
+    },
+    "custom-cli": {
+        "supported": False,
+        "breakdown": False,
+        "source": "none",
+        "reason": (
+            "User-defined plain-text headless CLI exposes no structured token or window telemetry."
+        ),
+    },
+}
+
+
+def capability_for_runner(runner: str) -> dict[str, Any]:
+    """Return the context-window capability contract for ``runner``."""
+    spec = CONTEXT_WINDOW_CAPABILITIES.get(str(runner or "").strip())
+    if spec is None:
+        return {"supported": False, "breakdown": False, "source": "none"}
+    return {
+        "supported": bool(spec["supported"]),
+        "breakdown": bool(spec["breakdown"]),
+        "source": str(spec["source"]),
+    }
+
+
+def supports_context_window(runner: str) -> bool:
+    return bool(capability_for_runner(runner)["supported"])
+
+
+def supports_context_breakdown(runner: str) -> bool:
+    return bool(capability_for_runner(runner)["breakdown"])
+
 #: The usage fields that are the context the model read for one message.
 _INPUT_KEYS: Final[tuple[str, ...]] = (
     "input_tokens",
@@ -46,55 +153,6 @@ _INPUT_KEYS: Final[tuple[str, ...]] = (
 #: Window sizes the CLI reported, by model id (``modelUsage[m].contextWindow``).
 #: Learned from every turn's ``result``; a breakdown probe teaches it too.
 _WINDOWS: dict[str, int] = {}
-
-#: Capability contract for every coding runner. A missing reading remains unknown.
-CONTEXT_WINDOW_CAPABILITIES: Final[dict[str, dict[str, Any]]] = {
-    "claude-cli": {"supported": True, "breakdown": True, "source": "stream_and_record"},
-    "glm-cli": {"supported": True, "breakdown": True, "source": "stream_and_record"},
-    "codex-cli": {"supported": True, "breakdown": False, "source": "stream_and_record"},
-    "agy-cli": {"supported": True, "breakdown": False, "source": "stream_and_record"},
-    "opencode-cli": {"supported": True, "breakdown": False, "source": "stream_and_record"},
-    "grok-cli": {"supported": True, "breakdown": False, "source": "stream_and_record"},
-    "kimi-cli": {"supported": True, "breakdown": False, "source": "stream_and_record"},
-    "cursor-cli": {"supported": True, "breakdown": False, "source": "stream"},
-    "devin-cli": {"supported": True, "breakdown": False, "source": "stream"},
-    "devin-cloud-cli": {"supported": True, "breakdown": False, "source": "stream"},
-    "hermes-cli": {"supported": True, "breakdown": False, "source": "stream"},
-    "openclaw-cli": {"supported": True, "breakdown": False, "source": "stream"},
-    "api": {"supported": True, "breakdown": False, "source": "stream"},
-    "brain": {"supported": True, "breakdown": False, "source": "stream"},
-    "dsh-cli": {
-        "supported": False, "breakdown": False, "source": "none",
-        "reason": "No structured token or window telemetry.",
-    },
-    "custom-cli": {
-        "supported": False, "breakdown": False, "source": "none",
-        "reason": "User-defined plain-text runner has no structured telemetry.",
-    },
-}
-
-
-def capability_for_runner(runner: str) -> dict[str, Any]:
-    spec = CONTEXT_WINDOW_CAPABILITIES.get(str(runner or "").strip())
-    if spec is None:
-        return {"supported": False, "breakdown": False, "source": "none"}
-    return {
-        "supported": bool(spec["supported"]),
-        "breakdown": bool(spec["breakdown"]),
-        "source": str(spec["source"]),
-    }
-
-#: Documented context-window sizes by model family, used only when a CLI
-#: reports token usage without naming a window size on the wire. Unknown and
-#: adaptive models stay ``None`` so the ring never guesses.
-_PUBLISHED_WINDOWS: Final[tuple[tuple[str, int], ...]] = (
-    ("gemini-4", 1_000_000),
-    ("gemini-3", 1_000_000),
-    ("gemini-2.5", 1_000_000),
-    ("gemini-pro-orchestrator", 1_000_000),
-    ("swe-2", 200_000),
-    ("gpt-5", 400_000),
-)
 
 #: How far back from the end of a session file the record reader looks.
 _TAIL_BYTES: Final = 2 * 1024 * 1024
@@ -114,27 +172,6 @@ def tokens_in_context(usage: dict[str, Any]) -> int:
     return total
 
 
-def supports_context_window(runner: str) -> bool:
-    return bool(capability_for_runner(runner)["supported"])
-
-
-def supports_context_breakdown(runner: str) -> bool:
-    return bool(capability_for_runner(runner)["breakdown"])
-
-
-def published_window(model: str) -> int | None:
-    """Published context window for documented model families; ``None`` when unknown."""
-    low = (model or "").strip().lower()
-    if not low or low == "adaptive":
-        return None
-    if "[1m]" in low or low.endswith("-1m"):
-        return 1_000_000
-    for prefix, size in _PUBLISHED_WINDOWS:
-        if low.startswith(prefix):
-            return size
-    return None
-
-
 def learn_window(model: str, window: int) -> None:
     if model and window > 0:
         _WINDOWS[model] = int(window)
@@ -142,58 +179,6 @@ def learn_window(model: str, window: int) -> None:
 
 def known_window(model: str) -> int | None:
     return _WINDOWS.get(model) if model else None
-
-
-def resolved_window(model: str) -> int | None:
-    """Learned wire window first, then documented fixed-size model families."""
-    return known_window(model) or published_window(model)
-
-
-def read_latest_event(
-    store: Any, session_id: str, *, fallback_model: str = ""
-) -> dict[str, Any] | None:
-    """Newest persisted context reading for ``session_id`` from its event log.
-
-    Prefers explicit ``context_usage`` events. For threads written before a
-    runner emitted ``context_usage``, falls back to the newest ``turn_finished``
-    event whose usage is single-turn (ACP/Devin) and whose model window is known.
-    """
-    events = store.list_events(session_id)
-    for event in reversed(events):
-        if event.get("kind") != "context_usage":
-            continue
-        payload = event.get("payload") or {}
-        used = payload.get("used")
-        if not isinstance(used, int | float) or used <= 0:
-            continue
-        model = str(payload.get("model") or fallback_model or "")
-        raw_window = payload.get("window")
-        window = (
-            int(raw_window)
-            if isinstance(raw_window, int | float) and raw_window > 0
-            else resolved_window(model)
-        )
-        return reading(int(used), model, window)
-    for event in reversed(events):
-        if event.get("kind") != "turn_finished":
-            continue
-        payload = event.get("payload") or {}
-        usage = payload.get("usage")
-        if not isinstance(usage, dict) or not usage:
-            continue
-        # Cumulative agy result.usage reports cache_read_tokens far larger than a
-        # single prompt window; skip those so we never show a multi-turn sum.
-        if "cache_read_tokens" in usage or "total_tokens" in usage:
-            continue
-        inp = int(usage.get("input_tokens") or 0)
-        cached = int(usage.get("cached_input_tokens") or 0)
-        out = int(usage.get("output_tokens") or 0)
-        used = max(inp, cached) + out
-        model = str(payload.get("model") or fallback_model or "")
-        window = resolved_window(model)
-        if used > 0 and window:
-            return reading(used, model, window)
-    return None
 
 
 def window_from_result(
@@ -228,7 +213,7 @@ def reading(
     used: int, model: str, window: int | None = None, *, runner: str = ""
 ) -> dict[str, Any]:
     """The payload the chat's context ring reads."""
-    resolved = window or resolved_window(model)
+    resolved = window or known_window(model)
     if not resolved and runner and model:
         from dodaios.agent_chat.context_window_readers import window_for_model
 
@@ -246,9 +231,10 @@ def read_recorded_for_runner(
     env: Mapping[str, str] | None = None,
     model: str = "",
 ) -> dict[str, Any] | None:
+    """Read the newest recorded context reading for any supported coding runner."""
     if not vendor_session or not supports_context_window(runner):
         return None
-    if runner in {"claude-cli", "glm-cli"}:
+    if runner in ("claude-cli", "glm-cli"):
         found = find_session_file(vendor_session, account_id)
         return read_recorded(found[0]) if found else None
     from dodaios.agent_chat import context_window_readers as readers
@@ -445,7 +431,19 @@ def parse_breakdown(markdown: str) -> Breakdown | None:
     return out
 
 
+_PROBE_CACHE_MAX_ENTRIES = 256
 _probe_cache: dict[str, tuple[float, float, Breakdown]] = {}
+
+
+def _store_probe_cache(sid: str, mtime: float, breakdown: Breakdown) -> None:
+    now_m = time.monotonic()
+    if len(_probe_cache) >= _PROBE_CACHE_MAX_ENTRIES:
+        stale = [k for k, v in _probe_cache.items() if (now_m - v[1]) >= _PROBE_CACHE_S]
+        for k in stale:
+            _probe_cache.pop(k, None)
+        while len(_probe_cache) >= _PROBE_CACHE_MAX_ENTRIES:
+            _probe_cache.pop(next(iter(_probe_cache)), None)
+    _probe_cache[sid] = (mtime, now_m, breakdown)
 
 
 def _probe_env(account: str | None) -> dict[str, str]:
@@ -459,6 +457,13 @@ def _probe_env(account: str | None) -> dict[str, str]:
     return dict(os.environ)
 
 
+def _resolve_probe_dir(cwd: str) -> Path | None:
+    if not cwd:
+        return None
+    folder = Path(cwd).expanduser()
+    return folder if folder.is_dir() else None
+
+
 async def probe_breakdown(
     *, vendor_session: str, cwd: str, model: str = "", account_id: str = ""
 ) -> Breakdown | None:
@@ -468,7 +473,6 @@ async def probe_breakdown(
     byte the same, and no model is called. The answer is kept while the
     session file is unchanged, so hovering the ring twice runs it once.
     """
-    from dodaios.agent_chat import account_connectors
     from dodaios.agent_chat.runner_cli import CliUnavailable, claude_argv_prefix
     from dodaios.agent_chat.thread_sessions import split_fork
 
@@ -477,8 +481,8 @@ async def probe_breakdown(
     if not sid:
         return None
     found = await asyncio.to_thread(find_session_file, sid, account_id)
-    folder = await asyncio.to_thread(lambda: Path(cwd).expanduser()) if cwd else None
-    if found is None or folder is None or not await asyncio.to_thread(folder.is_dir):
+    folder = await asyncio.to_thread(_resolve_probe_dir, cwd)
+    if found is None or folder is None:
         return None
     path, account = found
     try:
@@ -508,8 +512,7 @@ async def probe_breakdown(
         proc = await asyncio.create_subprocess_exec(
             *argv,
             cwd=str(folder),
-            # What a thread's turn is given, so the numbers match it.
-            env=account_connectors.apply(_probe_env(account)),
+            env=_probe_env(account),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -532,5 +535,5 @@ async def probe_breakdown(
         return None
     breakdown = parse_breakdown(str(payload.get("result") or ""))
     if breakdown is not None:
-        _probe_cache[sid] = (mtime, time.monotonic(), breakdown)
+        _store_probe_cache(sid, mtime, breakdown)
     return breakdown

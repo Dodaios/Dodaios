@@ -11,6 +11,10 @@ CLI, Claude Code) drive, is key-gated.
 - ``require_control_key_or_session`` — key-reveal / rotate and local permission
   endpoints. A valid authenticated UI session may use them; a raw loopback peer
   is never treated as authenticated.
+- ``keep_from_assistant`` — every route and WebSocket: an action the person blocked is refused to
+  the assistant, and what the app keeps from it also to its own CLI, which holds the
+  control key. That one cannot ask either, so outside Bypass it is refused what asks.
+  Any other program of an agent counts as that CLI (``society_caller.with_its_caller``).
 - ``assert_bind_safe`` — fail-closed boot check (cloud-first): never expose a
   non-loopback bind without a key.
 """
@@ -19,9 +23,23 @@ from __future__ import annotations
 import ipaddress
 import logging
 
+
+import asyncio
+from typing import Any
+
 from fastapi import HTTPException, Request, status
+from starlette.requests import HTTPConnection
 
 from dodaios.core import control_key as ck
+from dodaios.core.app_call import BY_AGENT, MARK
+from dodaios.core.route_safety import (
+    ASSISTANT_CALL_HEADER,
+    ASSISTANT_CLI,
+    ASSISTANT_CLI_IN_BYPASS,
+    ASSISTANT_CLI_WITH_A_YES,
+    WORK_FROM_OUTSIDE_HEADER,
+)
+from dodaios.safety.bypass import ORDER, OUTSIDE, bypass_counts, mark_asks_first
 
 from .missions_auth import validate_token
 from .surface_security import (
@@ -42,7 +60,7 @@ _UNAUTHORIZED = {
 }
 
 
-def _bearer_token(request: Request) -> str | None:
+def _bearer_token(request: HTTPConnection) -> str | None:
     """Extract a non-empty Bearer token, or ``None``. Never logs it."""
     header = request.headers.get("authorization") or ""
     scheme, _, token = header.partition(" ")
@@ -51,7 +69,7 @@ def _bearer_token(request: Request) -> str | None:
     return None
 
 
-def person_at_window(request: Request) -> bool:
+def person_at_window(request: HTTPConnection) -> bool:
     """Whether the request positively comes from the person at the app's window.
 
     The person is identified by what only the desktop UI carries: its session
@@ -63,14 +81,30 @@ def person_at_window(request: Request) -> bool:
 
     Honest limit: ``Sec-Fetch-Site`` is a "forbidden header" for page scripts,
     so a page cannot fake it, but a local process that deliberately forges it
-    is indistinguishable from the WebView. This tells a person from an agent
+    is indistinguishable from the WebView. So is one that signs in like a
+    browser: it exchanges the control key for a session, or takes the cookie of
+    whoever turns the browser lock on. This tells a person from an agent
     that follows its instructions; it is not a boundary against malware.
     """
-    if validate_token(request.cookies.get(COOKIE_NAME, "")):
-        return True
     if _bearer_token(request) is not None:
         return False
+    if validate_token(request.cookies.get(COOKIE_NAME, "")):
+        return True
     return request.headers.get("sec-fetch-site", "").strip().lower() == "same-origin"
+
+
+def assistant_in_bypass(request: Request) -> bool:
+    """Whether the assistant makes this request in a chat or an app that stands in Bypass:
+    through a tool of the app, or through its own command line.
+
+    Work that asks carries its mark into the request (``safety.bypass``). Honest limit, as for
+    :func:`person_at_window`: a program with the key that names itself like that command line
+    cannot be told from it, unless the app finds it below an agent
+    (``society_caller.with_its_caller``). One that says nothing is a program.
+    """
+    told = request.headers.get(ASSISTANT_CALL_HEADER)
+    own = bool(request.scope.get(MARK)) or told == ASSISTANT_CLI_IN_BYPASS
+    return own and bypass_counts()
 
 
 async def require_control_key(request: Request) -> None:
@@ -162,14 +196,61 @@ async def require_local_admin(request: Request) -> None:
         )
 
 
+
+async def _sent(conn: HTTPConnection) -> dict[str, Any]:
+    """The JSON fields of a request; the body stays readable for the route."""
+    if not isinstance(conn, Request):
+        return {}
+    try:
+        sent = await conn.json()
+    except (ValueError, RuntimeError):  # no JSON, or an upload FastAPI has read: it answers that
+        return {}
+    return sent if isinstance(sent, dict) else {}
+
+
+async def keep_from_assistant(conn: HTTPConnection) -> None:
+    """App-wide dependency: 403 for what the assistant may not reach.
+
+    Its CLI refuses such a call itself, but it judges a spelling and the static
+    list, and a tool that wraps a route names no action (``team_thread``); here the
+    route is already chosen, and the person's blocks are known.
+    """
+    caller = conn.headers.get(ASSISTANT_CALL_HEADER)
+    if not caller:
+        return
+    BY_AGENT.set(True)
+    from dodaios.agent_chat.tool_context import turn_from_outside
+    from dodaios.app_actions.catalog import assistant_refusal
+    from dodaios.cli_ctl.client import OWN_READS
+
+    method, path = str(conn.scope.get("method", "WS")), str(conn.scope["path"])
+    if method == "GET" and path in OWN_READS:
+        return
+    asks = caller in (ASSISTANT_CLI, ASSISTANT_CLI_WITH_A_YES)
+    cli = asks or caller == ASSISTANT_CLI_IN_BYPASS
+    if asks:
+        # What the request starts (a workflow run) asks as the chat does. A coding thread's
+        # shell names no turn, so its own word on where the work came from counts as well.
+        chat = conn.headers.get("x-jarvis-chat-session") or ""
+        outside = WORK_FROM_OUTSIDE_HEADER in conn.headers or turn_from_outside(chat)
+        mark_asks_first(OUTSIDE if outside else ORDER)
+    refusal = await asyncio.to_thread(
+        assistant_refusal, conn.app, method, path, cli=cli, asks=caller == ASSISTANT_CLI,
+        sent=await _sent(conn) if cli else None,
+    )
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
+
 def assert_bind_safe(host: str, key: str | None) -> None:
     """Fail-closed: refuse a non-loopback bind without a control key.
 
     On a VPS the key is the only boundary — binding ``0.0.0.0`` with no key
     would expose an unauthenticated control surface. Desktop (127.0.0.1) needs
-    no key to bind. Called at the bind site before uvicorn starts.
+    no key to bind. An empty host means every address. Called at the bind site
+    before uvicorn starts.
     """
-    if host and host not in _LOOPBACK_HOSTS and not key:
+    if host not in _LOOPBACK_HOSTS and not ck.is_control_key(key):
         raise RuntimeError(
             "Refusing to bind the Dodaios Control API to a non-loopback address "
             f"({host!r}) without a control key. The API key is the security "

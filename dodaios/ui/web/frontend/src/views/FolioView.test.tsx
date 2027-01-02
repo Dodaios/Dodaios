@@ -532,6 +532,75 @@ describe("a project's page", () => {
     }
   });
 
+  it("a history row whose pull request is no web address opens its entry, and nothing outside the page", async () => {
+    const dates = state.runs.find((run) => run.id === "r-dates")!;
+    dates.pr = { ...dates.pr!, url: "javascript:alert(1)" };
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      for (const desktop of [false, true]) {
+        if (desktop) vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+        useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
+        usePullRequestPanelStore.setState({ current: null });
+        renderView();
+        await screen.findByTestId("folio-project");
+        const entry = within(openRow("past:run:r-dates")).getByTestId("folio-chronicle-entry");
+        expect(entry.dataset.run).toBe("r-dates");
+        expect(useEventStore.getState().activeSection).toBe("folio");
+        expect(threadOpen()).toBeNull();
+        expect(usePullRequestPanelStore.getState().current).toBeNull();
+        cleanup();
+      }
+      expect(opened).not.toHaveBeenCalled();
+    } finally {
+      opened.mockRestore();
+      usePullRequestPanelStore.setState({ current: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
+  });
+
+  it("a row whose pull request is on a plain http address hands that address to the browser, not its entry", async () => {
+    const plain = "http://git.example.com/harbor-notes/pull/226";
+    const dates = state.runs.find((run) => run.id === "r-dates")!;
+    dates.pr = { ...dates.pr!, url: plain };
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      renderView();
+      await screen.findByTestId("folio-project");
+      fireEvent.click(rowOf("past:run:r-dates"));
+      expect(screen.queryByTestId("folio-pane")).toBeNull();
+      await waitFor(() => expect(opened).toHaveBeenCalledWith(plain, "_blank", "noopener,noreferrer"));
+    } finally {
+      opened.mockRestore();
+    }
+  });
+
+  it("a run in work opens its pull request once it has one on the web; without a web address, its detail names the draft", async () => {
+    const search = state.runs.find((run) => run.id === "r-search")!;
+    const url = "https://github.com/example/harbor-notes/pull/240";
+    search.pr = { number: 240, url, draft: true, checks: "running" };
+    usePullRequestPanelStore.setState({ current: null });
+    try {
+      renderView();
+      await screen.findByTestId("folio-project");
+      fireEvent.click(rowOf("work:r-search"));
+      expect(screen.queryByTestId("folio-pane")).toBeNull();
+      expect(usePullRequestPanelStore.getState().current).toEqual(pullRequestOfUrl(url));
+      cleanup();
+      usePullRequestPanelStore.setState({ current: null });
+      useEventStore.setState({ activeSection: "folio" });
+      search.pr = { number: 240, url: "", draft: true, checks: "" };
+      renderView();
+      await screen.findByTestId("folio-project");
+      const badge = within(openRow("work:r-search")).getByTestId("folio-pr-badge");
+      expect([badge.dataset.state, badge.textContent]).toEqual(["draft", "Pull request #240draft"]);
+      expect(within(badge).queryByRole("link")).toBeNull();
+      expect(usePullRequestPanelStore.getState().current).toBeNull();
+    } finally {
+      usePullRequestPanelStore.setState({ current: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
+  });
+
   it("changes the mode in its switch, where every mode says what it means", async () => {
     renderView();
     const first = await screen.findByTestId("folio-mode-1");
@@ -917,6 +986,28 @@ describe("the history, the checks and the lessons", () => {
     expect(within(failed).getByTestId("folio-open-thread")).toBeTruthy();
   });
 
+  it("dates an entry the way the person's language does", async () => {
+    // Noon of the day where the test runs, so the day is the same in every time zone.
+    state.runs.find((run) => run.id === "r-cache")!.updated_ms = new Date(2026, 2, 4, 12).getTime();
+    setUiLanguage("de");
+    try {
+      await loadLocaleChunk("folio");
+      renderView();
+      await screen.findByTestId("folio-project");
+      const entry = within(openRow("past:run:r-cache")).getByTestId("folio-chronicle-entry");
+      expect(within(entry).getByText("4. März 2026")).toBeTruthy(); // i18n-allow: German date fixture.
+    } finally {
+      setUiLanguage("en");
+    }
+  });
+
+  it("says in words how a proposal dropped before any run ended", async () => {
+    state.proposals.find((proposal) => proposal.id === "p-theme")!.state = "closed";
+    renderView();
+    await screen.findByTestId("folio-project");
+    expect(within(rowOf("past:proposal:p-theme")).getByTestId("folio-row-title").textContent).toBe("rejected: A sepia reading theme");
+  });
+
   it("shows a run the agent declined as a result of its own, not struck through like a failure", async () => {
     const failed = state.runs.find((run) => run.id === "r-cache")!;
     const tried = state.proposals.find((proposal) => proposal.id === "p-cache")!;
@@ -1204,6 +1295,20 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(lines[3].textContent).toBe("Merged unchanged");
   });
 
+  it("a run whose work has left the page is named by its branch in its kind of work", async () => {
+    state.proposals = state.proposals.filter((proposal) => proposal.id !== "p-older-5");
+    renderView();
+    await screen.findByTestId("folio-project");
+    // Its row of the history as well.
+    expect(within(rowOf("past:run:r-older-5")).getByTestId("folio-row-title").textContent).toBe("Merged: folio/r-older-5");
+    const lines = within(openRow("cell:scout:fix:1")).getAllByTestId("folio-cell-run");
+    expect(lines[3].dataset.run).toBe("r-older-5");
+    fireEvent.click(within(lines[3]).getByRole("button", { name: /folio\/r-older-5/ }));
+    const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
+    expect(entry.dataset.run).toBe("r-older-5");
+    expect(within(entry).getByRole("heading").textContent).toBe("folio/r-older-5");
+  });
+
   it("a run older than the page's window opens from its kind of work, and the history does not list it", async () => {
     // The backend sends such a run apart from the window: its entry of the history, with the title of its work.
     const older = state.runs.find((run) => run.id === "r-older-4")!;
@@ -1285,8 +1390,18 @@ describe("the goals it set itself and what it knows about its work", () => {
     const said = within(detail).getByTestId("folio-cell-state");
     expect(said.textContent).toBe("Mastered");
     // What mastered means is the state's tooltip, not a paragraph of the detail.
-    expect(said.getAttribute("title")).toContain("Nova starts other kinds of work first.");
-    expect(detail.textContent).not.toContain("Nova starts other kinds of work first.");
+    expect(said.getAttribute("title")).toBe("At least four of its last five runs were merged unchanged, the newest of them too.");
+    expect(detail.textContent).not.toContain("the newest of them too");
+  });
+
+  it("says what mastered means when a learned value of Folio's rules moved it", async () => {
+    Object.assign(state.record[0].cells[0], { mastered: true, mastered_at: { clean: 3, of: 4 } });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const detail = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell");
+    expect(within(detail).getByTestId("folio-cell-state").getAttribute("title")).toBe(
+      "At least 3 of its last 4 runs were merged unchanged, the newest of them too.",
+    );
   });
 
   it("says when a kind of work is being lost or is resting, as the backend sends it", async () => {
@@ -1300,8 +1415,16 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(states).toEqual(["losing", "resting"]);
     const said = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-state");
     expect(said.textContent).toBe("Losing ground");
-    expect(said.getAttribute("title")).toBe("Losing ground: its recent runs went worse than the ones before.");
-    expect(screen.getByTestId("folio-pane").textContent).not.toContain("its recent runs went worse");
+    expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last five runs, and is not now.");
+    expect(screen.getByTestId("folio-pane").textContent).not.toContain("it was mastered before");
+  });
+
+  it("says losing ground over the span the rules in effect read, not the shipped five", async () => {
+    Object.assign(state.record[0].cells[0], { standing: "losing", mastered_at: { clean: 3, of: 4 } });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const said = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-state");
+    expect(said.getAttribute("title")).toBe("Losing ground: it was mastered before one of its last 4 runs, and is not now.");
   });
 
   it("a project without a settled run has no such rows, and its section is not shown", async () => {

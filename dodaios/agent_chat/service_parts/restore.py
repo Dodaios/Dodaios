@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
+from dodaios.safety.bypass import joined
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service import _Running
@@ -167,6 +168,16 @@ def _recorded_turn_host_may_hold_turns(owner: dict[str, Any] | None) -> bool:
 
     state = turn_host_client._read_state(Path(state_raw))
     return turn_host_client._host_alive(state)
+
+
+def _as_the_turn_runs(session: Any, state: dict[str, Any], order: dict[str, Any]) -> Any:
+    """The session as its running turn has it: a review or a meeting only reads, and a turn
+    whose ``order`` asks has the mode it was given for that."""
+    if state.get("stance") == "plan":
+        return _s.replace(session, permission_mode="plan")
+    if order.get("permission_mode"):
+        return _s.replace(session, permission_mode=str(order["permission_mode"]))
+    return session
 
 
 class RestoreMixin(_HostBase):
@@ -426,6 +437,22 @@ class RestoreMixin(_HostBase):
                 return str(payload.get("runner") or "")
         return ""
 
+    def turn_order(self, session_id: str, turn_id: str) -> dict[str, Any]:
+        """The ``turn_started`` of a turn that asks because whoever ordered it does, or whoever
+        gave it an order or an answer in the middle (``safety.bypass``); ``{}`` for any other.
+        Blocking: reads the chat database."""
+        for start in reversed(self.store.list_events_of(session_id, ("turn_started",))):
+            payload = start.get("payload") or {}
+            if str(payload.get("turn_id") or "") == turn_id:
+                told = self.store.list_events_of(
+                    session_id, ("user_message", "question_resolved"), after_seq=start["seq"]
+                )
+                mark = joined(
+                    payload, *(e["payload"] for e in told if e["payload"].get("turn_id") == turn_id)
+                )
+                return {**payload, **mark} if mark else {}
+        return {}
+
     def _may_be_hosted(self, session_id: str, turn_id: str = "") -> bool:
         session = self.store.get_session(session_id)
         if session is None:
@@ -534,6 +561,8 @@ class RestoreMixin(_HostBase):
         assert session is not None
         turn_id = run.turn_id
         meta = dict(getattr(proc, "meta", {}) or {})
+        order = self.turn_order(session_id, turn_id)
+        session = _as_the_turn_runs(session, meta, order)
         runner = str(meta.get("runner") or "")
         kit = _s.kit_for(session.surface)
         if session.surface == "jarvis":
@@ -547,9 +576,6 @@ class RestoreMixin(_HostBase):
                 if isinstance(getattr(self, "_always_allowed", None), dict):
                     self._always_allowed[session_id] = self.always_allowed(parent)
         bus = self._bus()
-        as_jarvis = bool(meta.get("identity")) or (
-            session.surface == "jarvis" and kit.brain_runner and kit.cli_seats
-        )
         handle = _s.TurnHandle(
             session=session,
             turn_id=turn_id,
@@ -575,10 +601,6 @@ class RestoreMixin(_HostBase):
         )
         superseded = self._hold_unanswered_approvals(session_id, turn_id, handle.history)
         left_open = _s._questions_left_open(turn_id, handle.history)
-        resume_kwargs: dict[str, Any] = {}
-        if as_jarvis:
-            resume_kwargs["bridge"] = self._bridge_for(bus)
-            resume_kwargs["always_allowed"] = self.always_allowed(session_id)
         self._launch_resumed_turn(
             session=session,
             run=run,
@@ -586,9 +608,15 @@ class RestoreMixin(_HostBase):
             kit=kit,
             superseded=superseded,
             left_open=left_open,
-            resume_coro=resume_hosted_cli_turn(handle, proc, **resume_kwargs),
+            resume_coro=resume_hosted_cli_turn(
+                handle,
+                proc,
+                bridge=self._bridge_for(bus),
+                always_allowed=self.always_allowed(session_id),
+            ),
             task_name=f"agent-chat-{turn_id[:8]}",
             crash_label="reattached",
+            order=order,
         )
 
     def _launch_resumed_turn(
@@ -603,9 +631,15 @@ class RestoreMixin(_HostBase):
         resume_coro: Any,
         task_name: str,
         crash_label: str,
+        order: dict[str, Any],
     ) -> None:
         session_id = session.session_id
         turn_id = run.turn_id
+        from dodaios.agent_chat.permissions import PLAN_MODES
+        from dodaios.core.tool_read_only import set_chat_read_only
+
+        # This process has not heard yet that the chat only reads (Plan).
+        set_chat_read_only(session_id, session.permission_mode in PLAN_MODES)
 
         async def _carry_on() -> None:
             finished = False
@@ -667,7 +701,8 @@ class RestoreMixin(_HostBase):
             finally:
                 await self._cleanup_resumed_turn(session, run, runner, kit, finished=finished)
 
-        run.task = asyncio.create_task(_carry_on(), name=task_name)
+        with _s.turn_asks(session, order):
+            run.task = asyncio.create_task(_carry_on(), name=task_name)
         run.ready.set()
 
     async def _cleanup_resumed_turn(
@@ -688,6 +723,11 @@ class RestoreMixin(_HostBase):
         if self._running.get(session_id) is run:
             self._running.pop(session_id, None)
         await self._make_waiting_move(session_id)
+        from dodaios.agent_chat.permissions import PLAN_MODES
+        from dodaios.core.tool_read_only import set_chat_read_only
+
+        stored = self.store.get_session(session_id)
+        set_chat_read_only(session_id, bool(stored and stored.permission_mode in PLAN_MODES))
         for aid in self.pending_approvals(session_id):
             fut = self._approvals.pop(aid, None)
             self._approval_session.pop(aid, None)
@@ -763,7 +803,7 @@ class RestoreMixin(_HostBase):
             _s.log.info("agent chat: reattached %d remote/cloud turn(s) across a restart", resumed)
 
     def _build_remote_handle(
-        self, session: Any, run: _Running, history: list[dict[str, Any]]
+        self, session: Any, run: _Running, history: list[dict[str, Any]], stance: str
     ) -> tuple[Any, list[str], dict[str, list[dict[str, Any]]]]:
         session_id = session.session_id
         turn_id = run.turn_id
@@ -780,7 +820,7 @@ class RestoreMixin(_HostBase):
             assistant_name=self._assistant_name(),
             bus=self._bus(),
             surface=session.surface,
-            stance=session.permission_mode if kit.uses_stance else "",
+            stance=stance or (session.permission_mode if kit.uses_stance else ""),
             control_service=self,
             on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
@@ -800,9 +840,12 @@ class RestoreMixin(_HostBase):
 
         turn_id = run.turn_id
         state = record.get("state") or {}
+        order = self.turn_order(session.session_id, turn_id)
+        session = _as_the_turn_runs(session, state, order)
         runner = str(state.get("runner") or _s.session_runner(session))
         kit = _s.kit_for(session.surface)
-        handle, superseded, left_open = self._build_remote_handle(session, run, history)
+        stance = str(state.get("stance") or "")
+        handle, superseded, left_open = self._build_remote_handle(session, run, history, stance)
         self._launch_resumed_turn(
             session=session,
             run=run,
@@ -813,6 +856,7 @@ class RestoreMixin(_HostBase):
             resume_coro=resume_remote_turn(handle, record, wake=run.wake),
             task_name=f"agent-chat-remote-{turn_id[:8]}",
             crash_label="remote reattached",
+            order=order,
         )
 
     def _reattach_candidate(

@@ -2,6 +2,7 @@
  * The owner's own Slack app as a conversation channel (`/api/channels/slack`).
  * See `dodaios/ui/web/slack_channel_routes.py`.
  */
+import { warnUnreadableCopy, warnUnreadableStore } from "@/lib/unreadableCopy";
 
 export interface SlackChannelState {
   enabled: boolean;
@@ -89,5 +90,7 @@ export async function pairSlackAgain(): Promise<SlackChannelState> {
 }
 
 export async function disconnectSlackChannel(): Promise<SlackChannelState> {
-  return read(await fetch(`${BASE}/disconnect`, { method: "POST" }));
+  const res = await fetch(`${BASE}/disconnect`, { method: "POST" });
+  if (res.status === 500) void warnUnreadableStore();
+  return warnUnreadableCopy(await read(res));
 }

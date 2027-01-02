@@ -20,6 +20,10 @@ machine or a container:
 * ``JARVIS_CONTROL_KEY`` — the master control key. Default: read the same way
   the app does (keyring → env → file), which needs no configuration locally.
 
+The app itself launches the bridge for a coding CLI whose agent protocol takes
+no HTTP server. It then names the threads surface in ``JARVIS_MCP_SURFACE``; the
+token is the calling thread's own key to it (``control_key.OPENS_AGENTS``).
+
 **A dead Jarvis is not a dead bridge.** When the app is not running, the client
 still connects and gets a tool list with one honest sentence explaining what to
 start, instead of a red "server failed" that says nothing. That matters because
@@ -29,6 +33,7 @@ person opens Jarvis.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -40,6 +45,10 @@ log = logging.getLogger(__name__)
 
 #: Path of the agent surface under the Control API.
 SURFACE_PATH: Final[str] = "/api/control/mcp/agents"
+
+#: The surface a coding thread opens other agents on, when the app asks for it.
+THREADS_PATH: Final[str] = "/api/control/mcp/threads"
+SURFACE_ENV: Final[str] = "JARVIS_MCP_SURFACE"
 
 #: The shipped admin API port, used only when nothing else answers.
 _DEFAULT_PORT: Final[int] = 47821
@@ -97,6 +106,11 @@ def control_key() -> str | None:
     from_env = os.environ.get("JARVIS_CONTROL_KEY", "").strip()
     if from_env:
         return from_env
+    return _own_key()
+
+
+def _own_key() -> str | None:
+    """The control key of this account's own Dodaios."""
     try:
         from dodaios.core import control_key as ck
 
@@ -118,13 +132,22 @@ async def _upstream() -> AsyncIterator[Any]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
+    from dodaios.core.peer_owner import anothers_program
+
     key = control_key()
     if not key:
         raise RuntimeError(
             "No Dodaios credential found. Pair this client from the Dodaios app to "
             "get its own token, or set JARVIS_MCP_TOKEN / JARVIS_CONTROL_KEY."
         )
-    url = f"{api_base_url()}{SURFACE_PATH}"
+    base = api_base_url()
+    # The client starts this bridge long before the app opens, and until then any
+    # account can take the port. Only an account without a Dodaios of its own was
+    # paired with somebody else's (a service account's).
+    if await asyncio.to_thread(anothers_program, base) and _own_key():
+        raise RuntimeError(f"the program that answers {base} belongs to another account")
+    path = THREADS_PATH if os.environ.get(SURFACE_ENV) == "threads" else SURFACE_PATH
+    url = f"{base}{path}"
     headers = {"Authorization": f"Bearer {key}"}
     async with streamablehttp_client(url, headers=headers) as (read, write, _):
         async with ClientSession(read, write) as session:
@@ -225,8 +248,6 @@ async def serve_stdio() -> None:
 
 
 def main() -> int:
-    import asyncio
-
     # stdout is the protocol channel — every log line must go to stderr or the
     # client sees corrupted JSON-RPC and drops the connection.
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)

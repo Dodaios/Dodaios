@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -202,3 +201,31 @@ async def test_remember_digest_carries_before_after_and_diff(rt: SocietyRuntime,
     assert payload["op"] == "remember" and payload["path"] == "society/scout/MEMORY.md"
     assert "First fact." in payload["before"] and "Second fact." in payload["after"]
     assert any(line.startswith("+") and "Second fact." in line for line in payload["diff"])
+
+
+@pytest.mark.parametrize("field", ["title", "text"])
+async def test_a_secret_in_a_note_is_never_stored(rt: SocietyRuntime, tmp_path: Path, field: str):
+    vault, key = tmp_path / "vault", "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123"
+    before = await rt.store.last_seq()
+    note = {"kind": "note", "title": "harmless", "text": "harmless", field: f"key {key}"}
+    res = await WikiNoteTool(rt, "scout", vault_root=vault).execute(note, CTX)
+    assert not res.success and res.output["reason"] == "blocked_by_policy"
+    assert not list(vault.rglob("*.md"))
+    assert not [e for e in await rt.store.events_since(before) if key in str(e.payload)]
+
+
+async def test_no_note_lands_outside_the_agents_own_folder(rt: SocietyRuntime, tmp_path: Path):
+    society = tmp_path / "vault" / "society"
+    (society / "archivist").mkdir(parents=True)
+    note = {"kind": "note", "title": "Team rule", "text": "never reviewed"}
+    try:
+        (society / "scout").symlink_to(society / "archivist")
+    except OSError:
+        pytest.skip("this account may not create links")
+    linked = await WikiNoteTool(rt, "scout", vault_root=tmp_path / "vault").execute(note, CTX)
+    assert not linked.success and not list((society / "archivist").glob("*.md"))
+    (society / "scout").unlink()
+    # ``society/shared/`` belongs to promoted pages, not to an agent of that name.
+    agent, _ = await rt.roster.create(name="Shared")
+    await WikiNoteTool(rt, agent.agent_id, vault_root=tmp_path / "vault").execute(note, CTX)
+    assert (await rt.memory.overview(root=tmp_path / "vault"))["shared"] == []

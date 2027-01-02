@@ -259,3 +259,39 @@ async def test_no_resume_ever_falls_back_to_the_key(
 
     assert built == []  # no worker of any kind, and certainly no key worker
     assert paid.workers == []
+
+
+async def test_stop_everything_ends_a_running_mission(tmp_path: Path, world: World) -> None:
+    """The bootstrap wires the emergency stop to the controller."""
+    import asyncio
+
+    from dodaios.core.bus import EventBus
+    from dodaios.safety.stop_everything import stop_everything
+    from dodaios.safety.stop_hold import StopHolds, set_stop_holds
+
+    set_stop_holds(StopHolds(tmp_path / "holds.json"))
+    bus, started = EventBus(), asyncio.Event()
+    stack = await mi.bootstrap_missions(
+        db_path=tmp_path / "missions.db", isolation_root=tmp_path / "sub-agents", speech_bus=bus
+    )
+    controller, manager = stack["kontrollierer"], stack["manager"]
+
+    class Hanging:
+        async def decompose(self, *_a: Any, **_k: Any) -> MissionPlan:
+            started.set()
+            await asyncio.sleep(60)
+            raise AssertionError("never planned")
+
+    controller._decomposer = Hanging()
+    try:
+        mission_id = await manager.dispatch(prompt="write the report")
+        run = asyncio.create_task(controller.run_mission(mission_id))
+        await asyncio.wait_for(started.wait(), timeout=10)
+        await stop_everything(bus=bus)
+        await asyncio.wait({run}, timeout=5)
+        assert run.done()
+        view = await manager.mission(mission_id)
+        assert view is not None and view.state == MissionState.CANCELLED
+    finally:
+        set_stop_holds(None)
+        await mi.shutdown_missions(stack)

@@ -203,14 +203,18 @@ def looks_only(
     return command is not None and command.method.upper() == "GET" and not command.dangerous
 
 
-def answer_open_cards(service: Any, session_id: str) -> int:
+def answer_open_cards(
+    service: Any, session_id: str, *, may: frozenset[str] = frozenset()
+) -> int:
     """Answer every approval card open in a gathering run's chat; returns how many
     were refused.
 
     Nobody watches that chat, so a card left open would hold the run. A call
-    that only looks (:func:`looks_only`) is let through; anything else is
-    refused with the reason, and the run goes on and says what it could not do.
+    that only looks (:func:`looks_only`) is let through, and so is a tool named
+    in ``may``; anything else is refused with the reason, and the run goes on
+    and says what it could not do.
     """
+    from dodaios.core.mcp_names import own_cli_tool
     from dodaios.standing_tasks.service import UNATTENDED_DENIAL
 
     refused = 0
@@ -223,7 +227,7 @@ def answer_open_cards(service: Any, session_id: str) -> int:
         calls = getattr(service, "_approval_call", {})
         for approval_id in pending:
             name, args = calls.get(approval_id) or ("", {})
-            if looks_only(name, args, folder=folder):
+            if (own_cli_tool(name) or name) in may or looks_only(name, args, folder=folder):
                 service.resolve_approval(session_id, approval_id, "allow")
                 continue
             refused += bool(

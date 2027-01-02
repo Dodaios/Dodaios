@@ -110,7 +110,7 @@ class CodingSessionControl:
                 )
                 if value and normalizer(agent, value) != value:
                     raise SessionError(f"The requested {key} is not supported by this coding CLI.")
-            owner = await self.registry.start(str(folder), [args])
+            owner = await self.registry.start(str(folder), [args], by_agent=True)
             term = owner.terminals[0]
             try:
                 await self._start(owner, term)

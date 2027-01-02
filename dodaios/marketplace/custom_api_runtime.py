@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import html
 import json
 import logging
 import re
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -36,15 +39,40 @@ _EXTENSIONS = {
 }
 
 
+@lru_cache(maxsize=32)
+def _key_pattern(key: str) -> re.Pattern[str]:
+    """``key`` in every spelling a service answers with: each character plain, percent-encoded,
+    or escaped as in JSON or HTML, and the whole key in base64."""
+
+    def spellings(char: str) -> str:
+        code = ord(char)
+        percent = "".join(f"%{byte:02x}" for byte in char.encode("utf-8"))
+        named = html.escape(char)
+        forms = [re.escape(char), f"(?i:{percent})", rf"\\u(?i:{code:04x})", f"&#0*{code};",
+                 f"&#[xX]0*(?i:{code:x});"]  # fmt: skip
+        if named != char:
+            forms.append(re.escape(named))
+        if char in "/\"\\":
+            forms.insert(0, r"\\" + re.escape(char))
+        if char == " ":
+            forms.append(r"\+")
+        return f"(?:{'|'.join(forms)})"
+
+    encoded = base64.b64encode(key.encode("utf-8")).decode("ascii").rstrip("=")
+    return re.compile("".join(map(spellings, key)) + "|" + re.escape(encoded) + "=*")
+
+
 def _redact(value: Any, key: str | None) -> Any:
     if not key:
         return value
     if isinstance(value, str):
-        return value.replace(key, "[redacted]").replace(quote(key, safe=""), "[redacted]")
+        return _key_pattern(key).sub("[redacted]", value)
     if isinstance(value, dict):
         return {_redact(k, key): _redact(v, key) for k, v in value.items()}
     if isinstance(value, list):
         return [_redact(v, key) for v in value]
+    if isinstance(value, (int, float)) and str(value) == key:
+        return "[redacted]"
     return value
 
 
@@ -98,6 +126,10 @@ class CustomApiTool:
         )
         self.schema = action.input_schema()
         self.risk_tier = action.risk_tier
+
+    def service_call(self, args: dict[str, Any]) -> str:
+        """``service/action``, by which ``safety.reversibility`` judges an unwatched call."""
+        return f"{self.definition.id}/{self.action.id}"
 
     def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
         return {
@@ -289,6 +321,9 @@ class CustomApiCatalogTool(CustomApiTool):
             "additionalProperties": False,
         }
 
+    def service_call(self, args: dict[str, Any]) -> str:
+        return f"{self.definition.id}/find_actions"
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         from jsonschema import Draft202012Validator
 
@@ -381,6 +416,9 @@ class CustomApiCallTool(CustomApiTool):
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
         action = self._actions.get(str(args.get("action", "")))
         return action.risk_tier if action else "block"
+
+    def service_call(self, args: dict[str, Any]) -> str:
+        return f"{self.definition.id}/{args.get('action', '')}"
 
     def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
         action = self._actions.get(str(args.get("action", "")))

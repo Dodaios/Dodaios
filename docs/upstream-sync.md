@@ -189,6 +189,40 @@ merge commit preserving the fork's policy boundaries.
   (`not-imported.txt`), and all 10 locale JSONs + `external-licenses/inventory.json`
   3-way merged by key (preserving `sentinel-ring` and fork mobile/voice/subtitle keys).
 
+## Merge of upstream `2061804a44` (v7.4.1 + pre-v8.0.0, base `d75cd1c527`)
+
+Sixty upstream commits (2026-12-29 through 2027-01-01, through `#2826`), merged with a real
+two-parent merge commit preserving the fork's policy boundaries.
+
+- **Adopted:** VS Code TextMate colors from the first visible frame (`#2823`), project coding
+  chats beside any IDE layout (`#2824`, `ProjectChat.tsx`), integrated shell visibility and
+  focus fixes (`#2822`, `#2825`), chat groups in the sidebar and app control for every coding
+  agent (`#2777`), coding-agent sub-threads (`#2775`), coding-agent voice mode (`#2776`),
+  `$ship` and skills grouping (`#2731`), coding provider picker and disabled-provider hiding
+  (`#2438`), all subscriptions in the side panel (`#2768`), safety and caller-identity
+  hardening (`#2736`, `#2802`), Folio updates (`#2419`-`#2431`), macOS keychain/install fixes
+  (`#2799`, `#2818`), `openai<3` upper bound (`#2783`), Pillow advisory ignore (`#2788`),
+  and upstream test-suite speedups.
+- **Accepted upstream removals (`#2780` & dead `#2787` backend):** removed unused Hermes and
+  OpenClaw agent runtimes (keeping `dodaios/agent_runtimes/acp.py` for Antigravity and Devin
+  and preserving load-bearing `openclaw` strings), retired `team_lead.py` and its tests
+  (`#2790`), and removed zero-caller dead routes (`dodaios.agents`, `dodaios.runs`,
+  `dodaios.preview`, `missions_ws_routes`, `sub_agents_routes`, `browser_embed`).
+- **Kept as the fork's / restored from `#2787` & `#2439`:** `README.md`, `CHANGELOG.md`,
+  `AGENTS.md` (`docs/adr/`, `docs/backlog/AGENTS.md`), `pyproject.toml` (`openwakeword`,
+  `vosk`, `jarvis-review-gc`, `jarvis-review-eval`), `requirements.txt` & `uv.lock`,
+  My Pets (`dodaios/ui/pets/store.py`, `CreatePetDialog`, `AssistantPetBadge`,
+  `OverlayTaskbarGroup` and its hooks/controls), `NavRail` / `SidebarMenu` / `railNotices`,
+  `LayoutMenuButton`, `openPaneSession`, `deriveAssistantName`, `wakeEngines`, `ChatsView`,
+  `AgentAccountsPanel` / `AntigravitySubscriptionCard` / `tierShared`, `FactoryView` (without
+  `AlpineBase`) and its `factory/line/*` & `factory/world/*` modules, `dodaios/core/review/*`,
+  `dodaios/board/sync.py`, `dodaios/screen_context/last_frame.py`, `dodaios/society/meetings.py`
+  (for `shared_meetings.py`), BL-010 multi-speaker memory/mobile/voice stack, BL-011 phone room
+  location, Telegram owner-only fail-closed checks, Home Assistant connector, Antigravity print
+  mode, Devin bypass/gates/telemetry, `limit_resume.py` single scheduler, `threads.py` title
+  rules, `store.py` mixins, and all 15 locale JSONs 3-way merged by key (preserving fork
+  wording and keys deleted by `#2787` that fork components still use).
+
 ## What is not imported
 
 `docs/upstream-sync/not-imported.txt` lists every file upstream added that this fork does

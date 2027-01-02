@@ -11,12 +11,13 @@ desktop app — keeps the CLI's MCP endpoint reachable across the restart window
 
 * Only the app's own MCP paths are accepted (never an open proxy).
 * Only loopback HTTP upstreams (``127.0.0.1`` / ``localhost`` / ``::1``) are allowed.
-* Authentication headers (Control API Bearer key, ``X-Jarvis-Chat-Session``,
-  ``X-Jarvis-Span``) pass through untouched to the app's real MCP ASGI surface,
-  which enforces the Control API key on every request.
+* Authentication headers (the Bearer key, ``X-Jarvis-Chat-Session``, the signed
+  ``X-Dodaios-Thread``, ``X-Jarvis-Span``) pass through untouched to the app's
+  real MCP ASGI surface, which checks them on every request.
 * Connection refusals and 503 boot responses are retried with bounded backoff
   until the restarted app reconnects (or the retry window expires, returning a
-  clean 503 rather than hanging forever).
+  clean 503 rather than hanging forever). A program of another account that took
+  the port meanwhile counts as an app that is away: it never sees the key.
 * Non-idempotent ``tools/call`` requests that were already transmitted over an
   established socket are NOT blindly replayed on mid-flight socket drop; only
   pre-connection refusals and explicit 503 boot responses retry them.
@@ -33,6 +34,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from loguru import logger
+
+from dodaios.core.peer_owner import anothers_program
+from dodaios.core.route_safety import TURN_HOST_VIA
 
 #: Maximum wall-clock time a single MCP request waits across an app restart.
 MCP_RETRY_TIMEOUT_S = 35.0
@@ -55,6 +59,7 @@ _ALLOWED_EXACT_PATHS = frozenset(
         "/api/control/mcp/agents/",
         "/api/control/assistant-tools",
         "/api/control/assistant-tools/",
+        "/api/control/mcp/threads",
     }
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -479,7 +484,7 @@ class TurnHostMcpProxy:
         backoff = self._initial_backoff_s
         waited_for_reconnect = False
         fwd_headers = [(k, v) for k, v in headers if k.lower() not in _HOP_BY_HOP]
-        fwd_headers.append(("Via", "1.1 dodaios-turn-host-mcp-proxy"))
+        fwd_headers.append(("Via", TURN_HOST_VIA))
         safe_after_disconnect = _is_safe_after_disconnect(method, body)
         attempts = 0
 
@@ -492,6 +497,11 @@ class TurnHostMcpProxy:
 
             waited_for_reconnect = await self._wait_upstream_ready(deadline, waited_for_reconnect)
             if not self._upstream_base or time.monotonic() >= deadline:
+                continue
+            if await asyncio.to_thread(anothers_program, self._upstream_base):
+                logger.debug("Turn host MCP proxy: another account holds the app's port — waiting")
+                await self._wait_for_reconnect(deadline, backoff)
+                backoff = min(backoff * 2, self._max_backoff_s)
                 continue
 
             attempts += 1

@@ -14,7 +14,6 @@ import {
   FileDiff,
   FileText,
   FolderSearch,
-  Loader2,
   SquareArrowOutUpRight,
   SquareTerminal,
   X,
@@ -38,6 +37,7 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { renderKindOf } from "./fileKinds";
 import { useEditorPreview } from "./useEditorPreview";
 import { useEditorShortcuts } from "./useEditorShortcuts";
+import { OpeningSource } from "./OpeningSource";
 
 const EditorSurface = lazy(() => import("./EditorSurface"));
 
@@ -258,12 +258,6 @@ export function CodeEditorStage({
   if (!shown) return quick;
 
   const store = useCodeEditorStore.getState();
-  const starting = (
-    <p className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-      {t("code_editor.starting")}
-    </p>
-  );
   const focusTab = activeTab;
 
   const weightOf = (node: EditorLayout) => weights[nodeKey(node)] ?? 1;
@@ -563,7 +557,9 @@ export function CodeEditorStage({
         )}
 
         <div className="relative min-h-0 flex-1">
-          <Suspense fallback={starting}>
+          <Suspense fallback={
+            <OpeningSource key={shownTab.fileKey} tab={shownTab} rendered={rendered.has(shownTab.key)} />
+          }>
             <EditorSurface
               tab={shownTab}
               rendered={rendered.has(shownTab.key)}

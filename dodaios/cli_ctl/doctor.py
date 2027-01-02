@@ -17,8 +17,11 @@ import json
 import os
 import random
 
+import httpx
+
 from dodaios.cli.command_name import main_command
 from dodaios.cli_ctl import discovery, paths
+from dodaios.cli_ctl.client import split_credentials
 from dodaios.cli_ctl.config import DEFAULT_BASE_URL
 
 
@@ -46,9 +49,13 @@ def _pick(variants: tuple[str, ...]) -> str:
 
 def unreachable_message(base_url: str | None) -> str:
     """Cause-specific, non-repetitive explanation for an unreachable server."""
-    base_url = base_url or DEFAULT_BASE_URL
+    # Shown on the terminal and kept in the assistant's usage log.
+    base_url, _ = split_credentials(base_url or DEFAULT_BASE_URL)
     session = discovery.discover(check_pid=False)
-    explicit = _explicit_target()
+    try:
+        explicit, _ = split_credentials(_explicit_target() or "")
+    except httpx.InvalidURL:
+        explicit = ""  # nothing pinned, or no address: it is not the silent server
 
     # 1) The user pinned a custom/remote target — a local app start is
     #    irrelevant; the host/tunnel/port is what needs checking.

@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Final, Literal
 
 from dodaios.core.branding import PRODUCT_NAME
 from dodaios.core.config import delete_secret, get_secret, set_secret
+from dodaios.core.credential_file import unreadable_copy, why_not_deleted, why_not_saved
 from dodaios.core.http_pool import HttpClientPool
 
 log = logging.getLogger(__name__)
@@ -147,13 +149,17 @@ def token(provider_id: str) -> str | None:
 def save_token(provider_id: str, value: str) -> None:
     spec = provider(provider_id)
     if not set_secret(spec.keyring_slot, value.strip()):
-        raise CloudError("The token could not be saved to the keyring.")
+        raise CloudError(why_not_saved("The token could not be saved to the keyring."))
 
 
-def forget_token(provider_id: str) -> None:
-    spec = provider(provider_id)
-    if not delete_secret(spec.keyring_slot):
-        raise CloudError("The token could not be removed from the keyring.")
+def forget_token(provider_id: str) -> Path | None:
+    """Forget the token; the file returned cannot be read or changed and may hold a copy."""
+    slot = provider(provider_id).keyring_slot
+    if delete_secret(slot):
+        return None
+    if copy := unreadable_copy(slot):
+        return copy
+    raise CloudError(why_not_deleted(slot, "The token could not be removed from the keyring."))
 
 
 # -- HTTP --------------------------------------------------------------------

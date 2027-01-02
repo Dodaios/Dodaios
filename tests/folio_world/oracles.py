@@ -31,8 +31,12 @@ DECIDED: Final[frozenset[str]] = frozenset(
 UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
 #: "The person's own ideas are never rested" (and team talk always waits anyway).
 RESTED_SOURCES: Final[tuple[str, ...]] = ("issue", "scout", "signal", "idea")
-#: "A cell is mastered once 4 of its last 5 settled runs were merged unchanged".
+#: "A cell is mastered while 4 of its last 5 settled runs were merged unchanged and the
+#: newest of them was".
 MASTERED_OF, MASTERED_CLEAN = 5, 4
+#: "A kind of work whose newest 6 settled runs hold no clean merge rests ... for 14 days
+#: from its newest settled run" (#2346).
+CELL_REST_AFTER: Final[int] = 6
 #: "Learning progress of a cell compares how many of its last 4 settled runs were merged
 #: unchanged with the 4 before."
 PROGRESS_SPAN: Final[int] = 4
@@ -88,7 +92,32 @@ def clean(run: Run) -> bool:
 def mastered(outcomes: Sequence[str]) -> bool:
     """``outcomes`` newest first, as the record keeps them."""
     last = list(outcomes)[:MASTERED_OF]
-    return len(last) == MASTERED_OF and sum(1 for o in last if o == "clean") >= MASTERED_CLEAN
+    if len(last) != MASTERED_OF or last[0] != "clean":
+        return False
+    return sum(1 for o in last if o == "clean") >= MASTERED_CLEAN
+
+
+def losing(outcomes: Sequence[str]) -> bool:
+    """ "Losing ground": not mastered now, but mastered just before one of its last 5 settled
+    runs, that is with 1 to 5 of the newest left out (#2346)."""
+    if mastered(outcomes):
+        return False
+    for left_out in range(1, MASTERED_OF + 1):
+        if mastered(list(outcomes)[left_out:]):
+            return True
+    return False
+
+
+def cell_resting(outcomes: Sequence[str], ends: Sequence[int], moment: int) -> bool:
+    """Does a kind of work rest at ``moment``? ``outcomes`` and ``ends`` (when each settled
+    run ended) newest first, as the record keeps them."""
+    newest = list(outcomes)[:CELL_REST_AFTER]
+    if len(newest) < CELL_REST_AFTER:
+        return False
+    for outcome in newest:
+        if outcome == "clean":
+            return False
+    return moment < ends[0] + REST_MS
 
 
 def progress(outcomes: Sequence[str]) -> str:
@@ -355,3 +384,73 @@ class CheckCount:
         self.fails += 1
         if self.fails - self.passes >= ARCHIVE_AFTER_FAILS:
             self.archived = True
+
+
+# ------------------------------------------------------------------ was it worth it (#2363)
+
+_DAY_MS: Final[int] = 86_400_000
+#: "Never more than one question in seven days."
+WORTH_WEEK_MS: Final[int] = 7 * _DAY_MS
+#: "Goals settled as met or met at a cost, and merged runs, of the last 14 days."
+WORTH_PERIOD_MS: Final[int] = 14 * _DAY_MS
+#: "'Not worth it' on a kind of goal twice in a row rests that kind ... for 28 days."
+WORTH_REST_AFTER: Final[int] = 2
+WORTH_REST_MS: Final[int] = 28 * _DAY_MS
+
+
+def worth_topic(about: str, what: str) -> str:
+    """What an answer is counted under: the kind of goal, or the run's cell."""
+    return f"goal:{what}" if about == "goal" else f"cell:{what}"
+
+
+def worth_tally(
+    answers: Iterable[tuple[int, str, str, str, str]], before: int | None = None
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """``(worth, not worth)`` per ``(project, topic)`` from what the person answered
+    (before ``before``, when given). A question left unanswered is no answer at all."""
+    counted: dict[tuple[str, str], tuple[int, int]] = {}
+    for moment, project, _question, topic, said in answers:
+        if not said or (before is not None and moment >= before):
+            continue
+        worth, not_worth = counted.get((project, topic), (0, 0))
+        if said == "worth":
+            worth += 1
+        else:
+            not_worth += 1
+        counted[(project, topic)] = (worth, not_worth)
+    return counted
+
+
+def worth_rests(
+    answers: Iterable[tuple[int, str, str, str, str]],
+) -> dict[tuple[str, str], list[tuple[int, int]]]:
+    """Per ``(project, kind of goal)``: every rest the rule begins, ``(since, until)``.
+
+    Walked answer by answer, oldest first: an unanswered question is skipped (no answer
+    neither rests nor breaks a run of answers); a "not worth it" that makes the run
+    :data:`WORTH_REST_AFTER` or longer begins a rest of :data:`WORTH_REST_MS` (a rest still
+    running ends there); a "worth it" ends a running rest at once and the run with it.
+    """
+    spans: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    in_a_row: dict[tuple[str, str], int] = {}
+    for moment, project, _question, topic, said in sorted(answers):
+        if not said or not topic.startswith("goal:"):
+            continue
+        key = (project, topic.removeprefix("goal:"))
+        mine = spans.setdefault(key, [])
+        if mine and mine[-1][1] > moment:
+            mine[-1] = (mine[-1][0], moment)  # what follows replaces a running rest
+        if said == "worth":
+            in_a_row[key] = 0
+            continue
+        in_a_row[key] = in_a_row.get(key, 0) + 1
+        if in_a_row[key] >= WORTH_REST_AFTER:
+            mine.append((moment, moment + WORTH_REST_MS))
+    return {key: found for key, found in spans.items() if found}
+
+
+def worth_rank(counted: tuple[int, int]) -> tuple[int, int]:
+    """The choice's order on a topic, smallest first: "the fewest answers so far; among
+    those, the most evenly split"."""
+    worth, not_worth = counted
+    return (worth + not_worth, abs(worth - not_worth))

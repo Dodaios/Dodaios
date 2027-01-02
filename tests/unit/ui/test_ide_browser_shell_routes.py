@@ -1,4 +1,4 @@
-"""Unit tests for /api/ide-browser/shell, /shell/install, and /surface endpoints."""
+"""Unit tests for /api/ide-browser/shell and /shell/install."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ async def test_shell_status_reports_headless_when_no_desktop_app(
 
 
 @pytest.mark.asyncio
-async def test_shell_status_and_surface_route_with_active_electron_host(
+async def test_shell_status_with_active_electron_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from dodaios.ui import electron_runtime
@@ -59,26 +59,14 @@ async def test_shell_status_and_surface_route_with_active_electron_host(
         def list_browser_surfaces(self) -> list[dict]:
             return [{"surfaceId": "ide-browser", "url": "https://example.com"}]
 
-        def ensure_browser_surface(
-            self, surface_id: str, *, partition: str = "", url: str = ""
-        ) -> dict:
-            return {"ok": True, "surfaceId": surface_id, "partition": partition, "url": url}
-
     desktop = SimpleNamespace(_electron_host=FakeElectron(), _window=None)
     app = _build_app(desktop)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         status = await client.get("/api/ide-browser/shell")
-        surface = await client.post(
-            "/api/ide-browser/surface",
-            json={"surface_id": "ide-browser", "url": "https://example.com"},
-        )
     assert status.status_code == 200
     assert status.json()["active_shell"] == "electron"
     assert status.json()["native_webcontents"] is True
     assert status.json()["cdp_url"] == "http://127.0.0.1:49999"
-    assert surface.status_code == 200
-    assert surface.json()["ok"] is True
-    assert surface.json()["surfaceId"] == "ide-browser"
 
 
 @pytest.mark.asyncio

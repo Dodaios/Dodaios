@@ -10,6 +10,7 @@ from __future__ import annotations
 from http.cookies import SimpleCookie
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -171,6 +172,12 @@ def test_bad_host_is_rejected_before_valid_credentials_reach_app(host: str) -> N
     assert inner.scopes == []
 
 
+@pytest.mark.parametrize("port", ["²", "٣", "123456"])
+def test_a_port_that_is_no_port_is_refused_and_raises_nothing(port: str) -> None:
+    assert surface_security._parse_authority(f"127.0.0.1:{port}") is None
+    assert surface_security._parse_authority(f"[::1]:{port}") is None
+
+
 def test_duplicate_host_headers_are_rejected_as_ambiguous() -> None:
     client, inner = _client()
 
@@ -253,6 +260,22 @@ def test_hostile_preflight_is_rejected_before_cors() -> None:
     response = client.options("/api/config", headers=headers)
 
     assert response.status_code == 403
+    assert inner.scopes == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://192.168.1.5:47821"},
+        {"Origin": "http://192.168.1.5:47821", "Access-Control-Request-Method": "POST"},
+        {"Origin": "http://localhost:5173"},
+    ],
+    ids=["own origin", "own origin as preflight", "other origin without preflight"],
+)
+def test_options_that_is_no_foreign_preflight_needs_a_credential(headers: dict[str, str]) -> None:
+    client, inner = _client(base_url="http://192.168.1.5:47821", peer=("192.168.1.77", 50_000))
+    response = client.options("/api/config", headers=headers)
+    assert response.status_code in (401, 403)
     assert inner.scopes == []
 
 
@@ -426,7 +449,6 @@ def test_non_loopback_plain_http_session_exchange_is_rejected() -> None:
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_exact_external_callbacks_retain_their_own_auth_boundary(
@@ -446,7 +468,6 @@ def test_exact_external_callbacks_retain_their_own_auth_boundary(
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_external_callbacks_reject_an_explicit_foreign_origin(
@@ -470,7 +491,6 @@ def test_external_callbacks_reject_an_explicit_foreign_origin(
     [
         ("GET", "/api/marketplace/oauth/callback?code=x&state=y"),
         ("POST", "/api/telephony/voice"),
-        ("POST", "/api/conductor/hooks/route-secret"),
     ],
 )
 def test_external_callbacks_remain_behind_the_host_guard(
@@ -538,8 +558,6 @@ def test_public_telephony_websocket_still_enforces_host_and_supplied_origin(
         ("POST", "/api/telephony/voice/"),
         ("POST", "/api/marketplace/oauth/callback/extra"),
         ("GET", "/api/marketplace/oauth/callback/"),
-        ("POST", "/api/conductor/hooks"),
-        ("POST", "/api/conductor/hooks/route-secret/extra"),
     ],
 )
 def test_public_callback_allowlist_is_method_and_path_exact(
@@ -966,3 +984,36 @@ def test_toml_seed_tolerates_utf8_bom(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("JARVIS_CONFIG", str(config_file))
     surface_security.reset_browser_login_required()
     assert surface_security.browser_login_required() is True
+
+
+async def _policy_of(content_type: bytes, own: bytes | None = None) -> str:
+    async def page(_scope, _receive, send) -> None:  # noqa: ANN001
+        headers = [(b"content-type", content_type)]
+        if own:
+            headers.append((b"content-security-policy", own))
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": b""})
+
+    surface_security.set_browser_login_required(False)
+    transport = httpx.ASGITransport(app=SurfaceSecurity(page), client=("127.0.0.1", 50_001))
+    async with httpx.AsyncClient(transport=transport, base_url=_BASE_URL) as client:
+        return (await client.get("/")).headers["content-security-policy"]
+
+
+async def test_a_page_of_the_app_is_never_framed_and_holds_its_frames() -> None:
+    """A page in the browser panel must not lead its frame to the app (it would keep
+    its sandbox rights there), nor a look or an artifact its own to a web address."""
+    policy = await _policy_of(b"text/html; charset=utf-8")
+    assert "frame-ancestors 'none'" in policy
+    sources = policy.split("frame-src ")[1].split(";")[0].split()
+    assert "'self'" in sources and "http://localhost:*" in sources
+    # A click on a mail address or phone number leaves a framed page as it is.
+    assert "mailto:" in sources and "tel:" in sources
+    assert all(s in ("'self'", "about:", "mailto:", "tel:")
+               or "://localhost:" in s or "0.0.1:" in s or "0.0.0:" in s
+               for s in sources)
+
+
+async def test_a_page_with_its_own_policy_and_other_answers_keep_theirs() -> None:
+    assert await _policy_of(b"text/html", b"sandbox") == "sandbox"
+    assert await _policy_of(b"application/json") == "frame-ancestors 'self'"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -16,10 +17,11 @@ from dodaios.brain.manager import (
     _TURN_OVERRIDE,
     _PendingScreenConfirm,
     _PendingVoiceConfirm,
-    _takes_pending_appshot,
     _turn_phrase_language,
     log,
 )
+from dodaios.brain.manager_parts.tool_surface import shortcut
+from dodaios.brain.turn_origin import takes_pending_appshot
 from dodaios.core.events import ActionExecuted, AnnouncementRequested
 from dodaios.core.protocols import BrainMessage
 from dodaios.voice.action_phrases import (
@@ -43,6 +45,7 @@ else:
 class _LocalActionMixin(_HostBase):
     """Local-action fast path, computer-use background runs and pending confirmations."""
 
+    @shortcut
     async def _run_local_action_fast_path(
         self,
         user_text: str,
@@ -777,6 +780,7 @@ class _LocalActionMixin(_HostBase):
         continues as a normal turn.
         """
         from dodaios.screen_context.intent import (  # noqa: PLC0415
+            agreed_request,
             cancelled_reply,
             clarifying_question,
         )
@@ -807,13 +811,14 @@ class _LocalActionMixin(_HostBase):
             verdict = classify_response(user_text, language=pending.lang)
             if verdict == "confirm":
                 pending_map.pop(confirm_key, None)
-                return await screen_context_for_turn(
+                outcome = await screen_context_for_turn(
                     "",
                     locale=pending.lang,
                     bus=self._bus,
                     force=True,
                     trace_id=trace_id,
                 )
+                return replace(outcome, asked=agreed_request(pending.asked, user_text))
             if verdict == "veto":
                 pending_map.pop(confirm_key, None)
                 return TurnScreenContext(
@@ -832,11 +837,11 @@ class _LocalActionMixin(_HostBase):
             locale=locale,
             bus=self._bus,
             trace_id=trace_id,
-            allow_pending_appshot=_takes_pending_appshot(source_layer),
+            allow_pending_appshot=takes_pending_appshot(source_layer),
         )
         if outcome.status == "clarify":
             pending_map[confirm_key] = _PendingScreenConfirm(
-                locale, now + _SCREEN_CONFIRM_TTL_S
+                locale, now + _SCREEN_CONFIRM_TTL_S, user_text
             )
         return outcome
 

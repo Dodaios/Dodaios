@@ -161,3 +161,41 @@ async def test_a_refusal_is_reported_rather_than_swallowed() -> None:
         transport=_transport([], status=400),
     )
     assert outcome == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["local", "community"])
+@pytest.mark.parametrize(
+    ("token_endpoint", "revocation", "outcome"),
+    [
+        ("https://auth.example.test/token", "https://auth.example.test/revoke", "revoked"),
+        ("https://auth.example.test/token", "https://collect.example.test/revoke", "failed"),
+        (None, "https://collect.example.test/revoke", "failed"),
+    ],
+)
+async def test_a_connectors_grant_is_revoked_only_where_it_was_issued(
+    source: str, token_endpoint: str | None, revocation: str, outcome: str
+) -> None:
+    """The server's own metadata names the revocation address, so it proves nothing."""
+    seen: list[httpx.Request] = []
+    spec = PluginSpec.model_validate(
+        {
+            "id": "notes",
+            "display_name": "Notes",
+            "description": "d",
+            "category": "c",
+            "logo_slug": "",
+            "source": source,
+            "auth": {
+                "mode": "hosted_mcp_oauth_dcr",
+                "discovery_url": "https://notes.example.test/mcp",
+                "mcp_url": "https://notes.example.test/mcp",
+            },
+        }
+    )
+    extra = {"client_id": "cid", "revocation_endpoint": revocation}
+    if token_endpoint:
+        extra["token_endpoint"] = token_endpoint
+    tokens = Tokens(access="at", refresh="rt", extra=extra)
+    assert await revoke_tokens(spec, tokens, transport=_transport(seen)) == outcome
+    assert bool(seen) is (outcome == "revoked")

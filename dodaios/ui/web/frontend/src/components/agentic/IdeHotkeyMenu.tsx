@@ -55,6 +55,8 @@ export function IdeHotkeyMenu({ enabled, agents, pane, onAction, onRenamePane, o
     const onKeyDown = (event: KeyboardEvent) => {
       const { view: current, keyed: agentKeys, enabled: on } = latest.current;
       if (!on || event.isComposing) return;
+      // A shell below the grid owns its input, including the grid's leader chord.
+      if (event.target instanceof Element && event.target.closest("[data-ide-terminal-drawer]")) return;
       // Read per keystroke: a leader changed in Settings applies at once.
       if (isLeaderChord(event, appChord("ide_menu"))) {
         event.preventDefault();

@@ -438,6 +438,12 @@ class TestWrapper:
         assert result.text == "open GitHub"
         assert result.language == "de"  # other fields untouched
 
+    async def test_dictation_corrects_raw_and_clean_text(self, store: DictionaryStore) -> None:
+        provider = _FakeRawSTT(text="Cloud Opus", raw_text="Cloud Opus in der Cloud")  # i18n-allow
+        result = await DictionaryCorrectingSTT(provider, store=store).transcribe_pcm(b"\x00\x00")
+        assert result.text == "Claude Opus"
+        assert result.raw_text == "Claude Opus in der Cloud"  # i18n-allow
+
     async def test_stream_transcribe_corrects_each_item(
         self, wrapped: DictionaryCorrectingSTT
     ) -> None:

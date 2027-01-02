@@ -74,7 +74,6 @@ class _Runtime:
             agent_id=LEAD_AGENT_ID,
             state="active",
             session_id=f"society:{LEAD_AGENT_ID}",
-            runtime="jarvis",
             provider="claude-cli",
             account_id="",
             name="Jarvis",

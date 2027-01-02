@@ -1,3 +1,5 @@
+import { warnUnreadableCopy, warnUnreadableStore } from "@/lib/unreadableCopy";
+
 export interface ApiParameter {
   name: string;
   location: "path" | "query" | "header";
@@ -55,10 +57,11 @@ export async function customApiRequest<T>(path = "", init?: RequestInit): Promis
   const response = await fetch(`/api/custom-apis${path}`, init);
   const data = await response.json();
   if (!response.ok) {
+    if (response.status === 503) void warnUnreadableStore();
     if (data.detail?.code) throw new ApiConnectionError(data.detail.code, data.detail.suggestions ?? []);
     throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${response.status}`);
   }
-  return data as T;
+  return warnUnreadableCopy(data as T);
 }
 export function newApiDefinition(): ApiDefinition {
   return {

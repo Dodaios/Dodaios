@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { Pause, Plus, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
+import { useModeText } from "@/components/agentchat/useModeText";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
@@ -12,7 +13,7 @@ import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { ComposerQuotaBar, summarizePlanUsage, usePlanUsages } from "./ThreadPlanUsage";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { isCloudTarget } from "@/lib/agentCloudApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
@@ -142,6 +143,7 @@ export function AgentModelPicker({
   const saved = useSavedHiddenModels((state) => state.hidden);
   const [openCount, setOpenCount] = useState(0);
   const planUsages = usePlanUsages(openCount, !draft.computerId);
+  const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
   const onCloud = isCloudTarget(draft.computerId);
   const selected = listed.find((row) => row.id === draft.provider);
   const source = selected?.model_source_id;
@@ -167,7 +169,7 @@ export function AgentModelPicker({
     }).catch(() => { if (token === request.current) setInventory(null); });
   };
   const providers = useMemo(() => listed.filter((provider) =>
-    (!provider.model_source_id || provider.model_source_id === provider.id) && isOffered(provider, draft.provider)), [listed, draft.provider]);
+    (!provider.model_source_id || provider.model_source_id === provider.id) && isOffered(provider, draft.provider) && isProviderEnabled(provider, savedDisabled)), [listed, draft.provider, savedDisabled]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const seat = seatFor(provider);
     const locked = lockedProvider !== null && seat.id !== lockedProvider;
@@ -419,6 +421,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
   onPlan?: (on: boolean) => void;
 }) {
   const t = useT();
+  const modeText = useModeText();
   const all = provider?.permission_modes ?? [];
   const modes = all.filter((mode) => mode.id !== "plan");
   const cloudModeUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_permission_mode === false;
@@ -435,8 +438,8 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
     options: modes.map((mode) => ({
       value: mode.id,
       label: mode.label,
-      searchText: mode.description,
-      description: mode.description,
+      searchText: modeText(mode),
+      description: modeText(mode),
     })),
   }];
   if (hasPlan) {
@@ -458,7 +461,7 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
         if (!option.startsWith(PLAN)) onPick(option);
         else if ((option === PLAN + "on") !== planOn) onPlan?.(!planOn);
       }}
-      fallbackLabel={value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
+      fallbackLabel={provider?.other_modes?.find((mode) => mode.id === value)?.label || value || t("agent_chat.model_access")} triggerHint={false} panelMinWidth={400}
       triggerPrefix={hasPlan && planOn ? <PlanMark testId="thread-plan-mark" /> : undefined}
       className={TRIGGER} />
   </>;

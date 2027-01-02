@@ -14,6 +14,9 @@ export interface RawDetectedAgent {
   kind?: string;
   custom?: boolean;
   logo_url?: string;
+  login?: "" | CliLogin;
+  login_command?: string;
+  key_slot?: string;
 }
 
 export interface RawCatalogProvider {
@@ -23,21 +26,48 @@ export interface RawCatalogProvider {
   runner?: string;
   agent?: string;
   cli_installed?: boolean | null;
-  signed_in?: boolean;
   keyless?: boolean;
   api_key_set?: boolean;
   harness_agent?: string;
 }
+
+/** What the backend can tell about a CLI's login (`login_state` in `default_selection.py`). */
+export type CliLogin = "ready" | "needs_login" | "unverified";
+
+/**
+ * The one state a coding CLI has on this screen, whichever CLI it is. Only
+ * `ready` is shown as ready: `unverified` keeps its login to itself, so it can
+ * be chosen but is never promised to work.
+ */
+export type CliState = "checking" | "not_installed" | CliLogin;
 
 export interface DiscoveredCli {
   agent: string;
   label: string;
   installed: boolean;
   installCommand: string | null;
-  signedIn?: boolean;
+  login: CliLogin;
+  /** What signs it in when typed into a terminal; "" = nothing to type. */
+  loginCommand: string;
+  /** The secret slot of the API key it signs in with; "" = its own login. */
+  keySlot: string;
   custom: boolean;
   logoUrl?: string;
   family?: string;
+}
+
+/**
+ * The state of one CLI. `account` is the answer of its own account check, for
+ * the CLIs that have one: it asked the CLI itself, so it outranks the registry.
+ */
+export function cliState(
+  cli: Pick<DiscoveredCli, "installed" | "login"> | undefined,
+  account?: { checking: boolean; connected: boolean; installed?: boolean },
+): CliState {
+  if (account?.connected || (cli?.installed && cli.login === "ready")) return "ready";
+  if (account?.checking) return "checking";
+  if (!(account?.installed ?? cli?.installed)) return "not_installed";
+  return account ? "needs_login" : (cli?.login ?? "unverified");
 }
 
 export interface OllamaProbeState {
@@ -64,6 +94,10 @@ export function mergeDiscoveredClis(
       label: entry.display_name?.trim() || name,
       installed: Boolean(entry.installed),
       installCommand: entry.install_command ?? null,
+      // An older backend says nothing about logins: nothing is known then.
+      login: entry.login || "unverified",
+      loginCommand: entry.login_command ?? "",
+      keySlot: entry.key_slot ?? "",
       custom: Boolean(entry.custom),
       logoUrl: entry.logo_url || undefined,
     });
@@ -77,7 +111,6 @@ export function mergeDiscoveredClis(
       byAgent.set(agent, {
         ...existing,
         installed: existing.installed || row.cli_installed === true,
-        signedIn: row.signed_in ?? existing.signedIn,
         family: row.family || existing.family,
       });
     } else {
@@ -86,7 +119,9 @@ export function mergeDiscoveredClis(
         label: row.label?.trim() || agent,
         installed: row.cli_installed === true,
         installCommand: null,
-        signedIn: row.signed_in,
+        login: "unverified",
+        loginCommand: "",
+        keySlot: "",
         custom: row.family === "custom",
         family: row.family || undefined,
       });

@@ -24,6 +24,7 @@ import asyncio
 import json
 import logging
 import os
+import shlex
 import time
 import uuid
 from dataclasses import dataclass
@@ -270,7 +271,7 @@ def _parse_codex_user_input_specs(
 def _format_command_approval(params: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
     raw_cmd = params.get("command")
     cmd = (
-        " ".join(str(p) for p in raw_cmd)
+        shlex.join(str(p) for p in raw_cmd)
         if isinstance(raw_cmd, list)
         else str(raw_cmd or "").strip()
     )

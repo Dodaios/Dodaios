@@ -20,8 +20,8 @@ by page name, which GitHub does not resolve: open them from here.
 | --- | --- |
 | Start here | [Welcome](product/start-here/welcome-to-dodaios.md) · [Install](product/start-here/install-dodaios.md) · [First-run setup](product/start-here/first-run-setup.md) · [First chat](product/start-here/start-your-first-chat.md) · [First voice conversation](product/start-here/start-your-first-voice-conversation.md) · [Desktop app tour](product/start-here/desktop-app-tour.md) |
 | Everyday use | [Chats](product/everyday-use/chats.md) · [Voice](product/everyday-use/voice-conversations.md) · [Dictation](product/everyday-use/dictation.md) · [Speech dictionary](product/everyday-use/speech-dictionary.md) · [Tasks and reminders](product/everyday-use/tasks-and-reminders.md) · [Nodes and files](product/everyday-use/outputs-and-files.md) · [Transcription](product/everyday-use/sessions-and-run-inspector.md) · [Costs](product/everyday-use/costs.md) · [Profile and contacts](product/everyday-use/profile-and-contacts.md) |
-| Personalize and connect | [Providers and API keys](product/personalize-and-connect/providers-and-api-keys.md) · [Local AI providers](product/personalize-and-connect/local-ai-providers.md) · [Settings and appearance](product/personalize-and-connect/settings-and-appearance.md) · [Audio and wake word](product/personalize-and-connect/audio-and-wake-word.md) · [Languages and voices](product/personalize-and-connect/languages-and-voices.md) · [Instructions and persona](product/personalize-and-connect/instructions-and-persona.md) · [Phone calls](product/personalize-and-connect/phone-calls.md) |
-| Extend and automate | [Agentic IDE](product/extend-and-automate/agentic-ide.md) · [Dodaios-Agents](product/extend-and-automate/dodaios-agents.md) · [Skills](product/extend-and-automate/skills.md) · [Plugins](product/extend-and-automate/plugins.md) · [MCP connections](product/extend-and-automate/mcp-connections.md) · [CLI connections](product/extend-and-automate/cli-connections.md) · [Workflows and commands](product/extend-and-automate/workflows-and-commands.md) · [Computer use](product/extend-and-automate/computer-use.md) · [Screen context](product/extend-and-automate/screen-context.md) · [Home Assistant](product/extend-and-automate/connect-home-assistant.md) |
+| Personalize and connect | [Providers and API keys](product/personalize-and-connect/providers-and-api-keys.md) · [Local AI providers](product/personalize-and-connect/local-ai-providers.md) · [Settings and appearance](product/personalize-and-connect/settings-and-appearance.md) · [Audio and wake word](product/personalize-and-connect/audio-and-wake-word.md) · [Languages and voices](product/personalize-and-connect/languages-and-voices.md) · [Instructions and persona](product/personalize-and-connect/instructions-and-persona.md) · [Phone calls](product/personalize-and-connect/phone-calls.md) · [Designs](product/personalize-and-connect/designs.md) |
+| Extend and automate | [Agentic IDE](product/extend-and-automate/agentic-ide.md) · [Terminal Grid](product/extend-and-automate/terminal-grid.md) · [Ideas & Implementation](product/extend-and-automate/ideas-and-implementation.md) · [Self-Improvement](product/extend-and-automate/self-improvement.md) · [Factory](product/extend-and-automate/factory.md) · [Dodaios-Agents](product/extend-and-automate/dodaios-agents.md) · [Skills](product/extend-and-automate/skills.md) · [Plugins](product/extend-and-automate/plugins.md) · [MCP connections](product/extend-and-automate/mcp-connections.md) · [CLI connections](product/extend-and-automate/cli-connections.md) · [Workflows and commands](product/extend-and-automate/workflows-and-commands.md) · [Computer use](product/extend-and-automate/computer-use.md) · [Screen context](product/extend-and-automate/screen-context.md) · [Home Assistant](product/extend-and-automate/connect-home-assistant.md) |
 | Knowledge and sharing | [Memory](product/knowledge-and-sharing/wiki-and-memory.md) · [Dodaios Board](product/knowledge-and-sharing/dodaios-board.md) · [Socials and feedback](product/knowledge-and-sharing/socials-and-feedback.md) · [Help in the app](product/knowledge-and-sharing/find-help-in-the-app.md) |
 | Privacy, safety and support | [Safety and approvals](product/privacy-safety-and-support/safety-and-approvals.md) · [Permissions](product/privacy-safety-and-support/permissions.md) · [Privacy and local data](product/privacy-safety-and-support/privacy-and-local-data.md) · [Credentials and secrets](product/privacy-safety-and-support/credentials-and-secrets.md) · [Control key](product/privacy-safety-and-support/control-key.md) · [Troubleshooting](product/privacy-safety-and-support/troubleshooting.md) |
 | Reference | [Platform support](product/reference/platform-support.md) · [Configuration](product/reference/configuration-reference.md) · [CLI](product/reference/cli-reference.md) · [App commands](product/reference/app-command-reference.md) · [Control API](product/reference/control-api-reference.md) · [How Dodaios fits together](product/reference/architecture.md) |
@@ -75,20 +75,14 @@ behind it are in the [decision records](decision-records.md).
 - [Factory](factory.md), a playable 3D view of the work, and
   [worker cost, measured](agent-worker-benchmark.md)
 
-### Agent Society: named agents and the 3D world
+### The code behind the assistant's chat
 
-Named agents left the product on 11 November 2026: only the assistant is active,
-and the 3D island is no longer in the tree. The code in `dodaios/society/` still
-carries the assistant's chat, routines, memory and approvals. Read these pages as the
-design record.
+`dodaios/society/` was built for named agents, which left the product on
+11 November 2026. It still carries the assistant's chat, routines and approvals.
 
-- [Master plan](agent-society/MASTERPLAN.md), [what an agent is](agent-society/agent-definition.md),
-  [team leads](agent-society/team-leads.md), [learning](agent-society/self-learning.md),
-  [memory house](agent-society/memory-house.md), [agent runtimes](agent-runtimes.md),
-  [code sandbox](agent-sandbox.md)
-- [World plan](agent-society/world-masterplan-v2.md), [art direction](agent-society/world-art-direction.md),
-  [behaviour](agent-society/world-behaviour-manual.md)
-- Still binding for 3D work: [characters](agent-society/character-pipeline.md) and
+- [ACP client](agent-runtimes.md) and the [code sandbox](agent-sandbox.md)
+- [Notebooks](agent-society/memory-house.md) and their [review](agent-society/self-learning.md)
+- For 3D work: [characters](agent-society/character-pipeline.md) and
   [art production](agent-society/game-art-pipeline.md)
 
 ### Voice, screen and browser

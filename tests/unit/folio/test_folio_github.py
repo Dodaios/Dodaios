@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.folio.github import OUTCOMES, Pull, Pulls, outcome
 
 HEAD = "a" * 40
@@ -138,3 +139,40 @@ def test_a_draft_is_marked_ready_for_review() -> None:
     ready = Pulls(api).ready(Pull(id="PR_1", number=7, url="u", state="OPEN", draft=True))
     assert ready.draft is False
     assert "markPullRequestReadyForReview" in api.queries[0]
+
+
+@pytest.mark.parametrize(("state", "asked"), [("CLEAN", 1), ("BLOCKED", 0), ("UNKNOWN", 0)])
+def test_a_merge_a_rule_holds_back_is_never_asked_for(state: str, asked: int) -> None:
+    """GitHub lets an administrator's plain merge call past a branch rule."""
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS")), mergeStateStatus=state)
+    merges: list[str] = []
+    api = FakeApi()
+    api.merge_pull = lambda pull_id, *, head_oid: merges.append(head_oid)  # type: ignore[attr-defined]
+    if asked:
+        Pulls(api).merge(pull)
+    else:
+        with pytest.raises(GitHubError):
+            Pulls(api).merge(pull)
+    assert merges == [HEAD] * asked
+
+
+def test_a_branch_of_the_same_name_in_a_fork_is_not_the_runs() -> None:
+    fork = node(None, isCrossRepository=True)
+    answer = {"data": {"repository": {"pullRequests": {"nodes": [fork]}}}}
+    assert Pulls(FakeApi(answer)).find("me/proj", "dodaios/x") is None
+
+
+def test_mine_are_the_open_pull_requests_of_this_account_and_of_no_fork() -> None:
+    def by(login: str, number: int, **more: Any) -> dict[str, Any]:
+        return node(None, author={"login": login}, **more) | {"number": number}
+
+    nodes = [by("me", 1), by("stranger", 2), by("me", 3, isCrossRepository=True)]
+    answer = {"data": {"viewer": {"login": "me"}, "repository": {"pullRequests": {"nodes": nodes}}}}
+    assert [pull.number for pull in Pulls(FakeApi(answer)).mine("me/proj")] == [1]
+
+
+@pytest.mark.parametrize("rolled", [None, {"state": "SUCCESS"}])
+def test_whether_the_base_branch_has_checks_is_read(rolled: dict[str, Any] | None) -> None:
+    pull = read(None, baseRef={"target": {"statusCheckRollup": rolled}})
+    assert pull.base_checked is bool(rolled) and pull.checks == "none"
+    assert read(None, baseRef=None).base_checked is False

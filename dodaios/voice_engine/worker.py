@@ -206,6 +206,9 @@ class Worker:
             session.on_tool_result(str(message.get("call_id", "")), message.get("result") or {})
         elif kind == p.TEXT:
             session.on_text(str(message.get("content", "")))
+        elif kind == p.SAY:
+            session.on_say(str(message.get("line", "")), str(message.get("content", "")),
+                           message.get("language"))
         elif kind == p.INTERRUPT:
             session.on_interrupt()
         elif kind == p.TRUNCATE:

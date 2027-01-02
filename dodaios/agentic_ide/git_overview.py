@@ -43,6 +43,7 @@ from typing import Any
 from loguru import logger
 
 from dodaios.agentic_ide import git_local, github_link
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _GIT_TIMEOUT_S = 8.0
@@ -334,8 +335,10 @@ def _run(args: list[str], cwd: Path, *, timeout: float = _GIT_TIMEOUT_S, program
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GH_PROMPT_DISABLED"] = "1"
     env["GH_NO_UPDATE_NOTIFIER"] = "1"
-    command = ["git", "-c", "core.quotePath=false", *args] if program == "git" else [program, *args]
+    command = [program, *args]
     try:
+        if program == "git":
+            command, env = passive_git(cwd, args)
         return subprocess.run(
             command,
             cwd=str(cwd),
@@ -351,8 +354,8 @@ def _run(args: list[str], cwd: Path, *, timeout: float = _GIT_TIMEOUT_S, program
         )
     except FileNotFoundError:  # git/gh not installed: callers report it as unavailable
         return None
-    except subprocess.TimeoutExpired:
-        logger.info("Git overview: {} did not answer in time in {}", program, cwd)
+    except subprocess.SubprocessError as exc:
+        logger.info("Git overview: no answer from {} in {}: {}", program, cwd, type(exc).__name__)
         return None
 
 

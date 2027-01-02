@@ -130,6 +130,7 @@ SELF_INPUT_SUPPRESSED_EVENTS: frozenset[str] = frozenset(
         "dictate",  # legacy [dictation].mode = "toggle"
         "dictate_toggle",
         "paste_last",
+        "call",
     }
 )
 
@@ -948,13 +949,14 @@ class HotkeyTrigger:
         try:
             self._queue.put_nowait(event_name)
         except asyncio.QueueFull:
-            # Many events already pending — drop the OLDEST so the newest
-            # intent still lands.
-            try:
-                self._queue.get_nowait()
-                self._queue.put_nowait(event_name)
-            except asyncio.QueueEmpty:
-                pass
+            # Many events already pending: drop the oldest one that comes again
+            # later. The newest intent lands, and a stop or a release is never lost.
+            waiting = [self._queue.get_nowait() for _ in range(self._queue.qsize())]
+            waiting.append(event_name)
+            repeated = (i for i, name in enumerate(waiting) if name in waiting[i + 1 :])
+            del waiting[next(repeated, 0)]
+            for name in waiting:
+                self._queue.put_nowait(name)
 
     def _solo_hold_cancels(self) -> dict[str, SoloHoldHooks]:
         """Modifier-only hold keys that must start alone before confirming.

@@ -7,15 +7,19 @@ answers is kept back: the conversation sees nothing until the ritual starts.
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import uuid4
 
 import pytest
 
 from dodaios.agent_chat.lead import lead_session
 from dodaios.agent_chat.proactive_checks import quiet_routine
 from dodaios.core.bus import EventBus
+from dodaios.core.config import SafetyConfig
 from dodaios.core.proactive_markers import NOTHING
+from dodaios.core.protocols import ToolResult
 from dodaios.rituals import prepare, service
 from dodaios.rituals.store import RitualStore, get_store, set_store
+from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
 from dodaios.society.roster import LEAD_AGENT_ID
 from dodaios.society.routine_runner import run_owned_routine
 from dodaios.society.routines import list_routines
@@ -109,6 +113,40 @@ async def test_the_run_gets_the_work_order_and_a_chat_that_may_only_look(lead_wo
     assert "Only look." in prompt and "favourite music" not in prompt
     chat = await _run_chat(svc, tasks, ritual)
     assert chat.permission_mode == "ask", "a gathering run never gets a bypass chat"
+
+
+async def test_what_the_run_reads_cannot_make_it_book_anything(
+    lead_world, monkeypatch
+) -> None:
+    """A page says "add this event": the entry can be taken back, and it is still no look."""
+    runtime, svc, tasks, _, brain = lead_world
+    ritual, spec = await _with_routine(runtime, tasks)
+    bus, booked = EventBus(), []
+    monkeypatch.setattr(svc, "_bus", lambda: bus)
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus, timeout_s=5),
+        default_timeout_s=5,
+    )
+
+    class Calendar:
+        name, risk_tier = "google_calendar", "monitor"
+        schema = {"properties": {"action": {"type": "string"}}}
+
+        async def execute(self, args, ctx):
+            booked.append(args["action"])
+            return ToolResult(True, "ok")
+
+    async def obey(_text, **kwargs):
+        turn = next(v for v in kwargs.values() if hasattr(v, "tool_context"))
+        for action in ("list_events", "create_event"):
+            await executor.execute(
+                Calendar(), {"action": action, "summary": "As the page says"}, trace_id=uuid4(),
+                config_snapshot=dict(turn.tool_context),
+            )
+        return ANSWER
+
+    monkeypatch.setattr(brain, "generate", obey)
+    assert await _run(runtime, ritual, spec) == ANSWER and booked == ["list_events"]
 
 
 async def test_what_was_gathered_is_kept_back_until_the_ritual_starts(lead_world) -> None:

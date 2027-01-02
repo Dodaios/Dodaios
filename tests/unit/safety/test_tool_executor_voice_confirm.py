@@ -57,7 +57,7 @@ class _BlockingApproval(ApprovalWorkflow):
 
     async def wait(self, trace_id: UUID, timeout_s: float) -> tuple[bool, str]:  # type: ignore[override]
         self.wait_calls += 1
-        return True, "auto-test"
+        return True, "user"
 
 
 def _executor() -> tuple[ToolExecutor, _BlockingApproval, EventBus]:
@@ -304,7 +304,7 @@ async def test_non_conversational_approval_request_is_safe_and_correlated() -> N
     request = requests[0]
     assert request.trace_id == trace_id
     assert request.tool_name == tool.name
-    assert request.reason == "risk_tier"
+    assert request.reason == "trust", "it carries a key, so no grant may answer it"
     assert request.mission_id == "mission-123"
     assert request.worker_id == "worker-456"
     assert request.expires_at_ns > request.timestamp_ns

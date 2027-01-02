@@ -40,7 +40,7 @@ vi.mock("@/hooks/useProviders", async (importOriginal) => {
 // ViewHeader lives in ChatsView, which drags in the whole chat surface. The
 // hub only needs the header's shape, so stub it. `right` must pass through:
 // the hub's search box lives in that slot.
-vi.mock("@/views/ChatsView", () => ({
+vi.mock("@/components/layout/ViewHeader", () => ({
   ViewHeader: ({
     title,
     subtitle,

@@ -30,7 +30,7 @@ const snapshotSchema = z.object({
       models_source: z.enum(["live", "curated"]), curated_models: z.array(model).max(20_000),
       default_model: text, keyless: z.boolean(), native_resume: z.boolean(),
       effort_levels: z.array(text), default_effort: text,
-      permission_modes: z.array(z.object({ id: text, label: text, description: text })),
+      permission_modes: z.array(z.object({ id: text, label: text, description: text, text_key: text.optional() })),
       default_permission_mode: text, cli_installed: z.boolean().nullable(), agent: text.optional(),
       enabled: z.boolean().optional(), hidden_models: z.array(text).max(20_000).optional(),
     })).max(100),

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -31,7 +32,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel
 
-from dodaios.core.path_safety import contained_path
+from dodaios.core.path_safety import contained_path, open_new
 from dodaios.sessions.formatter import format_session_markdown, format_session_plain
 from dodaios.sessions.models import (
     SessionDetail,
@@ -236,19 +237,15 @@ async def save_session_to_downloads(
     downloads.mkdir(parents=True, exist_ok=True)
     # contained_path refuses a name that would leave Downloads (defence in depth:
     # the name is already built from a slug or the session id).
-    target = _avoid_collision(contained_path(downloads, filename))
-
-    # Write — UTF-8 with a BOM only for plain text so Notepad detects it
-    # correctly; Markdown + JSON stay pure UTF-8.
-    encoding = "utf-8"
-    target.write_text(body, encoding=encoding)
+    data = body.replace("\n", os.linesep).encode("utf-8")
+    target = save_new(contained_path(downloads, filename), data)
     log.info(
         "SessionSave: format=%s session=%s -> %s (%d bytes)",
-        export_format, session_id, target, len(body.encode("utf-8")),
+        export_format, session_id, target, len(data),
     )
     return SaveSessionResponse(
         saved_path=str(target),
-        bytes_written=len(body.encode("utf-8")),
+        bytes_written=len(data),
         filename=target.name,
     )
 
@@ -379,16 +376,19 @@ def _slugify(text: str) -> str:
     return "-".join(words[:4])[:40]
 
 
-def _avoid_collision(target: Path) -> Path:
-    """Appends -1, -2, ... if the file already exists."""
-    if not target.exists():
-        return target
-    stem = target.stem
-    suffix = target.suffix
-    parent = target.parent
-    for i in range(1, 1000):
-        candidate = parent / f"{stem}-{i}{suffix}"
-        if not candidate.exists():
+def save_new(target: Path, data: bytes) -> Path:
+    """Write ``data`` to a new file: ``target``, or ``-1``, ``-2`` … beside it.
+
+    Each name is created exclusively, so nothing that is there is replaced and no
+    link is followed out of the folder.
+    """
+    candidate, number = target, 0
+    while True:
+        try:
+            with open(candidate, "xb", opener=open_new) as out:
+                out.write(data)
+        except FileExistsError:  # taken: the next number
+            number += 1
+            candidate = target.with_name(f"{target.stem}-{number}{target.suffix}")
+        else:
             return candidate
-    # Fallback — highly unlikely
-    return parent / f"{stem}-{int(datetime.now().timestamp())}{suffix}"

@@ -9,11 +9,13 @@ and none of this may show up in the user's ``git status``.
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 
 import pytest
 
 from dodaios.agentic_ide import drops
+from dodaios.terminal import shells
 
 
 @pytest.fixture()
@@ -177,6 +179,23 @@ def test_reference_syntax_matches_the_agent(
     assert drops.reference(path, agent=agent) == expected
 
 
+@pytest.mark.parametrize(
+    ("shell_id", "expected"),
+    [
+        ("bash", "'$(touch MARK) it'\"'\"'s \u2019.txt'"),
+        # PowerShell ends a quote at a typographic one as well.
+        ("pwsh", "'$(touch MARK) it''s \u2019\u2019.txt'"),
+        ("cmd", '"$(touch MARK) it\'s \u2019.txt"'),
+    ],
+)
+def test_a_plain_terminal_runs_nothing_a_file_name_holds(
+    monkeypatch: pytest.MonkeyPatch, shell_id: str, expected: str
+) -> None:
+    shell = shells.ShellInfo(id=shell_id, label=shell_id, argv=(shell_id,))
+    monkeypatch.setattr(shells, "default_shell", lambda: shell)
+    assert drops.reference("$(touch MARK) it's \u2019.txt", agent="shell") == expected
+
+
 def test_sweep_removes_only_stale_copies(workspace: Path) -> None:
     import os
     import time
@@ -193,3 +212,33 @@ def test_sweep_removes_only_stale_copies(workspace: Path) -> None:
 
 def test_sweep_on_a_folder_with_no_drops_is_harmless(tmp_path: Path) -> None:
     assert drops.sweep(tmp_path) == 0
+
+
+@pytest.mark.parametrize("kind", ["bytes", "path", "stream"])
+def test_a_dangling_link_at_the_drop_name_never_redirects_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    monkeypatch.setattr(drops.time, "strftime", lambda *_a: "20260101-120000")
+    folder = tmp_path / "ws" / ".jarvis" / "drops"
+    folder.mkdir(parents=True)
+    outside = tmp_path / "outside.png"
+    try:
+        os.symlink(outside, folder / "20260101-120000-image.png")
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine cannot create symlinks")
+    original = tmp_path / "source.png"
+    original.write_bytes(b"picture")
+    source = {"bytes": b"picture", "path": original}.get(kind) or original.open("rb")
+
+    try:
+        stored = drops.store(tmp_path / "ws", [("image.png", source)])
+    except drops.DropError:
+        stored = []  # refusing the drop is a safe answer too
+    finally:
+        if kind == "stream":
+            source.close()
+
+    assert not outside.exists()
+    for item in stored:
+        assert not Path(item.absolute_path).is_symlink()
+        assert Path(item.absolute_path).read_bytes() == b"picture"

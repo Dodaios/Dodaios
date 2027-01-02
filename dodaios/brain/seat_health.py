@@ -110,16 +110,20 @@ _UNIT_S: Final[dict[str, int]] = {
     "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
     "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
 }
-_DURATION_PART = r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b"
+_DURATION_PART = (
+    r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\b|\d)"
+)
 _RELATIVE_RE = re.compile(
     r"(?:try again|retry|resets?|available again|wait|come back)\s*(?:again\s*)?"
-    r"(?:in|after)\s+((?:" + _DURATION_PART + r"[\s,]*(?:and\s+)?)+)",
+    r"(?:in|after)\s+((?:" + _DURATION_PART + r"[\s,]*(?:and\s+)?)+)"
+    r"(?![\s,]*(?:and\s+)?[+-]?\d)",
     re.I,
 )
 _RETRY_AFTER_RE = re.compile(r"retry[- _]after\"?\s*[:=]?\s*\"?(\d+(?:\.\d+)?)\b", re.I)
+_LIMIT_EPOCH_RE = re.compile(r"\bClaude AI usage limit reached\|([0-9]{10})\s*\Z", re.I)
 _ISO_RESET_RE = re.compile(
     r"(?:resets?|try again|available again)\s+(?:at\s+)?"
-    r"(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d))",
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:[0-5]\d))\b",
     re.I,
 )
 _MONTHS: Final[dict[str, int]] = {
@@ -143,16 +147,19 @@ _MONTHS: Final[dict[str, int]] = {
     )
     for name in names
 }
+_CLOCK = (
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?(?:\s*(?P<meridiem>[ap]\.?m\.?))?"
+    r"(?:\s*\((?P<tz>[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*)\))?"
+    r"(?=\s*(?:\Z|[.,;!](?:\s|\Z)))"
+)
 _DATED_RESET_RE = re.compile(
     r"(?:resets?|try again at|available again at)\s+(?:on\s+)?"
     r"(?P<month>[A-Z][a-z]{2,8})\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
-    r"(?:(?P<year>\d{4}),?\s+)?(?:at\s+)?"
-    r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?\s*(?P<meridiem>[ap]\.?m\.?)?"
-    r"(?:\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z_+-]+)*)\))?",
+    r"(?:(?P<year>\d{4}),?\s+)?(?:at\s+)?" + _CLOCK,
     re.I,
 )
 _ABSOLUTE_RE = re.compile(
-    r"resets?\s+(?:at\s+|around\s+|about\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?",
+    r"\b(?:(?P<retry>try again at)|resets?(?:\s+(?:at|around|about))?)\s+" + _CLOCK,
     re.I,
 )
 
@@ -193,8 +200,17 @@ def _load_zone(tz_name: str | None) -> Any:
 
     try:
         return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError, KeyError):
-        log.debug("seat_health: unknown reset timezone %r; using local time", tz_name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        log.debug("seat_health: ignoring reset with unknown timezone")
+        return None
+
+
+def _wall_timestamp(target: datetime) -> float | None:
+    """A missing or repeated wall time cannot identify a safe instant."""
+    try:
+        stamp = target.replace(fold=0).timestamp()
+        return stamp if stamp == target.replace(fold=1).timestamp() else None
+    except (ValueError, OverflowError, OSError):  # outside the platform's timestamp range
         return None
 
 
@@ -203,7 +219,7 @@ def parse_dated_reset(
 ) -> float | None:
     """Parse a dated vendor reset ("try again at Dec 9th, 2026 9:57 AM") into epoch seconds."""
     match = _DATED_RESET_RE.search(text)
-    if not match:
+    if not match or _DATED_RESET_RE.search(text, match.end()):
         return None
     month = _MONTHS.get(match.group("month").lower().rstrip("."))
     hour = _parse_hour24(match.group("hour"), match.group("meridiem"))
@@ -212,7 +228,9 @@ def parse_dated_reset(
         return None
     base = time.time() if now is None else now
     zone = _load_zone(match.group("tz"))
-    here = datetime.fromtimestamp(base, tz=zone) if zone else datetime.fromtimestamp(base)
+    if match.group("tz") and zone is None:
+        return None
+    here = datetime.fromtimestamp(base, tz=zone)
     year = int(match.group("year") or here.year)
     try:
         target = here.replace(
@@ -225,16 +243,16 @@ def parse_dated_reset(
             microsecond=0,
         )
     except ValueError:
-        log.debug("seat_health: invalid dated reset in %r", text[:80])
+        log.debug("seat_health: invalid dated reset")
         return None
-    if not match.group("year") and target.timestamp() < base - 86400:
+    if not match.group("year") and target.date() < here.date():
         try:
             target = target.replace(year=year + 1)
         except ValueError:
-            log.debug("seat_health: leap-day rollover failed for %r", text[:80])
+            log.debug("seat_health: leap-day rollover failed")
             return None
-    stamp = target.timestamp()
-    return stamp if 0 < stamp - base <= max_reset_s else None
+    stamp = _wall_timestamp(target)
+    return stamp if stamp is not None and 0 < stamp - base <= max_reset_s else None
 
 
 def parse_reset_time(message: str | None, *, now: float | None = None) -> float | None:
@@ -243,7 +261,7 @@ def parse_reset_time(message: str | None, *, now: float | None = None) -> float 
     Reads ISO UTC timestamps ("resets at 2026-12-09T08:57:00Z"), dated vendor
     timestamps ("try again at Dec 9th, 2026 9:57 AM", "resets Nov 17 at 12am"),
     relative durations ("try again in 2h 30m", "resets in 45 minutes"),
-    "retry-after: 120", and "resets 3pm" / "resets at 15:30" (local).
+    "retry-after: 120", "try again at 9:57 PM", and "resets 3pm" / "resets at 15:30".
     """
     if not message:
         return None
@@ -251,14 +269,24 @@ def parse_reset_time(message: str | None, *, now: float | None = None) -> float 
     base = time.time() if now is None else now
     seconds: float | None = None
     if match := _ISO_RESET_RE.search(text):
+        if _ISO_RESET_RE.search(text, match.end()):
+            return None
         seconds = _seconds_until_iso(match, base)
+    elif match := _LIMIT_EPOCH_RE.search(text):
+        seconds = int(match.group(1)) - base
     elif (dated := parse_dated_reset(text, now=base, max_reset_s=_MAX_RESET_S)) is not None:
         seconds = dated - base
     elif match := _RELATIVE_RE.search(text):
+        if _RELATIVE_RE.search(text, match.end()):
+            return None
         seconds = _duration_seconds(match.group(1))
     elif match := _RETRY_AFTER_RE.search(text):
+        if _RETRY_AFTER_RE.search(text, match.end()):
+            return None
         seconds = float(match.group(1))
     elif match := _ABSOLUTE_RE.search(text):
+        if _ABSOLUTE_RE.search(text, match.end()):
+            return None  # competing clocks, no unambiguous deadline
         seconds = _seconds_until_clock(match, base)
     if seconds is None or seconds <= 0:
         return None
@@ -269,24 +297,23 @@ def parse_reset_time(message: str | None, *, now: float | None = None) -> float 
 
 
 def _seconds_until_clock(match: re.Match[str], base: float) -> float | None:
-    hour = int(match.group(1))
-    minute = int(match.group(2) or 0)
-    meridiem = (match.group(3) or "").lower().replace(".", "")
-    if meridiem and not 1 <= hour <= 12:
-        return None
-    if not meridiem and not match.group(2):
+    hour = _parse_hour24(match.group("hour"), match.group("meridiem"))
+    minute = int(match.group("minute") or 0)
+    if hour is None or minute > 59 or not (match.group("minute") or match.group("meridiem")):
         return None  # "resets 3" alone is not a time
-    if meridiem == "pm" and hour != 12:
-        hour += 12
-    elif meridiem == "am" and hour == 12:
-        hour = 0
-    if hour > 23 or minute > 59:
+    zone = _load_zone(match.group("tz"))
+    if match.group("tz") and zone is None:
         return None
-    now = datetime.fromtimestamp(base)
+    now = datetime.fromtimestamp(base, tz=zone)
     target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target <= now:
+    if match.group("retry"):
+        # Codex prints a date for any other day. Never replay a stale clock tomorrow.
+        if not (match.group("minute") and match.group("meridiem")) or target <= now:
+            return None
+    elif target <= now:
         target += timedelta(days=1)
-    return (target - now).total_seconds()
+    stamp = _wall_timestamp(target)
+    return stamp - base if stamp is not None else None
 
 
 def classify_seat_failure(error: BaseException | str | None) -> str:

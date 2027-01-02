@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.agentic_ide import library
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web.chat_library_routes import router
 
 
@@ -23,6 +24,31 @@ def client() -> TestClient:
     app = FastAPI()
     app.include_router(router)
     return TestClient(app)
+
+
+def test_the_assistant_does_not_open_the_apps_own_data_as_a_project(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project puts a folder in reach of the git routes: a stash took the audit log away."""
+    data = tmp_path / "home" / "data"
+    (data / "trust").mkdir(parents=True)
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", data)
+
+    def opened(folder: Path, **headers: str) -> int:
+        body = {"path": str(folder)}
+        return client.post("/api/chat-library/projects", json=body, headers=headers).status_code
+
+    asked = {ASSISTANT_CALL_HEADER: "1"}
+    assert opened(data, **asked) == 403
+    assert opened(data / "trust", **asked) == 403
+    assert opened(data / "trust" / "made-later", **asked) == 403
+    assert opened(data / "chat-workspace", **asked) == 200
+    assert opened(data.parent, **asked) == 403
+    (tmp_path / "repo").mkdir()
+    assert opened(tmp_path / "repo", **asked) == 200
+    (data.parent / ".git").mkdir()  # a checkout that keeps its data folder ignored
+    assert opened(data.parent, **asked) == 200
+    assert opened(data) == 200  # the person
 
 
 def test_the_project_list_carries_counts_not_chats(client: TestClient, tmp_path: Path) -> None:

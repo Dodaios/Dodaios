@@ -9,8 +9,8 @@ import { useAttentionStore } from "@/components/society/attention/attentionStore
  * refreshed when the attention list changes (that list already rides the
  * socket's `AgentAttentionChanged` push), when the window gets focus, and on a
  * slow interval only while the window is visible. It never notifies: this
- * store only feeds the notices on the rail beside the conversation
- * (`railNotices.ts`, drawn by `NavRail`).
+ * store only feeds the provider notices on the API Keys pages and the chips of
+ * linked coding agents.
  */
 
 export interface StatusLink {

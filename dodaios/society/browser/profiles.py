@@ -52,6 +52,25 @@ def checked_id(value: str) -> str:
     return value
 
 
+def _common_sites(profile: tuple[str, ...], limit: tuple[str, ...]) -> tuple[str, ...]:
+    """The sites a profile and an agent's own limit both allow.
+
+    A plain host in the limit is that host alone; ``*.`` adds its subdomains.
+    """
+    allowed = normalize_domains([site.removeprefix("*.") for site in limit])
+    wide = {site.removeprefix("*.").lower() for site in limit if site.startswith("*.")}
+    return tuple(
+        sorted(
+            {
+                a if a.endswith("." + b) else b
+                for a in profile
+                for b in allowed
+                if a == b or (b in wide and a.endswith("." + b)) or b.endswith("." + a)
+            }
+        )
+    )
+
+
 def normalize_domains(values: list[str]) -> list[str]:
     """Accept explicit public DNS names, never wildcard or local-address access."""
     result = set()
@@ -416,17 +435,7 @@ class BrowserProfiles:
                 restrictions = tuple(getattr(agent, "browser_allowed_domains", ()))
                 if restrictions:
                     if domains:
-                        allowed = normalize_domains([d.removeprefix("*.") for d in restrictions])
-                        domains = tuple(
-                            sorted(
-                                {
-                                    a if a.endswith("." + b) else b
-                                    for a in domains
-                                    for b in allowed
-                                    if a == b or a.endswith("." + b) or b.endswith("." + a)
-                                }
-                            )
-                        )
+                        domains = _common_sites(domains, restrictions)
                         if not domains:
                             raise ValueError(
                                 "The profile and agent have no allowed websites in common"

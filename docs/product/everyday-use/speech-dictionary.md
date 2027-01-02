@@ -8,7 +8,7 @@ order: 6
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 phase: "-"
 audience: end-user
 tags: [speech-recognition, dictionary, voice, realtime]
@@ -45,9 +45,16 @@ these:
 | `Odaios` | The end of the word; the beginning was swallowed |
 | `Dodios-Website` | The word inside a hyphenated compound |
 
-An ordinary word is never changed this way. Next to a saved **Notion**, the
-word "nation" stays "nation", because it is a real word. Only a spelling that
-is no German or English word can be taken for your word.
+Ordinary words usually keep their spelling. Saving **Notion** leaves
+“nation” alone. For names that sound alike, save the full name. If you save
+**Marc Winter**, the Dictionary can correct “Mark Winter” while leaving
+“Mark Smith” alone. Save both spellings if you know two people with the
+same pronunciation.
+
+Some built-in technical terms share a pronunciation with everyday words.
+The Dictionary looks for a nearby clue, such as a vendor or model name,
+before changing an ambiguous spelling. For example, “cloud storage” stays
+as spoken.
 
 Two limits follow from this:
 

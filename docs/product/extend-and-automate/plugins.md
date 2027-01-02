@@ -105,7 +105,7 @@ account you allowed during setup.
 
 ## Connect a Plugin
 
-1. Open **Plugins** from the icon rail or from **Settings**, then search for the
+1. Open **Plugins** from the sidebar or from **Settings**, then search for the
    service by name or open a category. Select a plugin to see its access,
    tools, and, under **Technical details**, its sign-in method.
 2. Select **Connect**. Dodaios opens the matching connection flow.
@@ -147,9 +147,9 @@ access, prefer that narrower option unless your task needs writes.
 
 ### Reconnect or change settings
 
-Use **Reconnect** when a plugin says **Reconnect needed** or **Error**. A notice
-under **Needs you** on the icon rail points to it as well. Dodaios runs the same connection method
-again. Refreshable browser connections are renewed in the background when the
+Use **Reconnect** when a plugin says **Reconnect needed** or **Error**. An
+amber dot on your name in the sidebar points to it as well. Dodaios runs the same
+connection method again. Refreshable browser connections are renewed in the background when the
 service allows it; a revoked grant still requires you to reconnect.
 
 There is no separate **Configure** action. Reconnect the plugin to replace its
@@ -221,7 +221,7 @@ a fallback for another.
 | **Skills** | Most action plugins have a paired skill that teaches Dodaios when and how to use the service. It does not contain the credential or create the connection. A message channel such as Telegram can work without an action-tool skill. |
 | **MCP connections** | Many plugins use Model Context Protocol (MCP) to expose service tools. Manually added MCP servers are managed separately, and some plugins use a native tool or a message channel instead. |
 | **API Keys** | Brain provider keys choose the service that reasons about your request. Plugin sign-in authorizes the external service on which Dodaios may act. |
-| **Permissions and safety** | The service's scopes set the outer access boundary. Most marketplace MCP tools use the **monitor** tier, which records the action without asking first; AWS, Microsoft Azure, Google Cloud, GitLab, and Figma tools use **ask**. Native plugin tools can use a stricter tier, and blacklist rules can block an action. Whether an ask-level call shows a card also depends on the chat's permission mode. A connection badge does not mean every call will ask for approval. |
+| **Permissions and safety** | The service's scopes set the outer access boundary. Most marketplace MCP tools use the **monitor** tier, which records the action without asking first; AWS, Microsoft Azure, Google Cloud, GitLab, and Figma tools use **ask**. Outside Bypass, paying, deleting for good, and a first message to someone new ask at either tier. Native plugin tools can use a stricter tier, and blacklist rules can block an action. Whether an ask-level call shows a card also depends on the chat's permission mode. A connection badge does not mean every call will ask for approval. |
 | **Dodaios-Agents** | For longer work, a Dodaios-Agent can receive only the connected tools relevant to that mission through a short-lived grant. The worker does not receive the stored credential itself. |
 
 A typical action request follows this path:

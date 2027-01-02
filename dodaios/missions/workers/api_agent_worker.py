@@ -40,13 +40,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from dodaios.core.protocols import BrainMessage, BrainRequest
+from dodaios.core.redact import redact_json
 from dodaios.costs.ledger import usage_context
 from dodaios.missions.capacity import (
     PaidCallGate,
     PaidCallRefused,
     PaidReservation,
     max_call_cost_usd,
-    usage_cost_usd,
+    with_usage,
 )
 
 from .api_agent_tools import WORKER_TOOL_SPECS, execute_worker_tool_async
@@ -384,7 +385,7 @@ class ApiAgentWorker:
         def _emit_line(event: Any) -> None:
             with suppress(OSError):
                 with stream_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(event.model_dump(), default=str) + "\n")
+                    fh.write(redact_json(event.model_dump(), labels=False) + "\n")
 
         init = ClaudeSystemInit(
             session_id=session_id,
@@ -505,9 +506,7 @@ class ApiAgentWorker:
                             _stream = brain.complete(req)
                         async for delta in _stream:
                             if delta.usage:
-                                call_usd = (call_usd or 0.0) + usage_cost_usd(
-                                    resolved_model, delta.usage
-                                )
+                                call_usd = with_usage(call_usd, resolved_model, delta.usage)
                             if delta.content:
                                 text_parts.append(delta.content)
                             if delta.tool_call:

@@ -117,8 +117,8 @@ async def test_a_button_answers_the_card_the_app_is_waiting_on(tmp_path: Path) -
     assert len(channel.sent) == 1
     sent = channel.sent[0]
     assert sent["chat_id"] == 42 and sent["approval_id"] == approval_id
-    assert sent["text"].startswith("An agent wants to run a command.")
-    assert "\nls\n" in sent["text"]
+    assert sent["text"].startswith("An agent wants to use RunCommand.")
+    assert "\nls" in sent["text"]
     assert (sent["allow"], sent["deny"]) == ("Allow", "Deny")
     assert channel.on_approval_callback == bridge.on_callback
     # A stranger's press changes nothing.
@@ -148,7 +148,7 @@ async def test_a_decision_in_the_app_settles_the_telegram_message(tmp_path: Path
     await asyncio.sleep(0.05)
     # Decided: the message shrinks to its first line and the decision.
     assert channel.edited
-    assert channel.edited[0][2] == "An agent wants to run a command.\nDenied in the app."
+    assert channel.edited[0][2] == "An agent wants to use RunCommand.\nDenied in the app."
     assert bridge.open() == []
     _close(svc, sid)
 

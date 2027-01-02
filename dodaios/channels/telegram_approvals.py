@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final
@@ -43,6 +44,7 @@ DECISIONS: Final[dict[str, str]] = {"a": "allow", "d": "deny"}
 _MAX_MESSAGE: Final[int] = 3500
 #: The longest command shown in full; a longer one is cut with a note.
 _MAX_COMMAND: Final[int] = 2500
+_MAX_OPTIONS: Final[int] = 600
 #: Changed lines of a file edit shown on the phone.
 _MAX_DIFF_LINES: Final[int] = 20
 #: A thread title is shown up to this length.
@@ -183,9 +185,19 @@ class TelegramApprovalBridge:
             log.warning("%s approvals: request not sent", self._source, exc_info=True)
 
     def _owner(self, channel: Any | None) -> Any | None:
-        """Who may decide: the Telegram owner chat from the config, the Slack app's owner."""
+        """Who may decide: the owner the live channel itself runs with.
+
+        The config from the app's start names the former owner once the channel
+        was reconnected; it speaks only for a channel that names none.
+        """
+        if channel is None:
+            return None
         if self._source == "slack":
-            return slack_owner(channel) if channel is not None else None
+            return slack_owner(channel)
+        live = getattr(channel, "telegram_config", None)
+        if live is not None:
+            from dodaios.channels.telegram_access import owner_user_id
+            return owner_user_id(live)
         return owner_chat_id(self._config())
 
     def _text(self, payload: dict[str, Any], lang: str = "en", session_id: str = "") -> str:
@@ -196,8 +208,8 @@ class TelegramApprovalBridge:
             str(f.get("key")): f for f in preview.get("fields", []) if isinstance(f, dict)  # type: ignore[union-attr]
         }
         tool = str(payload.get("name") or payload.get("tool") or "").strip() or "a tool"
-        agent = self._agent_label(payload, session_id, lang)
-        why = " ".join(str(payload.get("why") or "").split())
+        agent = _no_fence(self._agent_label(payload, session_id, lang))
+        why = _no_fence(" ".join(str(payload.get("why") or "").split()))
         lines: list[str] = []
         if klass == "shell":
             lines.append(phrase("telegram_wants_command", lang, agent=agent))
@@ -211,7 +223,8 @@ class TelegramApprovalBridge:
                 lines += ["", *self._code(command.split("\n")), ""]
                 if cut:
                     lines += [phrase("telegram_cut", lang), ""]
-            folder = str(fields.get("folder", {}).get("value") or "").strip()
+            lines += _options_lines(fields.get("options") or {}, lang)
+            folder = _no_fence(str(fields.get("folder", {}).get("value") or "").strip())
             if folder:
                 lines.append(phrase("telegram_folder", lang, folder=folder))
         elif klass in ("file_write", "file_delete"):
@@ -226,17 +239,9 @@ class TelegramApprovalBridge:
                 lines.append(phrase("telegram_why", lang, why=why))
             path = str(fields.get("path", {}).get("value") or diff.get("path") or "").strip()  # type: ignore[union-attr]
             if path:
-                lines.append(phrase("telegram_file", lang, path=path))
-            if diff:
-                lines.append(phrase(
-                    "telegram_lines", lang,
-                    added=int(diff.get("added") or 0), removed=int(diff.get("removed") or 0),
-                ))
-                shown, more = _diff_lines(diff, lang)
-                if shown:
-                    lines += ["", *self._code(shown)]
-                    if more:
-                        lines.append(more)
+                lines.append(phrase("telegram_file", lang, path=_no_fence(path)))
+            if klass == "file_write":
+                lines += self._change(diff or {}, lang)
         else:
             source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             if source.get("kind") == "plan":  # type: ignore[union-attr]
@@ -245,15 +250,18 @@ class TelegramApprovalBridge:
                 lines.append(phrase("telegram_wants_tool", lang, agent=agent, tool=tool))
             if why:
                 lines.append(phrase("telegram_why", lang, why=why))
+            lines += _bypass_lines(payload, lang)
             if preview:
                 from dodaios.agent_chat.approval_preview import compact_line
 
                 said = compact_line(preview, lang)
             else:
                 said = str(payload.get("summary") or "")
-            said = said.strip()
+            said = _no_fence(said.strip())
             if said and said != tool and said != why:
                 lines += ["", said]
+            if source.get("kind") == "files" and not tool.lower().startswith("read"):  # type: ignore[union-attr]
+                lines.append(phrase("telegram_cut", lang))  # a patch: its lines are in the app
         if preview.get("irreversible"):  # type: ignore[union-attr]
             lines += ["", phrase("telegram_irreversible", lang)]
         text = "\n".join(lines).strip()
@@ -264,14 +272,25 @@ class TelegramApprovalBridge:
             text += "\n" + phrase("telegram_cut", lang)
         return text
 
+    def _change(self, diff: dict[str, Any], lang: str) -> list[str]:
+        """What a file edit changes, and a note when not all of it is shown."""
+        if not diff:  # too large, or in a shape nobody could compare
+            return [phrase("telegram_cut", lang)]
+        counts = {key: int(diff.get(key) or 0) for key in ("added", "removed")}
+        shown, more = _diff_lines(diff, lang)
+        return [
+            phrase("telegram_lines", lang, **counts),
+            *(["", *self._code(shown)] if shown else []),
+            *([more] if more else []),
+        ]
+
     def _code(self, lines: list[str]) -> list[str]:
         """Command or diff lines as they run, in a code block.
 
         A fenced block in the text: Slack shows it as one, Telegram's channel
         turns it into ``<pre>`` (``chat_text.telegram_html``).
         """
-        # A fence inside the command would end the block early.
-        return ["```", *(line.replace("```", "`\u200b`\u200b`") for line in lines), "```"]
+        return ["```", *(_no_fence(line) for line in lines), "```"]
 
     def _agent_label(self, payload: dict[str, Any], session_id: str, lang: str) -> str:
         """Who asks: the named agent, a coding thread by its title, else the assistant."""
@@ -425,6 +444,26 @@ class TelegramApprovalBridge:
         return list(self._sent)
 
 
+def _no_fence(text: str) -> str:
+    """``text`` that cannot open or end a code block, however long its run of backticks."""
+    return re.sub("`{3,}", lambda run: "\u200b".join(run[0]), text)
+
+
+def _bypass_lines(payload: dict[str, Any], lang: str) -> list[str]:
+    """The terminal in Bypass an order is for: the arguments name it by an ID alone."""
+    terminal = _no_fence(str((payload.get("because") or {}).get("name") or ""))
+    return [phrase("telegram_in_bypass", lang, terminal=terminal)] if terminal else []
+
+
+def _options_lines(field: dict[str, Any], lang: str) -> list[str]:
+    """What a command's call sets besides the command (an environment, no sandbox)."""
+    options = _no_fence(str(field.get("value") or ""))
+    if not options:
+        return []
+    cut = [phrase("telegram_cut", lang)] if len(options) > _MAX_OPTIONS else []
+    return [phrase("telegram_options", lang, options=options[:_MAX_OPTIONS]), *cut]
+
+
 def _diff_lines(diff: dict[str, Any], lang: str) -> tuple[list[str], str]:
     """The changed lines of a file edit (at most a screenful), and the "more" line."""
     changed = [
@@ -435,7 +474,10 @@ def _diff_lines(diff: dict[str, Any], lang: str) -> tuple[list[str], str]:
     hidden = max(0, int(diff.get("added") or 0) + int(diff.get("removed") or 0) - len(out))
     if not out:
         return [], ""
-    return out, phrase("telegram_more_lines", lang, count=hidden) if hidden else ""
+    if hidden:
+        return out, phrase("telegram_more_lines", lang, count=hidden)
+    cut = any(r.get("cut") for r in changed[:_MAX_DIFF_LINES])
+    return out, phrase("telegram_cut", lang) if cut else ""
 
 
 def _unattended(session_id: str) -> bool:
@@ -452,6 +494,7 @@ __all__ = [
     "TelegramApprovalBridge",
     "callback_data",
     "owner_chat_id",
+    "telegram_owner",
     "parse_callback",
     "slack_owner",
 ]

@@ -6,6 +6,7 @@
  * rethrown as `ComputerApiError` so a view can branch on `kind` ("auth",
  * "host_key_changed", …) without parsing sentences.
  */
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 
 export type ComputerKind = "server" | "local_vm";
 /** A provider id from the backend catalog (``GET /providers``), or "multipass". */
@@ -330,7 +331,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ComputerApiError(message, res.status, kind);
   }
-  return (await res.json()) as T;
+  return warnUnreadableCopy((await res.json()) as T);
 }
 
 const post = (body?: unknown): RequestInit => ({

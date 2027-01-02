@@ -64,8 +64,10 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     devin,
     factory,
     files,
+    groups,
     handoff,
     lead,
+    marks,
     prompts,
     queue,
     selection,
@@ -74,6 +76,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     threads,
     topics,
     turns,
+    voice,
 )
 from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
     _catalog_rows,
@@ -276,6 +279,8 @@ from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
 router.include_router(selection.router)
 router.include_router(catalog.router)
 router.include_router(sessions.router)
+router.include_router(groups.router)
+router.include_router(marks.router)
 router.include_router(lead.router)
 router.include_router(threads.router)
 router.include_router(topics.router)
@@ -288,3 +293,4 @@ router.include_router(devin.router)
 router.include_router(factory.router)
 router.include_router(cloud.router)
 router.include_router(handoff.router)
+router.include_router(voice.router)

@@ -25,9 +25,14 @@ from dodaios.agent_chat.permissions import (
     allows_more,
     ladder_key,
     mode_after_plan,
+    modes_not_in_the_menu,
     normalize_permission,
     permission_modes,
 )
+from dodaios.agent_chat.service import access_raised, picked_access
+from dodaios.agent_own_mode import thread_access
+from dodaios.core.app_call import BY_AGENT
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import SiblingBody
 from dodaios.ui.web.agent_chat_routes.threads import post_message
@@ -111,10 +116,11 @@ def sibling_access(
             steps.append(
                 (mode_after_plan(ladder, "plan", then), mode_after_plan(first, "plan", build))
             )
-        words = {row.id: row for row in permission_modes(ladder)}
+        words = {m.id: m for m in (*permission_modes(ladder), *modes_not_in_the_menu(ladder))}
         found[name] = {
             "label": " · ".join(words[picked].label for picked, _ in steps),
             "description": "\n".join(words[picked].description for picked, _ in steps),
+            "modes": [words[picked].to_dict() for picked, _ in steps],
             "more": any(allows_more(ladder, picked, first, than) for picked, than in steps),
         }
     return found
@@ -126,7 +132,6 @@ def sibling_access(
     summary="Give a new thread's first message to one more model, in a worktree of its own",
 )
 async def start_sibling(session_id: str, body: SiblingBody, request: Request) -> dict[str, Any]:
-    from dodaios.agent_chat.mid_thread_switch import carried_permissions
     from dodaios.agentic_ide.git_ops import setup_worktree
 
     svc = await _r._async_service(request)
@@ -138,26 +143,38 @@ async def start_sibling(session_id: str, body: SiblingBody, request: Request) ->
     provider = body.provider.strip()
     if not offers("agent", provider):
         raise HTTPException(400, f"provider {provider!r} is not offered on the 'agent' chat")
-    permission, build = carried_permissions(
-        source,
-        _runner(source.provider, source.provider, source.account_id),
-        _runner(provider, source.provider, source.account_id),
-    )
+    runner = _runner(provider, source.provider, source.account_id)
+    try:
+        access = picked_access(source, ladder_key("agent", runner), in_place=False)
+        if BY_AGENT.get():  # refused before a worktree is made for it
+            await asyncio.to_thread(thread_access, runner)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
     made = await _own_worktree(body.folder, body.base)
     sibling = None
     try:
-        await run_sync(setup_worktree, body.folder, made.branch, limiter=_turns()[1])
+        if ASSISTANT_CALL_HEADER not in request.headers:
+            # Only the person starts a repository's own scripts.
+            await run_sync(setup_worktree, body.folder, made.branch, limiter=_turns()[1])
         sibling = await asyncio.to_thread(
             svc.create_session,
             provider=provider,
             model=body.model.strip(),
             effort=source.effort,
             cwd=made.folder,
-            permission_mode=permission,
-            build_mode=build,
+            permission_mode=access["permission_mode"],
+            build_mode=access["build_mode"],
             surface="agent",
             account_id=source.account_id if provider == source.provider else "",
+            by_agent=BY_AGENT.get(),
         )
+        if access["permission_picked"]:
+            sibling = svc.store.update_session(
+                sibling.session_id, permission_picked=access["permission_picked"]
+            ) or sibling
+        if raised := access_raised(source, sibling):
+            await svc._emit(sibling.session_id, raised)  # noqa: SLF001 — same package boundary
+        await asyncio.to_thread(svc.store.groups.join_group_of, session_id, sibling.session_id)
         sent = await post_message(sibling.session_id, body, request)
     except Exception:  # broad-except: whatever it was goes on up; no agent has seen the thread
         if sibling is not None:

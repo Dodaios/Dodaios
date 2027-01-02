@@ -92,10 +92,12 @@ from standard input. The root-level `--key` option does not read from standard
 input. Avoid an inline key because shell history and process inspection can
 expose it.
 
-The saved profile is a per-user CLI configuration file, not the provider-key
-vault. POSIX systems restrict its file permissions; Windows relies on the user
-profile's access controls. Use `dodaios auth logout` on a shared or retired
-computer.
+The key goes into the same credential store as your provider keys, and is sent
+only to the server it was saved for. A per-user CLI configuration file holds the
+server address. POSIX systems restrict its file permissions; Windows relies on
+the user profile's access controls. The file keeps the address as you typed it,
+so leave out a user name and password where you can. Use `dodaios auth logout`
+on a shared or retired computer.
 
 ## Common Options
 

@@ -18,7 +18,6 @@ import json
 import logging
 import re
 from typing import Any
-from urllib.parse import quote
 
 from dodaios.core.protocols import ToolResult
 
@@ -101,9 +100,14 @@ class FindAppActionTool:
             [*catalog.values(), *pointers.values()], str(args.get("area") or "")
         )
         policy = load_policy()
+        query = str(args.get("query") or "")
+        exact = query.strip().casefold()
         descriptors = [
             SupervisorToolDescriptor(
-                name=e.id,
+                # Ranking counts a word in the name three times. The id repeats the
+                # path, the title says what a person would ask for: both count.
+                # A search for the exact id still answers with that action alone.
+                name=e.id if e.id.casefold() == exact else f"{e.id} {e.title}",
                 description=f"{e.title}. {e.description} {e.area} {e.path}",
                 input_schema=getattr(e, "parameters", {}),
                 risk_tier=(  # type: ignore[arg-type]
@@ -112,16 +116,17 @@ class FindAppActionTool:
             )
             for e in entries
         ]
-        found = discover(descriptors, str(args.get("query") or ""))
+        found = discover(descriptors, query)
         actions = []
         # What the search hit that is not an app action: the tool that does it.
         use_instead: dict[str, list[str]] = {}
         for item in found["tools"][:_MAX_RESULTS]:
-            pointer = pointers.get(item["name"])
+            action_id = item["name"].split(" ", 1)[0]
+            pointer = pointers.get(action_id)
             if pointer is not None:
                 use_instead.setdefault(pointer.instead, []).append(pointer.title)
                 continue
-            entry = catalog[item["name"]]
+            entry = catalog[action_id]
             tier = effective_tier(entry, policy)
             actions.append(
                 {
@@ -129,9 +134,10 @@ class FindAppActionTool:
                     "title": entry.title,
                     "does": entry.description,
                     "area": entry.area,
-                    "runs": {"safe": "freely", "monitor": "freely", "ask": "asks first"}.get(
-                        tier, "blocked by the user"
-                    ),
+                    "runs": {
+                        "safe": "freely", "monitor": "freely",
+                        "ask": "asks first, except in Bypass",
+                    }.get(tier, "blocked by the user"),
                     "parameters": entry.parameters,
                     **({"instead": entry.instead} if entry.instead else {}),
                 }
@@ -164,6 +170,35 @@ def _extract_action_body(
     return body, params
 
 
+def _path_and_params(entry: Any, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The finished path and what is left for query and body; ``ValueError`` when the
+    call is not one of this action."""
+    from dodaios.app_actions.catalog import call_params, fill_path
+
+    beside = sorted(set(args) - {"action_id", "params"})
+    if beside:
+        raise ValueError(
+            f"{', '.join(beside)} stands beside params; nothing ran. "
+            "Pass parameters inside params, the request body as params.body."
+        )
+    params = call_params(args)
+    for name in entry.path_params:
+        if name not in params:
+            raise ValueError(f"Missing path parameter {name!r}.")
+    values = {name: params.pop(name) for name in entry.path_params}
+    return fill_path(entry.method, entry.path, values), params
+
+
+def _sent(args: dict[str, Any]) -> dict[str, Any]:
+    """The fields the call sets. A model that flattened the body still gets it through
+    (``_extract_action_body``)."""
+    from dodaios.app_actions.catalog import call_params
+
+    params = call_params(args or {}, judged=True)
+    body = params.get("body")
+    return {**params, **(body if isinstance(body, dict) else {})}
+
+
 class RunAppActionTool:
     """Run one app action by id, under the person's per-action policy."""
 
@@ -175,7 +210,8 @@ class RunAppActionTool:
         "Run one Dodaios app action found with find-app-action. Pass its action_id and "
         "params: path and query parameters by name, the request body under 'body'. "
         "Report the result the tool returns, never your assumption; a blocked action "
-        "stays blocked — tell the user it is switched off for Dodaios."
+        "stays blocked — tell the user it is switched off for Dodaios. Write this_chat "
+        "as the value where the id of the chat you are in is needed."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -184,13 +220,14 @@ class RunAppActionTool:
             "params": {"type": "object", "description": "Parameters as listed by the search."},
         },
         "required": ["action_id"],
+        "additionalProperties": False,
     }
 
-    def __init__(self, runtime: Any = None) -> None:
+    def __init__(self, runtime: Any = None, *, fixed_routes: bool = False) -> None:
         if runtime is None:
             from dodaios.plugins.tool.app_command import _Runtime
 
-            runtime = _Runtime()
+            runtime = _Runtime(fixed_routes=fixed_routes)
         self._runtime = runtime
 
     @staticmethod
@@ -220,18 +257,26 @@ class RunAppActionTool:
 
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
         from dodaios.app_actions import history
-        from dodaios.app_actions.policy import effective_tier
+        from dodaios.app_actions.catalog import asks_for_value, persons_fields
+        from dodaios.app_actions.policy import effective_tier, load_policy
 
         entry = _catalog().get(str((args or {}).get("action_id") or ""))
         if entry is None:
             return "safe"  # execute refuses an unknown id without side effects
-        tier = effective_tier(entry)
+        sent = _sent(args)
+        if persons_fields(entry.method, entry.path, sent):
+            return "block"
+        policy = load_policy()
+        tier = effective_tier(entry, policy)
         if tier == "block":
             history.record(entry.id, "blocked", "Blocked by the action policy", via=self.name)
+        if entry.id not in policy and asks_for_value(entry.method, entry.path, sent):
+            return "ask"
         return tier
 
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
         from dodaios.app_actions import history
+        from dodaios.app_actions.catalog import only_the_person_sets, persons_fields
         from dodaios.app_actions.policy import effective_tier
 
         action_id = str((args or {}).get("action_id") or "")
@@ -242,6 +287,8 @@ class RunAppActionTool:
                 output=None,
                 error=f"Unknown action {action_id!r}. Search with find-app-action first.",
             )
+        if persons := persons_fields(entry.method, entry.path, _sent(args)):
+            return ToolResult(success=False, output=None, error=only_the_person_sets(persons))
         if effective_tier(entry) == "block":
             # The executor already refuses a blocked tier; this keeps a direct
             # call honest too.
@@ -249,14 +296,15 @@ class RunAppActionTool:
             return ToolResult(
                 success=False, output=None, error="The user blocked this action for Dodaios."
             )
-        params = dict((args or {}).get("params") or {})
-        path = entry.path
-        for name in entry.path_params:
-            if name not in params:
-                return ToolResult(
-                    success=False, output=None, error=f"Missing path parameter {name!r}."
-                )
-            path = path.replace("{" + name + "}", quote(str(params.pop(name)), safe=""))
+        try:
+            path, params = _path_and_params(entry, args)
+        except ValueError as exc:
+            # The refusal is the tool's answer; nothing was sent.
+            return ToolResult(
+                success=False,
+                output={"action_id": entry.id, "executed": False},
+                error=str(exc),
+            )
         query = {k: params.pop(k) for k in list(params) if k in entry.query_params}
         body, params = _extract_action_body(entry, params)
         # A misspelled name used to be dropped and the action ran on defaults.
@@ -284,7 +332,7 @@ class RunAppActionTool:
             return ToolResult(success=False, output=None, error=str(data))
         if status >= 400:
             detail = data.get("detail", data) if isinstance(data, dict) else data
-            history.record(entry.id, "failed", f"HTTP {status}: {detail}", via=self.name)
+            history.record(entry.id, "failed", history.refusal(status, detail), via=self.name)
             log.info("app action %s refused: HTTP %s %s", entry.id, status, str(detail)[:500])
             return ToolResult(
                 success=False,
@@ -299,26 +347,21 @@ class RunAppActionTool:
     ) -> tuple[int | None, Any]:
         import httpx
 
-        from dodaios.agent_chat.dodaios_harness import HEADER_NAME
-        from dodaios.society.inherit import caller_session_id
-        from dodaios.tasks.context import CLIENT_TIMEZONE_HEADER, turn_timezone
+        from dodaios.core.route_safety import has_dot_segment
+        from dodaios.plugins.tool.app_command import request_headers
 
+        if has_dot_segment(path) or "?" in path or "#" in path:
+            # An id did this: httpx would send another path than the one built here.
+            return None, f"{path!r} does not name one item of the app; nothing was sent."
         transport = self._runtime.resolve_transport()
         if transport is None:
             return None, "The app server is not available in this runtime."
-        headers: dict[str, str] = {}
-        key = self._runtime.control_key()
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        zone = turn_timezone()
-        if zone:
-            headers[CLIENT_TIMEZONE_HEADER] = zone
-        session_id = caller_session_id()
-        if session_id:
-            headers[HEADER_NAME] = session_id
         try:
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://127.0.0.1", headers=headers, timeout=60.0
+                transport=transport,
+                base_url="http://127.0.0.1",
+                headers=request_headers(self._runtime),
+                timeout=60.0,
             ) as client:
                 resp = await client.request(
                     method,

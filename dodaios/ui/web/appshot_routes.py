@@ -60,6 +60,7 @@ class SettingsPatch(BaseModel):
     recording_fps: Literal[30, 60, 120] | None = None
     recording_bitrate_mbps: int | None = Field(default=None, ge=1, le=100, strict=True)
     recording_system_audio: bool | None = None
+    recording_microphone: bool | None = None
     target: Literal["auto", "message", "voice"] | None = None
     sound: bool | None = None
     effect: bool | None = None

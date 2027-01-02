@@ -1,15 +1,33 @@
-# osv-scanner exceptions for requirements.txt in this folder.
+# Accepted advisories for requirements.txt in this folder, the lock every
+# installer and the source install use.
 #
-# Each entry is one advisory, never a whole package: any other advisory for
-# the same version still surfaces. `ignoreUntil` forces a fresh look, and an
-# entry goes as soon as a fixed release lands in the lock.
+# Two readers: osv-scanner (security.yml, report-only) and
+# scripts/ci/audit_requirements.py, which blocks a release. The second one is
+# stricter: an entry stops counting as soon as a fixed release exists, and the
+# code it calls unused has to stay unused.
 
-# Pillow ImageMath: INT32_MIN divided by (or modulo) -1 traps the CPU, so an
-# ImageMath divide or modulo over a crafted mode-I TIFF can crash the process.
-# 13.0.0 is the newest release and the advisory lists no fix. Dodaios never
-# calls ImageMath (nothing under dodaios/ or scripts/ imports it), so the
-# crafted image never reaches the faulting operator.
+# Pillow: ImageMath's integer divide and modulo crash the process on INT32_MIN
+# with a divisor of -1 (src/_imagingmath.c, DIV_I and MOD_I). Every release up
+# to 13.0.0, the newest, is affected. Upstream main carries the fix; Pillow
+# releases quarterly, the next one is due on 2027-01-02. The impact is a crash,
+# never code execution, and only for a program that divides an untrusted
+# mode "I" image by another one with PIL.ImageMath.
+#
+# Nothing here does. No file of the product imports PIL.ImageMath, Pillow itself
+# only defines it, and none of the locked packages that use Pillow (pystray,
+# pyscreeze, mouseinfo, pypdf, huggingface-hub, onnxruntime, av, pygments,
+# google-genai) names it. Opening, decoding, resizing and saving images never
+# reaches it.
+#
+# When the fixed release is out:
+#   python scripts/ci/bump_locked_package.py pillow==<version>
+# then raise the floor in pyproject.toml and requirements.in and delete this file.
+[[IgnoredVulns]]
+id = "CVE-2026-137940"
+ignoreUntil = 2027-01-20
+reason = "No fixed release. Crash in PIL.ImageMath integer division, which neither the product nor a locked package calls."
+
 [[IgnoredVulns]]
 id = "GHSA-rr9w-vmjp-9cg9"
-ignoreUntil = 2027-01-31
-reason = "No fixed Pillow release yet; the crash needs ImageMath divide or modulo, which Dodaios never calls."
+ignoreUntil = 2027-01-20
+reason = "Alias of CVE-2026-137940."

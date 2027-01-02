@@ -75,7 +75,6 @@ describe("agent_create locale block", () => {
   test("every templated key the dialog builds exists", () => {
     const keys = [
       ...["quick", "starter", "import"].flatMap((mode) => [`agent_create.mode.${mode}`, `agent_create.mode.${mode}_hint`, `agent_create.footer.${mode}`]),
-      ...["jarvis", "hermes", "openclaw"].map((runtime) => `agent_create.runtime_note.${runtime}`),
       ...["all", "coding", "research", "inbox", "writing", "ops", "personal"].map((area) => `agent_create.area.${area}`),
       ...["connected", "not_connected", "missing"].map((state) => `agent_create.preview.tool_${state}`),
     ];

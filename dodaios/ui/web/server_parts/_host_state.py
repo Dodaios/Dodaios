@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.applications import FastAPI
 from starlette.websockets import WebSocket
 
 from dodaios.core.bus import EventBus
@@ -90,6 +89,9 @@ class WebServerHostState:
         raise NotImplementedError
 
     def _schedule_credential_migration(self) -> None:
+        raise NotImplementedError
+
+    def _schedule_dictation_audio_prune(self) -> None:
         raise NotImplementedError
 
     def _schedule_distribution_check(self) -> None:

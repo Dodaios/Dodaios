@@ -117,7 +117,7 @@ def test_structured_values_preview_as_json_not_python_repr() -> None:
     assert safe_preview({"at": object()}).startswith('{"at": "<object object')
 
 
-# --- RedactingLogFilter ----------------------------------------------------------
+# --- MaskedLogRecord -------------------------------------------------------------
 
 _BOT_TOKEN = "987654321:AAFakeTokenForTestsOnly_abcdefghijklmnop"  # noqa: S105 - a fake
 
@@ -125,16 +125,13 @@ _BOT_TOKEN = "987654321:AAFakeTokenForTestsOnly_abcdefghijklmnop"  # noqa: S105 
 @pytest.mark.parametrize(
     "level", [logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR, logging.CRITICAL]
 )
-def test_the_redacting_filter_masks_every_level_and_the_logged_exception(
+def test_a_log_record_masks_every_level_and_the_logged_exception(
     caplog: pytest.LogCaptureFixture, level: int
 ) -> None:
     """A record's message, its arguments, and the traceback printed under it
     (the error and the cause it was raised from) all lose the token."""
-    from dodaios.core.redact import redact_logger
-
     name = "jarvis.test.redact_probe_levels"
     logger = logging.getLogger(name)
-    redact_logger(name)
     url = f"https://api.telegram.org/bot{_BOT_TOKEN}/getUpdates"
     try:
         try:
@@ -149,19 +146,19 @@ def test_the_redacting_filter_masks_every_level_and_the_logged_exception(
     record = caplog.records[0]
     assert _BOT_TOKEN not in caplog.text
     assert _BOT_TOKEN not in record.getMessage()
-    # No handler can format the original exception again.
-    assert record.exc_info is None and _BOT_TOKEN not in (record.exc_text or "")
+    assert _BOT_TOKEN not in str(record.args) and "/getUpdates" in str(record.args)
+    # A handler that formats the original exception again gets it masked as well.
+    record.exc_text = None
+    assert _BOT_TOKEN not in logging.Formatter().format(record)
+    assert record.exc_text and _BOT_TOKEN not in record.exc_text
+    record.stack_info = f"called with {_BOT_TOKEN}"
+    assert _BOT_TOKEN not in logging.Formatter().format(record)
     assert "RuntimeError" in caplog.text and "ConnectionError" in caplog.text
 
 
-def test_the_redacting_filter_leaves_a_clean_exception_alone(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from dodaios.core.redact import redact_logger
-
+def test_a_log_record_leaves_a_clean_exception_alone(caplog: pytest.LogCaptureFixture) -> None:
     name = "jarvis.test.redact_probe_clean"
     logger = logging.getLogger(name)
-    redact_logger(name)
     try:
         raise ValueError("nothing secret here")
     except ValueError:

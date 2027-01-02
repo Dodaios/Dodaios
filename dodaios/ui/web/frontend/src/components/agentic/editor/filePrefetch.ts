@@ -6,6 +6,8 @@ import {
   type TextFile,
 } from "./editorApi";
 import { viewKindOf } from "./fileKinds";
+import { prepareGrammar, prepareSyntaxEngine, warmScanners } from "./syntaxAssets";
+import { previewLanguage } from "./fileLanguage";
 import {
   fetchFileDiff,
   fetchFolderFileDiff,
@@ -109,6 +111,15 @@ export function diffCacheKey(
 export function peekCachedTextFile(workspaceId: string, path: string): CacheEntry<TextFile> | null {
   const entry = textCache.get(textKey(workspaceId, path));
   return entry ?? null;
+}
+
+/** Observe the read started by the open action. Never initiate a second read for a preview. */
+export function openingText(workspaceId: string, path: string): Promise<TextFile> | undefined {
+  const key = textKey(workspaceId, path);
+  const pending = inFlightText.get(key);
+  if (pending) return pending;
+  const cached = textCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < FRESH_PREFETCH_MS) return Promise.resolve(cached.value);
 }
 
 export function seedCachedTextFile(workspaceId: string, path: string, file: TextFile): void {
@@ -319,10 +330,35 @@ export function clearFilePrefetchCaches(): void {
 
 // ---- Lazy chunk warmers (strictly off the boot critical path) ----------------
 
+let firstGrammarRequested = false;
 let sideEditorWarmed = false;
 let codeEditorWarmed = false;
 
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
+
+/** Start the requested grammar alongside the text and editor downloads. */
+export function warmSyntax(path: string, first = false): void {
+  const id = previewLanguage(path);
+  if (!id || id === "plaintext") return;
+  if (first && firstGrammarRequested) return;
+  if (first) firstGrammarRequested = true;
+  void prepareGrammar(id)
+    .then((grammar) => {
+      // TextMate compiles its first scanner on first use. Only speculate on
+      // the first referenced language, without reading any file on disk.
+      if (first && grammar) window.requestIdleCallback?.(() => grammar.tokenizeLine2("", null));
+    })
+    .catch((error: unknown) => console.warn("Could not preload editor syntax", error));
+}
+
+// React.lazy suspends for a microtask even for an already evaluated module.
+// Reuse a completed import so a warm open never builds a throwaway preview.
+export let preparedFileEditor: typeof import("../sidePanel/file/FileEditor").default | undefined;
+export async function loadFileEditor() {
+  const module = await import("../sidePanel/file/FileEditor");
+  preparedFileEditor = module.default;
+  return module;
+}
 
 /** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
@@ -330,7 +366,7 @@ export function warmSideFileEditor(): void {
   sideEditorWarmed = true;
   void import("./monacoRuntime").catch(() => { sideEditorWarmed = false; /* best-effort preload; retry on next open */ });
   void import("../sidePanel/file/FileTab").catch(() => { /* best-effort chunk preload */ });
-  void import("../sidePanel/file/FileEditor").catch(() => { /* best-effort chunk preload */ });
+  void loadFileEditor().catch(() => { /* best-effort chunk preload */ });
 }
 
 /** Preload CodeEditorStage + EditorSurface + Monaco runtime so Folder/Changes clicks are instant. */
@@ -410,6 +446,10 @@ export function scheduleExplorerWarmup(
   warmed: () => boolean = () => codeEditorWarmed,
 ): () => void {
   if (warmed() || typeof window === "undefined") return () => {};
+  if (prepare === warmCodeEditor && !isTestEnv) {
+    const { engine, languages } = prepareSyntaxEngine();
+    void Promise.allSettled([engine, languages]);
+  }
   const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
   let timer: number | undefined;
   let idle: number | undefined;
@@ -447,23 +487,37 @@ export function scheduleExplorerWarmup(
  * the side editor. Prepare that editor in the first quiet interval, as the
  * file tree does, so even the first click after a start shows the editor at once.
  */
-export function scheduleSideFileWarmup(): () => void {
+export function scheduleSideFileWarmup(firstPath?: string): () => void {
+  if (firstPath && !isTestEnv) warmSyntax(firstPath, true);
   return scheduleExplorerWarmup(warmSideFileEditor, () => sideEditorWarmed || isTestEnv);
 }
+
+let hoverSequence = 0;
 
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
 export function prefetchWorkspaceFile(
   workspaceId: string | null | undefined,
   path: string,
-  { withHead = false, opening = false, base }: {
-    withHead?: boolean; opening?: boolean; base?: { ref: string; path?: string };
+  { withHead = false, opening = false, base, row }: {
+    withHead?: boolean; opening?: boolean; base?: { ref: string; path?: string }; row?: HTMLElement;
   } = {},
 ): void {
   if (!workspaceId || !path || isTestEnv) return;
+  const sequence = ++hoverSequence;
+  warmSyntax(path);
   warmCodeEditor();
   if (viewKindOf(path)) return;
   if (opening) return startEditorReads(workspaceId, path, base);
-  tryFilePrefetch(() => loadTextFileCached(workspaceId, path));
+  tryFilePrefetch(async () => {
+    const { text } = await loadTextFileCached(workspaceId, path);
+    const language = previewLanguage(path);
+    if (!text || !row || !language || language === "plaintext") return;
+    const active = () => sequence === hoverSequence && row.matches(":hover");
+    if (!active()) return;
+    void prepareGrammar(language).then((grammar) => {
+      if (grammar && active()) warmScanners(grammar, text, active);
+    });
+  });
   if (withHead) tryFilePrefetch(() => fetchHeadTextCached(workspaceId, path));
 }
 
@@ -484,6 +538,7 @@ export function prefetchSideFile(
   { opening = false }: { opening?: boolean } = {},
 ): void {
   if (!workspaceId || !file.path || isTestEnv) return;
+  warmSyntax(file.path);
   warmSideFileEditor();
   const requested = absoluteFilePath(file.path, file.folder);
   if (!requested || /[\\/]$/.test(file.path.trim())) return;

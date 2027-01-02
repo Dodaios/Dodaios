@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.agentic_ide import folders, git_ops
+from dodaios.agentic_ide import folders, fork, git_ops
 from dodaios.agentic_ide.git_ops import GitError
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -73,6 +73,20 @@ def test_inspect_counts_changes_and_line_stats(repo: Path) -> None:
     assert info.default_branch == "main"
     assert [branch.name for branch in info.branches] == ["main"]
     assert info.to_dict()["dirty"] is True
+
+
+def test_line_stats_follow_a_rename_and_skip_a_binary_file(repo: Path) -> None:
+    (repo / "old.txt").write_text("".join(f"line {n}\n" for n in range(20)), encoding="utf-8")
+    (repo / "logo.bin").write_bytes(b"\0one")
+    _git(repo, "add", "--all")
+    _git(repo, "commit", "-m", "files")
+    _git(repo, "mv", "old.txt", "new name.txt")
+    with (repo / "new name.txt").open("a", encoding="utf-8") as handle:
+        handle.write("one more\n")
+    (repo / "logo.bin").write_bytes(b"\0two")
+    _git(repo, "add", "--all")
+    info = git_ops.inspect(repo)
+    assert (info.insertions, info.deletions) == (1, 0)
 
 
 def test_new_branch_in_place_and_reuse(repo: Path) -> None:
@@ -279,6 +293,33 @@ async def test_workspace_may_open_in_a_worktree_of_its_project(
     opened = await registry.start(tree, [{"agent": "claude"}], project_id=project.id)
     assert opened.folder == tree
     assert opened.project_id == project.id
+
+
+def test_the_assistant_starts_no_script_of_the_repository(repo: Path, monkeypatch) -> None:
+    """``/git/project-scripts/run`` is kept from it; a new worktree is no way around."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
+    from dodaios.ui.web import agentic_ide_git_routes as routes
+
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [repo])
+    (repo / "dodaios.json").write_text('{"setup": ["echo x> setup-ran"]}', encoding="utf-8")
+    app = FastAPI()
+    app.include_router(routes.router)
+    client = TestClient(app)
+
+    def prepared(branch: str, **headers: str) -> dict:
+        body = {"folder": str(repo), "mode": "new_worktree", "branch": branch}
+        made = client.post("/api/agentic-ide/git/prepare", json=body, headers=headers).json()
+        assert made["created"]
+        return {**made, "ran": (Path(made["folder"]) / "setup-ran").exists()}
+
+    assert prepared("agent/mine")["ran"]
+    asked = prepared("agent/its", **{ASSISTANT_CALL_HEADER: "1"})
+    assert not asked["ran"] and "did not run" in asked["message"]
+    fork.create_worktree(repo, "agent-fork", run_setup=False)
+    assert not (repo / fork.WORKTREE_DIR / "agent-fork" / "setup-ran").exists()
 
 
 def test_routes_report_git_errors_with_a_code(repo: Path, monkeypatch) -> None:

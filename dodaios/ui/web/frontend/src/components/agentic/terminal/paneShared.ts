@@ -401,6 +401,8 @@ export interface AgenticTerminalProps {
   markFocus?: boolean;
   /** Compact header only: opens the fork dialog for this pane. */
   onFork?: () => void;
+  /** Starts the voice mode of the pane's own CLI. Absent for a CLI without one. */
+  onVoice?: () => void;
   /** Compact header only: the worktree branch this pane runs on, if any. */
   branch?: string;
   /** The pane's own git worktree folder, set only for a worktree fork. */

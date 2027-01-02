@@ -590,10 +590,32 @@ def print_pip_failure_help() -> None:
     ui().hints(pip_failure_hints(), INSTALL_HELP_URL)
 
 
-def step_pip_install(*, with_desktop: bool, with_voice_local: bool, dry_run: bool) -> None:
-    from scripts.native_crypto_index import pip_options
+def lockfile_was_authenticated() -> bool:
+    """Whether the checkout's lockfile is the one install-verify checked, if it checked one.
 
+    An app that a verified install started can still hold the name of that release's file
+    when it updates itself to the next one: only the shell stage of this run hands one over.
+    """
+    checked = os.environ.get("JARVIS_AUTHENTICATED_REQUIREMENTS")
+    if not checked or not handed_over_from_shell():
+        return True
+    try:  # Git may write CRLF into a checkout on Windows.
+        ours, signed = (
+            path.read_bytes().replace(b"\r\n", b"\n")
+            for path in (repo_root() / "requirements.txt", Path(checked))
+        )
+    except OSError as exc:
+        warn(f"The verified lockfile could not be read: {exc}")
+        return False
+    return ours == signed
+
+
+def step_pip_install(*, with_desktop: bool, with_voice_local: bool, dry_run: bool) -> None:
     phase("4/6", "Dependencies")
+    if not lockfile_was_authenticated():
+        fail("requirements.txt is not the lockfile that was verified for this release")
+        ui().stopped("The install stopped here. Nothing was installed.")
+        sys.exit(2)
     pip = [str(venv_python()), "-m", "pip"]
 
     # ``requirements.txt`` is the Wave 6 hash-pinned, PLATFORM-UNIVERSAL lockfile
@@ -612,7 +634,12 @@ def step_pip_install(*, with_desktop: bool, with_voice_local: bool, dry_run: boo
     # took any host copy as "already satisfied", so the server ran on host
     # versions (#456). Exact pins install venv-local copies unless the host has
     # the very same version. See ``docs/supply-chain/threat-model.md`` §11.
-    lockfile = pip + ["install", "--require-hashes", "-r", "requirements.txt"]
+    #
+    # A few packages come as source only. Their build, and the checkout's own, uses
+    # the hash-pinned tools of ``install/requirements-bootstrap.txt``: an isolated
+    # build would fetch setuptools and wheel from PyPI unchecked.
+    locked = pip + ["install", "--require-hashes"]
+    lockfile = locked + ["--no-build-isolation", "-r", "requirements.txt"]
     if with_desktop:
         runtime_step = ("runtime dependencies (hash-pinned lockfile)", lockfile)
     else:
@@ -630,7 +657,14 @@ def step_pip_install(*, with_desktop: bool, with_voice_local: bool, dry_run: boo
             pip + ["uninstall", "-y", *legacy],
         ))
     plans += [
-        ("editable install (entry points)", pip + ["install", "-e", ".", "--no-deps"]),
+        (
+            "installer tools (hash-pinned)",
+            locked + ["--only-binary=:all:", "-r", "install/requirements-bootstrap.txt"],
+        ),
+        (
+            "editable install (entry points)",
+            pip + ["install", "-e", ".", "--no-deps", "--no-build-isolation"],
+        ),
         runtime_step,
     ]
     if with_desktop:
@@ -638,8 +672,10 @@ def step_pip_install(*, with_desktop: bool, with_voice_local: bool, dry_run: boo
         # + channels + local voice in one shot. Platform markers skip whatever
         # this OS cannot use. --headless keeps the torch-free base floor.
         # ``with_voice_local`` is a deprecated no-op: [full] already carries it.
+        # ``requirements-full.txt`` is the [full] extra compiled like the base
+        # lockfile and against its pins, so neither changes what the other installed.
         plans.append(("full profile (desktop, telephony, channels, local voice)",
-                      pip + ["install", *pip_options(), "-e", ".[full]"]))
+                      locked + ["--no-build-isolation", "-r", "requirements-full.txt"]))
     plans.append(("dependency consistency check", pip + ["check"]))
 
     if not repair_distribution_metadata(dry_run=dry_run):
@@ -1192,7 +1228,7 @@ def step_launch(*, headless: bool, dry_run: bool) -> None:
 
 
 def app_launch_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for the launched app: the installer's own, minus its git-only knobs.
+    """Environment for the launched app: the installer's own, minus what is for this run only.
 
     The shell stage sets ``GIT_LFS_SKIP_SMUDGE`` for its clone so an install
     never pulls Git LFS binaries. The app (coding-agent panes, git in
@@ -1201,8 +1237,12 @@ def app_launch_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """
     env = dict(os.environ if base is None else base)
     env.pop("GIT_LFS_SKIP_SMUDGE", None)
-    # The shell stage's start time is for this installer's finale only.
-    env.pop("JARVIS_INSTALL_STARTED_AT", None)
+    # The shell stage's start time is for this installer's finale only, and what
+    # install-verify checked is for this release only, not for the app's next update.
+    for name in (
+        "JARVIS_INSTALL_STARTED_AT", "JARVIS_PAYLOAD_COMMIT", "JARVIS_AUTHENTICATED_REQUIREMENTS"
+    ):
+        env.pop(name, None)
     return env
 
 
