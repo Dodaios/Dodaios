@@ -8,7 +8,7 @@ order: 3
 diataxis: tutorial
 status: active
 owner: maintainers
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-29
 phase: "-"
 audience: end-user
 tags: [setup, onboarding, tour, language, permissions, microphone, wake-word, providers]
@@ -42,13 +42,43 @@ the step you were on.
 
 ### 1. Welcome
 
-Pick **English**, **Deutsch** or **Español** on the card if you want another
-interface language (you can change it later under **Settings > Languages**),
-then select **Let's start**. There is nothing to agree to: the app is open
-source. **Skip setup, I know my way around** ends the whole first-run guide
-at once; it is recorded as done and the app restarts once.
+1. **Detected on this machine (green summary banner):** Lists every coding CLI
+   with a confirmed sign-in, saved API key, or local Ollama model. Only these
+   are marked **Ready**.
+   As soon as at least one provider is ready, select **Start coding** to enter
+   the workspace immediately.
+2. **Installed on this computer:** Shows coding CLIs found on your `PATH` that
+   are not ready yet, and what each one needs:
+   - **Not signed in:** Select **Sign in**. The row says whether the sign-in
+     opens in your browser or in a terminal window. Where a key works too,
+     expand **Add API key** on the same row.
+   - **Needs its own API key:** A plan that runs through another CLI's program
+     is ready only once its own key is saved. The program alone is not enough.
+   - **Dodaios can't check whether it is signed in:** Some CLIs keep their
+     login to themselves. Select **Use it** to start with one anyway, or
+     **Sign in** to see the command that signs it in.
+3. **More providers & local model (Ollama):** Collapses uninstalled CLIs,
+   key-only providers, and **Use a free local model** out of the way when
+   something is already detected (or shows them directly on a fresh machine).
+   Every uninstalled CLI offers a collapsible **Install command** helper with a
+   copy button and **Check again**, so you never have to trigger a failed click
+   just to find the install command.
 
-### 2. How it works
+Each installed CLI also shows its version. Where its login file names them, the
+row shows the account and the plan, for example *Claude Max* or *ChatGPT Plus*.
+
+If you already use a second subscription, its login sits in a folder beside the
+CLI's own, such as `~/.claude-work` or `~/.codex-work`. Setup lists it as
+**Already signed in on this computer**. Select **Add** to use it without signing
+in again. Dodaios never adds one by itself, because running work can move on to
+another added subscription when one is used up. It uses the folder as it is and
+never changes or deletes it. Logins in other places are not found; add those
+under **Settings > API Keys**.
+
+Use the language pills in the top-right corner (**EN**, **DE**, **ES**, **中文**,
+**PT**) if you prefer another interface language. Select **Skip for now** if you
+want to explore the app first and connect a provider later on the **API Keys**
+page.
 
 Before anything is set up, the pet walks the real interface and explains how
 everything runs through one assistant: you talk to it in the composer, it
@@ -87,8 +117,25 @@ background jobs, and they run best on a subscription you already pay for:
 a flat monthly price; without one, agents use your API key and each job is
 billed per use.
 
-The card lists every subscription that is signed in, and **Continue** unlocks
-once there is one. **I'll connect one later** moves on.
+Finishing setup also decides which provider answers your first message. The
+assistant's conversation moves to what you connected during setup. If you
+connected nothing new, it takes the first one that works on this computer, in
+this order: a signed-in subscription, a saved API key, a local model, and last
+an installed coding CLI that does not say whether it is signed in. A
+conversation that already got an answer keeps its provider. If your messages
+only failed so far, it moves to what you connect next, and **Retry** works.
+
+If you skip setup, the empty chat says **Connect an AI to start chatting** and
+its button opens the **API Keys** page.
+
+## Your First Coding Task
+
+After setup, the empty start page offers **Try your first coding task** until
+you have a project. Select **Open the sample**: a small sample project opens
+with one failing test, your coding agent and a task that is already written.
+Select **Send** to start it. Nothing is sent before that.
+
+## Optional First Conversation on Chats
 
 ### 5. Choose your wake word
 
@@ -173,17 +220,21 @@ open the Agentic IDE.
 
 ## How It Fits Together
 
-1. Nothing asks for consent: neither the installer nor setup.
-2. Setup never has its own screens: each step uses the page you will use
-   later, so what you learn on day one is where things live.
-3. One key is enough to start. A starter plan points live voice and its
-   thinking model at the same key; any other single Brain key works too.
-4. The wake phrase supplies both local activation and the assistant's name.
-   The Call shortcut starts voice without an always-listening wake engine.
-5. Permissions allow an operating-system capability; they do not approve a
-   later Computer Use action or bypass its safety check.
-6. Setup and tour run as one flow; one restart after the tour applies every
-   choice.
+1. Setup opens directly on CLI and provider detection — there is no empty
+   welcome splash and no forced consent screen.
+2. Coding CLI detection reads the same generic agent registry and catalog as
+   the Agentic IDE, covering all ten built-in CLIs plus custom CLIs and local
+   Ollama.
+3. One ready CLI, API key, or local Ollama model unlocks **Start coding** on
+   the first screen. So does choosing a CLI whose sign-in cannot be checked.
+4. Voice, wake word, and the 30-second tour are opt-in during first run. Voice
+   and wake word are always reachable later in **Settings**.
+5. Desktop restarts only happen when wake-word activation or interface language
+   changed during setup; fast-track setup enters the workspace in place.
+6. System permissions are requested just in time when a feature needs them. What
+   asks first is a separate choice: a new chat with your assistant asks, while
+   voice and scheduled work start in **Bypass**, where nothing asks. See [Safety
+   and Approvals](safety-and-approvals).
 
 ## Check That It Works
 
@@ -200,13 +251,12 @@ Desktop-only features report their limits rather than prevent startup.
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| **Continue** stays disabled on the key step | No key was saved yet, or saving failed | Read the line under the key field, fix the key, or choose **I'll add a key later** |
-| A card on the API Keys page reports a failing key | The provider refused the key or the account has no credit | Fix the account at the provider, or save a key from another provider |
-| Microphone test reports quiet, missing, or blocked | The input has no usable signal | Check OS access and **Settings > Audio devices** |
-| Saved wake word does not respond | Its local model, language, microphone, or activation switch is not ready | Use the Call shortcut; under **Settings > Wake Word**, install the offered model and run **Test wake word** |
-| The tour does not appear | The tour was already seen | Replay it under **Settings > App** |
-| A first step never completes | The app did not report that action (for example no tool was needed for the answer) | Choose **Skip this one**, or try the example again |
-| App does not reopen | The restart could not start a fresh process | Open the app; setup was already saved |
+| An installed coding CLI is listed as not installed | The binary is not on the `PATH` visible to the desktop app | Open the collapsible **Install command** helper, verify the CLI is on `PATH`, then select **Check again** |
+| **Start coding** is replaced by **Skip for now** | No coding CLI, API key, or local Ollama model is ready yet | Sign in to an installed CLI, paste an API key, run **Use a free local model**, or choose **Skip for now** |
+| A CLI you are signed in to says its sign-in can't be checked | The CLI keeps its login where Dodaios cannot read it | Select **Use it** and send a message; the answer shows whether it works |
+| A provider card reports a failing key | The provider refused the key or the account has no credit | Fix the account at the provider or save a key from another provider on **API Keys** |
+| Saying Dodaios has no effect | Wake-word listening was left off during fast setup, or the microphone is quiet | Use the **Call** shortcut or enable listening under **Settings > Voice & wake word** |
+| The optional tour does not appear automatically | Fast-track completion marks the tour seen so it never blocks work | Quit the app, run `dodaios --reset-onboarding`, and start it again |
 | First-run setup returns every launch | The completion state is not read from the same writable data location | Follow [Troubleshooting](troubleshooting) for data-directory and version checks |
 
 ## Next Steps

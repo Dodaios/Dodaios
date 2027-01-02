@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from dodaios.memory import CoreMemory
 
 
@@ -72,3 +74,10 @@ def test_render_skips_the_name_earlier_versions_shipped(tmp_path):
 
     path.write_text(json.dumps({"persona": {"name": "Ada"}}), encoding="utf-8")
     assert "**name**: Ada" in CoreMemory.load(path).render_system_prompt_block()
+
+
+def test_a_fact_that_holds_a_key_is_refused(tmp_path):
+    path = tmp_path / "core_memory.json"
+    with pytest.raises(ValueError, match="secret"):
+        CoreMemory.load(path).add_fact("My key is sk-ant-" + "Zq7" * 10)
+    assert not path.exists() or "Zq7" not in path.read_text(encoding="utf-8")

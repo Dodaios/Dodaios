@@ -77,7 +77,15 @@ from typing import Any, Literal
 
 from loguru import logger
 
-from dodaios.agent_accounts import Platform, native_dir, resolve
+from dodaios.agent_accounts import (
+    MIRROR_FILE,
+    Platform,
+    inherit_default_mode,
+    mode_file_name,
+    native_dir,
+    replace_file,
+    resolve,
+)
 
 #: Bumped when the state file's shape changes incompatibly. An unknown version
 #: reads as "nothing has been mirrored yet", which costs one refresh of the
@@ -85,10 +93,13 @@ from dodaios.agent_accounts import Platform, native_dir, resolve
 STATE_VERSION = 1
 
 #: Where this module records what it last copied across. Lives inside the
-#: account's own directory (next to :data:`dodaios.agent_accounts._MIRROR_FILE`)
+#: account's own directory (next to :data:`dodaios.agent_accounts.MIRROR_FILE`)
 #: so forgetting the account forgets its bookkeeping too. Losing the file is
 #: harmless: every mirrored file then counts as the account's own.
 STATE_FILE = "jarvis-shared-setup.json"
+
+#: What tells a login's own choice from a copy of the person's.
+RECORDS = (STATE_FILE, MIRROR_FILE)
 
 #: Appended to an account-local folder that the user's own tree replaces. Kept
 #: beside it rather than deleted — see :func:`_supersede`.
@@ -309,16 +320,13 @@ def _write_state(config_dir: Path, digests: dict[str, str]) -> None:
 
 
 def _atomic_write(path: Path, text: str, *, exact: bool = False) -> bool:
-    """Replace ``path`` in one step — a half-written config must never be read.
+    """Replace ``path`` in one step, as private as it was.
 
     ``exact`` keeps the line endings as given, for content whose digest is
     recorded (text mode would turn them into CRLF on Windows).
     """
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(text, encoding="utf-8", newline="" if exact else None)
-        os.replace(tmp, path)
+        replace_file(path, text, newline="" if exact else None)
     except OSError as exc:
         logger.warning("Agent setup: {} could not be written: {}", path, exc)
         return False
@@ -733,13 +741,14 @@ def ensure_parity(platform: Platform, account_id: str | None) -> ParityReport:
 
     A no-op — and an empty report — for the built-in login, for an unknown
     account, and for a host where the account's directory IS the native one.
-    Nothing was redirected in those cases, so nothing was lost.
+    Nothing was redirected in those cases, so nothing was lost. An ``external``
+    folder is the person's own, with a setup they gave it: it is left as it is.
 
     Safe to call before every spawn: idempotent, cheap when everything is in
     place, and never raising.
     """
     account = resolve(account_id)
-    if account is None or account.platform != platform or account.builtin:
+    if account is None or account.platform != platform or account.keeps_own_setup:
         return ParityReport()
     native = native_dir(platform)
     if _same_path(native, account.config_dir):
@@ -768,6 +777,36 @@ def ensure_parity(platform: Platform, account_id: str | None) -> ParityReport:
     for name, why in skipped:
         logger.info("Agent setup: {} stayed the account's own — {}", name, why)
     return ParityReport(shared=shared, skipped=tuple(skipped), redirected=True)
+
+
+def is_copy(config_dir: Path, name: str) -> bool:
+    """Whether the file ``name`` of an added login is, unchanged, what was copied there from the
+    person's own: then it says nothing about that login."""
+    copied = _read_state(config_dir).get(name)
+    return copied is not None and copied == _digest(config_dir / name)
+
+
+def share_user_setup(platform: Platform, account_id: str | None) -> None:
+    """:func:`ensure_parity`, and the default mode for a login whose settings file is its own.
+    Runs before every start of a CLI on the login.
+
+    The mode goes in before the file's gaps are filled, so the record of it tells the person's
+    own default from a mode chosen for this login (``agent_accounts.inherit_default_mode``).
+    """
+    account, name = resolve(account_id), mode_file_name(platform)
+    if account is None or account.keeps_own_setup or account.platform != platform or name is None:
+        ensure_parity(platform, account_id)
+        return
+    folder = account.config_dir
+    with setup_lock(folder):
+        # An earlier version shared the file and kept no record of the mode in it.
+        unrecorded = _state_path(folder).exists() and not (folder / MIRROR_FILE).exists()
+        own = (folder / name).exists() and not is_copy(folder, name)
+        if own:
+            inherit_default_mode(platform, account_id, same_is_copied=unrecorded)
+        ensure_parity(platform, account_id)
+        if not own:
+            inherit_default_mode(platform, account_id, same_is_copied=True)
 
 
 def _provision(
@@ -837,6 +876,7 @@ def _provision(
 
 __all__ = [
     "MERGED_KEYS",
+    "RECORDS",
     "STATE_FILE",
     "STATE_VERSION",
     "SUPERSEDED_SUFFIX",
@@ -845,5 +885,7 @@ __all__ = [
     "ParityReport",
     "Shared",
     "ensure_parity",
+    "is_copy",
     "setup_lock",
+    "share_user_setup",
 ]

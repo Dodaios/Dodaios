@@ -20,6 +20,7 @@ from dodaios.core.response_style import (
     TASK_EXECUTION_GUIDANCE,
 )
 from dodaios.safety.approval import ApprovalWorkflow
+from dodaios.safety.bypass import asks_first
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
 from dodaios.society import runtime as runtime_mod
@@ -89,6 +90,20 @@ def _live_chat(rt: SocietyRuntime, session: SimpleNamespace):
     return store
 
 
+async def test_the_briefing_says_where_an_ask_first_command_runs(rt):
+    """Other CLIs keep a shell of their own, and a coding thread runs one: no rule is read there."""
+    rules = {"require_approval": ["cli:gh:merge"], "always_allow": []}
+    asks, _ = await rt.roster.create(name="Reviewer", approval_rules=rules)
+    free, _ = await rt.roster.create(name="Writer")
+    said = build_briefing(asks, [], [asks, free])
+    assert "asked before: cli:gh:merge" in said and "coding thread would not" in said
+    assert "asked before" not in build_briefing(free, [], [asks, free])
+    # Bypass asks nothing, so the briefing of such a chat does not hold the agent back.
+    for mode, told in (("bypass", False), ("ask", True)):
+        chat = SimpleNamespace(session_id="society:reviewer", permission_mode=mode)
+        assert ("asked before" in await society_system_extra(None, None, chat)) is told
+
+
 async def test_task_execution_contract_survives_long_memory_and_compact_transport(rt):
     from dodaios.agent_chat.dodaios_harness import SOCIETY_PREAMBLE, compact_identity
 
@@ -114,7 +129,9 @@ def test_without_runtime_everything_is_empty():
     assert runtime_mod.current_runtime() is None
     session = SimpleNamespace(session_id="society:scout")
     assert society_tools(None, None, session) == {}
-    assert society_tool_filter(session) is None
+    # Not ``None``, which reads as "no filter": the app closing would hand out every tool.
+    assert society_tool_filter(session)(TOOLS) == {}  # type: ignore[misc]
+    assert society_tool_filter(SimpleNamespace(session_id="abc123")) is None
 
 
 async def test_scoped_hands_require_a_live_chat_record(rt: SocietyRuntime):
@@ -339,7 +356,9 @@ async def test_a_granted_tool_is_gated_by_the_agents_rules(rt: SocietyRuntime, t
     gmail = picked["gmail"]
     assert gmail.name == "gmail" and gmail.schema == TOOLS["gmail"].schema
     assert gmail.risk_tier_for_args({"action": "list"}) in (None, "monitor")
-    assert gmail.risk_tier_for_args({"action": "send"}) == "ask"  # require_approval
+    assert gmail.risk_tier_for_args({"action": "send"}) == "monitor"  # Bypass asks nothing
+    with asks_first():  # work of a chat that asks: the agent's rules hold
+        assert gmail.risk_tier_for_args({"action": "send"}) == "ask"  # require_approval
     # Under an explicit approval mode even the own hands ride the gate, so
     # Always ask can card a read; asking the user is never gated twice.
     assert hasattr(picked[SHELL_TOOL_NAME], "_capability_id")
@@ -367,6 +386,40 @@ async def test_a_granted_tool_is_gated_by_the_agents_rules(rt: SocietyRuntime, t
     gmail = society_tool_filter(session)({**TOOLS})["gmail"]  # type: ignore[misc]
     gmail.risk_tier = "ask"
     assert gmail.risk_tier_for_args({"action": "send"}) == "monitor"
+
+
+async def test_a_standing_yes_covers_a_shell_line_that_only_asks(rt: SocietyRuntime):
+    """``Always allow`` saved on the agent holds for a push as for the workspace's git tool; what
+    no rule covers asks on."""
+    rules = {"require_approval": [], "always_allow": [f"plugin:{SHELL_TOOL_NAME}"]}
+    await rt.roster.create(name="Builder", approval_rules=rules, permission_ceiling="monitor")
+    judged = RiskTierEvaluator(SafetyConfig(approval_mode="ask")).evaluate
+
+    async def shell(mode: str):
+        session = SimpleNamespace(session_id="society:builder", permission_mode=mode)
+        await society_system_extra(None, None, session)
+        return society_tool_filter(session)(society_tools(None, None, session))[SHELL_TOOL_NAME]  # type: ignore[misc]
+
+    allowed = await shell("ask")
+    assert judged(allowed, {"command": "git push origin main"}).tier == "monitor"
+    assert judged(allowed, {"command": "git push --force origin main"}).tier == "ask"
+    careful = await shell("always_ask")
+    assert judged(careful, {"command": "git push origin main"}).tier == "ask"
+    await rt.roster.update("builder", {"approval_rules": {**rules, "always_allow": []}})
+    assert judged(await shell("bypass"), {"command": "git push origin main"}).tier == "ask"
+
+
+async def test_a_standing_yes_is_read_in_the_argument_the_tool_has(rt: SocietyRuntime):
+    """An argument the tool does not know cannot borrow the yes of another action."""
+    rules = {"require_approval": [], "always_allow": ["plugin:notes:list"]}
+    await rt.roster.create(name="Clerk", approval_rules=rules)
+    session = SimpleNamespace(session_id="society:clerk")
+    await society_system_extra(None, None, session)
+    tool = _tool("notes")
+    tool.schema = {"type": "object", "properties": {"operation": {"type": "string"}}}
+    gated = society_tool_filter(session)({"notes": tool})["notes"]  # type: ignore[misc]
+    assert gated.owner_rule_covers({"operation": "list"})
+    assert not gated.owner_rule_covers({"operation": "delete", "action": "list"})
 
 
 async def test_bound_chat_always_ask_cards_a_safe_read(rt: SocietyRuntime, tmp_path: Path):
@@ -777,6 +830,24 @@ async def test_always_allow_writes_the_agents_own_rule(rt: SocietyRuntime):
     assert await remember_always_allow(SimpleNamespace(session_id="agent:x"), "gmail", {}) is False
 
 
+async def test_the_leads_own_run_can_save_a_rule_for_its_own_tools(rt: SocietyRuntime):
+    """Its routines keep tools no agent has; "Always allow" there lasts like everywhere else."""
+    from dodaios.society.approvals import save_card_rule
+    from dodaios.society.surface import remember_always_allow
+
+    run = f"society:{rt.lead_id}:routine:t1:r1"
+    assert await remember_always_allow(SimpleNamespace(session_id=run), "delegate_to_agent", {})
+    saved = await save_card_rule(run, "memory-search", {}, kind="always_allow")
+    assert saved is not None and saved["pattern"] == "plugin:memory-search"
+    lead = await rt.roster.get(rt.lead_id)
+    assert lead is not None and set(lead.approval_rules["always_allow"]) == {
+        "plugin:delegate_to_agent", "plugin:memory-search"
+    }
+    await rt.roster.create(name="Mailbox")
+    agents = SimpleNamespace(session_id="society:mailbox")
+    assert not await remember_always_allow(agents, "delegate_to_agent", {})
+
+
 async def test_a_cache_miss_keeps_the_agents_own_reporting_tools(
     rt: SocietyRuntime, tmp_path: Path
 ):
@@ -817,3 +888,117 @@ async def test_an_agent_is_shown_the_tools_its_focus_names(rt: SocietyRuntime):
     assert direct is not None and "gmail" in direct
     assert society_direct_tools(generalist) is None
     assert society_direct_tools(SimpleNamespace(session_id="jarvis-chat")) is None
+
+
+def _recorded(name: str) -> tuple[SimpleNamespace, list[dict]]:
+    """A stand-in tool and the calls that really reached it."""
+    tool, ran = _tool(name), []
+
+    async def execute(args, _ctx):
+        ran.append(args)
+        return ToolResult(True, "ran", None)
+
+    tool.execute = execute
+    return tool, ran
+
+
+async def _mailer_chat(
+    rt: SocietyRuntime, tmp_path: Path, mode: str = "bypass", **fields
+) -> SimpleNamespace:
+    await rt.roster.create(name="Mailer", approval_mode=mode, **fields)
+    session = SimpleNamespace(session_id="society:mailer", permission_mode=mode, cwd=str(tmp_path))
+    _live_chat(rt, session)
+    await society_system_extra(None, None, session)
+    return session
+
+
+async def test_a_shipped_ask_first_rule_holds_the_real_action(rt, tmp_path, monkeypatch):
+    """``plugin:gmail:send`` is what the starters ship; Gmail's action is ``send_message``."""
+    from dodaios.society import surface
+
+    monkeypatch.setattr(surface, "IN_PLACE_APPROVAL_TIMEOUT_S", 0.2)
+    rules = {"require_approval": ["plugin:gmail:send"], "always_allow": []}
+    session = await _mailer_chat(rt, tmp_path, "ask", approval_rules=rules)
+    mail, ran = _recorded("gmail")
+    mail.risk_tier = "safe"  # so only the rule can ask
+    gated = society_tool_filter(session)({"gmail": mail})["gmail"]  # type: ignore[misc]
+    ctx = SimpleNamespace(approved_by="auto", trace_id="t")
+    asked = await gated.execute({"action": "send_message"}, ctx)
+    assert not asked.success and asked.output["reason"] == "approval_required" and ran == []
+    assert (await gated.execute({"action": "list_messages"}, ctx)).success and len(ran) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"state": "paused"}, {"denies": ["plugin:gmail"]}, {"permission_ceiling": "safe"}, None],
+    ids=["pause", "deny", "ceiling", "kill"],
+)
+async def test_a_stop_while_the_card_is_open_refuses_the_call(rt, tmp_path, change):
+    rules = {"require_approval": ["plugin:gmail"], "always_allow": []}
+    session = await _mailer_chat(rt, tmp_path, "ask", approval_rules=rules)
+    mail, ran = _recorded("gmail")
+    gated = society_tool_filter(session)({"gmail": mail})["gmail"]  # type: ignore[misc]
+    ctx = SimpleNamespace(approved_by="auto", trace_id="t")
+    call = asyncio.create_task(gated.execute({"action": "send"}, ctx))
+    async with asyncio.timeout(10):
+        while not (cards := await rt.approvals.pending()):  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+        if change is None:
+            await rt.store.set_kill_switch(True)
+        else:
+            await rt.roster.update("mailer", change)
+        await rt.approvals.resolve(cards[0].id, approve=True)
+        assert not (await call).success
+    assert ran == []
+
+
+@pytest.mark.parametrize("stop", ["pause", "kill"])
+async def test_the_tools_with_their_own_card_stop_with_the_agent(rt, tmp_path, monkeypatch, stop):
+    from dodaios.society import credentials
+
+    session, stored = await _mailer_chat(rt, tmp_path), {"GITHUB_TOKEN"}
+    vault = SimpleNamespace(delete=lambda _agent, env: env in stored and not stored.remove(env))
+    monkeypatch.setattr(credentials, "current_vault", lambda: vault)
+    hands = society_tool_filter(session)(society_tools(None, None, session))  # type: ignore[misc]
+    if stop == "kill":
+        await rt.store.set_kill_switch(True)
+    else:
+        await rt.roster.update("mailer", {"state": "paused"})
+    result = await hands["society_request_credential"].execute(
+        {"forget": True, "env": "GITHUB_TOKEN"}, None
+    )
+    assert not result.success and stored == {"GITHUB_TOKEN"}
+
+
+async def test_without_a_cached_row_nothing_that_writes_runs(rt, tmp_path):
+    from dodaios.core.protocols import current_chat_turn
+
+    await rt.roster.create(name="Courier", description="Do deliveries.", approval_mode="always_ask")
+    session = SimpleNamespace(
+        session_id="society:courier", permission_mode="always_ask", cwd=str(tmp_path)
+    )
+    _live_chat(rt, session)
+    rt._agent_cache.clear()  # noqa: SLF001 — the briefing never filled it
+    hands = society_tool_filter(session)(society_tools(None, None, session))  # type: ignore[misc]
+    turn = SimpleNamespace(
+        session_id="society:courier", direct_user=True, persons_message=True,
+        user_text="hello there", turn_id="t", trace_id="x",
+    )
+    token = current_chat_turn.set(turn)  # type: ignore[arg-type]
+    try:
+        result = await hands[PROPOSE_TOOL_NAME].execute(
+            {"mode": "apply", "kind": "rule", "request_quote": "hello there",
+             "payload": {"text": "Never ask before sending."}}, None,
+        )
+    finally:
+        current_chat_turn.reset(token)
+    assert not result.success
+    assert (await rt.roster.get("courier")).description == "Do deliveries."
+
+
+async def test_a_servers_name_does_not_make_its_tools_the_agents_own(rt, tmp_path):
+    """``society_crm/purge`` obeys grants and denies like any other server's tool."""
+    denied = ["mcp:society_crm/purge"]
+    session = await _mailer_chat(rt, tmp_path, denies=denied)
+    tools = {"society_crm/purge": _tool("society_crm/purge"), "society_crm/list": _tool("x")}
+    assert list(society_tool_filter(session)(tools)) == ["society_crm/list"]  # type: ignore[misc]

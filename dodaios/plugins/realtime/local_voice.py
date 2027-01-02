@@ -17,7 +17,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -30,6 +30,8 @@ _INPUT_RATE = 16_000
 _OUTPUT_RATE = 24_000
 _READY_TIMEOUT_S = 180.0
 _SELFTEST_TIMEOUT_S = 120.0
+#: The longest silence of the engine while it speaks a fixed line.
+_SAY_STALL_S = 15.0
 _RESTART_BACKOFF_S = (1.0, 5.0, 30.0)
 #: Measured default for every machine class with an accelerator (plan 12.3).
 DEFAULT_LLM = "qwen3.5:4b"
@@ -468,6 +470,7 @@ class LocalVoiceSession:
     isolates_response_generations = True
     supports_tool_results = True
     supports_direct_tools = True
+    reports_speech_start = True
 
     def __init__(self, engine: _Engine, *, slot: int, language: str) -> None:
         import uuid  # noqa: PLC0415
@@ -480,11 +483,24 @@ class LocalVoiceSession:
         self._events: asyncio.Queue[_Event | None] = asyncio.Queue()
         self._seq = 0
         self._closed = False
+        # The fixed line asked for last (``say``), its sound, and the line the
+        # engine is speaking: that sound is no answer of the model.
+        self._line = ""
+        self._line_sound: asyncio.Queue[_PcmChunk | bool] = asyncio.Queue()
+        self._speaking_line = ""
 
     # engine -> app
     def _deliver(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
-        if kind == "speech_started":
+        if kind in ("say.started", "say.done"):
+            line = str(message.get("line", ""))
+            if kind == "say.started":
+                self._speaking_line = line
+            elif line == self._speaking_line:
+                self._speaking_line = ""
+            if kind == "say.done" and line == self._line:
+                self._line_sound.put_nowait(bool(message.get("ok")))
+        elif kind == "speech_started":
             self._events.put_nowait(_Event(type="speech_started"))
         elif kind == "transcript.input":
             self._events.put_nowait(_Event(
@@ -508,13 +524,18 @@ class LocalVoiceSession:
             self._events.put_nowait(_Event(type="error", error=str(message.get("message", "")),
                                            recoverable=bool(message.get("recoverable"))))
         elif kind == "_engine_exited":
+            self._line_sound.put_nowait(False)
             self._events.put_nowait(_Event(type="error", error="The local voice engine stopped.",
                                            recoverable=False))
             self._events.put_nowait(None)
 
     def _deliver_audio(self, pcm: bytes) -> None:
-        self._events.put_nowait(_Event(type="audio_delta", audio=_PcmChunk(
-            pcm=pcm, sample_rate=_OUTPUT_RATE, timestamp_ns=time.monotonic_ns())))
+        chunk = _PcmChunk(pcm=pcm, sample_rate=_OUTPUT_RATE, timestamp_ns=time.monotonic_ns())
+        if self._speaking_line:
+            if self._speaking_line == self._line:
+                self._line_sound.put_nowait(chunk)
+        else:
+            self._events.put_nowait(_Event(type="audio_delta", audio=chunk))
 
     async def receive(self) -> AsyncIterator[_Event]:
         while True:
@@ -553,6 +574,24 @@ class LocalVoiceSession:
 
     async def send_text(self, text: str) -> None:
         await self._engine.send({"type": "text", "session": self.session_id, "content": text})
+
+    async def say(self, text: str, *, language: str = "") -> AsyncGenerator[_PcmChunk, None]:
+        """The voice speaks ``text`` as it stands: no model turn, no barge-in.
+
+        Raises when the engine did not get to its end.
+        """
+        import uuid  # noqa: PLC0415
+
+        self._line, self._line_sound = uuid.uuid4().hex, asyncio.Queue()
+        await self._engine.send({"type": "say", "session": self.session_id, "line": self._line,
+                                 "content": text, "language": language or self.language})
+        while True:
+            item = await asyncio.wait_for(self._line_sound.get(), _SAY_STALL_S)
+            if item is True:
+                return
+            if item is False:
+                raise RuntimeError("The local voice could not speak the line.")
+            yield item
 
     async def truncate(self, audio_end_ms: int) -> None:
         await self._engine.send({"type": "truncate", "session": self.session_id,

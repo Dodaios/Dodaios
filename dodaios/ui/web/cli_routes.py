@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -26,6 +27,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from dodaios.clis.registry import CliToolRegistry
 from dodaios.clis.spec import CliSpec, CliStatus
+from dodaios.core.config import unreadable_credential_file
+from dodaios.core.credential_file import kept_in, why_not_deleted
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +178,7 @@ class DisconnectResponse(BaseModel):
     # validation without a word, and every failure reads as the same generic
     # "disconnect failed" toast.
     error: str | None = None
+    unreadable_copy: Path | None = None
 
 
 class SpawnExternalRequest(BaseModel):
@@ -572,6 +576,7 @@ def spawn_external(
         path_refresh_command,
         spawn_external_terminal,
     )
+    from dodaios.clis.installer import command_line
 
     reg = _require_registry(request)
     spec = reg.catalog().get(name)
@@ -591,7 +596,7 @@ def spawn_external(
                 ok=False,
                 error=f"No install method '{body.method}' for {name}",
             )
-        steps = [" ".join(cmd_argv)]
+        steps = [command_line(cmd_argv)]
         if spec.auth.type == "oauth_cli" and spec.auth.login_command:
             steps += [path_refresh_command(), " ".join(spec.auth.login_command)]
         command = chain_commands(steps)
@@ -825,7 +830,10 @@ async def disconnect_cli(name: str, request: Request) -> DisconnectResponse:
     if spec.auth.type == "api_key":
         ok = auth.disconnect_api_key(spec)
         await reg.refresh_status(name)
-        return DisconnectResponse(ok=ok, error=None if ok else "keyring delete failed")
+        if not ok:
+            key = next(filter(kept_in, spec.auth.secret_keys), "")
+            return DisconnectResponse(ok=False, error=why_not_deleted(key, "keyring delete failed"))
+        return DisconnectResponse(ok=True, unreadable_copy=unreadable_credential_file())
     if spec.auth.type == "oauth_cli":
         ok, err = await auth.disconnect_oauth(spec)
         await reg.refresh_status(name)

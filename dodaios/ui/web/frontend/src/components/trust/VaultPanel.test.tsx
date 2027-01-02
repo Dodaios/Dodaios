@@ -41,7 +41,11 @@ describe("Trust: vault", () => {
     stub(() => vault([
       { env: "GOOGLE_AI_STUDIO_API_KEY", label: "Google AI Studio API key", kind: "api_key", note: "PR checks", created_ms: 1, updated_ms: 1, present: true },
       { env: "STRIPE_SECRET", label: "Stripe", kind: "client_secret", created_ms: 1, updated_ms: 1, present: false },
-    ], [{ key: "github", label: "GitHub", url: "https://github.com/login", domain: "github.com", created_ms: 1, updated_ms: 1 }]));
+    ], [
+      { key: "github", label: "GitHub", url: "https://github.com/login", domain: "github.com", created_ms: 1, updated_ms: 1, present: true, front_page_only: false },
+      { key: "linode", label: "Linode", url: "https://linode.com/", domain: "linode.com", created_ms: 1, updated_ms: 1, present: true, front_page_only: true },
+      { key: "shop", label: "Shop", url: "https://shop.example/", domain: "shop.example", created_ms: 1, updated_ms: 1, present: false, front_page_only: false },
+    ]));
     await loadLocaleChunk("trust");
     render(<VaultPanel />);
     await waitFor(() => expect(screen.getAllByTestId("vault-secret")).toHaveLength(2));
@@ -51,7 +55,10 @@ describe("Trust: vault", () => {
     expect(first).toContain("GOOGLE_AI_STUDIO_API_KEY");
     expect(first).toContain("PR checks");
     expect(screen.getAllByTestId("vault-secret-missing")).toHaveLength(1);
-    expect(screen.getByTestId("vault-login").textContent).toContain("github.com");
+    expect(screen.getAllByTestId("vault-login")[0].textContent).toContain("github.com");
+    // A login bound to one address, and one whose value is gone, say how to get them back.
+    const again = screen.getAllByTestId("vault-login-again").map((hint) => hint.textContent);
+    expect(again).toEqual([expect.stringContaining("Works only on linode.com"), expect.stringContaining("missing")]);
   });
 
   it("adds a secret: the value goes one way, under the name derived from its label", async () => {

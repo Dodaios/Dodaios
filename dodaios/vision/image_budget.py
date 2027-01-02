@@ -53,8 +53,10 @@ def cap_image_b64(
     try:
         from PIL import Image  # noqa: PLC0415 — lazy; VPS without vision never hits this
 
+        from dodaios.nodes.pictures import RASTER_FORMATS  # noqa: PLC0415 — lazy as well
+
         raw = base64.b64decode(data_b64, validate=True)
-        img = Image.open(io.BytesIO(raw))
+        img = Image.open(io.BytesIO(raw), formats=RASTER_FORMATS)
         img.load()
         if img.mode not in ("RGB", "L"):
             img = img.convert("RGB")  # type: ignore[assignment]

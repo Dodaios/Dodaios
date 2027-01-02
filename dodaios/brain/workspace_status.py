@@ -18,6 +18,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.core.turn_language import resolve_turn_language
@@ -56,8 +57,10 @@ def _active_folder() -> Path | None:
 async def _git_status(folder: Path) -> tuple[str, dict[str, int]] | str:
     """``(branch, counts)`` for a repo, or an error key when it is not one."""
     try:
+        argv, env = passive_git(folder, ["status", "--porcelain=v1", "-b"])
         proc = await asyncio.create_subprocess_exec(
-            "git", "-C", str(folder), "status", "--porcelain=v1", "-b",
+            *argv,
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             creationflags=NO_WINDOW_CREATIONFLAGS,

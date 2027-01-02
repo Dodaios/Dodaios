@@ -15,11 +15,14 @@ from typing import Any
 
 import pytest
 
+from dodaios.core import calling_program
+from dodaios.core.calling_program import ASSISTANT_CALLER_ENV, CHAT_SESSION_ENV
 from dodaios.terminal.pty_host_client import (
     HostConnectionError,
     HostedInfo,
     RemotePtyManager,
     RemoteSession,
+    _manager_from,
 )
 from dodaios.terminal.pty_manager import MAX_PENDING_CHARS, UNKNOWN_EXIT_CODE
 
@@ -137,6 +140,7 @@ class FakeHost:
         self.server: asyncio.base_events.Server | None = None
         self.answer_requests = True
         self._next = 0
+        self.pid = 0
 
     async def start(self) -> int:
         self.server = await asyncio.start_server(self._on_connect, "127.0.0.1", 0)
@@ -164,7 +168,7 @@ class FakeHost:
         op = frame.get("op")
         if op == "spawn":
             self._next += 1
-            reply = {"ok": True, "id": f"host-{self._next}", "pid": 900 + self._next}
+            reply = {"ok": True, "id": f"host-{self._next}", "pid": self.pid or 900 + self._next}
         elif op == "adopt":
             if frame["id"] == "dead":
                 reply = {"ok": True, "alive": False, "code": 5}
@@ -271,6 +275,29 @@ async def test_spawn_sends_argv_meta_and_the_viewers_appearance(host: FakeHost) 
         assert manager.persistent is True
         assert manager.connected is True
         assert manager.has("host-1")
+    finally:
+        await _cleanup(manager)
+
+
+async def test_the_program_of_an_agents_terminal_is_known_also_after_a_restart(
+    host: FakeHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the app told it when it had the host start it (``core/calling_program.py``)."""
+    monkeypatch.setattr(calling_program, "_TOLD", {})
+    monkeypatch.setattr(host, "pid", os.getpid())
+    told = {ASSISTANT_CALLER_ENV: "assistant", CHAT_SESSION_ENV: "society:ada"}
+    manager, rec = await _client(host), Recorder()
+    try:
+        await manager.spawn(("a",), "s", None, 80, 24, rec.output, rec.closed, env={"A": "1"})
+        assert calling_program._TOLD == {}  # the person's
+        await manager.spawn(
+            ("a",), "s", None, 80, 24, rec.output, rec.closed, env={"A": "1", **told}
+        )
+        assert calling_program._TOLD.pop(os.getpid())[1] == told
+        listed = {"id": "host-2", "pid": os.getpid(), "meta": host.ops("spawn")[1]["meta"]}
+        again = _manager_from(manager._reader, manager._writer, {"terminals": [listed]})
+        again._reader_task.cancel()
+        assert calling_program._TOLD[os.getpid()][1] == told
     finally:
         await _cleanup(manager)
 

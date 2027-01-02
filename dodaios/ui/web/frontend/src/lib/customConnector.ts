@@ -5,6 +5,7 @@
  * catalog entry when the answer is usable. The reply carries that entry, so
  * the caller can start the matching connect flow straight away.
  */
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 
 export type ConnectorSignIn = "auto" | "oauth" | "token" | "none";
 
@@ -54,11 +55,12 @@ export async function removeAddedPlugin(pluginId: string): Promise<void> {
   const res = await fetch(`/api/marketplace/community/plugins/${encodeURIComponent(pluginId)}`, {
     method: "DELETE",
   });
+  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
     const detail = (body as { detail?: unknown }).detail;
     throw new Error(typeof detail === "string" ? detail : `HTTP ${res.status}`);
   }
+  warnUnreadableCopy(body);
 }
 
 /**

@@ -27,6 +27,7 @@ from dodaios.agent_chat.credential_requests import (
     CredentialSpec,
     TooManyCredentialRequests,
 )
+from dodaios.core.config import unreadable_credential_file
 from dodaios.core.protocols import ToolResult
 
 from . import credentials
@@ -244,10 +245,10 @@ class RequestCredentialTool:
             return ToolResult(success=False, output={"env": env}, error=str(exc))
         if not deleted:
             return ToolResult(success=True, output={"status": "not_stored", "env": env})
-        return ToolResult(
-            success=True,
-            output={"status": "deleted", "env": env, "note": f"{env} is gone from the vault."},
-        )
+        note = f"{env} is gone from the vault."
+        if copy := unreadable_credential_file():
+            note += f" {copy} cannot be read or changed and may still hold a copy."
+        return ToolResult(success=True, output={"status": "deleted", "env": env, "note": note})
 
     async def _check_existing(self, request_id: str) -> ToolResult:
         service = self._runtime.chat_service()

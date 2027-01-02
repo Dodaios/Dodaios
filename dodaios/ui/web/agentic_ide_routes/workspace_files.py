@@ -612,6 +612,7 @@ async def copy_workspace_entry(
 @router.post(
     "/workspaces/{workspace_id}/entries/delete",
     summary="Delete a file or folder in a workspace",
+    openapi_extra={"x-jarvis-dangerous": True},
 )
 async def delete_workspace_entry(
     workspace_id: str, req: DeleteWorkspaceEntryRequest

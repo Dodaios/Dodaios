@@ -222,6 +222,20 @@ afterEach(() => {
 });
 
 describe("WhiteboardEditor", () => {
+  it("keeps no element that frames the web, from an opened file or pasted onto the board", async () => {
+    installServer({ scene: sceneRead([]) });
+    await openBoard();
+    const { loadFromBlob } = await import("@excalidraw/excalidraw");
+    const framed = ["iframe", "embeddable", "magicframe"].map((type) => el(type, 1, { type }));
+    vi.mocked(loadFromBlob).mockResolvedValue({ elements: [...framed, el("a")], files: {} } as never);
+    const input = document.querySelector('input[type="file"][accept*="excalidraw"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["{}"], "shared.excalidraw")] } });
+    await waitFor(() => expect(pkg.state.elements.map((element) => element.id)).toEqual(["a"]));
+
+    change([el("a"), ...framed, el("b")]);
+    expect(pkg.state.elements.map((element) => element.id)).toEqual(["a", "b"]);
+  });
+
   it("opens the board on its scene, restored for the editor, with its pictures", async () => {
     const image = el("img", 1, { type: "image", fileId: "f1" });
     const fetchMock = installServer({

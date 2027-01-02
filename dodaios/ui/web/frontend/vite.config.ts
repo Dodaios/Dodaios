@@ -350,9 +350,14 @@ function optimizeIndexHtml(): Plugin {
           // Publish the hashed editor URLs as inert metadata. The IDE can
           // fetch them after paint without evaluating the editor during chat.
           if (ctx.path === "/index.html") {
-            const editor = Object.keys(bundle).filter((name) =>
-              /^assets\/(?:monacoRuntime|FileEditor|EditorSurface|CodeEditorStage|FileTab)-[\w-]+\.js$/.test(name),
-            );
+            // Shared modules may be emitted under a different importer's
+            // name. Match their source IDs so the idle hints survive folding.
+            const editor = Object.keys(bundle).filter((name) => {
+              const chunk = bundle[name];
+              return chunk.type === "chunk" && chunk.moduleIds.some((id) =>
+                /\/agentic\/(?:editor\/(?:monacoRuntime|textMate|EditorSurface|CodeEditorStage)|sidePanel\/file\/(?:FileEditor|FileTab))\.tsx?$/.test(id),
+              );
+            });
             if (editor.length) {
               const urls = editor.map((name) => "/" + name).join(" ");
               out = out.replace("</head>", '    <meta name="ide-editor-modules" content="' + urls + '" />\n  </head>');

@@ -17,6 +17,8 @@ tokens and reuse it on refresh — never re-register. These tests pin that.
 """
 from __future__ import annotations
 
+import socket
+
 import httpx
 import pytest
 
@@ -253,3 +255,42 @@ async def test_dcr_refresh_flags_non_rfc_expired_token_as_provider_rejected(
     assert saved is not None
     assert saved.needs_reauth is True
     assert saved.reauth_reason == REAUTH_PROVIDER_REJECTED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["127.1", "2130706433", "localhost.", "foo.localhost"])
+async def test_the_refresh_token_never_goes_to_a_respelled_internal_host(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    captured: dict = {}
+    _patch_post(monkeypatch, captured)
+    grant = Tokens(
+        access="a",
+        refresh="CANARY",
+        extra={"client_id": "c", "token_endpoint": f"https://{host}/token"},
+    )
+    with pytest.raises(RuntimeError, match="non-public"):
+        await _handler().refresh(grant)
+    assert captured == {}
+
+
+@pytest.mark.asyncio
+async def test_the_real_client_checks_where_a_token_endpoint_leads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(host, port, *_a, **_k):
+        address = "10.0.0.5" if host == "inside.example.net" else "93.184.216.34"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    async def answer(_self, request):
+        raise AssertionError(f"sent to {request.url}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    grant = Tokens(
+        access="a",
+        refresh="CANARY",
+        extra={"client_id": "c", "token_endpoint": "https://inside.example.net/token"},
+    )
+    with pytest.raises(httpx.HTTPError, match="non-public"):
+        await _handler().refresh(grant)

@@ -3,6 +3,7 @@ import { ExternalLink, FileWarning, Loader2 } from "lucide-react";
 
 import { useT } from "@/i18n";
 import { fetchWorkspaceFilePreview, workspaceFileUrl, type WorkspaceFilePreviewResponse } from "@/lib/agenticIdeApi";
+import { stillPage } from "@/lib/stillPage";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { renderKindOf, type ViewKind, type RenderKind } from "./fileKinds";
 import { modelOf } from "./editorModels";
@@ -236,8 +237,9 @@ export function RenderedPreview({
     [path, workspaceId],
   );
 
+  const page = useMemo(() => (kind === "html" ? stillPage(text) : ""), [kind, text]);
   if (kind === "html") {
-    return <iframe data-testid="code-editor-rendered" title={t("code_editor.preview")} sandbox="" srcDoc={text} className="h-full w-full border-0 bg-white" />;
+    return <iframe data-testid="code-editor-rendered" title={t("code_editor.preview")} sandbox="" srcDoc={page} className="h-full w-full border-0 bg-white" />;
   }
   if (kind === "svg") {
     return (

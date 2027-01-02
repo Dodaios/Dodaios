@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.society.capabilities import (
+    LEAD_ONLY,
     NEVER_GRANTED,
     CapabilityKind,
     build_catalog,
@@ -199,3 +200,32 @@ def test_an_agent_may_hold_the_artifact_builder() -> None:
     assert capability_id_for_tool("create_artifact") == "plugin:create_artifact"
     rows = build_catalog({"create_artifact": _tool("create_artifact", "Build an ARTIFACT.")})
     assert [(r.id, r.label) for r in rows] == [("plugin:create_artifact", "Artifact / Artefakt")]
+
+
+@pytest.mark.parametrize("name", sorted(LEAD_ONLY))
+@pytest.mark.parametrize("grant_mode", ["all", "allowlist"])
+def test_the_leads_own_tools_reach_no_other_agent(name: str, grant_mode: str) -> None:
+    """Work for others, the app's CLI and settings, and the user's memory stay with the lead."""
+    for spelling in {name, name.replace("_", "-"), name.replace("-", "_")}:
+        tools = {spelling: _tool(spelling)}
+        grants = [f"plugin:{spelling}", f"cli:{spelling[4:]}"]
+        assert not select_tools(
+            tools, grant_mode=grant_mode, grants=grants, focus=grants, denies=[]
+        )
+        assert build_catalog(tools) == []
+    # Its unattended runs keep what the lead's chat has.
+    kept = select_tools(
+        {name: _tool(name)}, grant_mode="all", grants=[], focus=[], denies=[], lead=True
+    )
+    assert list(kept) == [name]
+
+
+def test_the_config_tools_are_on_the_leads_list() -> None:
+    from dodaios.brain.tools import SELF_MOD_TOOL_NAMES
+    from dodaios.mcp.dodaios_tools_server import _withheld_for
+
+    assert LEAD_ONLY >= set(SELF_MOD_TOOL_NAMES)
+    for session_id in (None, "some-client"):  # no client of the tool server gets them either
+        assert _withheld_for(session_id) >= set(SELF_MOD_TOOL_NAMES)
+    # An agent that leaves its chat's name out gets no more than with it.
+    assert _withheld_for(None) >= LEAD_ONLY | {"remember", "memory-forget", "recall"}

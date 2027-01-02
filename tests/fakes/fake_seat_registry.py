@@ -27,13 +27,15 @@ class Built:
 
 @dataclass
 class Answered:
-    """One answered call: who answered, and the context it answered in."""
+    """One answered call: who answered, the context it answered in, and what it was asked."""
 
     name: str
     model: str
     secrets: dict[str, Any]
     caller: str
     system: str
+    prompt: str = ""
+    max_tokens: int = 0
 
 
 @dataclass
@@ -89,6 +91,7 @@ class _Brain:
         from dodaios.costs.ledger import current_caller
 
         overrides = config._PROVIDER_SECRET_OVERRIDES.get()
+        messages = getattr(request, "messages", ()) or ()
         self._registry.answered.append(
             Answered(
                 self.name,
@@ -96,6 +99,8 @@ class _Brain:
                 dict(overrides or {}),
                 current_caller(),
                 str(getattr(request, "system", "") or ""),
+                str(messages[-1].content) if messages else "",
+                int(getattr(request, "max_tokens", 0) or 0),
             )
         )
         if self.name in self._registry.failing:

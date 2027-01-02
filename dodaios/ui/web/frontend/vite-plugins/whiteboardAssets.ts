@@ -14,6 +14,13 @@ export const WHITEBOARD_ASSET_ROUTE = "/assets/excalidraw";
 const CDN_FALLBACK = "https://esm.sh/";
 const LOCAL_FALLBACK = `\${window.location.origin}${WHITEBOARD_ASSET_ROUTE}/no-fallback/`;
 
+/**
+ * An element that frames a web page is drawn before `onChange` can drop it
+ * (`webFrames.ts`), whether it was opened, dropped, pasted or came from the
+ * library, and its page starts at once. The editor gets an empty box to draw there.
+ */
+const EDITOR_FRAME = /"iframe"(?=,\s*\{\s*ref:)/g;
+
 const FONT_FILE = /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\.woff2$/;
 
 /**
@@ -28,6 +35,7 @@ export function whiteboardAssets(root: string): Plugin {
   const fontSource = path.resolve(root, "node_modules/@excalidraw/excalidraw/dist/prod/fonts");
   let outputDirectory = "";
   let rewrote = 0;
+  let unframed = 0;
 
   return {
     name: "whiteboard-assets",
@@ -59,11 +67,16 @@ export function whiteboardAssets(root: string): Plugin {
     },
     buildStart() {
       rewrote = 0;
+      unframed = 0;
     },
     transform(code, id) {
-      if (!id.includes("/@excalidraw/excalidraw/dist/") || !code.includes("ASSETS_FALLBACK_URL")) {
-        return null;
+      if (!id.includes("/@excalidraw/excalidraw/dist/")) return null;
+      const frames = code.match(EDITOR_FRAME)?.length ?? 0;
+      if (frames > 0) {
+        unframed += frames;
+        return { code: code.replace(EDITOR_FRAME, '"div"'), map: null };
       }
+      if (!code.includes("ASSETS_FALLBACK_URL")) return null;
       const count = code.split(CDN_FALLBACK).length - 1;
       // The replacement reads the page's origin, so it must land at the start
       // of a template literal, which is where the package keeps the fallback.
@@ -78,6 +91,9 @@ export function whiteboardAssets(root: string): Plugin {
     writeBundle() {
       if (rewrote === 0) {
         this.error("whiteboard-assets: the editor's CDN font fallback was not found in the bundle");
+      }
+      if (unframed !== 1) {
+        this.error(`whiteboard-assets: expected one web frame in the editor, found ${unframed}`);
       }
       fs.cpSync(fontSource, path.join(outputDirectory, "assets", "excalidraw", "fonts"), { recursive: true });
     },

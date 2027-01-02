@@ -73,6 +73,8 @@ def test_visible_windows_retains_untitled_password_manager_candidate(
         "dodaios.platform.window_state.list_windows",
         lambda: [WindowInfo(title="", handle=7, pid=303)],
     )
+    # macOS lists panels apart from the windows; the Dock of the test machine is one.
+    monkeypatch.setattr(ports, "_floating_macos_windows", lambda _ws: [])
     monkeypatch.setattr(
         "dodaios.platform.window_state.window_frame_rect",
         lambda _window: (0, 0, 500, 500),

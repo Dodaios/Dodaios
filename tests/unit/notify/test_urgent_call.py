@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -141,8 +142,72 @@ async def test_daily_cap_holds_the_call():
 
 def test_ledger_survives_a_restart(tmp_path):
     ledger = CallLedger(tmp_path / "n" / "calls.json")
-    ledger.add("2026-11-11")
+    assert ledger.set("2026-11-11", 1)
     assert CallLedger(tmp_path / "n" / "calls.json").count("2026-11-11") == 1
+
+
+async def test_a_ledger_nobody_can_read_holds_the_cap_for_that_day(tmp_path):
+    path = tmp_path / "calls.json"
+    path.write_text('{"2026-11-11": 3', encoding="utf-8")  # the write was cut off
+    rig = Rig(_settings(max_per_day=20))
+    rig.caller._ledger = CallLedger(path)
+    assert await rig.caller.handle(_approval("a", urgent=True)) == uc.CAPPED
+    assert await rig.caller.handle(_approval("b", urgent=True)) == uc.CAPPED
+    assert rig.rings == [] and rig.caller._ledger.count("2026-11-12") == 0
+
+
+async def test_a_ledger_that_is_busy_once_holds_one_call_and_keeps_its_count(tmp_path, monkeypatch):
+    path = tmp_path / "calls.json"
+    path.write_text('{"2026-11-11": 1}', encoding="utf-8")
+    rig = Rig(_settings(max_per_day=3))
+    rig.caller._ledger = CallLedger(path)
+    read = Path.read_text
+    held = [PermissionError("held open by another program")]
+
+    def read_text(self, *args, **kw):
+        if self == path and held:
+            raise held.pop()
+        return read(self, *args, **kw)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    outcomes = [await rig.caller.handle(_approval(f"a{i}", urgent=True)) for i in range(4)]
+    assert outcomes == [uc.CAPPED, uc.RANG, uc.RANG, uc.CAPPED]
+
+
+async def test_a_ring_that_fails_gives_its_slot_back():
+    rig = Rig(_settings(max_per_day=1))
+    ring = rig.caller._ring_desktop
+
+    async def broken(_event, _target):
+        raise RuntimeError("no bus")
+
+    rig.caller._ring_desktop = broken
+    with pytest.raises(RuntimeError):
+        await rig.caller.handle(_approval("a", urgent=True))
+    rig.caller._ring_desktop = ring
+    assert await rig.caller.handle(_approval("b", urgent=True)) == uc.RANG
+
+
+async def test_a_call_that_cannot_be_counted_is_not_placed(tmp_path):
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    rig = Rig(_settings())
+    rig.caller._ledger = CallLedger(tmp_path / "file" / "calls.json")  # no folder can be made here
+    assert await rig.caller.handle(_approval("a", urgent=True)) == uc.CAPPED
+    assert rig.rings == []
+
+
+async def test_the_daily_cap_holds_for_decisions_that_arrive_together():
+    rig = Rig(_settings(max_per_day=1))
+
+    async def slow_ring(event, _target):
+        await asyncio.sleep(0.01)  # a real dial is a network request
+        rig.rings.append(event.ref_id)
+        return True
+
+    rig.caller._ring_desktop = slow_ring
+    outcomes = await asyncio.gather(
+        *(rig.caller.handle(_approval(f"a{i}", urgent=True)) for i in range(5)))
+    assert len(rig.rings) == 1 and sorted(outcomes) == [uc.CAPPED] * 4 + [uc.RANG]
 
 
 async def test_text_goes_first_and_an_answered_decision_never_rings():
@@ -288,10 +353,84 @@ class FakeService:
         ("no, do it tomorrow", "no"),
         ("hmm what", None),
         ("", None),
+        # A yes with anything else in it is not one.
+        ("Yes, who is this?", None),
+        ("Ja, hallo?", None),  # i18n-allow: spoken German answer
+        ("That's not okay", None),
+        ("I'm not sure", None),
+        ("I can't approve that", None),
+        ("Ja, aber erst morgen", None),  # i18n-allow: spoken German answer
+        ("ma\u00f1ana, vale", None),
+        ("Hi, leave a message after the beep, okay", None),
+        ("Never do it", None),
+        ("nee, mach das nie", None),  # i18n-allow: spoken German answer
+        ("nunca, vale", None),
+        ("de jeito nenhum, claro", "no"),
+        ("na\u0303o, ok", "no"),  # decomposed, as some recognizers write it
+        ("Okay, not now, no.", "later"),
+        ("leg auf", "later"),  # i18n-allow: spoken German answer
+        # Ordinary yeses still count.
+        ("Approve it", "yes"),
+        ("Yes, thank you", "yes"),
+        ("Ja, danke", "yes"),  # i18n-allow: spoken German answer
+        ("Geht klar", "yes"),  # i18n-allow: spoken German answer
+        ("Ich erlaube es", "yes"),  # i18n-allow: spoken German answer
+        ("S\u00ed, por favor", "yes"),
+        ("Sim, pode", "yes"),
+        ("Yes, of course", "yes"),
+        ("Yes, that's fine", "yes"),
+        ("I allow it", "yes"),
+        ("Ja, nat\u00fcrlich", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, passt schon", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, Dodaios", "yes"),
+        ("S\u00ed, claro que s\u00ed", "yes"),
+        ("Sim, est\u00e1 bem", "yes"),
+        ("Um, yes", "yes"),
+        ("\u00c4h, ja", "yes"),  # i18n-allow: spoken German answer
+        # Said by whoever puts the phone to their ear only now.
+        ("Hello, yes", None),
+        ("Ja, hallo", None),  # i18n-allow: spoken German answer
+        ("Okay, hi", None),
+        ("Yes, bye", "yes"),
+        ("Ja, danke, tsch\u00fcss", "yes"),  # i18n-allow: spoken German answer
+        ("No. Bye.", "no"),
+        ("Okay, bye", "later"),
+        ("Yes, that's right", "yes"),
+        ("Na klar", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, ist gut", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, mach mal", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, tu das", "yes"),  # i18n-allow: spoken German answer
+        ("Ja, einverstanden", "yes"),  # i18n-allow: spoken German answer
+        ("S\u00ed, perm\u00edtelo", "yes"),
+        ("Okay Nova, do it", "yes"),
+        # Words that stand beside a yes are none themselves.
+        ("Na ja", None),  # i18n-allow: spoken German answer
+        ("Yeah, right", None),
+        ("Hello?", None),
+        ("Gut", None),  # i18n-allow: spoken German answer
+        ("Ja, lass mal", None),  # i18n-allow: spoken German answer
+        ("Nova?", None),
+        # "I do it myself", and questions back.
+        ("Das mach ich", None),  # i18n-allow: spoken German answer
+        ("Ich mach das", None),  # i18n-allow: spoken German answer
+        ("Geht das klar?", None),  # i18n-allow: spoken German answer
+        ("Ja?", None),
+        ("Yes?", None),
+        ("Mach's gut!", None), ("Ja, mach es gut", "yes"),  # i18n-allow: spoken German
     ],
 )
 def test_classify_answer(said, expected):
-    assert decision_calls.classify_answer(said) == expected
+    assert decision_calls.classify_answer(said, "Nova") == expected
+
+
+@pytest.mark.parametrize("said", [
+    "Das kann ich nicht verstehen",  # i18n-allow: spoken German answer
+    "Stop, who is this?",
+    "No idea what you mean",
+    "Wait a moment, I cannot hear you",
+])
+def test_a_sentence_that_only_holds_a_no_settles_nothing(said):
+    assert decision_calls.classify_answer(said) is None
 
 
 class _Phone:
@@ -303,8 +442,9 @@ class _Phone:
         self.session = None
         decision_calls.register("CAdecision", decision)
 
-        async def send(_msg):
-            return None
+        async def send(msg):
+            if msg["event"] == "mark":  # Twilio played it
+                self.call.handle_mark(msg["mark"]["name"])
 
         async def hang_up():
             return None
@@ -353,6 +493,7 @@ def _fast_phone(monkeypatch):
     monkeypatch.setattr(call_mod, "_LINE_RETRY_S", 0.001)
     monkeypatch.setattr(call_mod, "_REPLY_PLAYBACK_TIMEOUT_S", 0.01)
     monkeypatch.setattr(call_mod, "_ANSWER_QUIET_S", 0.001)
+    monkeypatch.setattr(call_mod, "_LETTER_S", 0.01)
 
 
 @pytest.mark.parametrize(("answer", "decision"), [("Yes, go ahead", "allow"), ("No", "deny")])

@@ -361,7 +361,7 @@ def test_plan_opencode_speaks_run_json_and_the_stance_flags(stubbed: None) -> No
     plan = rc.plan_opencode(
         prompt="p", cwd=Path("."), model="", effort="", permission_mode="plan", resume="ses_9"
     )
-    assert plan.argv[plan.argv.index("--agent") + 1] == "plan"
+    assert plan.argv[plan.argv.index("--agent") + 1].startswith("dodaios-plan-")
     assert plan.argv[plan.argv.index("--session") + 1] == "ses_9"
     assert "--auto" not in plan.argv and plan.vendor_session == "ses_9"
 

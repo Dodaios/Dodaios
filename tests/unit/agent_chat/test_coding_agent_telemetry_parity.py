@@ -3,7 +3,7 @@
 Verifies that live token reporting (``usage_delta``), persisted context readings
 (``context_usage``), on-disk session readers, catalog capability declarations,
 and ``GET /api/agent-chat/sessions/{id}/context`` work across all 10 coding CLIs,
-user-defined CLIs, external ACP runtimes (Hermes, OpenClaw), and API seats.
+user-defined CLIs, and API seats.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from dodaios.agent_chat.runner_cli import (
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.usage_watch import TurnTelemetry, UsageWatch
-from dodaios.agent_runtimes import gateway
 from dodaios.agent_runtimes.acp import AcpTurn
 from dodaios.core.protocols import BrainDelta, BrainRequest
 from dodaios.costs.agy_protobuf import parse_agy_gen_metadata
@@ -125,7 +124,7 @@ def _reset_window_cache(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_every_cli_and_runtime_runner_has_explicit_context_window_capability() -> None:
-    expected = set(CLI_RUNNERS) | {"hermes-cli", "openclaw-cli", "api", "brain"}
+    expected = set(CLI_RUNNERS) | {"api", "brain"}
     assert expected <= set(context_window.CONTEXT_WINDOW_CAPABILITIES)
     for runner in expected:
         spec = context_window.CONTEXT_WINDOW_CAPABILITIES[runner]
@@ -610,7 +609,7 @@ def test_kimi_and_cursor_emit_usage_delta_and_context_usage() -> None:
     assert cctx and cctx[0]["payload"]["window"] == 200_000
 
 
-# ----------------------------- 4. ACP (Devin, Hermes, OpenClaw) + Plain + API
+# ----------------------------- 4. ACP (Devin) + Plain + API
 
 
 async def test_acp_usage_update_context_and_gateway_snapshot(tmp_path: Path) -> None:
@@ -663,36 +662,6 @@ async def test_acp_usage_update_context_and_gateway_snapshot(tmp_path: Path) -> 
     ctx_evs = [ev for ev in emitted if ev["kind"] == "context_usage"]
     assert ctx_evs and ctx_evs[0]["payload"]["window"] == 200_000
 
-    # 2. Hermes/OpenClaw ACP backed by runtime gateway usage snapshot
-    emitted.clear()
-    from concurrent.futures import Future
-
-    sig: Future[str] = Future()
-    gateway._record_usage(
-        sig,
-        {"input_tokens": 14_000, "output_tokens": 420},
-        context_window=128_000,
-        model="gpt-5",
-    )
-    hermes = AcpTurn(
-        turn_id="t-hermes",
-        cwd=str(tmp_path),
-        prompt_text="hi",
-        runner="hermes-cli",
-        context_model="gpt-5",
-        context_window=128_000,
-        usage_snapshot=lambda: gateway.turn_usage(sig),
-    )
-    await hermes.on_message({"id": 3, "result": {"stopReason": "end_turn"}}, io)
-    assert hermes.usage["input_tokens"] == 14_000
-    assert hermes.usage["output_tokens"] == 420
-    hctx = [ev for ev in emitted if ev["kind"] == "context_usage"]
-    assert hctx and hctx[0]["payload"] == {
-        "turn_id": "t-hermes",
-        "used": 14_420,
-        "window": 128_000,
-        "model": "gpt-5",
-    }
 
 
 async def test_plain_text_runner_emits_live_usage_without_polluting_stored_usage(

@@ -67,6 +67,7 @@ function sameRepo(a: string, b: string): boolean {
  */
 export function ThreadBranchBar({
   caption = false,
+  fixedFolder = false,
   remoteSessionId = "",
   folder,
   project,
@@ -95,6 +96,7 @@ export function ThreadBranchBar({
   pendingMove = "",
 }: {
   caption?: boolean;
+  fixedFolder?: boolean;
   remoteSessionId?: string;
   /** The thread's folder — the project's for a new thread. */
   folder: string;
@@ -256,7 +258,7 @@ export function ThreadBranchBar({
           onClick={() => setReview(true)}><FolderGit2 className="size-3.5" /></button>
         {review && <RemoteCopy key={remoteSessionId} owner={{ session_id: remoteSessionId, computer_id: computerId }} onClose={() => setReview(false)} />}
       </>}
-      <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft}
+      <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft && (!fixedFolder || isCloud)}
         onProject={onProject} onConnect={onConnect} className={BUTTON}
         isCloud={isCloud} cloudRepo={effectiveCloudRepo} onCloudRepo={onCloudRepo} />
       {showBranchChip && <button ref={branchAnchor} type="button" className={BUTTON} disabled={switching || (!draft && locked)}

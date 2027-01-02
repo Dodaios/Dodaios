@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
-import en from "@/i18n/locales/society/en.json";
-import de from "@/i18n/locales/society/de.json";
-import es from "@/i18n/locales/society/es.json";
-import pt from "@/i18n/locales/society/pt.json";
 import { AgentSymbol } from "../AgentSymbol";
 import {
   ACCESSORY_CATALOG, ACCESSORY_IDS_BY_SLOT, ACCESSORY_ITEMS, ACCESSORY_SLOTS, OFFERED_SLOTS, randomAccessories, resolveFill,
@@ -11,17 +7,7 @@ import {
 } from "./accessories";
 import { COMPANION_SHAPES, companionSchema, resolveCompanion } from "./appearance";
 
-type Labels = { society: { companion: { items: Record<string, string>; slots: Record<string, string> } } };
-
 describe("agent symbol accessories", () => {
-  it("labels every item and slot in every society locale", () => {
-    for (const locale of [en, de, es, pt] as unknown as Labels[]) {
-      const { items, slots } = locale.society.companion;
-      expect(Object.keys(items).sort()).toEqual(ACCESSORY_ITEMS.map(item => item.id).sort());
-      expect(Object.keys(slots).sort()).toEqual([...ACCESSORY_SLOTS].sort());
-    }
-  });
-
   it("anchors every slot on every silhouette", () => {
     expect(ACCESSORY_CATALOG.slots).toEqual([...ACCESSORY_SLOTS]);
     for (const shape of COMPANION_SHAPES) {

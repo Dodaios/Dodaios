@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -38,12 +39,149 @@ CLICKABLE_UIA_ROLES = frozenset({
 _CAPTCHA_CUES = (
     "captcha", "recaptcha", "hcaptcha", "not a robot", "verify you are human",
     "verify you're human", "are you human", "human verification",
+    "kein roboter", "bist du ein mensch",  # i18n-allow: page text to recognise
+    "no soy un robot", "verifica que eres humano",  # i18n-allow
+    "não sou um robô", "não sou um robo", "confirme que é humano",  # i18n-allow
+    "我不是机器人", "人机验证",  # i18n-allow
 )
 _TWOFACTOR_CUES = (
     "two-factor", "two factor", "2fa", "one-time code", "one time code",
-    "verification code", "security code", "authenticator", "otp",
+    "verification code", "security code", "authenticator",
 )
-_PASSWORD_FIELD_TOKENS = ("password", "passwort", "passcode")  # noqa: S105 — field-label tokens, not a credential; "passwort" is German UI matching data (product surface bucket 3)
+# In a native window every mention of the words above stops. These need a request or a
+# field for the code beside them, there as in a page.
+_MORE_TWOFACTOR_CUES = (
+    "-digit code", "sms code", "sms-code",
+    "2-step verification", "two-step verification", "bestätigung in zwei schritten",  # i18n-allow
+    "verificación en dos pasos", "verificação em duas etapas",  # i18n-allow
+    "bestätigungscode", "sicherheitscode", "einmalcode", "zwei-faktor",  # i18n-allow
+    "verifizierungscode", "zweistufige",  # i18n-allow
+    "código de verificación", "código de seguridad", "dos factores",  # i18n-allow
+    "código de un solo uso", "código de verificação", "código de segurança",  # i18n-allow
+    "dois fatores", "código de uso único",  # i18n-allow
+    "验证码", "两步验证", "双重验证",  # i18n-allow
+)
+_PASSWORD_FIELD_TOKENS = (  # noqa: S105 — field-label tokens, not a credential
+    "password", "passcode",
+    "passwort", "kennwort", "contraseña", "palavra-passe", "密码",  # i18n-allow
+)
+
+# Short words that are also a part of others ("footprint", "desenhar").  # i18n-allow
+_OTP_WORD = re.compile(r"\bt?otp\b")
+_SENHA_WORD = re.compile(r"\bsenha\b")  # i18n-allow
+
+# A page can ask for a one-time code in many words, so the verb, the noun and where the
+# code comes from are read apart: "Enter the 6-digit code", "Bitte TAN eingeben".  # i18n-allow
+_CODE_WORD = (
+    r"(?:(?:(?:anmelde|bestätigungs|einmal|sicherheits|verifizierungs)-?)?"  # i18n-allow
+    r"(?:code|pin)"
+    r"|código|codigo|t?otp|(?:chip|m|photo|(?:s-)?push|sms-?)?tan|one[- ]time pass(?:word|code)"
+    r"|einmal-?(?:passwort|kennwort)|contraseña de un solo uso|senha de uso único)"  # i18n-allow
+)
+_ENTER = (
+    r"(?:enter(?:ing)?|type|input|gib|geben|introdu\w+|ingres\w+|escrib\w+"  # i18n-allow
+    r"|digite|digitar|insira|inserir|informe|escreva)"  # i18n-allow
+)
+_DIGITS = (
+    r"(?:\d|four|six|eight|vier|sechs|acht|cuatro|seis|ocho|quatro|oito)"  # i18n-allow
+    r"[ -]?(?:digit|stellige[nrs]?|dígitos|digitos)"  # i18n-allow
+)
+_WE_SENT = (
+    r"(?:we|we've|we have) (?:just )?(?:sent|texted|e-?mailed)\b"
+    r"|(?:(?:te|le|les|lhe) )?(?:hemos enviado|enviamos)\b"  # i18n-allow
+)
+_ASKS_FOR_A_CODE = re.compile(
+    rf"\b{_ENTER}\b(?: \S+){{0,6}}? {_CODE_WORD}\b"
+    rf"|\b{_CODE_WORD}\b.{{0,60}}\beingeben\b"  # i18n-allow
+    rf"|\b(?:bestätigen|autorisieren)\b.{{0,60}}\b\w*tan\b"  # i18n-allow
+    rf"|\b(?:{_WE_SENT}).{{0,40}}(?<!#)\b{_CODE_WORD}\b"
+    rf"|(?<!#)\b{_CODE_WORD}\b.{{0,80}}\b(?:sent|gesendet|geschickt|enviado)\b"  # i18n-allow
+    r"|输入.{0,12}(?:验证码|代码)"  # i18n-allow
+)
+# A page puts the request at the start of a sentence. A chat, a ticket or a manual talks
+# about it: "Hi, we sent the code to your team", "You can enter the code from the app".
+_STARTS_WITH_THE_REQUEST = re.compile(
+    r"(?:(?:to|for|um|zur?|für|para) [^,:]{1,60}, "  # i18n-allow
+    r"|(?:open|öffne\w*|abr[ae]) [^:]{1,60} (?:and|und|y|e) )?"  # i18n-allow
+    r"(?:(?:please|bitte|por favor),? )?"  # i18n-allow
+    rf"(?:{_ENTER}\b|{_WE_SENT}|wir haben\b|请?输入"  # i18n-allow
+    rf"|(?:(?:den|die|ihren|deinen) )?(?:\d\S* )?{_CODE_WORD}\b.{{0,60}}\beingeben\b"  # i18n-allow
+    r"|(?:an?|your|the) [^:]{0,50}\b(?:was|has been) (?:just )?sent (?:to|via|by) "
+    r"(?:your\b|you\b|sms|text|e-?mail|[^a-z\s]|\S*[*•@])"
+    r"|code sent to (?:your\b|[^a-z\s]|\S*[*•@])"
+    r"|(?:ein|dein|ihr) [^:]{0,30}\bwurde an (?:deine?|ihre?|[^a-z\s]|\S*[*•@]))"  # i18n-allow
+)
+_OF_ONE_USE = re.compile(
+    rf"\b{_DIGITS}\b|\b(?:sent|sms|phone|e-?mail|gesendet|geschickt|handy|telefon)\b"  # i18n-allow
+    r"|\b(?:enviad\w+|enviamos|teléfono|telefone|celular|telemóvel|correo)\b"  # i18n-allow
+    r"|\b(?:from|aus|de|desde|do|da)\b.{0,40}\b(?:app|aplicación|aplicativo)\b"  # i18n-allow
+    r"|\btext(?:ed| message)\b|\be-?mailed\b|\b(?:log|sign)-?in code\b"
+    r"|auth?enti|\bauth code\b|\bmfa\b|verifi|\w*tan\b|\bt?otp\b|验证码"  # i18n-allow
+    r"|\bone[- ]time\b|\beinmal|un solo uso|uso único|\b(?:backup|recovery) code\b"  # i18n-allow
+)
+# There is a code for everything: referral, tracking, meeting, a game. So the word before
+# it has to be one of these, and for "código de ..." the word after it.  # i18n-allow
+_CODE_IN_CONTEXT = re.compile(
+    rf"(?:((?:(?:log|sign)[ -])?[\w%]+)[^\w%]+)?\b{_CODE_WORD}\b"
+    r"(?: (?:de|del|do|da) (\w+))?"  # i18n-allow
+)
+_FITS_BEFORE = re.compile(
+    rf"{_ENTER}|the|an?|your|(?:log|sign)[ -]in|please|digits?|character|numeric|time"
+    r"|verification|security|auth\w*|confirmation|login|access|sms|text|mail|factor|step|2fa|mfa|guard"
+    r"|temporary|unique|secret|new|backup|recovery"
+    r"|bitte|de[nr]|die|das|eine?[nr]?|ihre[nr]?|deine[nr]?"  # i18n-allow
+    r"|stellige[nrs]?|einmalige[nr]"  # i18n-allow
+    r"|erhaltenen|(?:zu)?gesendeten?|zugesandten|neuen"  # i18n-allow
+    r"|el|la|un|una|su|tu|o|a|um|uma|seu|sua|novo|nuevo"  # i18n-allow
+)
+_FITS_AFTER = re.compile(
+    r"\d|cuatro|seis|ocho|quatro|oito|una?|uso|tu|su|seu|sms|verifica\w+|segur\w+"  # i18n-allow
+    r"|a[cu]\w+|confirma\w+|inicio"  # i18n-allow
+)
+_OTHER_CODE = re.compile(
+    r"\b(?:zip|postal|promo\w*|coupon|gift|voucher|discount|area|country|source|qr|card number"
+    r"|this(?! account\b| code to (?:continue|log|sign)\b))\b"
+    r"|gutschein|rabatt|diese[nr] code|descuento|desconto|cup[oó][nm]|est[ea] código"  # i18n-allow
+    r"|\b(?:i|my|ich|meine?[mnr]?|yo|mi|eu|meu)\b"  # a story, not a request  # i18n-allow
+    r"|\bcode (?:of (?!your)|de[rs] )"  # i18n-allow
+    # A product key or a gift code is longer than any one-time code.
+    r"|\bredeem|\b(?:1[1-9]|[2-9]\d)[ -]?(?:digit|character|stellige)"  # i18n-allow
+    r"|\b(?:back of|rückseite|reverso|dorso|verso)\b"  # on a card  # i18n-allow
+    # Sent to somebody else.
+    r"|\b(?:team|equipo)\b"
+    r"|\b(?:code|sent) to (?:the|our) (?!.{0,30}(?:phone|mobile|number|mail|address))"
+    r"|\bcode an (?:die|den|das) (?!.{0,30}(?:nummer|mail|adresse|handy|telefon))"  # i18n-allow
+    # A message that brings the code: "Your code is 481920".
+    r"|(?:[:：是为]|\b(?:is|ist|lautet|es|é)) ?(?:g-)?\d{4,8}\b|^(?:g-)?\d{4,8}\b"  # i18n-allow
+)
+_MAX_REQUEST_CHARS = 200  # a request is a line, not a paragraph of an article
+
+# The whole label of a field that takes the code, also one digit of it or its
+# placeholder. "Postal code" and "Promo code" are ordinary fields.
+_CODE_FIELD = re.compile(
+    rf"(?:(?:please|bitte) )?(?:{_ENTER} )?"  # i18n-allow
+    r"(?:(?:the|your|den|die|ihren|el|su|tu|o|seu) )?"  # i18n-allow
+    rf"(?:(?:{_DIGITS}|auth\w*|mfa|backup|confirmation|login|access|recovery|sms)[ -]){{0,2}}"
+    rf"{_CODE_WORD}(?: de {_DIGITS})?"
+    r"(?: (?:here|from (?:the |your )?app|(?:hier )?eingeben))?[\s*:]*"  # i18n-allow
+    r"|(?:digit|character|ziffer|dígito) \d.*|[x0•_-]{4,8}|g-"  # i18n-allow
+)
+_ONE_DIGIT_OF = re.compile(r"\d ?(?:-|/|of|von|de) ?\d")  # i18n-allow
+_BARE_CODE_FIELD = re.compile(r"(?:code|código|codigo|pin)[\s*:]*")
+# The number on the back of a card is a "security code" too.
+_CARD_CODE = re.compile(r"security code|sicherheitscode|código de segur")  # i18n-allow
+_CARD_FIELD = re.compile(
+    r"card (?:number|no\b)|\bexp(?:ir|\b)|mm ?/ ?yy"
+    r"|kartennummer|gültig bis|ablaufdatum"  # i18n-allow
+    r"|número d[eo] (?:la )?(?:tarjeta|cartão)|caducidad|vencimiento|validade"  # i18n-allow
+    r"|card ?holder|name on (?:the )?card|karteninhaber|titular|nome (?:no|do) cartão"  # i18n-allow
+    r"|\bcv[cv]2?\b|^(?:month|year|monat|jahr|mes|año|mês|ano)$"  # i18n-allow
+)
+# An airline asks for the confirmation code of a booking, beside the last name.
+_BOOKING_CODE = re.compile(r"confirmation code")
+_BOOKING_FIELD = re.compile(r"last name|surname|family name")
+
+_HANDOFF_CONTROLS = EDITABLE_UIA_ROLES - {"Document"} | {"CheckBox"}
 
 # Cached UI tree source (constructing one per step pays setup cost for the
 # same foreground enumeration).
@@ -242,30 +380,112 @@ def field_values_hint(nodes: tuple) -> str:
     )
 
 
-def human_handoff_reason(nodes: tuple) -> str | None:
+def _asks_for_a_code(text: str) -> bool:
+    """Whether a line of a page asks for a one-time code, rather than names one."""
+    if (
+        len(text) > _MAX_REQUEST_CHARS
+        or not _ASKS_FOR_A_CODE.search(text)
+        or not (_OF_ONE_USE.search(text) or _names_two_factor(text))
+        or _OTHER_CODE.search(text)
+    ):
+        return False
+    code = _CODE_IN_CONTEXT.search(text)  # the first one it names
+    before, after = code.groups() if code else (None, None)
+    return (not before or bool(_FITS_BEFORE.fullmatch(before))) and (
+        not after or bool(_FITS_AFTER.fullmatch(after))
+    )
+
+
+def _names_two_factor(text: str, more: tuple[str, ...] = _MORE_TWOFACTOR_CUES) -> bool:
+    return any(cue in text for cue in _TWOFACTOR_CUES + more) or bool(_OTP_WORD.search(text))
+
+
+def _name(node: Any) -> str:
+    return (getattr(node, "name", "") or "").strip().lower().replace("\u2019", "'")
+
+
+def _is_deep(node: Any) -> bool:
+    from dodaios.vision.pruning import DEFAULT_MAX_DEPTH  # noqa: PLC0415
+
+    return getattr(node, "depth", 0) > DEFAULT_MAX_DEPTH
+
+
+def _code_field_kind(node: Any) -> str:
+    """How well a field could take a code: ``named``, ``bare``, ``unlabelled`` or ``""``."""
+    if getattr(node, "role", "") not in _HANDOFF_CONTROLS - {"CheckBox"}:
+        return ""
+    name = _name(node)
+    if not name or _ONE_DIGIT_OF.fullmatch(name):
+        return "unlabelled"
+    if _asks_for_a_code(name):  # a label that is the request itself
+        return "named"
+    if not _CODE_FIELD.fullmatch(name):
+        return ""
+    return "bare" if _BARE_CODE_FIELD.fullmatch(name) else "named"
+
+
+def _without_other_forms(nodes: Sequence[Any]) -> list[Any]:
+    """The nodes without the code of a card or of a booking, when they are such a form."""
+    labels = [_name(node) for node in nodes if getattr(node, "role", "") in EDITABLE_UIA_ROLES]
+    other = [
+        code
+        for code, field in ((_CARD_CODE, _CARD_FIELD), (_BOOKING_CODE, _BOOKING_FIELD))
+        if any(field.search(label) for label in labels)
+    ]
+    return [node for node in nodes if not any(code.search(_name(node)) for code in other)]
+
+
+def _shows_the_request(nodes: Sequence[Any], asking: Sequence[Any], fields: set[str]) -> bool:
+    """Whether one of the ``asking`` lines is the request itself, rather than talks about it."""
+    if not fields:  # a native window may not show its field at all
+        if any(getattr(node, "role", "") in EDITABLE_UIA_ROLES for node in nodes):
+            return False
+        asking = [node for node in asking if not _is_deep(node)]
+    sentences = [s for node in asking for s in re.split(r"(?<=[.!?。]) *|\n", _name(node))]
+    return any(map(_STARTS_WITH_THE_REQUEST.match, sentences))
+
+
+def _is_two_factor(nodes: Sequence[Any]) -> bool:
+    """Whether the screen takes a one-time code, rather than only names one."""
+    if any(not _is_deep(node) and _names_two_factor(_name(node), ()) for node in nodes):
+        return True
+    nodes = _without_other_forms(nodes)
+    fields = {_code_field_kind(node) for node in nodes} - {""}
+    asking = [node for node in nodes if _asks_for_a_code(_name(node))]
+    if _shows_the_request(nodes, asking, fields):
+        return True
+    naming = [node for node in nodes if _names_two_factor(_name(node))]
+    if any(getattr(node, "role", "") in _HANDOFF_CONTROLS for node in naming):
+        return True
+    if "named" in fields and (asking or naming):
+        return True
+    heading = any(":" not in name and len(name.split()) <= 4 for name in map(_name, naming))
+    return "bare" in fields and (bool(asking) or heading)
+
+
+def human_handoff_reason(nodes: Sequence[Any]) -> str | None:
     """Detect a screen the human must handle (CAPTCHA > 2FA > password entry).
 
     Inspects only node names/roles + the secure-edit flag, never a field
     VALUE (AP-2). Conservative: a bare "password" word is not enough — a
     real password EDIT field or an explicit CAPTCHA/2FA phrase is required.
+    Below the normal tree depth lies the content of a page, a mail list or an
+    article: there the phrase must name a control, or stand beside a field that fits it.
     """
-    captcha = twofactor = has_password_field = False
-    for node in nodes or ():
-        if getattr(node, "is_password", False):
-            has_password_field = True
-        nm = (getattr(node, "name", "") or "").strip().lower()
-        if nm:
-            if any(c in nm for c in _CAPTCHA_CUES):
-                captcha = True
-            if any(c in nm for c in _TWOFACTOR_CUES):
-                twofactor = True
-            if getattr(node, "role", "") in EDITABLE_UIA_ROLES and any(
-                t in nm for t in _PASSWORD_FIELD_TOKENS
-            ):
-                has_password_field = True
+    nodes = [node for node in nodes or () if not getattr(node, "is_offscreen", False)]
+    captcha = has_password_field = False
+    for node in nodes:
+        role, nm = getattr(node, "role", ""), _name(node)
+        if _is_deep(node) and role not in _HANDOFF_CONTROLS:
+            continue
+        captcha |= any(c in nm for c in _CAPTCHA_CUES)
+        has_password_field |= getattr(node, "is_password", False) or (
+            role in EDITABLE_UIA_ROLES
+            and (any(t in nm for t in _PASSWORD_FIELD_TOKENS) or bool(_SENHA_WORD.search(nm)))
+        )
     if captcha:
         return "captcha challenge"
-    if twofactor:
+    if _is_two_factor(nodes):
         return "two-factor / one-time code"
     if has_password_field:
         return "login / password entry"
@@ -398,9 +618,23 @@ async def foreground_ui_snapshot(
     return (
         clickable_labels(nodes, max_n=max_labels),
         field_values_hint(nodes),
-        human_handoff_reason(nodes),
+        human_handoff_reason(nodes) or await _deep_handoff_reason(timeout_s),
         clickable_rects(nodes),
     )
+
+
+async def _deep_handoff_reason(timeout_s: float) -> str | None:
+    """The same question over the whole tree, before depth, name and node limits cut it.
+
+    ``None`` when it cannot be read: the model then decides from the screenshot."""
+    deep_nodes = getattr(_get_ui_tree_source(), "deep_nodes", None)
+    if deep_nodes is None:
+        return None
+    try:
+        return human_handoff_reason(await asyncio.wait_for(deep_nodes(), timeout=timeout_s))
+    except Exception as exc:  # broad-except: an unreadable tree is "cannot tell", never a crash
+        logger.debug("[cu] deep handoff walk failed (non-fatal): %s", exc)
+        return None
 
 
 async def verify_typed_text(typed: str) -> bool | None:

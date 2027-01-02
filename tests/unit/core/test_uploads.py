@@ -12,6 +12,7 @@ silently.
 """
 from __future__ import annotations
 
+import gzip
 import io
 import tarfile
 import zipfile
@@ -75,6 +76,9 @@ def test_entries_without_a_usable_path_are_skipped(raw: str) -> None:
         "..\\..\\evil.md",
         "C:/Users/Public/evil.md",
         "C:\\Windows\\system32\\evil.md",
+        # The shared folder is stripped later: the drive would come first then.
+        "my-skill/C:/Windows/evil.md",
+        "../../evil/",
     ],
 )
 def test_a_path_that_leaves_the_folder_is_refused(raw: str) -> None:
@@ -286,3 +290,54 @@ def test_an_archive_alongside_other_files_is_stored_as_a_file(tmp_path: Path) ->
         tmp_path / "staged",
     )
     assert set(staged.files) == {"bundle.zip", "SKILL.md"}
+
+
+def test_an_archive_with_a_bad_folder_or_link_entry_is_refused(tmp_path: Path) -> None:
+    """They are never written, but nobody packs such an entry by mistake."""
+    archives = {"folder.zip": _zip_bytes({"SKILL.md": b"ok", "../../evil/": b""})}
+    for name, kind in (("folder.tgz", tarfile.DIRTYPE), ("link.tgz", tarfile.SYMTYPE)):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            skill = tarfile.TarInfo("SKILL.md")
+            skill.size = 2
+            archive.addfile(skill, io.BytesIO(b"ok"))
+            entry = tarfile.TarInfo("../../evil")
+            entry.type = kind
+            archive.addfile(entry)
+        archives[name] = buffer.getvalue()
+    for name, data in archives.items():
+        with pytest.raises(uploads.UploadRejected):
+            uploads.stage_upload([(name, data)], tmp_path / "staged")
+    assert not (tmp_path / "staged").exists()
+
+
+@pytest.mark.parametrize(
+    "kind", [tarfile.XHDTYPE, tarfile.GNUTYPE_LONGNAME, b"Z"], ids=["pax", "long-name", "skipped"]
+)
+def test_a_tgz_cannot_unpack_past_the_ceiling_outside_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: bytes
+) -> None:
+    """Headers and skipped members are in no declared file size."""
+    megabyte = 1024 * 1024
+    monkeypatch.setattr(uploads, "MAX_UPLOAD_TOTAL_BYTES", megabyte)
+    unpacked = 0
+    real = gzip.GzipFile.read
+
+    def counted(self: gzip.GzipFile, size: int | None = -1) -> bytes:
+        nonlocal unpacked
+        chunk = real(self, size)
+        unpacked += len(chunk)
+        return chunk
+
+    monkeypatch.setattr(gzip.GzipFile, "read", counted)
+    padding = tarfile.TarInfo("padding")
+    padding.type, padding.size = kind, 40 * megabyte
+    skill = tarfile.TarInfo("SKILL.md")
+    skill.size = 4
+    raw = io.BytesIO()
+    with gzip.GzipFile(fileobj=raw, mode="wb") as stream:
+        stream.write(padding.tobuf(tarfile.USTAR_FORMAT) + b"\0" * padding.size)
+        stream.write(skill.tobuf(tarfile.USTAR_FORMAT) + b"body".ljust(1536, b"\0"))
+    with pytest.raises(uploads.UploadRejected):
+        uploads.stage_upload([("skill.tgz", raw.getvalue())], tmp_path / "staged")
+    assert unpacked < 12 * megabyte

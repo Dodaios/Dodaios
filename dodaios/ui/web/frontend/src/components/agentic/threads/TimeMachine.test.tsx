@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
+import { useEventStore } from "@/store/events";
 import { ThreadTimeline } from "./ThreadTimeline";
 
 function show(before = "saved-tree", disabled = false) {
@@ -30,6 +31,43 @@ async function selectFirst() {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("files behind a content filter of the repository", () => {
+  const files = ["docs/a.key", ...Array.from({ length: 9 }, (_, i) => `docs/${i}.key`)];
+
+  it("are named before anything can be undone", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({ ...changes, files: [], left_out: files }));
+    show();
+    fireEvent.click(await button("Time machine"));
+    const note = await screen.findByText(/^Not shown, behind this repository's own content filter/);
+    expect(note.textContent).toContain("docs/a.key, docs/0.key");
+    expect(note.textContent).toContain("docs/6.key +2");
+  });
+
+  it("are named by the diff and the way back of an older checkpoint", async () => {
+    const toasts = vi.spyOn(useEventStore.getState(), "pushToast");
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(response({ files: [], patch: "", left_out: ["docs/a.key"] }))
+      .mockResolvedValueOnce(response({ checkpoints: [] }))
+      .mockResolvedValueOnce(response({ restore_code: true, restored_count: 0, not_restored: ["docs/a.key"] }));
+    show("");
+    fireEvent.click(screen.getByTestId("thread-turn-diff-btn"));
+    expect(await screen.findByText("Not shown, behind this repository's own content filter or marked as unchanged in Git: docs/a.key")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByTestId("thread-revert-turn"));
+    fireEvent.click(await screen.findByTestId("revert-confirm-button"));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(toasts).toHaveBeenCalledWith("warning", "Not restored, behind this repository's own content filter or marked as unchanged in Git: docs/a.key"));
+  });
+
+  it("stay named in the thread after the way back", () => {
+    const { items } = reduceEvents(EMPTY_TIMELINE, [{ seq: 1, ts_ms: 10, kind: "checkpoint_reverted",
+      payload: { turn_id: "one", restore_code: true, restored_count: 2, not_restored: ["docs/a.key"] } }]);
+    render(<ThreadTimeline items={items} sessionId="session" bottomInset={0} />);
+    expect(screen.getByTestId("checkpoint-reverted-notice").textContent).toContain(
+      "(2 file(s) restored). Not restored, behind this repository's own content filter or marked as unchanged in Git: docs/a.key");
+  });
 });
 
 describe("time machine in a reopened thread", () => {

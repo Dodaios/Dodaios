@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 from . import loops
-from .entries import TRACKS, LoopRead
+from .entries import TRACKS, LoopRead, lend
 
 log = logging.getLogger(__name__)
 
@@ -48,18 +48,52 @@ def _read(name: str, reader: Reader | None) -> LoopRead | None:
         return None
 
 
+def _look_up(found: dict[str, LoopRead | None], lent: Mapping[str, dict[str, Any]]) -> None:
+    """Add the entries another loop lends to that their own loop's read did not reach.
+
+    A loop reads only so far back (the memory, the newest rows of the vault's
+    audit log). What it holds in effect it lists itself, wherever that lies (the
+    memory, every how-to), so no entry in effect waits for another loop's read.
+    What is left is an entry that ended before the window and that another loop
+    keeps a record of: a note the self-change registry took back, with who did.
+    The entry's own loop reads it by its id, so it is still listed once, as that
+    loop's. One the loop no longer holds (forgotten) stays out. A loop whose
+    look-up fails could not be read.
+    """
+    listed = {row["id"] for read in found.values() if read for row in read.entries}
+    wanted: dict[str, list[str]] = {}
+    for key, value in lent.items():
+        name, _, ref = key.partition(":")
+        if value and key not in listed and ref:
+            wanted.setdefault(name, []).append(ref)
+    for name, refs in wanted.items():
+        read = found.get(name)
+        if read is None or read.lookup is None:
+            continue
+        try:
+            more = read.lookup(refs)
+        except Exception:  # noqa: BLE001  # broad-except: one loop's fault must not hide the other three
+            log.warning("learning book: the %s loop could not be read by id", name, exc_info=True)
+            found[name] = None
+            continue
+        read.entries.extend(more)
+
+
 def _page(rows: list[dict[str, Any]], before_ms: int | None, limit: int) -> dict[str, Any]:
-    """One page of a track, newest first. Entries of one instant are never split."""
-    older = [row for row in rows if before_ms is None or row["at_ms"] < before_ms]
+    """One page of a track, newest first by :func:`news_ms`.
+
+    Entries of one instant are never split between two pages.
+    """
+    older = [row for row in rows if before_ms is None or news_ms(row) < before_ms]
     shown = older[:limit]
     if len(older) > limit:
-        edge = shown[-1]["at_ms"]
-        shown += [row for row in older[limit:] if row["at_ms"] == edge]
+        edge = news_ms(shown[-1])
+        shown += [row for row in older[limit:] if news_ms(row) == edge]
     more = len(older) > len(shown)
     return {
         "entries": shown,
         "total": len(rows),
-        "next_before_ms": shown[-1]["at_ms"] if more and shown else None,
+        "next_before_ms": news_ms(shown[-1]) if more and shown else None,
     }
 
 
@@ -89,10 +123,11 @@ def _head(name: str, found: LoopRead | None) -> dict[str, Any]:
 def news_ms(row: Mapping[str, Any]) -> int:
     """When an entry last changed: when it began, or when it ended if that came later.
 
-    An entry keeps its place in time (``at_ms``) when it ends, so the person
-    finds it where it was; what is new since their last look counts the ending
-    too, so a change the assistant took back by itself is never news nobody
-    is told.
+    It is the time a row shows and the time the lists are ordered and paged by,
+    so they read newest first by the times they show. An entry that ends moves
+    up to the time it ended, and what is new since the person's last look
+    counts the ending too: a change the assistant took back by itself is never
+    news nobody is told. ``at_ms`` keeps when it began.
     """
     return max(row["at_ms"], row.get("ended_ms") or 0)
 
@@ -133,17 +168,23 @@ def build(
     if loop is not None and loop not in LOOPS:
         raise ValueError(f"no such loop: {loop!r}")
     limit = max(1, min(int(limit), MAX_PAGE_SIZE))
-    heads: list[dict[str, Any]] = []
+    found = {name: _read(name, readers.get(name)) for name in LOOPS}
+    # What a loop keeps about another loop's entry is read before any filter,
+    # so an entry is the same under every pill.
+    lent = {key: value for read in found.values() if read for key, value in read.lends.items()}
+    _look_up(found, lent)
+    heads = [_head(name, found[name]) for name in LOOPS]
     rows: dict[str, list[dict[str, Any]]] = {name: [] for name in TRACKS}
     for name in LOOPS:
-        found = _read(name, readers.get(name))
-        heads.append(_head(name, found))
-        if found is None or loop not in (None, name):
+        read = found[name]
+        if read is None or loop not in (None, name):
             continue
-        for row in found.entries:
+        for row in read.entries:
+            if row["id"] in lent:
+                lend(row, lent[row["id"]])
             rows[row["track"]].append(row)
     for listed in rows.values():
-        listed.sort(key=lambda row: (-row["at_ms"], row["id"]))
+        listed.sort(key=lambda row: (-news_ms(row), row["id"]))
     return {
         "now_ms": now_ms if now_ms is not None else int(time.time() * 1000),
         "page_size": limit,

@@ -431,6 +431,7 @@ class TurnHandle:
     assistant_name: str = DEFAULT_ASSISTANT_NAME
     trace_id: uuid.UUID = field(default_factory=uuid.uuid4)
     bus: Any | None = None
+    started_by: str = ""
     surface: str = "agent"
     stance: str = ""
     tools_disabled: bool = False
@@ -447,6 +448,7 @@ class TurnHandle:
     #: agent), empty when the person did. Such a thread takes work orders, and
     #: its agent gets the standing rules for them (``dodaios.briefs.standing``).
     opened_by: str = ""
+    by_agent: bool = False
     control_service: Any = None
     #: A continuation keeps the turn's already resolved language and identity.
     continuation: bool = False

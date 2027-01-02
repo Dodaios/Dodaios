@@ -1,7 +1,7 @@
 """``CliTool`` — one instance per connected CLI, implements the Tool protocol.
 
 - **One tool per CLI**, not per subcommand.
-- **Binary guard** — ``command`` MUST start with ``spec.binary_name``.
+- **Binary guard** — the first word the program gets MUST be ``spec.binary_name``.
 - **ENV injection via ``CliAuthManager.env_for()``**.
 - **Usage logging** — every call is recorded in the SQLite database.
 - **Output truncation** — stdout 4000 chars, stderr 2000 chars.
@@ -12,12 +12,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shlex
 import sys
 import time
 from typing import Any
 
-from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV
+from dodaios.cli_ctl.client import as_assistant
 from dodaios.clis.auth import CliAuthManager
 from dodaios.clis.spec import CliSpec
 from dodaios.clis.usage_log import UsageLog
@@ -63,17 +64,53 @@ def _is_help_command(parts: list[str]) -> bool:
     return len(parts) > 1 and "help" in parts[1:]
 
 
+def _split_command(command: str) -> list[str]:
+    if sys.platform != "win32":
+        return shlex.split(command)
+    # posix=False keeps the backslashes of a path, and the quotes around a word
+    # or an option's value.
+    parts = shlex.split(command, posix=False)
+    quotes = re.compile(r"^(--?[\w-]+=)?([\"'])(.*)\2$", re.S)
+    return [quotes.sub(lambda m: (m[1] or "") + m[3], part) for part in parts]
+
+
+def _unsafe_in_a_batch_file(arg: str) -> bool:
+    if set("&|<>^%\r\n!") & set(arg) or arg.count('"') % 2:
+        return True
+    if re.search(r"\s", arg) and '"' not in arg:
+        return False  # it arrives in quotes, where parentheses are only text
+    # Elsewhere they have to belong to a word: ``value(name)``, not ``(a)``.
+    text, inner = arg, re.compile(r"(?<=\w)\([^()\"]*\)")
+    while inner.search(text):
+        text = inner.sub("", text)
+    return "(" in text or ")" in text
+
+
 def _windows_batch_arg_error(binary_name: str, parts: list[str]) -> str | None:
     """Reject cmd.exe metacharacters when invoking Windows ``.cmd``/``.bat`` shims."""
     if sys.platform != "win32" or not parts[0].lower().endswith((".cmd", ".bat")):
         return None
-    cmd_meta = set("&|<>^%\r\n!")
-    if any(ch in cmd_meta for arg in parts[1:] for ch in arg):
+    # In a block of the shim a parenthesis can end it, and only ``else`` starts a
+    # command behind that: ``--format=value(name)`` may pass, ``) else calc`` not.
+    if any(map(_unsafe_in_a_batch_file, parts[1:])) or re.search(
+        r"\)[\s,;=]*else\b", " ".join(parts[1:]), re.I
+    ):
         return (
             "Refused: unsafe cmd.exe metacharacter in argument to "
             f"Windows batch shim '{binary_name}'."
         )
     return None
+
+
+def _told_who_calls(env: dict[str, str], ctx: ExecutionContext) -> dict[str, str]:
+    """``env`` with whom the app's own CLI works for. It then refuses what the app keeps from the
+    assistant (the control key it holds would let such a call through), and outside Bypass also
+    what asks. Harmless for others."""
+    from dodaios.safety.bypass import started_outside
+    from dodaios.safety.tool_executor import runs_in_bypass
+
+    in_bypass = runs_in_bypass(getattr(ctx, "config", None))
+    return as_assistant(env, asks=not in_bypass, outside=started_outside())
 
 
 class CliTool:
@@ -145,7 +182,13 @@ class CliTool:
 
         if not command:
             return ToolResult(success=False, output=None, error="command fehlt")
-        if not command.split(maxsplit=1)[0] == self._spec.binary_name:
+        try:
+            parts = _split_command(command)
+        except ValueError as exc:
+            return ToolResult(success=False, output=None, error=f"parse error: {exc}")
+        # Judged on the word that is started, not on the text: ``str.split`` cuts at
+        # white space that shlex keeps, and ``gws<no-break space>/x`` is another file.
+        if not parts or parts[0] != self._spec.binary_name:
             return ToolResult(
                 success=False,
                 output=None,
@@ -154,16 +197,9 @@ class CliTool:
                     f"got '{command[:40]}...'"
                 ),
             )
-
-        try:
-            parts = shlex.split(command, posix=(sys.platform != "win32"))
-        except ValueError as exc:
-            return ToolResult(success=False, output=None, error=f"parse error: {exc}")
-        if not parts:
-            return ToolResult(success=False, output=None, error="empty command")
         # Resolve argv[0] to the full on-disk path so .cmd/.bat/.ps1 shims
         # (gcloud, npm, vercel, ...) are exec'able under shell=False on Windows.
-        # The binary-guard above already pinned parts[0] to spec.binary_name.
+        # The binary guard above already pinned parts[0] to spec.binary_name.
         parts[0] = resolve_executable(parts[0])
         batch_error = _windows_batch_arg_error(self._spec.binary_name, parts)
         if batch_error is not None:
@@ -178,9 +214,7 @@ class CliTool:
         # "Would you like to enable and retry (y/N)?") fails fast with a real
         # stderr instead of hanging on stdin (live repro 2026-06-17).
         env.update(_noninteractive_env_for(self._spec.binary_name))
-        # The app's own CLI then refuses what the app keeps from the assistant (the
-        # control key it holds would let such a call through). Harmless for others.
-        env[ASSISTANT_CALLER_ENV] = ASSISTANT
+        env = _told_who_calls(env, ctx)
 
         started_ms = int(time.time() * 1000)
         row_id = self._usage.record_start(

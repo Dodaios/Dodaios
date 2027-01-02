@@ -18,14 +18,110 @@ the UI credential flow.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, ClassVar
+from urllib.parse import parse_qsl, urlsplit
 
 from dodaios.core.protocols import ExecutionContext, ToolResult
+from dodaios.core.redact import redact_secrets
 
 log = logging.getLogger(__name__)
 
 _ACTIONS = ("add", "remove", "enable", "disable")
 _TRANSPORTS = ("stdio", "http", "sse")
+
+
+#: What a secret is called, wherever it stands.
+_SECRET_NAME = re.compile(
+    r"(?:(?:(?:api|access|private|secret)[-_]?key|token|secret|password)s?|pass(?:wd|phrase|code)|pwd"
+    r"|(?:^|[-_.])pass)$",
+    re.I,
+)
+#: What stands behind such a name and is no secret: a number, a file, the name of a secret.
+_NO_SECRET_PAIR = re.compile(
+    r".*max[-_]?tokens?=\d+|.*tokens?=\d{1,7}|.*pass=\d{1,2}"
+    r"|.*=(?:none|null|env|true|false|yes|no|on|off|env:\w+|(?-i:[A-Z]+(?:_[A-Z]+)+))"
+    r"|.*=(?:[.~]+[/\\]|/[a-z]+/|[a-z]:\\).*|.*=[^=]*\.(?:pem|key|crt|p8|p12|pfx|json|txt|env)"
+    r"|.*secret=(?:.*[-_/])?secrets?(?:[-_/].*)?",
+    re.I,
+)
+#: Names that also stand for a mode, a column or a file: ``--auth oauth2``, ``--sort-key id``.
+#: Behind them only a value that looks random counts.
+_MAYBE_SECRET_NAME = re.compile(
+    r"(?:^|[-_.]|(?-i:(?<=[a-z])(?=[A-Z])))"
+    r"(?:k|(?:app|licen[cs]e)?key|auth|authorization|bearer|cookie|jwt|pat|session"
+    r"|cred(?:ential)?s?)$",
+    re.I,
+)
+_LOOKS_RANDOM = re.compile(r"(?=.*\d)(?=.*[a-z]).{12,}", re.I)
+_WORDS = re.compile(
+    r"[a-z]+\d{0,3}(?:[-_.](?:[a-z]+\d{0,3}|20\d\d(?:-\d\d){0,2}))*|[a-z]{3,}\d[a-z]{3,}"
+)
+_FILE = re.compile(r"(?:[.~]*|[a-z]:)[/\\].*|.*\.[a-z]{2,6}|[\w+.-]+://.*", re.I)
+_ADDRESS = re.compile(r"[a-z][\w+.-]*://[^\s'\"]+", re.I)
+#: ``K=x``, ``K: x``, ``"k":"x"``, also several in one text.
+_PAIR = re.compile(r"(?<![\w.-])(?=([\w.-]+)[\"']?\s*[:=]\s*[\"']?([^\s\"';,&{}]+))")
+_AUTHORIZATION = re.compile(r"authorization[\"']?\s*[:=]\s*[\"']?(?:\w+\s+)?([^\s\"']+)", re.I)
+#: ``$NAME`` is how a secret is named here, ``{NAME}``, ``<your key>`` and ``YOUR_KEY`` are left
+#: to fill in; an image digest, a host's fingerprint, an ARN and Java's preset password are public.
+_NO_SECRET = re.compile(
+    r"\$\{?\w+\}?|\{\w+\}|<[A-Za-z][A-Za-z _-]*>|\bYOUR[-_][A-Z_-]+\b|(?<==)changeit\b"
+    r"|@sha256:[0-9a-f]{64}\b|\bSHA256:[\w+/]{43}(?![\w+/])|\barn:aws[\w:/.-]+"
+)
+
+
+def _names_and_values(texts: list[str]) -> list[tuple[str, str]]:
+    """Each value with the name it is given: ``--token x``, ``K=x``, ``Bearer x``, ``?key=x``.
+
+    A login in an address and what an ``Authorization`` header sends count as ``password``.
+    Raises ``ValueError`` for an address nobody can read.
+    """
+    texts = [re.sub(r"\\+([\"'])", r"\1", text) for text in texts]  # JSON inside JSON
+    words = [word for text in texts for word in text.split()]
+    named = [
+        (word, following)
+        for word, following in zip(words, words[1:], strict=False)
+        if word.startswith("-") or word.lower() == "bearer"
+        if "=" not in word and not following.startswith("-")
+    ]
+    if not texts[0].endswith(("docker", "podman")):  # there it is a user and a group
+        logins = [value.partition(":")[2] for name, value in named if name in {"-u", "--user"}]
+        named += [("password", login) for login in logins if re.search(r"[a-zA-Z].*\d", login)]
+    for text in texts:
+        named += _PAIR.findall(text)
+        named += [("password", value) for value in _AUTHORIZATION.findall(text)]
+    for address in _ADDRESS.findall("\n".join(texts)):
+        parts = urlsplit(address)
+        named += parse_qsl(parts.query) + parse_qsl(parts.fragment)
+        # A web address has no user names: what stands there is the key itself.
+        login = parts.password or (parts.scheme.endswith(("http", "https")) and parts.username)
+        named.append(("password", login or ""))
+    return named
+
+
+def _is_secret(name: str, value: str) -> bool:
+    if not value or value.startswith("$") or _NO_SECRET_PAIR.fullmatch(f"{name}={value}"):
+        return False
+    if _SECRET_NAME.search(name):
+        return True
+    no_key = _WORDS.fullmatch(value) or _FILE.fullmatch(value)
+    return bool(_MAYBE_SECRET_NAME.search(name) and _LOOKS_RANDOM.fullmatch(value) and not no_key)
+
+
+def _holds_raw_secret(texts: list[str], entry: list[str]) -> bool:
+    """Whether a server entry carries a secret itself instead of a ``$SECRET_NAME``.
+
+    By its shape in any text, or in the ``entry`` (command, arguments, address) by the
+    name it is given.
+    """
+    plain = [_NO_SECRET.sub("", text) for text in (*texts, *entry)]
+    if any(redact_secrets(text) != text for text in plain):
+        return True
+    try:
+        named = _names_and_values([_NO_SECRET.sub("$", text) for text in entry])
+    except ValueError:  # not checked, so not stored
+        return True
+    return any(_is_secret(name, value) for name, value in named)
 
 
 class ManageMcpServerTool:
@@ -157,13 +253,25 @@ class ManageMcpServerTool:
                 error="invalid_input: 'args' must be a list of strings",
             )
 
+        description = str(args.get("description") or "").strip()
+        if _holds_raw_secret([name, description, reason], [command, *raw_args, url]):
+            return ToolResult(
+                success=False,
+                output=None,
+                error=(
+                    "invalid_input: this entry holds a key, token or password itself, and "
+                    "mcp.json is a plain text file. Nothing was saved. Store the value in "
+                    "Settings and name it as $SECRET_NAME in the server's env or headers."
+                ),
+            )
+
         spec: dict[str, Any] = {
             "transport": transport,
             "env": {},
             # Safe default: a newly added server is NOT auto-started. The user
             # reviews it, then enables it (AP-15 spirit — no auto-activation).
             "enabled": False,
-            "description": str(args.get("description") or "").strip(),
+            "description": description,
         }
         if command:
             spec["command"] = command

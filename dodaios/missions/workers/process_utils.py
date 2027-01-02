@@ -14,7 +14,12 @@ from contextlib import suppress as contextlib_suppress
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.redact import redact_bytes
+
 logger = logging.getLogger(__name__)
+
+#: A stderr line longer than this is written before its end is there.
+_MAX_STDERR_LINE = 64 * 1024
 
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
@@ -207,13 +212,21 @@ async def drain_stderr(
     if stream is None:
         return
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    rest = b""
     with log_path.open("ab") as f:
-        while True:
-            chunk = await stream.read(4096)
-            if not chunk:
-                break
-            f.write(chunk)
-            f.flush()
+        try:
+            while chunk := await stream.read(4096):
+                # Written by whole lines: a key can straddle two chunks.
+                rest += chunk
+                end = rest.rfind(b"\n") + 1
+                if len(rest) - end > _MAX_STDERR_LINE:
+                    end = len(rest)
+                if end:
+                    f.write(redact_bytes(rest[:end]))
+                    f.flush()
+                    rest = rest[end:]
+        finally:
+            f.write(redact_bytes(rest))
 
 
 __all__ = [

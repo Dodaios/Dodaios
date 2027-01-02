@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from dodaios.brain.manager import BrainManager
 from dodaios.core.bus import EventBus
+from dodaios.core.config import JarvisConfig
 from dodaios.workflows.runner import WorkflowRunner
-from dodaios.workflows.schema import BrainPromptStep, ManualTrigger, WorkflowDef
+from dodaios.workflows.schema import BrainPromptStep, ManualTrigger, ShellCmdStep, WorkflowDef
 from dodaios.workflows.store import WorkflowStore
 
 
@@ -140,3 +143,66 @@ def test_old_step_json_without_the_new_fields_still_loads() -> None:
     )
     assert step.tools == ()
     assert step.model_tier == "auto"
+
+
+@pytest.mark.parametrize(
+    ("steps", "payload", "offered_tools"),
+    [
+        (
+            (BrainPromptStep(prompt="Summarise the ticket: {{input.title}}"),),
+            {"title": "Release artifact upload fails"},
+            [],
+        ),
+        (
+            (
+                ShellCmdStep(command="echo Release artifact upload fails"),
+                BrainPromptStep(prompt="Summarise: {{prev.output}}"),
+            ),
+            {},
+            [],
+        ),
+        (
+            (BrainPromptStep(prompt="Make an artifact of {{input.title}}"),),
+            {"title": "the week"},
+            ["create_artifact"],
+        ),
+    ],
+    ids=["input", "prev_output", "the author's own words"],
+)
+async def test_a_word_in_outside_text_grants_no_tool(
+    store: WorkflowStore,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: tuple[Any, ...],
+    payload: dict[str, Any],
+    offered_tools: list[str],
+) -> None:
+    """Only the step's author can ask for the artifact builder, by its name."""
+    bus, offered = EventBus(), []
+    tools: Any = {"create_artifact": SimpleNamespace(name="create_artifact", schema={})}
+    executor: Any = object()
+    brain = BrainManager(config=JarvisConfig(), bus=bus, tools=tools, tool_executor=executor)
+
+    def _build(_brain: Any, *, tools_override: Any = None, **_: Any) -> Any:
+        async def dispatch(_text: str, **_kw: Any) -> Any:
+            offered.append(sorted(tools_override))
+            return SimpleNamespace(text="ok")
+
+        return SimpleNamespace(dispatch=dispatch)
+
+    async def _chain(attempts: Any, _selected: Any) -> Any:
+        return attempts
+
+    monkeypatch.setattr(brain, "_get_brain", lambda name, model=None: SimpleNamespace(name=name))
+    monkeypatch.setattr(brain, "_task_provider_chain", lambda _intent: [("p", "m")])
+    monkeypatch.setattr(brain, "_unattended_task_chain", _chain)
+    monkeypatch.setattr(brain, "_build_dispatcher", _build)
+    runner = WorkflowRunner(store=store, bus=bus, brain=brain)
+    wid = await store.upsert_workflow(WorkflowDef(name="w", trigger=ManualTrigger(), steps=steps))
+    run_id = await runner.trigger(wid, trigger_reason="event", input_data=payload)
+    for _ in range(300):
+        await asyncio.sleep(0.01)
+        run = await store.get_run(run_id)
+        if run and run["state"] in ("completed", "failed"):
+            break
+    assert run and run["state"] == "completed", run
+    assert offered == [offered_tools]

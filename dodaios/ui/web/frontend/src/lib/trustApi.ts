@@ -1,5 +1,6 @@
 // Thin client for the trust layer (dodaios/ui/web/trust_routes.py). Shapes
 // mirror dodaios/trust/* one-to-one; nothing here decides behaviour.
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 
 export type TrustRuleKind = "tool" | "action" | "folder" | "command";
 
@@ -70,7 +71,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(detail);
   }
-  return (await res.json()) as T;
+  return warnUnreadableCopy((await res.json()) as T);
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -132,7 +133,7 @@ export interface AuditPage {
   next_before: number | null;
   days: string[];
   tools: string[];
-  chain: { ok: boolean; rows: number; broken_at: number | null };
+  chain: { ok: boolean; rows: number; broken_at: number | null; unsealed?: [number, number][] };
 }
 
 export interface AuditFilter {
@@ -170,6 +171,7 @@ export type SelfChangeSurface =
   | "routine"
   | "agent"
   | "coding_policy"
+  | "folio_policy"
   | "parameter"
   | "lesson";
 
@@ -305,6 +307,10 @@ export interface VaultLogin {
   domain: string;
   created_ms: number;
   updated_ms: number;
+  /** False when the index lists it but the system store lost a value. */
+  present?: boolean;
+  /** Bound to one address, and only the site's front page was given for it. */
+  front_page_only?: boolean;
 }
 
 export interface VaultOverview {

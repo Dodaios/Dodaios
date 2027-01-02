@@ -192,3 +192,87 @@ async def test_a_rejected_token_points_at_the_fix() -> None:
 
     assert result.success is False
     assert "long-lived token" in result.error
+
+
+_LIGHT_OFF = {
+    "action": "call_service",
+    "domain": "light",
+    "service": "turn_off",
+    "entity_id": "light.living_room",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        # The names become part of the address, and ``..`` leaves the services path.
+        {**_LIGHT_OFF, "domain": "..", "service": "template"},
+        {**_LIGHT_OFF, "service": "turn_off/../../../events/fire_alarm"},
+        {"action": "get_state", "entity_id": "../config"},
+        # A target beside the named entity was never in the question.
+        {**_LIGHT_OFF, "data": {"area_id": ["ground_floor"]}},
+        {**_LIGHT_OFF, "data": {"entity_id": "lock.front"}},
+        {**_LIGHT_OFF, "data": {"entity_id": ["light.living_room", "lock.front"]}},
+        {**_LIGHT_OFF, "entity_id": "light.living_room; lock.front"},
+        # scene.apply sets the state of whatever ``entities`` lists.
+        {**_LIGHT_OFF, "data": {"entities": {"lock.front": "unlocked"}}},
+    ],
+)
+async def test_a_call_reaches_only_what_it_names(args: dict) -> None:
+    seen: list[httpx.Request] = []
+    result = await _tool(_states_handler(seen)).execute(args, None)
+    assert not result.success
+    assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "body"),
+    [
+        (
+            {"entity_id": ["light.living_room", "light.hall"]},
+            {"entity_id": "light.living_room, light.hall"},
+        ),
+        (
+            {"data": {"entity_id": ["light.living_room"], "area_id": None, "transition": 2}},
+            {"entity_id": "light.living_room", "transition": 2},
+        ),
+    ],
+)
+async def test_several_entities_and_empty_fields_are_ordinary(change: dict, body: dict) -> None:
+    seen: list[httpx.Request] = []
+    assert (await _tool(_states_handler(seen)).execute({**_LIGHT_OFF, **change}, None)).success
+    assert json.loads(seen[-1].content) == body
+
+
+@pytest.mark.asyncio
+async def test_a_whole_area_can_still_be_asked_for() -> None:
+    seen: list[httpx.Request] = []
+    args = {**_LIGHT_OFF, "entity_id": None, "data": {"area_id": "kitchen"}}
+    assert (await _tool(_states_handler(seen)).execute(args, None)).success
+    assert json.loads(seen[-1].content) == {"area_id": "kitchen"}
+
+
+def test_the_question_names_the_action_and_everything_it_is_aimed_at() -> None:
+    from dodaios.voice.tool_confirmation import format_tool_confirmation
+
+    tool = HomeAssistantRestTool()
+    impact = tool.describe_args({**_LIGHT_OFF, "data": {"transition": 2}})
+    asked = format_tool_confirmation(
+        tool.name, impact_level=impact["level"], impact_commands=impact["commands"]
+    )
+    assert "turn_off light.living_room" in asked
+    area = {**_LIGHT_OFF, "entity_id": "", "data": {"area_id": "kitchen"}}
+    assert "kitchen" in tool.describe_args(area)["commands"]
+    many = {**_LIGHT_OFF, "entity_id": ", ".join(f"light.lamp_{n}" for n in range(8))}
+    asked = format_tool_confirmation(
+        tool.name, impact_level="modify", impact_commands=tool.describe_args(many)["commands"]
+    )
+    assert "8 targets" in asked, "the question is cut short, the number is not"
+    scene = {"action": "call_service", "domain": "scene", "service": "apply"}
+    scene["data"] = {"entities": {"lock.front": "unlocked"}}
+    assert tool.describe_args(scene)["commands"] == "apply lock.front unlocked"
+    speak = {**_LIGHT_OFF, "data": {"options": {"speaker": "media_player.hall"}}}
+    assert "media_player.hall" in tool.describe_args(speak)["commands"]
+    assert tool.describe_args({"action": "get_state"})["level"] == "read"

@@ -98,3 +98,29 @@ def test_a_deck_s_element_and_background_pictures_are_embedded(tmp_path: Path) -
     assert embedded["slides"][0]["elements"][0]["image"].startswith("data:image/")
     # A colour is no path: it stays.
     assert embedded["slides"][1]["background"] == "#123456"
+
+
+def test_a_postscript_program_named_png_is_refused_and_never_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pillow would hand it to Ghostscript, a program that runs what the file says."""
+    from PIL import EpsImagePlugin
+
+    from dodaios.nodes.clip import media
+
+    started: list[object] = []
+
+    def ghostscript(*args: object, **_kwargs: object) -> object:
+        started.append(args)  # stands in for the external program, on every OS
+        return Image.new("RGB", (10, 10)).im
+
+    monkeypatch.setattr(EpsImagePlugin, "Ghostscript", ghostscript)
+    fake = tmp_path / "logo.png"
+    fake.write_bytes(
+        b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n%%EndComments\nshowpage\n"
+    )
+    spec, problems = pictures.embed_pictures({"image": str(fake)})
+    assert spec == {"image": str(fake)} and "not a picture" in problems[0]
+    with pytest.raises(media.MediaError):
+        media.import_media(tmp_path / "node", fake)
+    assert started == []

@@ -31,12 +31,14 @@ from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.agent_chat import tools as folder
 from dodaios.core.protocols import ExecutionContext, RiskTier, Tool, ToolResult
+from dodaios.safety.bypass import bypass_counts
 
 if TYPE_CHECKING:  # pragma: no cover
     from dodaios.agent_chat.authorization import WorkerAuthorizationEnvelope
 
 #: The stance ids of the Jarvis ladder this module reads (permissions.py).
 PLAN_STANCE: Final[str] = "plan"
+BYPASS_STANCE: Final[str] = "bypass"
 
 FOLDER_RISK_TIERS: Final[dict[str, RiskTier]] = {
     "Read": "safe",
@@ -58,6 +60,7 @@ class FolderTool:
         cwd: Path,
         risk_tier: RiskTier,
         *,
+        in_bypass: bool = False,
         envelope: WorkerAuthorizationEnvelope | None = None,
     ) -> None:
         self.name: str = str(spec["name"])
@@ -65,8 +68,13 @@ class FolderTool:
         self.schema: dict[str, Any] = dict(spec.get("input_schema") or {"type": "object"})
         self.risk_tier: RiskTier = risk_tier
         self.read_only = self.name in folder.READ_ONLY_TOOLS
+        if self.name == "RunCommand":
+            # A whitelist entry is matched against the command alone and never
+            # covers a chained line, as for ``run_shell`` (safety/risk_tier.py).
+            self.whitelist_command_arg = "command"
         self._cwd = cwd
         self._envelope = envelope
+        self._in_bypass = in_bypass
 
     @property
     def cwd(self) -> Path:
@@ -119,7 +127,7 @@ def folder_tools(
         name = str(spec["name"])
         if read_only and name not in folder.READ_ONLY_TOOLS:
             continue
-        out[name] = FolderTool(spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"), envelope=envelope)
+        out[name] = FolderTool(spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"), in_bypass=stance == "bypass", envelope=envelope)
     return out
 
 

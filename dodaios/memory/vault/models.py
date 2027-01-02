@@ -191,13 +191,21 @@ class Memory:
         return json.dumps(self.source, ensure_ascii=False, sort_keys=True)
 
 
+def places(source: dict[str, Any]) -> set[str]:
+    """Where the message a memory was learned from was said, as keys. Not what it said."""
+    session = str(source.get("session_id") or "")
+    found = (source.get(key) for key in ("message_seq", "turn_id"))
+    return {f"{session}#{place}" for place in found if session and place}
+
+
 @dataclass(frozen=True)
 class WriteResult:
     """What a write did.
 
     ``action`` is one of ``added``, ``existing`` (the same memory was already
-    current), ``superseded``, ``refused`` (it looked like a secret) or
-    ``blocked`` (the user had told the assistant to forget it).
+    current), ``superseded``, ``refused`` (it looked like a secret, or it is on
+    a private topic nobody asked to keep) or ``blocked`` (the user had told the
+    assistant to forget it).
     """
 
     action: str
@@ -205,6 +213,19 @@ class WriteResult:
     reason: str = ""
     #: True when an ``existing`` memory was newly pinned by this write.
     pinned_changed: bool = False
+    #: True when an ``existing`` memory was newly marked sensitive by this write.
+    now_sensitive: bool = False
+
+
+@dataclass(frozen=True)
+class Erased:
+    """What a forget took away, for the short undo (``MemoryVault.restore``)."""
+
+    memories: list[Memory] = field(default_factory=list)
+    #: The ``source`` of the memories that stayed but quoted a forgotten one.
+    quotes: dict[str, str] = field(default_factory=dict)
+    #: Waiting conversation summaries (``vault.episodes.forget``).
+    summaries: list[tuple[dict[str, Any], bool]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

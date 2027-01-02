@@ -38,8 +38,11 @@ from typing import Any, Final
 
 from loguru import logger
 
+from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.self_build.code import builder as code_builder
-from dodaios.self_build.code import commands, gitcmd
+from dodaios.self_build.code import commands, gitcmd, judge
+from dodaios.self_build.code.github import fenced
+from dodaios.self_build.code.seat import SEATS
 
 from . import checks, critic, established
 from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
@@ -48,11 +51,19 @@ from .store import Project, Proposal, Run, now_ms
 from .supervisor import Supervisor
 
 HOLD_MS: Final[int] = 30 * 60_000
+#: How far GitHub's clock and this computer's may be apart.
+_CLOCKS_APART_MS: Final[int] = 60 * 60_000
 _SUMMARY_CHARS: Final[int] = 3_000
 #: How much of the agent's explanation a declined run keeps as its note.
 _DECLINE_CHARS: Final[int] = 900
 _PULL_URL: Final[re.Pattern[str]] = re.compile(
     r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)"
+)
+#: The lines of git's log of HEAD that made a commit; others only went to one.
+_MADE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^(\w+) (?:(?:commit|cherry-pick|revert|am)\b|"
+    # "pull --rebase origin main (pick): ..." as well
+    r"(?:rebase|pull)\b.* \((?:pick|reword|edit|squash|fixup|continue)\):)"
 )
 _MENTION: Final[re.Pattern[str]] = re.compile(r"(?<![\w`/])@([A-Za-z0-9][A-Za-z0-9-]*)")
 
@@ -74,6 +85,21 @@ def _has_ci(brief: Any) -> bool:
     """Does the project's CI run its tests? (the brief's ``commands.ci`` lines)"""
     parts = getattr(brief, "parts", None) or {}
     return bool((parts.get("commands") or {}).get("ci"))
+
+
+def _ci_at(run: Run) -> bool | str:
+    """Has the project CI of its own, at the commit the run started from? Unreadable: yes.
+
+    ``"file"``: nothing but the file of a service beside GitHub, which may be left over.
+    """
+    if run.data.get("host") != "github":
+        return False
+    args = ["ls-tree", "-r", "--name-only", str(run.data["base_sha"])]
+    listing = gitcmd.git(args, str(run.data["folder"]))
+    files = listing.out.splitlines()
+    if not listing.ok or any(map(judge.WORKFLOWS.match, files)):
+        return True
+    return "file" if any(map(judge.CI_FILES.search, files)) else False
 
 
 def goal_of(proposal: Proposal) -> str:
@@ -163,6 +189,8 @@ def compose_prompt(
     facts: list[str] | None = None,
 ) -> str:
     where = project.repo or project.name or Path(project.folder).name
+    # An issue's title is its author's text: the agent reads it in the fence of the prompt.
+    task = proposal.title if proposal.source != "issue" else proposal.dedupe.replace(":", " #")
     parts = [
         f"You work on your own on one task in {where}. Nobody is at the computer to answer "
         "questions, so decide open choices yourself and follow the repository's conventions.",
@@ -170,7 +198,7 @@ def compose_prompt(
         "this task alone. It satisfies any repository rule about working in a worktree or "
         "branch of your own: do not create another worktree or branch, and stay in this folder.",
         "",
-        f"## Task: {proposal.title}",
+        f"## Task: {task}",
         proposal.prompt.strip(),
     ]
     if proposal.hypothesis:
@@ -194,12 +222,12 @@ def compose_prompt(
     parts += ["", "## Project brief", brief_text]
     if lessons:
         parts += ["", "## What earlier runs in this project taught"]
-        parts += [f"- {lesson}" for lesson in lessons]
+        parts += [fenced("\n".join(f"- {lesson}" for lesson in lessons))]
     if facts:
         # Not warnings: what runs that did not merge still showed. Kept apart so that a
         # fact ("this exists already") is not read as something that went wrong.
         parts += ["", "## What earlier runs in this project established"]
-        parts += [f"- {fact}" for fact in facts]
+        parts += [fenced("\n".join(f"- {fact}" for fact in facts))]
     if known_checks:
         parts += ["", "## Checks that proved earlier changes here (Dodaios runs them again)"]
         parts += [f"- {command}" for command in known_checks]
@@ -231,8 +259,7 @@ def compose_prompt(
 
 
 def pr_body(*, proposal: Proposal, run: Run, summary: str, worktree: str) -> str:
-    text = code_builder.scrub(summary, worktree)
-    text = re.sub(r"(?m)^\s*(?:[-*]\s*)?CHECK:.*$", "", text).strip()
+    text = re.sub(r"(?m)^\s*(?:[-*]\s*)?CHECK:.*$", "", summary).strip()
     text = _MENTION.sub(r"`@\1`", text)
     lines: list[str] = []
     if proposal.source == "issue" and proposal.dedupe.startswith("issue:"):
@@ -260,7 +287,7 @@ def pr_body(*, proposal: Proposal, run: Run, summary: str, worktree: str) -> str
         "",
         f"Opened by Dodaios on its own initiative (Folio run `{run.id}`, mode {run.mode}).{held}",
     ]
-    return "\n".join(lines)
+    return code_builder.scrub("\n".join(lines), worktree)
 
 
 # ------------------------------------------------------------------ the run
@@ -287,7 +314,12 @@ async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
         store.save_run(run, state="failed", stage="done", note="its proposal or project is gone")
         return
     try:
-        await _execute(deps, run, proposal, project, first=first)
+        try:
+            await _execute(deps, run, proposal, project, first=first)
+        except Exception:  # broad-except: raised again, for the handlers below
+            await _others(deps, run)  # before the worktree goes, and git's log of it
+            raise
+        await _others(deps, run)
     except Held as exc:  # hold() writes the reason into the run's journal and its note
         await hold(deps, run, proposal, str(exc))
     except Declined as exc:  # decline() writes the agent's explanation down as the result
@@ -328,9 +360,11 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         base=base,
         worktree=planned,
         provider=str(chosen.provider),
+        # The background seat whose plan its coding CLI bills: never the reviewer of a goal
+        # this run misses (``autopsy.Case.builders``).
+        seat=SEATS.get(str(getattr(chosen, "runner", "")), ("",))[0],
         agent=str(getattr(chosen, "label", "") or chosen.provider),
         drop_env=list(getattr(chosen, "drop_env", ()) or ()),
-        level=proposal.level,
     )
     make = code_builder.make_worktree if host == "github" else make_local_worktree
     made = await asyncio.to_thread(make, project.folder, branch, base)
@@ -427,18 +461,25 @@ async def _check(
     """Judge and critic of work the agent calls finished: ``""`` or the next order."""
     store = deps.store
     worktree, branch = str(run.data["worktree"]), str(run.data["branch"])
-    store.save_run(run, stage="judging")
+    named = sorted({*(run.data.get("named") or []), *_pulls_in(text, project.repo)})
+    store.save_run(run, stage="judging", ci=await asyncio.to_thread(_ci_at, run), named=named)
     message = f"{proposal.kind}: {proposal.title.strip()[:64]}"
     changed = await asyncio.to_thread(
-        code_builder.collect, worktree, branch, str(run.data["base_sha"]), message
+        code_builder.collect,
+        worktree,
+        branch,
+        str(run.data["base_sha"]),
+        message,
+        pushed=str(run.data.get("head") or "") if run.data.get("pushed") else "",
     )
     if not changed:
-        found = _PULL_URL.search(text)
-        if found and found.group("repo").lower() == project.repo.lower():
-            store.save_run(run, adopt=int(found.group("number")))
-            return ""  # the agent landed its work from a branch of its own
+        adopted = await _adopt(deps, run, project, text)
+        if adopted is not None:  # the agent landed its work from a branch of its own
+            return adopted
         # The supervisor took the work as finished and nothing changed: the agent declined.
         raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
+    judged = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree)
+    said = code_builder.scrub(text, worktree)  # a check is kept, the worktree in it is not
     passed, detail = await asyncio.to_thread(
         checks.judge_change,
         store,
@@ -446,23 +487,25 @@ async def _check(
         run_id=run.id,
         worktree=worktree,
         changed=changed,
-        summary=text,
+        summary=said,
         tests=list(getattr(brief, "test_commands", []) or []),
         setup=list(getattr(brief, "setup_commands", []) or []),
         ci_runs_suite=run.data.get("host") == "github" and _has_ci(brief),
     )
+    if passed and await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree) != judged:
+        passed, detail = False, "The branch moved while the checks ran. A check must not commit."
     first_line = detail.splitlines()[0][:200] if detail else ""
     if not passed:
         _note(deps, run, "judge", deps.say("journal.judge_failed", detail=first_line))
         return detail + "\n\nFix this, run the checks again and end with the summary."
-    # Whether the project has CI: then a pull request without checks is not landed on
-    # its local proof alone (review._green).
+    tested = checks.tested(list(getattr(brief, "test_commands", []) or []), detail)
     store.save_run(
         run,
+        judged=judged,  # the one commit that is pushed or merged (publish)
+        tested=judged if tested else "",  # and the one that merges without CI (review._green)
         tests=detail[:2_000],
         changed=changed[:60],
-        ci=_has_ci(brief),
-        proved=checks.proved(text, detail),  # the checks its merge keeps (review.settle)
+        proved=checks.proved(said, detail),  # the checks its merge keeps (review.settle)
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
@@ -486,6 +529,100 @@ async def _check(
     return ""
 
 
+def _pulls_in(text: str, repo: str) -> list[int]:
+    """The numbers of the pull requests of ``repo`` that ``text`` links to, in order."""
+    found = (m for m in _PULL_URL.finditer(text) if m.group("repo").lower() == repo.lower())
+    return list(dict.fromkeys(int(m.group("number")) for m in found))
+
+
+def _made_here(worktree: str, pull: Pull) -> bool:
+    """Was a commit of ``pull`` made in ``worktree``? One only looked at there is not."""
+    log = gitcmd.out(["log", "-g", "--format=%H %gs", "HEAD", "--"], worktree)
+    span = f"refs/remotes/origin/{pull.base}..{pull.head_oid}"
+    commits = gitcmd.out(["log", "--format=%H", span, "--"], worktree).split()
+    return any(made[1] in commits for made in _MADE.finditer(log))
+
+
+def _older(run: Run, pull: Pull) -> bool:
+    return pull.created_ms < run.started_ms - _CLOCKS_APART_MS
+
+
+async def _adopt(deps: Deps, run: Run, project: Project, text: str) -> str | None:
+    """Adopt and judge the pull request the agent opened in this run and names in ``text``.
+
+    ``""`` or the next order; ``None`` when it opened none. A finished agent also names
+    somebody else's, or an older one that settles the task.
+    """
+    host = deps.host() if run.data.get("host") == "github" else None
+    named = _pulls_in(text, project.repo)
+    if host is None or not named:
+        return None
+    login = str(await asyncio.to_thread(host.login)).lower()
+    for number in named[:5]:
+        try:
+            pull: Pull = await asyncio.to_thread(host.get, project.repo, number)
+        except GitHubError as exc:
+            if exc.code != "not_found":
+                raise
+            continue  # the text names a pull request that does not exist
+        if pull.fork or not login or pull.author.lower() != login or _older(run, pull):
+            continue
+        files = await asyncio.to_thread(
+            code_builder.pull_files, project.folder, pull.base, pull.head_oid
+        )
+        if not await asyncio.to_thread(_made_here, str(run.data["worktree"]), pull):
+            continue  # opened meanwhile from another checkout: the person's (hold_others)
+        blocked = judge.guard(files or []) if pull.state == "OPEN" else []
+        if blocked:
+            detail = f"Pull request #{number} touches files Dodaios never ships: "
+            detail += ", ".join(blocked[:8])
+            _note(deps, run, "judge", deps.say("journal.judge_failed", detail=detail[:200]))
+            return (
+                f"{detail}\n\nTake them out of its branch, out of its earlier commits too, "
+                "push it again and end with the summary and the link."
+            )
+        # Unread files: adopted and held, and judged before a merge (review._judge_head).
+        deps.store.save_run(run, adopt=number, judged="" if files is None else pull.head_oid)
+        return ""
+    return None
+
+
+async def hold_others(deps: Deps, run: Run) -> list[int]:
+    """Let no other pull request with commits of this run merge unseen (modes 1 and 2).
+
+    The agent may push them under a name of its own and open one there in any turn, beside
+    the one the run ends with. Returns those opened meanwhile that nobody holds back: what
+    the agent only named (the person's, from another checkout), and in mode 3 all of them.
+    """
+    host = deps.host() if run.data.get("host") == "github" else None
+    if host is None:
+        return []
+    own = (run.data.get("adopt"), (run.data.get("pr") or {}).get("number"))
+    left: list[int] = []
+    for pull in await asyncio.to_thread(host.mine, str(run.data["repo"])):
+        if pull.number in own or _older(run, pull):
+            continue
+        here = await asyncio.to_thread(_made_here, str(run.data["worktree"]), pull)
+        if not here or run.mode >= 3:
+            left += [pull.number] if here or pull.number in run.data.get("named", []) else []
+        elif pull.auto_merge:
+            await asyncio.to_thread(host.hold, pull)
+            _note(deps, run, "review", deps.say("journal.pull_other", number=pull.number))
+    return left
+
+
+async def _others(deps: Deps, run: Run) -> None:
+    """The last look for such pull requests, when the run ends."""
+    try:
+        left = await hold_others(deps, run)
+    except Exception:  # noqa: BLE001  # broad-except: the run ends as it does; GitHub did not answer
+        logger.opt(exception=True).info("folio: open pull requests of run {} unread", run.id)
+        return
+    for number in left:
+        _note(deps, run, "note", deps.say("journal.pull_left", number=number))
+    run.data["left"] = left  # for decline(); a run in review is the loop's to write by now
+
+
 # ------------------------------------------------------------------ after the run
 
 
@@ -500,6 +637,7 @@ async def _push(deps: Deps, run: Run, head: str) -> str:
         str(run.data["worktree"]),
         str(run.data["branch"]),
         str(run.data["repo"]),
+        head,
     )
 
 
@@ -527,7 +665,7 @@ async def _pull_for(
         repo,
         head=branch,
         base=str(run.data["base"]),
-        title=proposal.title.strip()[:120],
+        title=code_builder.scrub(proposal.title.strip(), worktree)[:120],
         body=pr_body(proposal=proposal, run=run, summary=summary, worktree=worktree),
         draft=False,
     )
@@ -540,15 +678,18 @@ async def _publish_local(deps: Deps, run: Run, proposal: Proposal, head: str) ->
     deps.store.update_proposal(proposal.id, state="review")
     _note(deps, run, "review", deps.say("journal.local_review", branch=branch))
     if run.mode >= 3:
-        from .review import merge_local
+        from .review import land_local
 
-        await merge_local(deps, run)
+        await land_local(deps, run)
 
 
 async def publish(deps: Deps, run: Run, proposal: Proposal, project: Project) -> None:
     """Hand the accepted change over: a pull request, or a local branch for review."""
     store = deps.store
     head = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], str(run.data["worktree"]))
+    landed_itself = bool(run.data.get("adopt"))
+    if not landed_itself and head != run.data.get("judged"):
+        raise BuildError("the branch moved after it was checked")
     if run.data.get("host") != "github":
         await _publish_local(deps, run, proposal, head)
         return
@@ -556,18 +697,19 @@ async def publish(deps: Deps, run: Run, proposal: Proposal, project: Project) ->
     if host is None:
         raise Held("GitHub is not connected")
     pull, adopted, head = await _pull_for(deps, host, run, proposal, head)
-    if run.mode < 3 and not run.data.get("released"):
+    # What "as built" means on GitHub: the agent's own branch when it landed itself.
+    pr_head = (pull.head_oid if landed_itself else "") or head
+    if run.mode < 3 and run.data.get("released") != pr_head:
         pull = await asyncio.to_thread(host.hold, pull)
     # A normal open pull request: the person reviews it and its CI runs on the head.
     pull = await asyncio.to_thread(host.ready, pull)
-    landed_itself = bool(run.data.get("adopt"))
     store.save_run(
         run,
         state="review",
         stage="review" if run.mode < 3 else "landing",
         head=head,
-        # What "as built" means on GitHub: the agent's own branch when it landed itself.
-        pr_head=(pull.head_oid if landed_itself else "") or head,
+        pr_head=pr_head,
+        seen_head=pr_head,
         pr=pull_json(pull),
         pr_id=pull.id,
         reviewing=True,
@@ -607,6 +749,7 @@ async def cleanup(deps: Deps, run: Run, *, force: bool, remote: bool) -> None:
                 str(run.data["folder"]),
                 str(run.data["branch"]),
                 str(run.data["head"]),
+                str(run.data["repo"]),
             )
         await asyncio.to_thread(remove_local, run, force=force)
     except Exception:  # noqa: BLE001  # broad-except: leftovers are named in the run's data and harmless
@@ -656,7 +799,8 @@ async def decline(deps: Deps, run: Run, proposal: Proposal, explanation: str) ->
     )
     established.record(store, run, proposal, end="declined", explanation=explanation, files=files)
     await cleanup(deps, run, force=True, remote=True)
-    store.save_run(run, state="declined", stage="done", note=explanation)
+    left = [deps.say("journal.pull_left", number=n) for n in run.data.get("left") or []]
+    store.save_run(run, state="declined", stage="done", note=" ".join([*left, explanation]).strip())
     store.update_proposal(proposal.id, state="declined", note=explanation[:300])
     key = "journal.declined" if explanation else "journal.declined_silent"
     _note(deps, run, "note", deps.say(key, reason=explanation))

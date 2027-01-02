@@ -112,7 +112,8 @@ numbers are served at `GET /api/trust/calibration` (query: `weeks`).
 A stated confidence below 0.5 on an irreversible action (a send, a delete, a
 spend) in an attended turn makes the executor check first: a dry run when the
 tool offers one (`dry_run_args(args)` on the tool, or a boolean `dry_run`
-argument), otherwise one ask through the approval card. Reversible actions and
+argument), otherwise one ask through the approval card (in Bypass nothing asks, so it
+runs and the log keeps the doubt). Reversible actions and
 unattended runs are never interrupted by it.
 
 ## Asking component (value of information)

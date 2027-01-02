@@ -19,9 +19,9 @@ def build() -> tuple[AppCommand, ...]:
         # Morgenroutine" had no tool at all — the model could only discover
         # `jarvisctl skills enable` through help rounds. Every entry maps to
         # the same route the Skills view calls. Enabling a DRAFT is the human
-        # promotion AP-15 requires and is asked for out loud, so it needs no
-        # second confirmation; deleting a skill removes a file the user wrote
-        # or authored — dangerous, echo-confirmed. None is worker_allowed: a
+        # promotion AP-15 requires: outside Bypass the command asks the person
+        # first (``safety/risk_tier.py``); deleting a skill removes a file the
+        # user wrote or authored — dangerous, echo-confirmed. None is worker_allowed: a
         # mission worker has no business switching the user's skills (AP-5).
         AppCommand(
             id="skills-list",

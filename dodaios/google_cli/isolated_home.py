@@ -154,6 +154,26 @@ def _copy_private_file(src: str, dst: str) -> None:
                 os.remove(tmp)
 
 
+def isolated_login_paths(dest_root: str) -> list[Path]:
+    """Every login copy an isolated home may hold, and the note of their age."""
+    return [Path(dest_root, ".gemini", *rel) for rel in (*_LOGIN_FILES, (_MTIME_MARKER,))]
+
+
+def _keep_private(dest_root: str) -> None:
+    """Owner-only folders and login copies, also those an earlier version left wider."""
+    if os.name != "posix":
+        return
+    g = os.path.join(dest_root, ".gemini")
+    for path, mode in (
+        (dest_root, 0o700),
+        (g, 0o700),
+        (os.path.join(g, "antigravity-cli"), 0o700),
+        *((os.path.join(g, *rel), 0o600) for rel in _LOGIN_FILES),
+    ):
+        with suppress(OSError):  # absent, or on a file system without modes
+            os.chmod(path, mode)
+
+
 def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> str | None:
     """Build/refresh an isolated CLI home so agy/gemini never boot the user's
     per-turn hooks or MCP servers — the actual lag fix.
@@ -171,10 +191,7 @@ def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> s
         with _ISO_HOME_LOCK:
             g = os.path.join(dest_root, ".gemini")
             os.makedirs(g, mode=0o700, exist_ok=True)
-            if os.name == "posix":
-                with suppress(OSError):
-                    os.chmod(g, 0o700)
-            _link_macos_keychains(dest_root)
+            _keep_private(dest_root)
             marker = os.path.join(g, _MTIME_MARKER)
             login_mtime = _latest_login_mtime(real_dir)
             if login_mtime is not None:

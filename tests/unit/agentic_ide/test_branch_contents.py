@@ -96,6 +96,16 @@ def test_a_file_diff_shows_the_branch_change(repo: Path) -> None:
 
 
 @needs_git
+def test_a_change_git_cannot_read_is_not_shown_as_none(repo: Path) -> None:
+    blob = _git(repo, "rev-parse", "feature/x:a.txt")
+    stored = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    stored.chmod(0o644)  # git writes objects read-only, which stops Windows
+    stored.unlink()
+    with pytest.raises(ValueError, match="partial clone"):
+        branch_file_diff(repo, "feature/x", "main", "a.txt")
+
+
+@needs_git
 def test_unknown_or_unsafe_input_is_refused(repo: Path) -> None:
     assert not branch_contents(repo, "no/such", "main").available
     assert not branch_contents(repo, "--output=x", "main").available

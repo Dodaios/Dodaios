@@ -1,14 +1,18 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkspaceTerminal } from "./WorkspaceTerminal";
+import { ThreadTerminalDrawer } from "../agentic/threads/ThreadTerminalDrawer";
+import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { resetConnectBudgetForTests } from "@/lib/connectBudget";
 
 const terminal = vi.hoisted(() => ({ focus: vi.fn(), dispose: vi.fn(), fit: vi.fn() }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80; rows = 24; options = {};
-    open() {} loadAddon() {} write() {} onData() {} attachCustomKeyEventHandler() {} getSelection() { return ""; } paste() {} selectAll() {} clear() {}
-    focus = terminal.focus;
+    input = document.createElement("textarea");
+    open(host: HTMLElement) { host.append(this.input); }
+    loadAddon() {} write() {} onData() {} attachCustomKeyEventHandler() {} getSelection() { return ""; } paste() {} selectAll() {} clear() {}
+    focus() { terminal.focus(); this.input.focus(); }
     dispose = terminal.dispose;
   },
 }));
@@ -66,4 +70,27 @@ it("cancels a queued connection when its tab closes before the budget grants it"
   unmount();
   act(() => vi.runOnlyPendingTimers());
   expect(Socket.instances).toHaveLength(0);
+});
+
+it.each(["selected tab", "terminal padding", "empty tab strip"])("returns focus from the editor to the same shell on a click in the %s", (target) => {
+  useThreadTerminalsStore.setState({ folder: "/project", shells: [], active: {}, open: false });
+  useThreadTerminalsStore.getState().addShell();
+  useThreadTerminalsStore.getState().addShell();
+  render(<><input aria-label="Editor" /><ThreadTerminalDrawer onScreen /></>);
+  act(() => vi.runOnlyPendingTimers());
+  const shell = screen.getByRole("textbox", { name: "" });
+  screen.getByLabelText("Editor").focus();
+  if (target === "selected tab") {
+    const tab = screen.getByRole("button", { name: "Terminal 2" });
+    tab.focus();
+    fireEvent.click(tab);
+  } else {
+    fireEvent.click(target === "terminal padding" ? shell.parentElement! : screen.getByRole("tablist"));
+  }
+  expect(document.activeElement).toBe(shell);
+  expect(Socket.instances).toHaveLength(2);
+  for (const socket of Socket.instances) {
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(socket.send).not.toHaveBeenCalledWith(expect.stringContaining('"t":"i"'));
+  }
 });

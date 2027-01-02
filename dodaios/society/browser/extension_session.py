@@ -7,8 +7,9 @@ import contextvars
 import json
 import logging
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from .chrome import ChromeConnections
@@ -24,11 +25,27 @@ Use only element indexes from the latest observation. Unsupported: uploads, down
 JavaScript, other tabs, browser settings, credentials, account changes. There is no
 CAPTCHA solver: on human verification, uncertain login or an unconfirmed result, return
 {"done": ...} saying the person must take control."""
+_ELEMENT_CHANGED = (
+    "That step was not carried out: the element said or led to something else by then. "
+    "Decide anew from the next observation."
+)
+#: Refusals in a row after which the page will not hold still for the next try either.
+_MAX_CHANGED = 3
+_KEEPS_CHANGING = (
+    "The page kept changing the element before it could be pressed, so nothing was pressed. "
+    "The person can take control and press it in Chrome."
+)
 _FORMAT_REMINDER = (
     "Your reply contained no valid browser step. Reply with exactly one JSON object as "
     'described, for example {"action": {"wait": {}}} or {"done": "result"}, and no other text.'
 )
+#: An answer that took longer came from the person (as in ``live_runner``).
+_ANSWER_WAIT_S = 2.0
 _NO_PROPOSAL = "The model did not return a browser action; try again or choose another model"
+
+
+class _OutsideLimit(RuntimeError):
+    """The step would leave the websites this agent is limited to."""
 
 
 class ChromeSession:
@@ -41,8 +58,12 @@ class ChromeSession:
         connections: ChromeConnections,
         allowed_domains: list[str],
         workspace: Path,
+        agent_domains: Sequence[str] = (),
     ) -> None:
         self.agent_id, self.profile_id = agent_id, profile_id
+        # The extension opens every subdomain of the profile's sites; the
+        # agent's own limit may be narrower and is checked here.
+        self.agent_domains = list(agent_domains)
         self.connections, self.allowed_domains = connections, list(allowed_domains)
         self.workspace = workspace
         self.profile_binding: Any = None
@@ -72,6 +93,8 @@ class ChromeSession:
         }
         self._run_task: asyncio.Task | None = None
         self.action_uncertain = False
+        self.element_changed = False
+        self._changes = 0
         self._sequence = 0
         self._unsubscribe = connections.subscribe(profile_id, self._event)
 
@@ -110,11 +133,33 @@ class ChromeSession:
     async def _request(self, op: str, args: dict | None = None) -> dict:
         if self.closed:
             raise RuntimeError("Chrome session disconnected")
-        return await self.connections.request(
+        result = await self.connections.request(
             self.profile_id,
             op,
             {**(args or {}), "session_id": self.generation},
         )
+        if op in {"observe", "action"}:
+            self.element_changed = bool(result.get("changed"))
+        if op == "action":
+            self._changes = self._changes + 1 if self.element_changed else 0
+        return result
+
+    def _may_look_again(self) -> bool:
+        return self.element_changed and self._changes < _MAX_CHANGED
+
+    def _not_done(self) -> dict:
+        if self.element_changed:
+            return {"ok": False, "error": _KEEPS_CHANGING}
+        if self.action_uncertain:
+            return {
+                "ok": False,
+                "uncertain": True,
+                "error": (
+                    "The browser action may have completed. Check Chrome before a "
+                    "new request; do not retry this turn."
+                ),
+            }
+        return {"ok": False, "error": "Browser action was denied or not executed"}
 
     async def _preview(self) -> None:
         while not self.closed:
@@ -213,12 +258,13 @@ class ChromeSession:
             return {"ok": False, "error": "Release manual control before starting a browser task"}
         self.state["running"] = True
         self.action_uncertain = False
+        self._changes = 0
         self.publish(self.state)
         messages = [{"role": "system", "content": _PROMPT}]
         task = str(args.get("task", ""))[:20000]
         try:
             for steps in range(1, max(1, min(int(args.get("max_steps", 25)), 60)) + 1):
-                observation = await self._request("observe")
+                observation = await self._observe()
                 if observation.get("blocked"):
                     return {"ok": False, "error": "Sign in directly in Chrome, then resume control"}
                 url = str(observation.get("url", ""))
@@ -231,25 +277,12 @@ class ChromeSession:
                 prompt = messages + [
                     {
                         "role": "user",
-                        "content": json.dumps({"task": task, "observation": observation}),
+                        "content": self._shown(task, observation),
                     }
                 ]
-                answer = await self.rpc["llm"]({"messages": prompt, "schema": None})
-                if not answer.get("ok"):
+                raw, proposal = await self._next_step(prompt)
+                if raw is None:
                     return {"ok": False, "error": "The selected model is unavailable"}
-                raw = str(answer.get("text", "")).strip()
-                proposal = self._proposal(raw)
-                if proposal is None:
-                    # Models sometimes describe the page in prose; remind them once.
-                    reminder = [
-                        {"role": "assistant", "content": raw[:6000]},
-                        {"role": "user", "content": _FORMAT_REMINDER},
-                    ]
-                    answer = await self.rpc["llm"]({"messages": prompt + reminder, "schema": None})
-                    if not answer.get("ok"):
-                        return {"ok": False, "error": "The selected model is unavailable"}
-                    raw = str(answer.get("text", "")).strip()
-                    proposal = self._proposal(raw)
                 if proposal is None:
                     return {"ok": False, "error": _NO_PROPOSAL, "steps": steps, "urls": urls}
                 if isinstance(proposal.get("done"), str):
@@ -260,19 +293,28 @@ class ChromeSession:
                         "urls": urls,
                         "seconds": time.monotonic() - started,
                     }
-                action = proposal.get("action")
+                action = cast(dict, proposal.get("action"))
                 self._validate_action(action)
+                target = self._target(action, observation)
                 applied = False
+                asked_at = time.monotonic()
 
                 async def apply_action(
                     action: dict = action,
                     observation: dict = observation,
                     url: str = url,
+                    target: dict | None = target,
+                    asked_at: float = asked_at,
                 ) -> dict:
                     nonlocal applied
                     if applied or self.closed or self.state.get("manual"):
                         raise RuntimeError("Browser action expired")
                     applied = True
+                    waited = time.monotonic() - asked_at
+                    # The person answered a card: the page may have changed since.
+                    said = {"expected_label": target["label"], "waited_s": waited} if (
+                        target and waited > _ANSWER_WAIT_S
+                    ) else {}
                     try:
                         return await self._request(
                             "action",
@@ -281,6 +323,7 @@ class ChromeSession:
                                 "observation_id": observation.get("observation_id"),
                                 "expected_url": url,
                                 "expected_identity": observation.get("identity", ""),
+                                **said,
                             },
                         )
                     except BaseException:
@@ -288,19 +331,22 @@ class ChromeSession:
                         raise
 
                 result = await self.rpc["action"](
-                    {"action": action, "url": url, "apply": apply_action}
+                    {
+                        "action": action,
+                        "url": url,
+                        "target": target,
+                        "apply": apply_action,
+                    }
                 )
                 if not result.get("ok") or not applied:
-                    if self.action_uncertain:
-                        return {
-                            "ok": False,
-                            "uncertain": True,
-                            "error": (
-                                "The browser action may have completed. Check Chrome before a "
-                                "new request; do not retry this turn."
-                            ),
-                        }
-                    return {"ok": False, "error": "Browser action was denied or not executed"}
+                    if self._may_look_again():
+                        # Refused before anything reached the page: look again, decide anew.
+                        messages = messages[:1] + [
+                            {"role": "assistant", "content": raw[:6000]},
+                            {"role": "user", "content": _ELEMENT_CHANGED},
+                        ]
+                        continue
+                    return self._not_done()
                 self.publish({"kind": "step", "step": steps, "url": url})
                 # Keep context bounded; the next observation is authoritative.
                 messages = messages[:1] + [{"role": "assistant", "content": raw[:6000]}]
@@ -310,9 +356,73 @@ class ChromeSession:
                 "steps": steps,
                 "urls": urls,
             }
+        except _OutsideLimit as exc:  # The result tells the agent and the person.
+            return {"ok": False, "error": str(exc), "steps": steps, "urls": urls}
         finally:
             self.state["running"] = False
             self.publish(self.state)
+
+    async def _next_step(self, prompt: list[dict]) -> tuple[str | None, dict | None]:
+        """The model's reply and the step in it; no reply when the model is unavailable."""
+        answer = await self.rpc["llm"]({"messages": prompt, "schema": None})
+        if not answer.get("ok"):
+            return None, None
+        raw = str(answer.get("text", "")).strip()
+        proposal = self._proposal(raw)
+        if proposal is not None:
+            return raw, proposal
+        # Models sometimes describe the page in prose; remind them once.
+        reminder = [
+            {"role": "assistant", "content": raw[:6000]},
+            {"role": "user", "content": _FORMAT_REMINDER},
+        ]
+        answer = await self.rpc["llm"]({"messages": prompt + reminder, "schema": None})
+        if not answer.get("ok"):
+            return None, None
+        raw = str(answer.get("text", "")).strip()
+        return raw, self._proposal(raw)
+
+    async def _observe(self) -> dict:
+        observation = await self._request("observe")
+        self._check_limit(observation.get("url"))
+        return observation
+
+    def _check_limit(self, address: Any) -> None:
+        """Stop before a page outside the agent's own sites is read or opened."""
+        from .window_actions import navigation_allowed
+
+        url = str(address or "")
+        try:
+            allowed = navigation_allowed(url, self.agent_domains, manual=False)
+        except ValueError:  # A broken link ("http://[name]/"): no browser opens it.
+            return
+        if url.startswith(("http:", "https:")) and not allowed:
+            raise _OutsideLimit("This website is outside the agent's allowed sites")
+
+    @staticmethod
+    def _shown(task: str, observation: dict) -> str:
+        """The model's view of the page; ``boxes`` are read for the approval card only."""
+        seen = {key: value for key, value in observation.items() if key != "boxes"}
+        return json.dumps({"task": task, "observation": seen})
+
+    def _target(self, action: dict, observation: dict) -> dict[str, str] | None:
+        """What the action presses, in the form the commit gate reads (``commit_target``)."""
+        params = next(iter(action.values()))
+        self._check_limit(params.get("url"))
+        index = params.get("index")
+        boxes = observation.get("boxes") or []
+        for element in observation.get("elements") or []:
+            if isinstance(element, dict) and element.get("index") == index:
+                self._check_limit(element.get("href"))
+                box = element.get("box")
+                around = boxes[box] if type(box) is int and 0 <= box < len(boxes) else {}
+                keys = ("tag", "type", "role", "href", "label", "field")
+                return {
+                    **{key: str(element.get(key) or "") for key in keys},
+                    "context": "", "in_dialog": "",
+                    **{key: str(value or "") for key, value in around.items()},
+                }
+        return None
 
     @classmethod
     def _proposal(cls, raw: str) -> dict | None:
@@ -392,6 +502,9 @@ async def create_chrome_session(
     agent_id: str,
     allowed_domains: list[str],
     workspace: Path,
+    agent_domains: Sequence[str] = (),
 ) -> ChromeSession:
-    session = ChromeSession(agent_id, profile_id, connections, allowed_domains, workspace)
+    session = ChromeSession(
+        agent_id, profile_id, connections, allowed_domains, workspace, agent_domains
+    )
     return await session.initialize()

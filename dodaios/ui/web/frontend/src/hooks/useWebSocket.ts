@@ -767,6 +767,8 @@ export function useWebSocket(): void {
         // A clicked desktop notification: open the conversation at that message.
         if (env.event_name === "NotificationOpened") onNotificationOpened(env.payload);
 
+        if (env.event_name === "UiCommand") void import("@/lib/uiCommands").then((ui) => ui.runUiCommand(env.payload));
+
         if (env.event_name === "ToastNotification") {
           const p = env.payload as { kind?: string; message?: string };
           if (typeof p.message === "string") {

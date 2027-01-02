@@ -2,7 +2,7 @@
 
 Run as ``python tests/fakes/fake_acp_agent.py``. It speaks just enough ACP
 (``initialize``, ``session/new``, ``session/load``, ``session/prompt``) for
-the CLI runner's ACP path, the way Hermes and OpenClaw do, without a model.
+the CLI runner's ACP path, the way Devin does, without a model.
 
 Environment:
 
@@ -23,12 +23,6 @@ What a prompt does depends on its text:
 * contains ``ASK`` — a ``session/request_permission`` first; the answer's
   option id is echoed in the reply;
 * contains ``FAIL`` — the prompt request answers a JSON-RPC error;
-* contains ``NOTREADY`` — refuses the prompt as OpenClaw does while its
-  Gateway finishes its start (UNAVAILABLE "has not completed startup
-  inspection") ``FAKE_ACP_REFUSALS`` times (default 1, counted in
-  ``FAKE_ACP_REFUSALS_FILE``), then answers like any prompt;
-* contains ``STALEDB`` — always refuses it as a database that needs
-  ``openclaw doctor --fix`` (counted the same way);
 * contains ``HANG`` — answers, then keeps running after stdin closes (a
   runtime whose child holds the pipe);
 * contains ``SLOW`` — streams "working", then waits; a ``session/cancel``
@@ -56,7 +50,7 @@ prompt ends once a setting arrives while it runs. ``FAKE_ACP_ERRORS`` maps a
 method to the error code it answers with, and ``FAKE_ACP_HTTP_MCP`` announces
 HTTP tool servers.
 
-``session/load`` of an unknown id answers ``{}`` (Hermes' behaviour).
+``session/load`` of an unknown id answers ``{}``.
 """
 
 from __future__ import annotations
@@ -66,10 +60,8 @@ import os
 import sys
 import time
 import uuid
-from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 
 def _store_path() -> Path | None:
@@ -164,58 +156,6 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
                 _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
         return
-    if endpoint := os.environ.get("FAKE_ACP_GATEWAY"):
-        url = urlsplit(endpoint)
-        assert url.scheme == "http" and url.hostname == "127.0.0.1"
-        connection = HTTPConnection(url.hostname, url.port, timeout=5)
-        try:
-            connection.request(
-                "POST",
-                url.path + "/chat/completions",
-                body=json.dumps(
-                    {
-                        "model": "fake-model",
-                        "messages": [{"role": "user", "content": text}],
-                    }
-                ),
-                headers={
-                    "Authorization": "Bearer " + os.environ["FAKE_ACP_TOKEN"],
-                    "Content-Type": "application/json",
-                },
-            )
-            response = connection.getresponse()
-            if response.status < 400:
-                result = json.load(response)
-                _text(session_id, result["choices"][0]["message"]["content"])
-            else:
-                # Reproduce runtimes that retry for minutes or render an
-                # upstream failure as a normal, completed assistant response.
-                if os.environ.get("FAKE_ACP_RETRY_WAIT"):
-                    time.sleep(600)
-                _text(
-                    session_id, "custom rate-limited every one of 3 attempts; hermes fallback add"
-                )
-        finally:
-            connection.close()
-        _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
-    if "SILENT" in text:
-        # A runtime that swallowed a failed model call and ended with no answer.
-        _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
-    if "NOTREADY" in text or "STALEDB" in text:
-        counter = Path(os.environ.get("FAKE_ACP_REFUSALS_FILE", "refusals.txt"))
-        refused = int(counter.read_text(encoding="utf-8")) if counter.is_file() else 0
-        if "STALEDB" in text or refused < int(os.environ.get("FAKE_ACP_REFUSALS", "1")):
-            counter.write_text(str(refused + 1), encoding="utf-8")
-            message = (
-                "UNAVAILABLE: Agent main has not completed startup inspection and preparation"
-                if "NOTREADY" in text
-                else "UNAVAILABLE: OpenClaw agent database openclaw-agent.sqlite uses schema "
-                "version 24; stop active agents and run openclaw doctor --fix"
-            )
-            _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": message}})
-            return
     if "FAIL" in text:
         _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "model down"}})
         return

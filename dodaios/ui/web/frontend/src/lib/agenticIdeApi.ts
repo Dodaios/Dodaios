@@ -240,12 +240,11 @@ export interface TerminalState {
   folder?: string;
   /** That worktree's branch, shown in the pane header. */
   branch?: string;
-  /**
-   * Set only for a pane whose agent runs on a connected computer (a VPS or a
-   * local VM, see Computers): that computer's id and the folder there.
-   */
+  /** Set only for a pane on a connected computer (see Computers): its id and the folder there. */
   computer_id?: string;
   remote_folder?: string;
+  /** The CLI's own voice mode, or null when it has none. */
+  cli_voice?: import("./cliVoiceApi").CliVoice | null;
   /** Can a fork of this pane copy its chat? False: the fork starts a fresh chat. */
   can_fork?: boolean;
   /**

@@ -88,7 +88,7 @@ export function visualUrl(slug: string, path: string): string {
 
 /**
  * The ARTIFACT PAGE url of an HTML deliverable: served with scripts allowed
- * and every network path shut (`ARTIFACT_PAGE_CSP`, outputs_routes.py). The
+ * and every load from the network shut (`ARTIFACT_PAGE_CSP`, artifact_view.py). The
  * stage frames it with `sandbox="allow-scripts"` and no same-origin, so the
  * page's own JavaScript runs — a dashboard filters, a chart draws — inside an
  * opaque origin that cannot reach the app. Non-HTML files keep `visualUrl`.

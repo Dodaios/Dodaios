@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import sys
 import textwrap
 import time
@@ -48,6 +49,19 @@ def test_the_copy_forks_the_conversation_keeps_nothing_and_asks_before_every_too
     assert "--no-session-persistence" in fresh
 
 
+def test_the_copy_refuses_the_tools_claude_code_runs_without_asking():
+    """Reads, and what the person's own rules allow, never reach ``can_use_tool``."""
+    argv = ["claude", "--print", "--settings", '{"ultracode": true}', "--model", "m"]
+    aside._as_copy(argv, has_conversation=False)
+    assert argv.count("--settings") == 1 and argv[argv.index("--model") + 1] == "m"
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    assert settings["ultracode"] is True and settings["disableAllHooks"] is False
+    (hook,) = settings["hooks"]["PreToolUse"]
+    ran = subprocess.run(hook["hooks"][0]["command"], shell=True, check=False)  # noqa: S602
+    # Claude Code blocks the call when a PreToolUse hook exits with 2.
+    assert hook["matcher"] == "*" and ran.returncode == 2
+
+
 def test_a_claude_code_thread_lists_btw_first(monkeypatch, tmp_path):
     monkeypatch.setattr(
         typeahead,
@@ -57,7 +71,9 @@ def test_a_claude_code_thread_lists_btw_first(monkeypatch, tmp_path):
         ],
     )
     rows = typeahead.suggest(runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent")
-    assert [row["value"] for row in rows["items"]] == ["btw", "handover", "compact"]
+    assert [row["value"] for row in rows["items"]] == [
+        "btw", "handover", "compact", "effort ultracode"
+    ]
     lead = typeahead.suggest(runner="claude-cli", cwd=tmp_path, trigger="/", surface="society")
     assert "btw" not in [row["value"] for row in lead["items"]]
     assert "handover" not in [row["value"] for row in lead["items"]]

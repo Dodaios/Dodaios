@@ -38,6 +38,7 @@ from typing import Any, Final
 
 from dodaios.missions.events import MISSION_LANGUAGES
 from dodaios.missions.ids import uuid7_str
+from dodaios.safety.bypass import ASKS_FIRST_KEY, handed_on
 
 from .capabilities import CapabilityRow
 from .events import USER_ACTOR, MsgType, QuestState, SocietyEnvelope, Tier, now_ms
@@ -476,6 +477,9 @@ class Quests:
         busy = {a.agent_id: self._runtime.scheduler.active_runs(a.agent_id) for a in agents}
         choice = choose_taker(quest.text, agents, self._runtime.catalog(), busy=busy)
         agent_id = choice.agent_id
+        # A quest posted by a run that asks keeps asking, also when it is routed again.
+        mark = quest.routing.get(ASKS_FIRST_KEY)
+        order = {ASKS_FIRST_KEY: mark} if mark else handed_on()
         if choice.forge is not None:
             spec = dict(choice.forge)
             skip = ("name", "title", "description", "tier", "reason")
@@ -493,7 +497,8 @@ class Quests:
             if created:
                 log.info("society quests: forged %s for quest %s", record.name, quest_id)
         if agent_id is None:
-            await self._set(quest, state=QuestState.OPEN, routing_json=json.dumps(choice.to_dict()))
+            routing = json.dumps({**choice.to_dict(), **order})
+            await self._set(quest, state=QuestState.OPEN, routing_json=routing)
             fresh = await self.get(quest_id)
             assert fresh is not None
             return fresh
@@ -501,6 +506,7 @@ class Quests:
             "text": quest.text,
             "quest_id": quest_id,
             "title": quest.title,
+            **order,
         }
         if lang in MISSION_LANGUAGES:
             payload["lang"] = lang
@@ -511,7 +517,7 @@ class Quests:
             run_id="",
             result_json="{}",
             done_ms=None,
-            routing_json=json.dumps({**choice.to_dict(), "agent_id": agent_id}),
+            routing_json=json.dumps({**choice.to_dict(), "agent_id": agent_id, **order}),
         )
         env = await self._runtime.store.append_and_publish(
             SocietyEnvelope(

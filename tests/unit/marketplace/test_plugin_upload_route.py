@@ -89,7 +89,7 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> list:
     saved: list = []
     monkeypatch.setattr(
         "dodaios.marketplace.community_install.install_plugin_spec",
-        lambda spec: saved.append(spec),
+        lambda spec, _store=None: saved.append(spec),
     )
     monkeypatch.setattr(routes, "_refresh_plugin_in_live_registry", lambda plugin_id: None)
     return saved

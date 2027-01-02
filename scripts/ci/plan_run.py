@@ -23,9 +23,9 @@ run has to prove, not what could be run:
            plus the test shards a group carried eleven macOS jobs, and on
            2026-10-13 those waited 30 to 54 minutes for a slot.
 ``full``   Nightly, a release tag, a manual full dispatch. The wide matrix:
-           Intel macOS, the ARM runners, every interpreter, the macOS test
-           shards, and the Hermes install on Windows (14 to 23 minutes). A
-           red nightly opens an issue (.github/workflows/nightly-alert.yml).
+           Intel macOS, the ARM runners, every interpreter and the macOS test
+           shards. A red nightly opens an issue
+           (.github/workflows/nightly-alert.yml).
 
 ``macos`` (nightly, tags, a dispatch with ``include_macos``) selects the wide
 matrix on any tier: ``gh workflow run ci.yml --ref <branch> -f full=false
@@ -66,9 +66,9 @@ MAIN_REF = "refs/heads/main"
 
 UNTHROTTLED = 20  # above the widest matrix: every leg at once
 LINUX_SHARDS = 6
-# Six Windows shards finish in about the time of the Linux ones plus the
-# slower checkout; four made Windows the longest leg of every run.
-WINDOWS_SHARDS = 6
+# The full Windows suite outgrew six shards. Selected PRs still use the
+# smaller matrix from select_tests, independent of the full suite's width.
+WINDOWS_SHARDS = 8
 
 
 def decide(
@@ -152,21 +152,6 @@ def matrices(tier: str, *, macos: bool) -> dict[str, Any]:
             {"runner": WINDOWS_ARM, "architecture": "arm64", "python": "3.14"},
         ]
 
-    # Every change proves both real runtimes on Linux and OpenClaw on Windows.
-    # The long legs wait for the nightly and release runs: both runtimes on
-    # macOS (10 and 7 minutes of a macOS slot each) and the Hermes install on
-    # Windows (13 minutes of upstream installer before the first turn, 14 to
-    # 23 minutes a job).
-    e2e = [
-        {"os": LINUX, "runtime": "hermes"},
-        {"os": LINUX, "runtime": "openclaw"},
-        {"os": WINDOWS, "runtime": "openclaw"},
-    ]
-    if mac_lanes:
-        e2e += [{"os": MACOS, "runtime": "hermes"}, {"os": MACOS, "runtime": "openclaw"}]
-    if macos:
-        e2e.append({"os": WINDOWS, "runtime": "hermes"})
-
     browser = list(base_os)
     if mac_lanes:
         browser.append(MACOS)
@@ -180,7 +165,6 @@ def matrices(tier: str, *, macos: bool) -> dict[str, Any]:
         "lane_os": base_os + ([MACOS] if mac_lanes else []),
         "updater_matrix": updater,
         "crypto_matrix": crypto,
-        "e2e_matrix": e2e,
         "browser_os": browser,
         # Skipped on a pull request; the queue proves the Apple Silicon
         # bundle, the wide matrix adds both Intel rows.

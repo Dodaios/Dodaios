@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, model_lists
+from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import CatalogCache, catalog_key
 from dodaios.agent_chat.effort import (
@@ -170,6 +170,33 @@ def _codex_title_hooks(
     return _native, _record
 
 
+def _codex_sandbox_args(mode: str) -> list[str]:
+    """The sandbox of a thread below Full access, named on every command line.
+
+    Left out, Codex takes it from the person's config, the file of a trusted
+    project or the folder's trust, and a thread in Plan could write. It goes
+    through ``-c sandbox_mode`` because ``exec resume`` and ``exec review``
+    have no ``-s``.
+    """
+    if mode == "full-access":
+        return []
+    if mode in ("approve-for-me", "auto", "sandbox-only"):
+        # Auto promises that other folders and the network are blocked, also when
+        # the person's own config opens them for the terminal.
+        limits = [
+            'sandbox_mode="workspace-write"',
+            "sandbox_workspace_write.network_access=false",
+            "sandbox_workspace_write.writable_roots=[]",
+        ]
+    else:
+        limits = ['sandbox_mode="read-only"']
+    if mode == "approve-for-me":
+        limits += ['approvals_reviewer="auto_review"', 'approval_policy="on-request"']
+    elif mode != "auto":  # there Codex's own setting says who reviews, its reviewer by default
+        limits.append('approval_policy="never"')  # no reviewer lets a command out
+    return [part for limit in limits for part in ("-c", limit)]
+
+
 def plan_codex(
     *,
     prompt: str,
@@ -180,12 +207,13 @@ def plan_codex(
     resume: str | None,
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
-    mode = normalize_permission("codex-cli", permission_mode)
+    mode = normalize_permission("codex-cli", permission_mode, source="codex-cli")
     review = _parse_codex_review(prompt) if identity is None else None
     if review is not None:
         review_flags, review_prompt = review
         base = _rc.codex_argv_prefix()
         argv = [*base, "exec", "review", "--json", "--skip-git-repo-check"]
+        argv += _codex_sandbox_args(mode)
         if model:
             effort = codex_effort(model, effort)
         if effort:
@@ -222,7 +250,7 @@ def plan_codex(
     argv += ["--skip-git-repo-check"]
     # Jarvis' own tools over streamable-HTTP MCP, mounted for this run only —
     # the person's ~/.codex/config.toml is never touched.
-    argv += dodaios_harness.codex_config_args(identity.session_id if identity else None)
+    argv += dodaios_harness.codex_config_args(app_tools.session_for(identity))
     if identity is not None:
         argv += codex_identity_args()
     # The TUI's presets, spelled out for ``exec`` (codex 0.149): Read only /
@@ -230,8 +258,7 @@ def plan_codex(
     # me" — Codex's own reviewer model decides what would have asked you,
     # the one ask-stance a headless run has. ``exec`` never prompts on
     # stdin; the sandbox decides what may happen. Plan is the read-only
-    # sandbox plus an instruction to plan instead of act. The sandbox goes
-    # through ``-c sandbox_mode`` because ``exec resume`` has no ``-s``.
+    # sandbox plus an instruction to plan instead of act.
     society_seat = identity is not None and identity.session_id.startswith("society:")
     if society_seat:
         # The headless CLI cannot relay native approval prompts into Jarvis.
@@ -251,18 +278,8 @@ def plan_codex(
             argv += ["--disable", feature]
     elif mode == "full-access":
         argv += ["--dangerously-bypass-approvals-and-sandbox"]
-    elif mode == "approve-for-me":
-        argv += [
-            "-c",
-            'sandbox_mode="workspace-write"',
-            "-c",
-            'approvals_reviewer="auto_review"',
-            "-c",
-            'approval_policy="on-request"',
-        ]
     else:
-        sandbox = "workspace-write" if mode == "auto" else "read-only"
-        argv += ["-c", f'sandbox_mode="{sandbox}"']
+        argv += _codex_sandbox_args(mode)
     if model:
         effort = codex_effort(model, effort)
     if effort:

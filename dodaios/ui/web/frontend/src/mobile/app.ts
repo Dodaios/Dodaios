@@ -995,6 +995,13 @@ export class PhoneApp {
     if (!window.confirm(t("unpair_confirm"))) return;
     let revoked = true;
     try {
+      // Here too: a computer that cannot be reached keeps sending to a live subscription.
+      const pushes = await this.options.registration?.pushManager?.getSubscription();
+      await pushes?.unsubscribe();
+    } catch {
+      /* no push support here: nothing was subscribed */
+    }
+    try {
       await this.options.api.unpair();
     } catch {
       // Local sign-out still happens, but the phone must not claim the

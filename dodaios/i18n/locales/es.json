@@ -128,11 +128,6 @@
         "Un momento, echo un vistazo.",
         "Dame un momento para reunir los datos."
       ],
-      "multi_spawn_ack": [
-        "Vale, hago {n} cosas en paralelo.",
-        "Me pongo con las {n} tareas a la vez.",
-        "{n} cosas en paralelo — voy."
-      ],
       "open_app_ack": [
         "Vale, abro {app}.",
         "Un segundo, lanzo {app}.",
@@ -159,16 +154,6 @@
         "Vale, lo apunto.",
         "Entendido, lo recordaré.",
         "Me lo apunto."
-      ],
-      "verify_ack": [
-        "Vale, lo compruebo.",
-        "Un momento, lo pruebo.",
-        "Déjame verificarlo."
-      ],
-      "server_ack": [
-        "Vale, inicio el servidor.",
-        "Un momento, arranco el servidor.",
-        "Levanto el servidor."
       ],
       "set_config_ack": [
         "Vale, lo cambio.",
@@ -578,12 +563,6 @@
     }
   },
   "ui": {
-    "desktop": {
-      "conductor_news_phrases": {
-        "failing": "El trabajo programado {name} está fallando.",
-        "recovered": "El trabajo programado {name} vuelve a funcionar."
-      }
-    },
     "bar": {
       "mic_mute": "Silenciar micrófono",
       "mic_unmute": "Activar micrófono",
@@ -614,6 +593,9 @@
     "needs_you_body": "Abre la conversación para responder.",
     "approval_title": "{agent} espera tu aprobación",
     "approval_body": "Permite o rechaza en la app.",
+    "parked_done": "Permitido y hecho: {summary}",
+    "parked_not_run": "Permitido, pero no se ejecutó: {summary} ({error})",
+    "parked_browser": "Tu sí vuelve a iniciar esta tarea del navegador:",
     "finished_title": "{agent} ha terminado",
     "finished_body": "El resultado está en su conversación.",
     "telegram_approval": "{agent} quiere ejecutar {tool}: {summary}",
@@ -633,7 +615,9 @@
     "telegram_wants_plan": "{agent} quiere empezar con su plan.",
     "telegram_wants_tool": "{agent} quiere usar {tool}.",
     "telegram_why": "Por qué: {why}",
+    "telegram_in_bypass": "Terminal en Bypass, lo hace sin preguntar: {terminal}",
     "telegram_folder": "Carpeta: {folder}",
+    "telegram_options": "También define: {options}",
     "telegram_file": "Archivo: {path}",
     "telegram_lines": "{added} líneas añadidas, {removed} quitadas",
     "telegram_more_lines": "… {count} líneas más en la app",
@@ -642,6 +626,7 @@
     "telegram_settled_allowed": "Permitido en la app.",
     "telegram_settled_denied": "Rechazado en la app.",
     "call_ring_title": "{agent} llama por una decisión urgente",
+    "call_action_cut": "{action} … y más, que solo muestra la app",
     "call_opening_approval": "{agent} necesita una decisión tuya: {summary}. Di sí para permitirlo, no para rechazarlo o luego para dejarlo abierto.",
     "call_opening_question": "{agent} tiene una pregunta que no puede esperar: {summary}. La respuesta recomendada es {answer}. Di sí para aceptarla o luego para dejarlo abierto.",
     "call_opening_notice": "{agent} te necesita para algo urgente: {summary}. Abre la app para responder.",
@@ -743,6 +728,9 @@
       "pull_opened": "Se abrió el pull request #{number}.",
       "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
       "pull_held": "Fusión automática desactivada en el pull request abierto, para que nada se fusione sin verlo.",
+      "pull_moved": "El pull request tiene commits que no has aprobado. Espera tu aprobación.",
+      "pull_left": "El pull request #{number} se abrió durante esta ejecución. Dodaios lo deja como está y no lo retiene.",
+      "pull_other": "El pull request #{number} también contiene commits de esta ejecución. Su fusión automática está ahora desactivada, para que nada se fusione sin verlo.",
       "ci_failed": "Fallaron comprobaciones del pull request ({checks}); de vuelta al agente.",
       "merge_refused": "No fusionado: {reason}",
       "merged": "Fusionado tal como se construyó.",
@@ -756,15 +744,32 @@
       "declined": "El agente no cambió nada y explicó por qué: {reason}",
       "declined_silent": "El agente no cambió nada y no dio ningún motivo."
     },
+    "unmerged": {
+      "unread": "No se pudieron leer los archivos de sus nuevos commits.",
+      "untested": "Aquí no se ejecuta ninguna CI y en este equipo no pasó ninguna prueba para este commit. Mira el cambio y apruébalo.",
+      "unchecked": "El proyecto tiene el archivo de un servicio de CI, pero no ha empezado ninguna comprobación. Mira el cambio y apruébalo.",
+      "protected": "Toca archivos que Dodaios nunca entrega: {files}",
+      "not_shown": "La rama tiene commits que no están en el cambio que se muestra aquí."
+    },
     "choice": {
       "sealed": "Iniciada porque la aprobaste.",
+      "lot": "Sorteada entre las {n} propuestas que pueden empezar por sí solas ahora mismo: uno de cada cinco inicios se sortea, para que ningún tipo de trabajo quede olvidado para siempre.",
+      "goal_level": "Elegida porque cuenta para el objetivo abierto de alcanzar el nivel {level}.",
+      "goal_source": "Elegida porque cuenta para el objetivo abierto de mejores propuestas de la fuente «{source}».",
+      "goal_nudges": "Elegida porque cuenta para el objetivo abierto de necesitar menos órdenes de seguimiento.",
       "only": "Elegida porque es la única propuesta que puede empezar por sí sola ahora mismo.",
       "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
-      "fewest": "Elegida porque aquí se han completado menos ejecuciones de este tipo. Hasta ahora: {n}.",
-      "uncertain": "Elegida porque el resultado de este tipo de trabajo es el más incierto aquí: {clean} de {n} ejecuciones fusionadas sin cambios.",
-      "unmastered": "Elegida porque cualquier otro tipo de trabajo que podría empezar ya está dominado aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
-      "mastered": "Elegida aunque este tipo de trabajo ya está dominado aquí ({clean} de las últimas {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
-      "order": "Elegida en el orden habitual: de cada tipo de trabajo que podría empezar se sabe lo mismo aquí. Ejecuciones terminadas de cada uno: {n}."
+      "fewest": "Elegida porque aquí han terminado menos ejecuciones de este tipo que de cualquier otro tipo de trabajo que puede empezar por sí solo ahora mismo. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
+      "losing": "Elegida porque este tipo de trabajo está perdiendo terreno aquí: estaba dominado antes de una de sus últimas {n} ejecuciones y ya no lo está; {clean} de esas {n} se fusionaron sin cambios.",
+      "learning": "Elegida porque, de los tipos de trabajo que aún se están aprendiendo y pueden empezar por sí solos ahora mismo, el historial de este es el que más se mueve: entre sus ejecuciones más recientes, {recent} de {n} fusionadas sin cambios, frente a {before} de {n} entre las anteriores.",
+      "learning_fewest": "Elegida porque, de los tipos de trabajo que aún se están aprendiendo y pueden empezar por sí solos ahora mismo, este tiene menos ejecuciones terminadas ({runs}), así que su historial es el que menos dice todavía: entre sus ejecuciones más recientes, {recent} de {n} fusionadas sin cambios, frente a {before} de {n} entre las anteriores.",
+      "learning_waited": "Elegida porque, de los tipos de trabajo que aún se están aprendiendo y pueden empezar por sí solos ahora mismo, este es el que más tiempo lleva esperando desde que terminó una de sus ejecuciones: entre sus ejecuciones más recientes, {recent} de {n} fusionadas sin cambios, frente a {before} de {n} entre las anteriores.",
+      "learning_only": "Elegida porque es el único tipo de trabajo que aún se está aprendiendo y puede empezar por sí solo ahora mismo; cualquier otro tipo que puede hacerlo está dominado, o su historial se mueve demasiado poco para aprender de él: entre sus ejecuciones más recientes, {recent} de {n} fusionadas sin cambios, frente a {before} de {n} entre las anteriores.",
+      "learning_weighed": "Elegida porque, de los tipos de trabajo que aún se están aprendiendo y pueden empezar por sí solos ahora mismo, este queda primero al sopesar juntos su progreso de aprendizaje, su número de ejecuciones terminadas y cuánto ha esperado: entre sus ejecuciones más recientes, {recent} de {n} fusionadas sin cambios, frente a {before} de {n} entre las anteriores.",
+      "due": "Elegida para volver a mirar un trabajo dominado: {clean} de sus últimas {n} ejecuciones fusionadas sin cambios, y ninguna ha terminado desde hace {days} días. Una habilidad abandonada puede perderse.",
+      "mastered": "Elegida porque este tipo de trabajo está dominado aquí ({clean} de sus últimas {n} ejecuciones fusionadas sin cambios) y cualquier otro tipo que puede empezar por sí solo ahora mismo también está dominado, o su historial se mueve demasiado poco para aprender de él.",
+      "flat": "Elegida aunque el historial de este tipo de trabajo se mueve aquí demasiado poco para aprender de él ({clean} de {n} ejecuciones fusionadas sin cambios): lo mismo vale para el historial de cualquier otro tipo que puede empezar por sí solo ahora mismo.",
+      "order": "Elegida en el orden habitual, por proyecto, por fuente y la más antigua primero: según el historial, otra propuesta que puede empezar por sí sola ahora mismo está tan arriba como esta. Ejecuciones de este tipo terminadas hasta ahora: {n}."
     },
     "status": {
       "paused": "En pausa: no empieza nada nuevo.",

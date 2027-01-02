@@ -101,6 +101,9 @@ class _Flow:
     url: str | None = None
     #: True once the CLI asked for a code — the UI shows the input then.
     code_expected: bool = False
+    #: The command shows its own code and ends by itself once the login is
+    #: stored: it is never asked for a code, and never stopped early.
+    self_contained: bool = False
     message: str = ""
     tail: str = ""
     #: A pasted long-lived token was handed over: no more output is shown.
@@ -111,6 +114,8 @@ class _Flow:
     stop: threading.Event = field(default_factory=threading.Event)
     _raw: str = ""
     initial_devin_identity: tuple[str, str] | None = None
+    #: Matches the code the person pasted, for hiding what the CLI repeats of it.
+    _code: re.Pattern[str] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         with self.lock:
@@ -269,6 +274,8 @@ def _ingest(flow: _Flow, data: str) -> None:
     with flow.lock:
         flow._raw = (flow._raw + data)[-_SCAN_CHARS:]
         cleaned = _strip(flow._raw)
+        if flow._code is not None:
+            cleaned = flow._code.sub("[code]", cleaned)
         # Only complete links are published. A sign-in link can replace an
         # earlier documentation fallback, but never another sign-in link.
         candidate = _scan_for_url(cleaned)
@@ -277,7 +284,7 @@ def _ingest(flow: _Flow, data: str) -> None:
             or (_AUTH_URL_HINT.search(candidate) and not _AUTH_URL_HINT.search(flow.url))
         ):
             flow.url = candidate
-        if not flow.code_expected and _CODE_PROMPT_RE.search(cleaned):
+        if not flow.code_expected and not flow.self_contained and _CODE_PROMPT_RE.search(cleaned):
             flow.code_expected = True
         if flow.status == "starting" and (flow.url or flow.code_expected):
             flow.status = "awaiting_input"
@@ -316,7 +323,7 @@ def _reader(flow: _Flow) -> None:
         # An old CLI's first-run TUI never exits after a successful login, and
         # codex signs in via a browser redirect with no code at all — so the
         # directory, not the process, is what says "done".
-        if now - last_verify >= _VERIFY_EVERY_S:
+        if not flow.self_contained and now - last_verify >= _VERIFY_EVERY_S:
             last_verify = now
             if _connected_for_flow(flow):
                 _finish(flow, "success", "Signed in.")
@@ -356,6 +363,7 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     command / unusable directory) and :class:`GuidedLoginUnavailable` (no PTY
     capability on this host) — each a distinct, actionable answer.
     """
+    from dodaios import single_logins
     from dodaios.core.process_tree import make_process_tree
     from dodaios.terminal.backend import make_pty_backend
 

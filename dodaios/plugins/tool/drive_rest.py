@@ -447,6 +447,9 @@ class DriveRestTool:
             return "monitor"
         return "ask"  # share_file / delete_file / unknown
 
+    def read_only_for_args(self, args: dict[str, Any]) -> bool:
+        return self.risk_tier_for_args(args) == "safe"  # only its reads are
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = (args.get("action") or "list_files").strip()
         if action not in ("list_files", "get_file", "read_file"):

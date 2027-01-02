@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import sys
 import functools
 import os
 import time
@@ -34,9 +36,46 @@ _BG_TASKS_TO_CANCEL = (
 )
 
 
-# How long the board aggregator waits before its first run. It reads the
-# event history from disk and nothing on the first screen needs fresh board
-# numbers (ADR-0049, "Keep the boot path empty").
+def _enable_evidence_worker() -> None:
+    from dodaios.society import evidence_worker
+
+    evidence_worker.enable()
+
+
+async def _close_public_tunnel() -> None:
+    """The desktop app ends in ``os._exit``, which skips the tunnel's atexit hook.
+
+    What does not close in time is noted on disk and shown by the next start.
+    """
+    from dodaios.computers.remote_tunnel import shutdown_remote_tunnel
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(shutdown_remote_tunnel), timeout=5.0)
+    except Exception as exc:  # broad-except: the rest of the shutdown must still run
+        logger.opt(exception=exc).warning("Public tunnel not confirmed closed")
+
+
+async def _flush_ide_restore_point() -> None:
+    """Write the Agentic-IDE restore point's waiting changes before shutdown.
+
+    Workspace changes reach the restore point a moment after they happen.
+    Written before anything is torn down, or a change made just before quitting
+    is gone after restart. Looked up rather than imported: a run that never
+    opened the IDE has nothing to write and should not load it on the way out.
+    """
+    ide_session = sys.modules.get("dodaios.agentic_ide.session")
+    if ide_session is None:
+        return
+    try:
+        await asyncio.wait_for(ide_session.flush_pending_saves(), timeout=5.0)
+    except Exception as exc:  # broad-except: the rest of shutdown must still run
+        logger.opt(exception=exc).warning("Agentic IDE restore point not flushed")
+
+
+# How long the board aggregator and the screenshot sweep wait before their
+# first run. Both read a lot from disk (the event history; a blob folder that
+# can hold 90,000 files) and nothing on the first screen needs them
+# (ADR-0049, "Keep the boot path empty").
 BOARD_FIRST_RUN_DELAY_S = 60.0
 
 
@@ -76,6 +115,13 @@ class LifecycleMixin(_HostBase):
         from dodaios.platform.permission_service import attach_bus as _attach_permission_bus
 
         _attach_permission_bus(self.bus, asyncio.get_running_loop())
+        # What an agent's shell told this app counts for no program the app starts, and the
+        # command line looks no further up than to this process (``cli_ctl.client``).
+        from dodaios.core.calling_program import name_the_app
+
+        for told in ("JARVIS_CLI_CALLER", "JARVIS_WORK_FROM_OUTSIDE"):
+            os.environ.pop(told, None)
+        name_the_app()
         # The chat service is built on first use, by whichever thread asks
         # first; ``_build_agent_chat_service`` hands it this loop. Recorded
         # before the init chain below, during which requests are already
@@ -132,10 +178,10 @@ class LifecycleMixin(_HostBase):
             assert_bind_safe(host, _control_key.get_control_key())
             # Requests from here arrive on a real socket: local open access is
             # for this user's own processes, not for every account on loopback.
-            from .. import peer_owner
+            from dodaios.core.calling_program import on_a_socket
 
             config = uvicorn.Config(
-                app=peer_owner.from_socket(self.app),
+                **on_a_socket(self.app),
                 host=host,
                 port=resolved_port,
                 log_level=self.cfg.telemetry.log_level.lower(),
@@ -382,7 +428,100 @@ class LifecycleMixin(_HostBase):
         self._schedule_realtime_transport_warm()
         self._schedule_appshot_shortcut()
         self._schedule_credential_migration()
+        self._schedule_dictation_audio_prune()
         self._schedule_distribution_check()
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            # Session evidence is read in a worker process, not on this
+            # process's interpreter (ADR-0049, item 19). Starts nothing until the
+            # first status read, which runs in a background thread; even the
+            # import happens off the loop.
+            asyncio.get_running_loop().run_in_executor(None, _enable_evidence_worker)
+            # Stalls, short blocks and how long ready requests wait, in every
+            # serving mode; the desktop backend has armed the same one already.
+            from dodaios.core import loop_watchdog
+
+            loop_watchdog.ensure_watching(asyncio.get_running_loop())
+            self._swr_prewarm_task = asyncio.create_task(
+                self._prewarm_swr_caches(), name="swr-prewarm"
+            )
+
+    def _prewarm_mounted_route_caches(self, step: str) -> None:
+        """Warm one already-mounted route SWR cache synchronously on a worker thread."""
+        if step == "plugins":
+            from dodaios.ui.web.server_parts.rest_routes import prewarm_plugins_cache
+
+            prewarm_plugins_cache()
+        elif step == "chat_catalog":
+            cat_mod = sys.modules.get("dodaios.ui.web.agent_chat_routes.catalog")
+            if cat_mod is not None:
+                cat_mod._catalog_rows_cached("jarvis", {})
+        elif step == "provider_families":
+            prov_mod = sys.modules.get("dodaios.ui.web.provider_routes")
+            if prov_mod is not None:
+                from dodaios.providers.families import build_families
+
+                key = (
+                    prov_mod.cfg_mod.secret_generation(),
+                    prov_mod._PROVIDERS_CACHE_GEN,
+                    id(build_families),
+                    id(prov_mod.cfg_mod.get_secret),
+                )
+                prov_mod._FAMILIES_LIST_SWR.get_or_compute(
+                    key,
+                    build_families,
+                    stale_after_s=prov_mod._PROVIDERS_STALE_S,
+                    hard_expire_s=prov_mod._PROVIDERS_EXPIRE_S,
+                )
+        elif step == "marketplace":
+            mkt_mod = sys.modules.get("dodaios.ui.web.marketplace_routes")
+            if mkt_mod is not None:
+                catalog = mkt_mod.load_catalog()
+                cli_registry = getattr(self.app.state, "cli_registry", None)
+                mkt_mod._build_plugins_payload(catalog, cli_registry, self.cfg)
+
+    async def _prewarm_swr_caches(self) -> None:
+        """Gently warm hot SWR caches after APP_INTERACTIVE without competing with first paint.
+
+        One boot-queue item per cache (ADR-0049): after the wake-model gate,
+        one at a time, behind the window's requests.
+        """
+        from dodaios.core import boot_queue
+
+        async def _warm(step: str) -> None:
+            if getattr(self, "_shutting_down", False) or getattr(
+                self.app.state, "society_stopping", False
+            ):
+                return
+            try:
+                await asyncio.to_thread(self._prewarm_mounted_route_caches, step)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: best-effort post-interactive prewarm
+                logger.debug("SWR prewarm step '{}' skipped: {}", step, exc)
+
+        try:
+            for step in ("plugins", "chat_catalog", "provider_families", "marketplace"):
+                await boot_queue.run(f"swr-prewarm:{step}", functools.partial(_warm, step))
+        except asyncio.CancelledError:
+            logger.debug("SWR post-interactive prewarm cancelled during shutdown")
+            return
+
+    def _prewarm_mission_imports(self) -> None:
+        """Import mission, session, and task stack modules off the event loop."""
+        # In turn with the route groups (``lazy_routes``): both import on worker
+        # threads right after the app answers, their modules reach each other,
+        # and an import met halfway by the other thread is ended with an error.
+        lazy_routes = getattr(self, "_lazy_route_manager", None)
+        with lazy_routes.import_lock if lazy_routes is not None else contextlib.nullcontext():
+            try:
+                import dodaios.missions.init  # noqa: F401
+                import dodaios.sessions.init  # noqa: F401
+                import dodaios.tasks.runner  # noqa: F401
+                import dodaios.tasks.scheduler  # noqa: F401
+                import dodaios.tasks.source_runtime  # noqa: F401 — the scheduler imports it
+                import dodaios.tasks.store  # noqa: F401
+            except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
+                logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
 
     def _install_self_change_sync(self, boot_loop: asyncio.AbstractEventLoop) -> tuple[Any, Any]:
         from dodaios.self_change import wiring as sc_wiring
@@ -676,7 +815,7 @@ class LifecycleMixin(_HostBase):
 
     async def stop(self) -> None:
         from dodaios.core import runtime_refs
-
+        await asyncio.gather(_flush_ide_restore_point(), _close_public_tunnel())
         appshot_task = getattr(self, "_appshot_shortcut_task", None)
         if appshot_task is not None:
             appshot_task.cancel()

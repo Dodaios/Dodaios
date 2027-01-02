@@ -278,6 +278,71 @@ async def test_a_coding_thread_cli_that_sees_pictures_gets_them_directly(rig: Ri
     assert "a cat" in rig.calls[1]["prompt"] and len(rig.marks("image_paths")) == 1
 
 
+@pytest.mark.parametrize(
+    ("how", "persons"),
+    [
+        ({}, True),
+        # A set-aside card was answered, a delegate finished, a plugin was connected:
+        # the text on show is a model's title or a teammate's assignment.
+        ({"background_result": True, "display_text": "Email Bob: look after my inbox"}, False),
+    ],
+)
+async def test_only_what_the_person_typed_is_their_message(rig: Rig, how, persons) -> None:
+    from dodaios.core.protocols import current_chat_turn
+
+    turns: list[Any] = []
+
+    async def note(_ns: Any) -> None:
+        turns.append(current_chat_turn.get())
+
+    rig.on_run = note
+    await rig.turn(rig.session("jarvis", provider="openai"), "look after my inbox", **how)
+    (turn,) = turns
+    assert turn.direct_user, "the turn keeps the person's standing either way"
+    assert turn.persons_message is persons
+
+
+async def test_a_message_that_may_only_read_says_so_to_the_next_app_process(rig: Rig) -> None:
+    """The thread's own mode does not say it, and a restart knew nothing else."""
+    session = rig.session("agent", provider="openai")
+    stored: list[Any] = []
+
+    async def note(ns: Any) -> None:
+        ns.handle.on_remote_turn("ssh", {"runner": "claude-cli"})
+        stored.append(rig.store.get_remote_turn(session.session_id, ns.handle.turn_id))
+
+    rig.on_run = note
+    await rig.turn(session, "look only", read_only=True)
+    await rig.turn(session, "now build it")
+    assert [run["handle"].stance for run in rig.calls] == ["plan", ""]
+    assert [row["state"].get("stance") for row in stored] == ["plan", None]
+
+
+async def test_an_agent_on_another_computer_gets_the_description_of_a_picture(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its computer stands in the roster: Codex there got this computer's file path."""
+    rig.cli_installed = True
+    rig.images = [Path(rig.cwd) / "a.png"]
+    session = rig.session("society", provider="openai-codex", session_id="society:scout")
+    rig.bound = lambda n: session
+
+    async def elsewhere(_session: Any) -> tuple[str, str]:
+        return "pc", "scout"
+
+    monkeypatch.setattr("dodaios.society.remote.placement_for_session", elsewhere)
+    shot = {
+        "name": "a.png",
+        "reference": "a.png",
+        "kind": "image",
+        "detail": "a cat",
+        "described_by": "vision",
+    }
+    await rig.turn(session, "look", attachments=[shot])
+    assert rig.calls[0]["handle"].images == ()
+    assert "a cat" in rig.calls[0]["prompt"]
+
+
 async def test_the_lead_chat_registers_pictures_and_keeps_their_references(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

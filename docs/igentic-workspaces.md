@@ -69,13 +69,16 @@ worker tools and does not grant Society agents any new capability.
 
 `fork` opens a copy of a session that continues the same conversation beside the
 original, and with `worktree` in a new git worktree and branch, so two agents can
-work on one task without touching each other's files.
+work on one task without touching each other's files. That worktree does not run the
+repository's setup scripts either: only the person starts those.
 
 The repository of a workspace has its own voice tool, `workspace-git`. Like the
 actions above it names a workspace, never a path. It reads the branch, sync state
 and changed files (`state`), the checkouts and archived worktrees (`worktrees`)
 and the pull requests with their checks (`pull_requests`); it creates a worktree,
-commits, pushes and opens a pull request. `worktree_archive` removes a checkout
+commits, pushes and opens a pull request. A push and a pull request leave the computer,
+so they ask first outside Bypass, and a worktree it creates does not run the
+repository's setup scripts. `worktree_archive` removes a checkout
 only after saving its uncommitted work into a snapshot ref
 (`refs/dodaios/archived-worktrees/…`), and `worktree_restore` brings it back at
 its old path with those files uncommitted again. Ignored files are not part of a

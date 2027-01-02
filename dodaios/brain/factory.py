@@ -159,9 +159,7 @@ ROUTER_TOOLS = frozenset({
     # SkillCreatorService ladder, committed as ``state: draft`` (AP-15, the
     # user activates it in the Skills view). Direct gated action (monitor: an
     # inactive file, instantly deletable), never a spawn — never in a worker
-    # tool set (AP-5/AP-14). Replaces the phantom ``spawn-skill-author`` (see
-    # dodaios/brain/tools/skill_authoring.py) with a tool the entry-point
-    # loader CAN construct: it resolves registry + brain lazily at execute
+    # tool set (AP-5/AP-14). It resolves registry + brain lazily at execute
     # time. Live reason: the 2026-08-18 17:51 voice turn "erstell mir einen
     # neuen Skill …" had no authoring tool at all and died on `jarvisctl
     # --help` rounds. See ADR-0011 amendment "create-skill router tool".
@@ -509,10 +507,6 @@ def _load_tools_for_tier(
                         None,
                     ),
                 )
-            elif ep.name in ("verify-via-curl", "verify-localhost"):
-                inst = cls()
-            elif ep.name == "start-preview-server":
-                inst = cls(bus=bus)
             elif ep.name == "navigate":
                 # UI navigation: publishes NavigateSidebar on the shared bus,
                 # which the WS forwarder streams to the frontend (event_name
@@ -833,6 +827,12 @@ def _register_runtime_manager(manager: Any) -> None:
                     # New panes must reach the open workspace view at once.
                     orchestrator.publish = bus.publish
                 return await orchestrator.run(args, trace_id=trace_id)
+
+            def asks_before(self, args: dict[str, Any]) -> list[str]:
+                # The executor asks off the event loop (``policy_reads_catalog``).
+                from dodaios.agentic_ide.orchestration import get_orchestrator
+
+                return get_orchestrator().asks_before(args)
 
         async def session_tool(session_id: str) -> Any:
             # Compose the optional society hand lazily; no society import at boot.
@@ -1207,7 +1207,7 @@ def _phase2_full_brain(
             # Emergency Stop (deep-dive 2026-07-15, C-02): the CU harness
             # already registers its CancelScope token with ctx.kill_switch —
             # but nothing ever provided one, so the advertised global stop
-            # (tray "Emergency stop", hotkey, voice kill phrase) never reached
+            # (tray "Emergency stop") never reached
             # a running mission. Bind the process-wide switch to THIS bus
             # (idempotent) so every KillRequested cancels active CU tokens.
             from dodaios.control import get_kill_switch  # noqa: PLC0415

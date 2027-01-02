@@ -184,6 +184,7 @@ class ConversationSession:
         self._pending_user_text = ""
         self._merge_prefix = ""
         self._response: _Response | None = None
+        self._recital: _Response | None = None
         self._tool_waiters: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._seq = 0
         self._turn_index = 0
@@ -215,6 +216,7 @@ class ConversationSession:
             # transcript brings its own request.
             return
         self._awaiting_request = False
+        self._end_recital()
         self._start_response(self._pending_user_text)
 
     def on_text(self, text: str) -> None:
@@ -223,7 +225,29 @@ class ConversationSession:
         if not text or self._closed:
             return
         self._cancel_response(self_initiated=True)
+        self._end_recital()
         self._start_response(text)
+
+    def on_say(self, line: str, text: str, language: str | None = None) -> None:
+        """Speak ``text`` as it stands, without the model; ``line`` names it to the app.
+
+        It is no answer: the user is heard while it plays, and talking over it
+        does not cut it short. What they say until the model is asked again goes
+        to the app sentence by sentence.
+        """
+        if language:
+            self._set_language(language)
+        self._cancel_response(self_initiated=True)
+        self._end_recital()
+        self._recital = _Response()
+        self._recital.task = self._loop.create_task(self._recite(self._recital, line, text))
+
+    def _end_recital(self) -> None:
+        if self._recital is not None:
+            self._recital.cancel.set()
+            self._recital = None
+            # The app has read the answer to it; the next sentence is no more of that.
+            self._awaiting_request = False
 
     def on_tool_result(self, call_id: str, result: dict[str, Any]) -> None:
         waiter = self._tool_waiters.pop(call_id, None)
@@ -262,6 +286,7 @@ class ConversationSession:
     def close(self) -> None:
         self._closed = True
         self._cancel_response(self_initiated=True)
+        self._end_recital()
         if self._decision is not None:
             self._decision.cancel()
         for waiter in self._tool_waiters.values():
@@ -316,7 +341,8 @@ class ConversationSession:
             # The user continued after the transcript left but before the app
             # asked for an answer: one turn, not two.
             self._awaiting_request = False
-            self._merge_prefix = self._pending_user_text
+            if self._recital is None:
+                self._merge_prefix = self._pending_user_text
         if carry_preroll:
             self._utterance = list(self._preroll)
             self._preroll.clear()
@@ -519,6 +545,21 @@ class ConversationSession:
             await asyncio.to_thread(self._synthesize, tts, clause, response, pause_ms)
             entry.end_ms = response.audio_ms
             previous = clause
+
+    async def _recite(self, recital: _Response, line: str, text: str) -> None:
+        self._emit.json({"type": p.SAY_STARTED, "session": self.session_id, "line": line})
+        previous, ok, chunker = "", True, ClauseChunker()
+        try:
+            tts = self._models.tts_for(self._language)
+            for clause in (*chunker.feed(text), *chunker.flush()):
+                pause_ms = _pause_after(previous) if previous else 0
+                await asyncio.to_thread(self._synthesize, tts, clause, recital, pause_ms)
+                previous = clause
+        except Exception:  # broad-except: a voice may fail in any way; the app is told below
+            log.exception("a fixed line could not be spoken")
+            ok = False
+        ok = ok and recital.first_audio_at is not None and not recital.cancel.is_set()
+        self._emit.json({"type": p.SAY_DONE, "session": self.session_id, "line": line, "ok": ok})
 
     def _synthesize(self, tts: TtsModel, text: str, response: _Response, pause_ms: int) -> None:
         """Stream one clause, dropping the voice's own silence at both ends.

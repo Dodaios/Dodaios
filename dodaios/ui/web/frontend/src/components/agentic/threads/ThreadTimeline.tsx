@@ -1,5 +1,5 @@
 import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ThreadPromptRail } from "./ThreadPromptRail";
 import { ThreadFind } from "./ThreadFind";
@@ -32,7 +32,10 @@ import { fmtClock, localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
+import { CallThinking, CallTurnSince, CallWork, figureOf } from "./call/CallWork";
+import { SpokenMark } from "./call/WaveIcon";
 import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
+import { Elapsed } from "./Elapsed";
 import { ChatThought } from "./ChatThought";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { PetMark } from "@/components/pets/PetMark";
@@ -499,12 +502,14 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const lang = t("trace_report.locale");
   const media = useContext(CallMedia);
   const imageFolder = useContext(ThreadImageFolder);
+  const callSince = useContext(CallTurnSince);
   const [open, setOpen] = useState(false);
   const calls = stretch.items.flatMap((item) => item.kind === "call" ? [item.call] : []);
   const said = stretch.items.flatMap((item) => item.kind === "said" ? [item] : []);
   const plans = stretch.items.flatMap((item) => item.kind === "plan" ? [item] : []);
   // Only the wordless thought of a running turn: one live line, nothing to open.
-  if (calls.length === 0 && said.length === 0 && plans.length === 0) return running ? <WorkRow label={t("thread_turn.thinking")} live /> : null;
+  if (calls.length === 0 && said.length === 0 && plans.length === 0) return !running ? null
+    : callSince ? <CallThinking since={callSince} /> : <WorkRow label={t("thread_turn.thinking")} live />;
   const title = stretch.title || groupPurpose(calls, t);
   // Changes to the agent's own to-do list name a line only when it did nothing else.
   const label = calls.length === 0
@@ -520,7 +525,8 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const took = stretch.live ? null : stretchTook(stretch);
   return <div className="min-w-0">
     <WorkRow
-      label={calls.length > 1 && !title ? lineWords(label, calls, t, lang) : label}
+      label={callSince ? <CallWork label={stretch.live && calls.length > 0 ? callWords(calls[calls.length - 1], t) : label} figure={figureOf(calls[calls.length - 1]?.kind)} live={stretch.live} since={callSince} />
+        : calls.length > 1 && !title ? lineWords(label, calls, t, lang) : label}
       ariaLabel={stretch.live ? fill(t("thread_turn.steps_so_far"), { summary: label, count: stretch.items.length })
         : failed ? fill(t("thread_turn.call_failed"), { call: calls[0].text }) : undefined}
       trailing={<>
@@ -534,7 +540,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       stamp={stretch.startedMs}
       took={took != null ? traceDuration(took) : undefined}
       aside={<LinePictures urls={pictures.slice(0, -1)} />}
-      live={stretch.live}
+      live={stretch.live && !callSince}
       expanded={open}
       onToggle={() => setOpen(!open)}>
       <div role="region" aria-label={t("thread_turn.steps")} data-testid="thread-steps"
@@ -556,21 +562,6 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
     {now && <p data-testid="thread-thought-live" title={flattenMarks(now.text)}
       className="m-0 mt-3 text-[15px] leading-[21px] text-foreground/95 [overflow-wrap:anywhere]">{thoughtGist(now.text)}</p>}
   </div>;
-}
-
-/**
- * The running turn's clock. It writes its own text once a second, so the
- * timeline never re-renders to tick.
- */
-function Elapsed({ since }: { since: number }) {
-  const ref = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
-    const tick = () => { if (ref.current) ref.current.textContent = traceDuration(Math.max(0, Date.now() - since)); };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [since]);
-  return <span ref={ref} className="tabular-nums">{traceDuration(Math.max(0, Date.now() - since))}</span>;
 }
 
 function clock(ms: number): string {
@@ -883,6 +874,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
+  // Spoken in a voice call; `call-`: the agent answers aloud too.
+  const aloud = turn.id.startsWith("call-");
+  const inCall = running && (aloud || turn.id.startsWith("voice-"));
   const images = useImageActivity(turn, tone === "chat" ? "turn" : "work");
   const pictures = useMemo(() => callPictures(turn.blocks, images.hidden), [turn.blocks, images.hidden]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
@@ -973,7 +967,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         </div>
       </div>;
     }
-    if (row.kind === "text") return <div key={row.id} className={cn(PROSE, row.block.id.startsWith("media-") ? THREAD_MEDIA : THREAD_SHOWN)}><ChatMarkdown text={row.text} /></div>;
+    if (row.kind === "text") return <div key={row.id} className={cn("relative", PROSE, row.block.id.startsWith("media-") ? THREAD_MEDIA : THREAD_SHOWN)}>
+      {aloud && <SpokenMark />}<ChatMarkdown text={row.text} /></div>;
     if (row.kind === "agent") return <SubagentRun key={row.id} blocks={[row.block]} turn={turn} />;
     if (row.kind === "plan") return <PlanCard key={row.id} plan={row.plan} running={running} />;
     if (row.kind === "compaction") return <CompactionLine key={row.id} block={row.block} running={running} />;
@@ -1016,10 +1011,11 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // A running turn's streaming answer is its tail; extra steps go above it.
   const shown = folded ? tail : rows;
   let extraAt = shown.length;
-  if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
+  // In a call the text may be one of many things said along the way: the work before it is over.
+  if (!folded && !inCall) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <ChatPathOpener.Provider value={turnOpener}><ChatPathPrefetch.Provider value={turnPrefetch}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><ChatPathPrefetch.Provider value={turnPrefetch}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><CallTurnSince.Provider value={inCall ? turn.startedMs : null}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1047,7 +1043,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
-        : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
+        : !inCall ? <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
+          : rows[rows.length - 1]?.kind !== "work" && <CallThinking since={turn.startedMs} figure={rows[rows.length - 1]?.kind === "agent" ? "pulse" : "orbit"} />
       : <>
         <TurnFailed turn={turn} />
         <ChangedFiles turn={turn} sessionId={sessionId} undoDisabled={revertDisabled ?? forkDisabled} />
@@ -1065,7 +1062,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
             <TimeMachine key={turn.id} turn={turn} sessionId={sessionId} disabled={revertDisabled ?? forkDisabled} />}
         </div>
       </>}
-  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
+  </div></CallTurnSince.Provider></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
 });
 
 /** The thread the timeline shows, for the cards that act on it (a side question's Close). */

@@ -664,13 +664,10 @@ def delete_model_options(
 
 def _refresh_option_consumers(request: Request) -> None:
     """The next turn must budget with the saved context before assembling tools."""
-    from dodaios.agent_runtimes.gateway import invalidate_provider_metadata
-
     brain = getattr(request.app.state, "brain", None)
     reactivate = getattr(brain, "reactivate_provider", None)
     if callable(reactivate):
         reactivate("ollama")
-    invalidate_provider_metadata("ollama")
 
 
 @router.get("/models/{name:path}/suggested-options", response_model=SuggestedOptionsResponse)
@@ -773,7 +770,7 @@ class HfPullBody(BaseModel):
 
 _HF_OFF = (
     "Hugging Face browsing is switched off. Turn it on under Local models → "
-    "Hugging Face; until then Dodaios makes no request to huggingface.co."
+    "Hugging Face; until then Dodaios does not search huggingface.co for models."
 )
 
 

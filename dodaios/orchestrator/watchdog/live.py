@@ -378,8 +378,9 @@ def _held_finding(finding: Finding) -> bool:
             )
             is not None
         )
-    except Exception:  # noqa: BLE001 - an unreadable record never decides a repair
-        return False
+    except Exception:  # broad-except: a stop that cannot be checked counts as in force
+        log.warning("watchdog: stop holds unreadable", exc_info=True)
+        return True
 
 
 _urgent_tasks: set[asyncio.Task[Any]] = set()

@@ -139,7 +139,7 @@ class ContactUpsertTool:
         try:
             contact = store.upsert(name=name, **fields)
         except Exception as exc:  # broad-except: a store error must not crash the turn
-            log.warning("contact-upsert: store.upsert raised %s", exc)
+            log.warning("contact-upsert: store.upsert raised %s", type(exc).__name__)
             return ToolResult(success=False, output="", error=f"could not save contact: {exc}")
 
         saved_name = getattr(contact, "name", name)

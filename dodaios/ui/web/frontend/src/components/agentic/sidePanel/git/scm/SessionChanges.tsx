@@ -18,7 +18,7 @@ const ROW = 22;
 /** How often the session's list is read again while it is on screen. */
 const POLL_MS = 8_000;
 
-const LETTER: Record<string, ScmLetter> = { added: "A", untracked: "U", deleted: "D", conflicted: "!", modified: "M" };
+const LETTER: Record<string, ScmLetter> = { added: "A", untracked: "U", deleted: "D", conflicted: "!", modified: "M", unchecked: "?" };
 
 /** The one agent session the Changes view is narrowed to. */
 export interface SessionPick {

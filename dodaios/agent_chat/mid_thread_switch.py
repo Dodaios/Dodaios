@@ -22,15 +22,16 @@ from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
+EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
+
 from dodaios.agent_chat.service import (
-    EXTERNAL_RUNTIME_RUNNERS,
     NoSuchSession,
     SessionBusy,
     resolve_runner,
     session_runner,
 )
 from dodaios.agent_chat.store import AgentChatSession
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
+RUNNER_RUNTIMES: dict[str, str] = {}
 
 log = logging.getLogger(__name__)
 

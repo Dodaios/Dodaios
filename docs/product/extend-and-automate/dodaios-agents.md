@@ -58,7 +58,7 @@ conversation.
    the task. The mission then runs separately, so you can continue the main
    conversation.
 
-3. **Open Nodes from the icon rail.** Every run is listed there with its
+3. **Open Nodes from the sidebar.** Every run is listed there with its
    status, such as **Running**, **Succeeded**, **Failed**, or **Cancelled**. Open
    a run for its summary, files, and run map under **Preview**, **Files**, and
    **Run**.
@@ -125,14 +125,15 @@ stay with that supervisor. They are not copied into the worker prompt.
 Every connected action still passes the normal safety policy. Safe actions can
 run, monitored actions are recorded, and blocked actions remain blocked. An
 action that needs your decision pauses for one exact answer and expires if it
-is not answered. Agents cannot start another agent, run a skill recursively,
+is not answered; in Bypass, the mode background work starts in, nothing pauses.
+Agents cannot start another agent, run a skill recursively,
 read credentials, or change protected configuration through the worker grant.
 
 > [!note] The app has no screen for approving a paused mission call. Use
 > `dodaios missions tool-approvals <mission-id>` as described in
-> [Safety and Approvals](safety-and-approvals), or avoid unattended missions
-> that depend on such an action. Ask for a read-only or local draft, then
-> perform the external action yourself.
+> [Safety and Approvals](safety-and-approvals), or, outside Bypass, avoid
+> unattended missions that depend on such an action. Ask for a read-only or local
+> draft, then perform the external action yourself.
 
 ## How It Fits Together
 

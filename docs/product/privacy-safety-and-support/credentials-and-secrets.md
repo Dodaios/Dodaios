@@ -91,9 +91,25 @@ entry, paste a new value with **Replace**. If you already use Bitwarden or
 Provider-card deletion is fail-closed. It removes the value from the
 operating system's credential store, from Dodaios's local file fallback, from
 the project `.env` file and from the running app's environment. If any of
-these cannot be verified, the app reports a failure. Unlock the credential
-store, check that `.env` can be written, and retry instead of assuming the
-value is gone.
+these cannot be verified, the app reports a failure and names the store that
+kept the key. Unlock the credential store, check that `.env` can be written, and
+retry instead of assuming the value is gone. Disconnecting Telegram or Discord
+switches the bot off all the same, and removing a plugin you added removes it.
+
+A `credentials.json` that is damaged, that belongs to another account, or that
+was left in a project folder which has become read-only stops no deletion. The
+key is removed from everything Dodaios reads, and the app names the file, because
+it may still hold a copy. **Delete the file** in that message removes it, together
+with any other key in it, where the folder allows that.
+
+A `credentials.json` that cannot be read is never replaced, because another
+program may only be using it for a moment. Dodaios tries again for half a second,
+then refuses to save the new key, names the file and leaves it as it is. A key in
+a file that another program holds is not deleted either: the app says so, and you
+retry in a moment. Windows does not tell such a file from one of another account.
+**Delete the file** makes room for a new one when it stays that way. Only a file
+whose content is damaged is put aside, as `credentials.json.unreadable-<time>`, so
+that the key you save starts a new one; deleting a key names it until it is gone.
 
 Three current exceptions matter:
 
@@ -153,8 +169,15 @@ Dodaios retries the platform store and reconciles the fallback copy when it can.
 The Control API key also recognizes a dedicated owner-only `.control_api_key`
 fallback. Dodaios writes that file when the general credential backend cannot
 store the key, and keeps an existing copy aligned when the key changes. An
-operator can also seed the key through its supported environment variable. The
-app cannot delete or rotate an environment-provided value at its source.
+operator can also seed the key through its supported environment variable. A key
+that is replaced or regenerated in the app outranks that seed, also after a
+restart; a new value of the variable takes effect. The app cannot delete the
+value at its source, but it takes the variable out of its own environment at
+startup, so no program it starts inherits it except its own restart or update,
+and keeps an owner-only copy (`.control_api_key.env-seed`) for the CLI of the
+same account. Changing or removing the variable replaces or removes that copy at
+the next start. If the server that had the variable is still shutting down at that
+moment, its value counts until it has ended.
 
 ## Backups and Other Devices
 
@@ -178,9 +201,9 @@ never stores recognized secrets as memories. Provider, plugin, CLI, and MCP
 screens receive status or masked previews rather than full stored tokens.
 
 Provider credential-change events name the storage slot and whether it was set
-or deleted; they do not contain the value. Revealing or replacing the Control
-API key records the action and the requesting client address without logging
-the key itself.
+or deleted; they do not contain the value. Revealing, replacing or regenerating
+the Control API key records the action and the requesting client address without
+logging the key itself.
 
 These checks are pattern-based. They cannot recognize every private value, and
 they do not turn chat, voice, tasks, logs, or documentation into safe
@@ -204,10 +227,7 @@ shape may not match the redaction patterns.
 | [Privacy and Local Data](privacy-and-local-data) | Storage location and service choice determine what stays local and what must travel to an external provider. |
 | [Safety and Approvals](safety-and-approvals) | Safety rules can require approval before an action. Possessing a credential does not bypass those checks or grant unlimited authority. |
 
-In practice, you save or connect through the owning feature. Dodaios reports the
-connection state, then retrieves the credential when that feature makes an
-authenticated request. Permissions and safety checks still apply. When a
-preferred provider is unavailable, Dodaios can use a compatible configured
+When a preferred provider is unavailable, Dodaios can use a compatible configured
 fallback where that feature supports one. Otherwise, it reports the missing or
 rejected connection.
 

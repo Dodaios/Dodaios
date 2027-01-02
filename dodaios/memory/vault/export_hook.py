@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
+from threading import Timer as _Timer
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,8 @@ def notify_vault_changed(db_path: str | Path) -> None:
     with _lock:
         if _timer is not None:
             _timer.cancel()
-        _timer = threading.Timer(_DEBOUNCE_SECONDS, _run_export, args=(data_dir,))
+        # Use the Timer bound at import time so tests patching threading.Timer on
+        # vault.store do not intercept the background export debounce.
+        _timer = _Timer(_DEBOUNCE_SECONDS, _run_export, args=(data_dir,))
         _timer.daemon = True
         _timer.start()

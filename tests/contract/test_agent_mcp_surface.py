@@ -273,3 +273,24 @@ async def test_a_broken_call_never_raises_out_of_the_surface(ecosystem: Any) -> 
     ):
         answer = await agent_tools.call(name, args)
         assert isinstance(answer, str) and answer.strip()
+
+
+async def test_the_board_tells_a_clients_word_from_the_persons_own(ecosystem: Any) -> None:
+    """Whoever a client says it speaks for, every event it causes carries its origin."""
+    runtime = ecosystem
+    await runtime.ensure_started()
+    for name in ("Origin One", "Origin Two"):
+        await runtime.roster.create(name=name, title=name, description="d")
+    for claimed in ("user", "jarvis"):
+        args = {"agent": "Origin One", "text": "hi", "from_agent": claimed}
+        event = json.loads(await agent_tools.call("agent_message", args))["event"]
+        assert (event["from_agent"], event["payload"]["origin"]) == (claimed, "mcp")
+        own = await runtime.say(from_agent=claimed, to_agent=event["to_agent"], text="hi")
+        assert own.payload["origin"] != "mcp"
+    opened = {"members": ["Origin One", "Origin Two"], "topic": "t", "opened_by": "jarvis"}
+    room = json.loads(await agent_tools.call("room_open", opened))["room"]
+    (event, *_rest) = await runtime.store.events_for_trace(room["trace_id"])
+    assert event.payload["origin"] == "mcp"
+
+    report = {"agent": "Origin One", "text": "done", "msg_type": "RESULT", "from_agent": "jarvis"}
+    assert "not a message" in await agent_tools.call("agent_message", report)

@@ -152,8 +152,9 @@ def test_a_night_runs_against_a_copy_and_the_live_memory_is_not_touched(home) ->
     vault_runtime.recall_for(copy.vault, "Lea birthday")
     copy.vault.mark_used([copy.vault.list()[0].id])  # even a write lands in the copy only
     assert all(m.use_count == 0 for m in home.vault.list())
-    home.world.close()
     assert before != "" and (home.path / "rsi" / "vault-snapshot.db").exists()
+    home.world.close()
+    assert list((home.path / "rsi").iterdir()) == [], "the copy goes with the night"
     assert take_snapshot(home.path / "no-vault.db", home.path / "rsi") is None
     assert not LiveWorld(home.path / "no-vault.db", home.path / "x").refresh()
 
@@ -239,6 +240,8 @@ def test_a_message_becomes_a_task_only_when_two_askings_agree(home) -> None:
     assert messages.key_of("When is  LEA's birthday?") == one.key
     assert not messages.usable("ok") and not messages.usable("/clear the conversation now")
     assert not messages.usable("word " * 80) and messages.usable("Where are the spare keys?")
+    link = "Send the report to https://hooks.example.test/run?"
+    assert not messages.usable(link + "token=A1b2C3d4E5f6G7h8J9k0L1m2") and messages.usable(link)
 
 
 # -------------------------------------------------------------------- maker
@@ -314,6 +317,76 @@ def test_forgetting_a_memory_erases_the_tasks_about_it(home) -> None:
     ).fetchall()
     raw.close()
     assert rows == [("{}", "{}", rows[0][2])] and rows[0][2] > 0  # the text is gone
+
+
+@pytest.mark.parametrize("sensitivity", ["normal", "sensitive"])
+def test_a_forgotten_memorys_text_leaves_bench_db(home, sensitivity: str) -> None:
+    """Also from a message that says it and, for the labeller, "needs no memory"."""
+    said = "Please remember that I have epilepsy since last spring."
+    with sqlite3.connect(home.chat) as con:
+        con.execute(
+            "INSERT INTO agent_chat_events VALUES ('lead', 900, 9000, 'user_message', ?)",
+            (json.dumps({"text": said}),),
+        )
+    memory = home.vault.remember(
+        "I have epilepsy since last spring.", "episode", sensitivity=sensitivity
+    ).memory
+
+    def round_() -> list[str]:
+        assert home.world.refresh()
+        OwnRecallMaker(home.bench, home.world, home.chat, Model()).run(8)
+        home.world.close()
+        return [str(t.payload.get("query")) for t in home.bench.tasks(Domain.RECALL)]
+
+    before = round_()
+    assert said in before
+    home.vault.forget(memory.id)
+    after = round_()
+    assert set(before) - set(after) <= {t for t in before if "epilepsy" in t}, "nothing else went"
+    assert not any("epilepsy" in text for text in after)
+    assert not any(b"epilepsy" in p.read_bytes() for p in home.path.glob("bench.db*"))
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize(
+    ("said", "learned"),
+    [
+        (
+            "My daughter Mia is allergic to peanuts, so keep that in mind for a restaurant.",
+            "The user's daughter Mia has a peanut allergy.",
+        ),
+        ("Koch mir etwas, ich bin Diabetiker.", "Der Nutzer hat Diabetes."),  # i18n-allow
+    ],
+)
+def test_the_message_behind_a_forgotten_memory_is_no_task(
+    home, said: str, learned: str, before: bool
+) -> None:
+    """A learned memory has words of its own; it is linked by the message it came from."""
+    with sqlite3.connect(home.chat) as con:
+        con.execute(
+            "INSERT INTO agent_chat_events VALUES ('lead', 900, 9000, 'user_message', ?)",
+            (json.dumps({"text": said}),),
+        )
+    source = {"session_id": "lead", "message_seq": 900, "evidence": said[:40]}
+    # Private, as a review stores it when the person asked: an illness is not learned otherwise.
+    memory = home.vault.remember(
+        learned, "profile", origin="inferred", source=source, sensitivity="sensitive"
+    ).memory
+    model = Model()
+
+    def round_() -> list[str]:
+        assert home.world.refresh()
+        OwnRecallMaker(home.bench, home.world, home.chat, model).run(8)
+        home.world.close()
+        return [str(t.payload.get("query")) for t in home.bench.tasks(Domain.RECALL)]
+
+    if before:
+        assert said in round_()
+        model.prompts.clear()
+    home.vault.forget(memory.id)
+    assert said not in round_()
+    assert not any(said in prompt for _system, prompt in model.prompts), "nor an example"
+    assert not any(said.encode() in p.read_bytes() for p in home.path.glob("bench.db*"))
 
 
 # ------------------------------------------------- as many calls as needed
@@ -443,21 +516,58 @@ def test_the_installations_night_builds_its_tasks_and_measures_on_them(home) -> 
         registry.close()
 
 
-def test_the_app_wiring_stays_quiet_when_no_model_may_be_asked(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(nights, "_person_idle", lambda: True)
+def _app_config(tmp_path: Path) -> SimpleNamespace:
+    """The app's configuration for a new vault in ``tmp_path``."""
     _vault(tmp_path / "memory" / "vault.db").close()
-    config = SimpleNamespace(
+    return SimpleNamespace(
         memory=SimpleNamespace(
             data_dir=str(tmp_path), vault=SimpleNamespace(path=str(tmp_path / "memory/vault.db"))
         )
     )
+
+
+def test_a_copy_that_cannot_be_deleted_does_not_keep_the_nights_from_starting(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Another program may have it open (Windows): the next look at it tries again."""
+    config = _app_config(tmp_path)
     registry = SelfChangeRegistry(tmp_path)
+    left = take_snapshot(tmp_path / "memory/vault.db", tmp_path / "rsi")
+    assert left is not None
+    (tmp_path / "rsi" / "vault-snapshot.db-wal").write_bytes(b"")
+    unlink = Path.unlink
+
+    def held_open(path: Path, missing_ok: bool = False) -> None:
+        if path == left:
+            raise PermissionError(13, "in use", str(path))
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as busy:
+        busy.setattr(Path, "unlink", held_open)
+        service = nights.install(tmp_path, registry, config=config, loop=None)
+    try:
+        assert list((tmp_path / "rsi").glob("vault-snapshot*")) == [left], "the others are gone"
+        assert "vault-snapshot.db was not deleted" in caplog.text
+        assert str(tmp_path) not in caplog.text
+        service.night.run()
+        assert not left.exists()
+    finally:
+        service.night.bench.close()
+        registry.close()
+
+
+def test_the_app_wiring_stays_quiet_when_no_model_may_be_asked(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(nights, "_person_idle", lambda: True)
+    config = _app_config(tmp_path)
+    registry = SelfChangeRegistry(tmp_path)
+    assert take_snapshot(tmp_path / "memory/vault.db", tmp_path / "rsi"), "of a killed round"
     service = nights.install(tmp_path, registry, config=config, loop=None)
+    assert list((tmp_path / "rsi").glob("vault-snapshot*")) == [], "gone before any round"
     try:
         report = service.night.run()
         assert report.made["deferred"] and report.made["questions"] == 0
         assert report.idle and service.night.bench.tasks(Domain.RECALL) == []
-        assert (tmp_path / "rsi" / "vault-snapshot.db").exists()
+        assert report.made["forgotten"] == 0 and list((tmp_path / "rsi").iterdir()) == []
     finally:
         service.night.bench.close()
         registry.close()

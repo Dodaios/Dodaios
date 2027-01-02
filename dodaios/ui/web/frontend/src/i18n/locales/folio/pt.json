@@ -505,7 +505,7 @@
         "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
-      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
+      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações, incluindo a mais recente.",
       "sources": "De onde vêm as propostas",
       "source": {
         "proposed": "propostas: {n}",
@@ -533,15 +533,17 @@
         "declined": "Recusada pelo agente"
       },
       "standing": {
-        "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
-        "resting": "Em pausa: por agora {name} não começa este trabalho por si."
+        "losing": "A perder terreno: estava dominado antes de uma das suas últimas cinco execuções, e já não está.",
+        "resting": "Em pausa: por agora {name} não começa este trabalho por si.",
+        "losing_at": "A perder terreno: estava dominado antes de uma das suas últimas {n} execuções, e já não está."
       },
       "last_one": "A sua última execução",
       "last": "As suas últimas {n} execuções, a mais recente primeiro",
       "cells": "Por tipo de trabalho",
       "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
       "mastered": "dominado",
-      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta."
+      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
+      "mastered_title_at": "Pelo menos {clean} das suas últimas {of} execuções foram integradas sem alterações, incluindo a mais recente."
     },
     "research": {
       "scope": "A delimitar a questão",
@@ -598,6 +600,33 @@
     "lessons": {
       "title": "Lições",
       "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
+    },
+    "worth": {
+      "state": "Uma pergunta para si",
+      "title": "Valeu a pena «{what}»?",
+      "asked": "perguntada {when}",
+      "label": "Valeu a pena?",
+      "about_run": "Uma alteração integrada",
+      "about_goal": "Uma meta cumprida",
+      "finished_run": "integrada em {when}",
+      "finished_goal": "terminada em {when}",
+      "worth": "Valeu a pena",
+      "not_worth": "Não valeu a pena",
+      "note": "Uma frase, se quiser",
+      "stop": "Deixar de perguntar",
+      "count": "valeu a pena: {n} de {total} respostas",
+      "count_one": "valeu a pena: {n} de {total} resposta",
+      "count_few": "valeu a pena: {n} de {total} respostas, poucas para dizer algo",
+      "count_few_one": "valeu a pena: {n} de {total} resposta, poucas para dizer algo",
+      "rest": "Não valeu a pena duas vezes seguidas: {name} não define nenhuma meta deste tipo até {until}.",
+      "off": "Desligou a pergunta semanal sobre se valeu a pena.",
+      "on": "Voltar a perguntar",
+      "refused": {
+        "wrong_answer": "A resposta é «Valeu a pena» ou «Não valeu a pena».",
+        "too_long": "A frase tem mais de {n} caracteres.",
+        "no_question": "Esta pergunta já não existe.",
+        "not_open": "Esta pergunta está fechada: já foi respondida ou o seu prazo acabou."
+      }
     }
   }
 }

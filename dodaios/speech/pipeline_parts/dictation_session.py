@@ -1204,7 +1204,7 @@ class DictationSessionMixin(_HostBase):
         ):
             return
         try:
-            from dodaios.dictation.audio import prune_audio, save_dictation_audio
+            from dodaios.dictation.audio import delete_dictation_audio, save_dictation_audio
 
             path = await asyncio.to_thread(
                 save_dictation_audio, entry.id, audio, directory=history.audio_dir
@@ -1215,6 +1215,7 @@ class DictationSessionMixin(_HostBase):
                 )
             # Retention runs after the write, off the delivery path: the
             # transcript is already in front of the user by now.
+            from dodaios.dictation.history import prune_audio
             await asyncio.to_thread(
                 prune_audio,
                 max_files=int(getattr(cfg, "audio_max_files", 20)),
@@ -1223,6 +1224,19 @@ class DictationSessionMixin(_HostBase):
             )
         except Exception:  # noqa: BLE001 — a lost recovery option, not a lost dictation
             _pl.log.debug("dictation audio sidecar failed", exc_info=True)
+
+    async def _prune_dictation_audio(self) -> None:
+        """Hold the audio limits after every dictation, also one that keeps nothing.
+
+        Off the delivery path: the transcript is already in front of the user.
+        """
+        from dodaios.dictation.history import prune_kept_recordings
+        from dodaios.dictation.recognition_io import run_delivery_io
+
+        try:
+            await run_delivery_io(prune_kept_recordings, getattr(self, "_dictation_cfg", None))
+        except Exception:  # noqa: BLE001 — tried again after the next dictation
+            _pl.log.warning("kept dictation audio could not be aged out", exc_info=True)
 
     def _insert_dictation(self, text: str):
         """Blocking insertion, run off the event loop. Never raises.

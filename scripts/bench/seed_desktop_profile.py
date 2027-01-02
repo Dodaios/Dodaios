@@ -273,9 +273,63 @@ def add_turn(
     return ts, n
 
 
+def editor_profile(root: Path) -> None:
+    """One offline conversation whose links exercise the real editor entry point."""
+    project = root / "projects" / "Palette"
+    project.mkdir(parents=True)
+    files = {
+        "greeting.ts": (
+            "// Welcome a reader\nconst count = 42;\nexport function greet(name: string) {\n"
+            "  /* A message\n     across lines */\n  return `Hello ${name}`;\n}\n"
+        ),
+        "hello.py": '# Report a total\ndef total(value=42):\n    return f"Total {value}"\n',
+        "hello.c": (
+            "#include <stdio.h>\n\n/* My first program\n   in C. */\nint main(void) {\n"
+            "    const int lessons = 3;\n"
+            '    printf("Hello, world! Lesson %d.\\n", lessons);\n'
+            "    return 0;\n}\n"
+        ),
+        "plain.unknown": "plain text\n",
+        "large.ts": (
+            "/* A note\n"
+            + "Inside a comment\n" * 24_998
+            + "Target line 25000\n"
+            + "Inside a comment\n" * 24_999
+            + "*/\n"
+        ),
+    }
+    for name, text in files.items():
+        (project / name).write_text(text, encoding="utf-8")
+    make_project(root, "Palette", 0)
+    (root / "seed.json").write_text(json.dumps({"projects": [str(project)]}), encoding="utf-8")
+    store = AgentChatStore(root / "data" / "agent_chat.db")
+    session = store.create_session(
+        provider="local",
+        model="test",
+        effort="",
+        cwd=str(project),
+        title="Reading source files",
+        surface="agent",
+    )
+    links = "\n".join(f"- [{name}]({name})" for name in files)
+    links += "\n- [Deep link](large.ts:25000)"
+    events = [
+        ("user_message", {"text": "Which files are present?"}),
+        ("turn_started", {"turn_id": "1"}),
+        ("assistant_text", {"turn_id": "1", "message_id": "1", "text": links}),
+        ("turn_finished", {"turn_id": "1", "status": "done"}),
+    ]
+    for index, (kind, payload) in enumerate(events):
+        store.append_event(
+            session.session_id,
+            {"kind": kind, "payload": payload, "ts_ms": int(time.time() * 1000) - 1000 + index},
+        )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
+    ap.add_argument("--editor", action="store_true", help="small editor benchmark fixture")
     ap.add_argument("--threads", type=int, default=460)
     ap.add_argument(
         "--lead-turns",
@@ -285,6 +339,9 @@ def main() -> None:
     )
     args = ap.parse_args()
     root = Path(args.root).resolve()
+    if args.editor:
+        editor_profile(root)
+        return
     projects = [
         make_project(root, name, files)
         for name, files in (

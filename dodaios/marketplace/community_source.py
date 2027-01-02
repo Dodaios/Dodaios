@@ -537,6 +537,11 @@ def cached_index() -> CommunityIndex | None:
     return hit[1] if hit else None
 
 
+def _within_ttl(fetched_at: float) -> bool:
+    """A cache dated in the future (a clock set back since) counts as expired."""
+    return 0 <= time.time() - fetched_at < _CACHE_TTL_SECONDS
+
+
 def _backing_off() -> bool:
     """True while the last failed fetch is recent enough to not try again."""
     return (
@@ -599,7 +604,7 @@ async def _revalidate(url: str, transport: httpx.AsyncBaseTransport | None) -> N
     try:
         async with _fetch_lock:
             raw_hit = _read_cache_raw()
-            if raw_hit and (time.time() - raw_hit[0]) < _CACHE_TTL_SECONDS:
+            if raw_hit and _within_ttl(raw_hit[0]):
                 return  # somebody refreshed it while this task waited its turn
             hit = (raw_hit[0], raw_hit[1]) if raw_hit else None
             etag = raw_hit[2] if raw_hit else None
@@ -637,6 +642,7 @@ async def get_index(
     entry's files) leaves it off and so never runs on an index older than the
     TTL without having asked the registry first: a delisted entry must stop
     being installable within minutes, not whenever the store is next opened.
+    An install also refuses ``"stale"``, because then the registry did not answer.
     """
     url = index_url()
     if not url:
@@ -645,7 +651,7 @@ async def get_index(
     if background and not force:
         raw_hit = _read_cache_raw()
         if raw_hit is not None:
-            if (time.time() - raw_hit[0]) < _CACHE_TTL_SECONDS:
+            if _within_ttl(raw_hit[0]):
                 return raw_hit[1], "fresh"
             if _backing_off():
                 return raw_hit[1], "stale"
@@ -658,7 +664,7 @@ async def get_index(
         raw_hit = _read_cache_raw()
         hit = (raw_hit[0], raw_hit[1]) if raw_hit else None
         etag = raw_hit[2] if raw_hit else None
-        if hit and not force and (time.time() - hit[0]) < _CACHE_TTL_SECONDS:
+        if hit and not force and _within_ttl(hit[0]):
             return hit[1], "fresh"
         return await _fetch(url, hit, etag, force=force, transport=transport)
 

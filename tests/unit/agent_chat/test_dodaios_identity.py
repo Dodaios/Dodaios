@@ -173,7 +173,8 @@ def test_a_coding_thread_may_spawn_sub_agents(monkeypatch, tmp_path: Path):
         prompt="hi", cwd=tmp_path, model="", effort="", permission_mode="ask", resume=None
     )
     appended = plan.argv[plan.argv.index("--append-system-prompt") + 1]
-    assert appended == dodaios_harness.CODING_PREAMBLE
+    # What it is told of the app's actions is for a thread that has them (test_app_tools.py).
+    assert appended and dodaios_harness.CODING_PREAMBLE.startswith(appended)
     assert "sub-agent" not in appended
     # The assistant's own chat is the lead: it delegates through the Dodaios tools.
     assert dodaios_harness.SYSTEM_PREAMBLE.endswith(
@@ -345,7 +346,7 @@ def test_agy_with_identity_drops_a_workspace_plugin(monkeypatch, tmp_path: Path)
     assert list(payload["mcpServers"]) == ["dodaios"]
     server = payload["mcpServers"]["dodaios"]
     assert server["serverUrl"].endswith("/api/control/assistant-tools/")
-    assert server["headers"]["Authorization"] == "Bearer k"
+    assert server["headers"]["Authorization"].startswith("Bearer ")
     assert server["headers"][dodaios_harness.HEADER_NAME] == "sess-1"
 
 

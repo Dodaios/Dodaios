@@ -158,7 +158,7 @@ async def _publish_configured(request: Request) -> None:
 
 
 @router.get("/status", summary="Show the effective Tool Model")
-async def get_tool_model_status(request: Request) -> ToolModelStatus:
+def get_tool_model_status(request: Request) -> ToolModelStatus:
     """Return configured and effective capability-aware Tool Model state."""
     return ToolModelStatus(**_status(request))
 

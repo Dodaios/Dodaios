@@ -6,9 +6,14 @@ to how loud the microphone and the voice are. Looks come from the Community
 Marketplace; Dodaios ships one example, **Pulse Ring**
 (`dodaios/looks/builtin/pulse-ring`).
 
-A look can only draw. It runs in a sandboxed frame with no network, no access
-to the app's API, no cookies and no storage. The app sends it the voice state
-and the audio levels, and nothing else.
+A look can only draw. It runs in a sandboxed frame that loads nothing from the
+network and has no access to the app's API, no cookies and no storage. The app
+sends it the voice state and the audio levels, and nothing else.
+
+In a browser that does not know the `Connection-Allowlist` header (Chromium 156
+and the app's own window do), a script that means to can still look up a host
+name or open a WebRTC connection, and so pass on the voice levels. Pick looks
+from people you trust.
 
 ## The pack
 
@@ -155,7 +160,7 @@ fails, is replaced by the voice orb.
 
 - load anything from the network: scripts, models and fonts must be in the pack;
 - call the app's API, read the user's data, keys or files;
-- open windows, pop-ups or dialogs, or navigate the app;
+- open windows, pop-ups or dialogs, or navigate the app or its own frame;
 - use the microphone or the camera: the levels come from the app.
 
 ## From the marketplace

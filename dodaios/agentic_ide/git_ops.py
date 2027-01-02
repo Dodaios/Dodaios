@@ -55,6 +55,8 @@ _NETWORK_TIMEOUT_S = 180
 # Caps on what one inspection returns — the UI lists, it does not page.
 _MAX_BRANCHES = 200
 _MAX_CHANGES = 200
+# Questions about commits and settings: no filter changes the answer, so they are always passive.
+_LOOKUPS = frozenset({"config", "for-each-ref", "log", "rev-parse", "show-ref"})
 
 PrepareMode = Literal[
     "current", "init", "new_branch", "switch_branch", "new_worktree", "open_worktree"
@@ -101,28 +103,34 @@ def _run(
     timeout: float = _GIT_TIMEOUT_S,
     program: str = "git",
     extra_env: dict[str, str] | None = None,
+    passive: bool = False,
+    stdin: str | None = None,
+    errors: str = "replace",
 ) -> subprocess.CompletedProcess[str]:
+    """``passive``: the app does this by itself, so nothing the repository names may start."""
     env = dict(os.environ)
+    # The folder names the repository, not what the app happened to be started from.
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+        env.pop(name, None)
     env.update(extra_env or {})
     # Never block on a credential or editor prompt nobody can see.
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GIT_EDITOR", "true")
     env["GH_PROMPT_DISABLED"] = "1"
-    from dodaios.core.git_safe import safe_git_prefix
+    from dodaios.core.git_safe import passive_git, person_git_prefix
 
-    command = (
-        [program, *args]
-        if program != "git"
-        else [*safe_git_prefix(allow_network=True), *args]
-    )
+    command = [program, *args] if program != "git" else [*person_git_prefix(hooks=False), *args]
     try:
+        if passive or args[0] in _LOOKUPS:
+            command, env = passive_git(cwd, args, env=extra_env)
         return subprocess.run(
             command,
             cwd=str(cwd),
+            input=stdin,
             capture_output=True,
             text=True,
             encoding="utf-8",
-            errors="replace",
+            errors=errors,
             timeout=timeout,
             check=False,
             env=env,
@@ -133,6 +141,28 @@ def _run(
         raise GitError(f"{name} is not installed.", code="missing") from exc
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"{program} did not answer in time.", code="timeout") from exc
+    except (ValueError, subprocess.SubprocessError) as exc:  # refused, as git itself reports it
+        return subprocess.CompletedProcess(command, 128, "", str(exc))
+
+
+def unchecked(root: Path, names: set[str] | None = None) -> set[str]:
+    """The files :func:`~dodaios.core.git_safe.unchecked_files` names, or a :class:`GitError`."""
+    from dodaios.core.git_safe import unchecked_files
+
+    try:
+        return unchecked_files(root, names)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitError(f"Git could not read the content filters: {exc}") from exc
+
+
+def unchecked_edits(root: Path, listed: set[str] | None = None) -> set[str]:
+    """As :func:`unchecked`, for :func:`~dodaios.core.git_safe.unchecked_edits`."""
+    from dodaios.core import git_safe
+
+    try:
+        return set(git_safe.unchecked_edits(root, listed))
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitError(f"Git could not read the content filters: {exc}") from exc
 
 
 def local_only(root: Path) -> bool:
@@ -163,12 +193,26 @@ def _ok(
     timeout: float = _GIT_TIMEOUT_S,
     what: str = "",
     extra_env: dict[str, str] | None = None,
+    passive: bool = False,
+    stdin: str | None = None,
+    errors: str = "replace",
 ) -> str:
-    result = _run(args, cwd, timeout=timeout, extra_env=extra_env)
+    result = _run(
+        args, cwd, timeout=timeout, extra_env=extra_env, passive=passive, stdin=stdin, errors=errors
+    )
     if result.returncode != 0:
         prefix = f"Git could not {what}: " if what else "Git: "
         raise GitError(prefix + _reason(result))
     return result.stdout
+
+
+def _uncommitted(root: Path) -> bool:
+    """Whether tracked files differ from HEAD, asked with the repository's own filters.
+
+    Only for a merge or rebase the person asked for, which runs the same filters next.
+    """
+    status = _run(["status", "--porcelain", "--untracked-files=no"], root)
+    return status.returncode != 0 or bool(status.stdout.strip())
 
 
 def _folder(folder: str | Path) -> Path:
@@ -200,7 +244,8 @@ def _inside(child: Path, parent: Path) -> bool:
 class Change:
     path: str
     # One letter per side, git's own: M modified, A added, D deleted, R renamed,
-    # ? untracked, U conflicted, . unchanged on that side.
+    # ? untracked, U conflicted, . unchanged on that side. "!" is ours: Git cannot tell,
+    # as the file is behind a filter only the repository defines (see `unchecked`).
     index: str
     worktree: str
 
@@ -253,6 +298,7 @@ class RepoInfo:
     unstaged: int = 0
     untracked: int = 0
     conflicted: int = 0
+    unchecked: int = 0
     insertions: int = 0
     deletions: int = 0
     default_branch: str = ""
@@ -270,7 +316,8 @@ class RepoInfo:
 
     @property
     def dirty(self) -> bool:
-        return bool(self.staged or self.unstaged or self.untracked or self.conflicted)
+        changed = self.staged or self.unstaged or self.untracked or self.conflicted
+        return bool(changed or self.unchecked)
 
     @property
     def clean(self) -> bool:
@@ -351,8 +398,21 @@ def same_repository(folder: str | Path, other: str | Path) -> bool:
     return common_a is not None and common_b is not None and _same_path(common_a, common_b)
 
 
-def _parse_status(text: str, info: RepoInfo) -> None:
-    """Fill branch/ahead/behind/counts from ``git status --porcelain=v2 --branch``."""
+def _checked_letter(letter: str, path: str, hidden: set[str], edits: set[str]) -> str:
+    """What Git says about a file on disk: "!" when it cannot tell, "." for one as Git wrote it."""
+    if letter != "M" or path not in hidden:
+        return letter
+    return "!" if path in edits else "."
+
+
+def _parse_status(text: str, info: RepoInfo, root: Path) -> set[str]:
+    """Fill branch/ahead/behind/counts from ``git status --porcelain=v2 --branch``.
+
+    Returns the files Git cannot check; asked for only when something looks modified.
+    One that is as Git wrote it is no change.
+    """
+    hidden = unchecked(root) if re.search(r"(?m)^[12] .M ", text) else set()
+    edits = unchecked_edits(root, hidden)
     for line in text.splitlines():
         if line.startswith("# branch.oid "):
             oid = line[len("# branch.oid ") :].strip()
@@ -374,10 +434,12 @@ def _parse_status(text: str, info: RepoInfo) -> None:
             # Ordinary entries have 8 fields before the path, renames 9 (the
             # score) plus "<path>\t<orig>".
             path = " ".join(parts[8 if line.startswith("1 ") else 9 :]).split("\t")[0]
-            if xy[0] != ".":
-                info.staged += 1
-            if xy[1] != ".":
-                info.unstaged += 1
+            xy = xy[0] + _checked_letter(xy[1], path, hidden, edits)
+            if xy == "..":
+                continue
+            info.staged += xy[0] != "."
+            info.unstaged += xy[1] not in ".!"
+            info.unchecked += xy == ".!"
             if len(info.changes) < _MAX_CHANGES:
                 info.changes.append(Change(path=path, index=xy[0], worktree=xy[1]))
         elif line.startswith("u "):
@@ -453,22 +515,26 @@ def inspect(folder: str | Path) -> RepoInfo:
     info.local_only = local_only(root)
 
     # No optional locks: this is read while agents run their own git here.
-    status = _run(
-        ["--no-optional-locks", "status", "--porcelain=v2", "--branch",
-         "--untracked-files=normal"],
+    status = _ok(
+        ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
         root,
+        what="read the status",
+        passive=True,
     )
-    if status.returncode == 0:
-        _parse_status(status.stdout, info)
+    hidden = _parse_status(status, info, root)
     if not info.unborn:
-        shortstat = _run(
-            ["-c", "diff.autoRefreshIndex=false", "diff", "--shortstat", "HEAD"], root
+        stat = _run(
+            ["-c", "diff.autoRefreshIndex=false", "diff", "--numstat", "-z", "HEAD"],
+            root,
+            passive=True,
         )
-        if shortstat.returncode == 0:
-            plus = re.search(r"(\d+) insertion", shortstat.stdout)
-            minus = re.search(r"(\d+) deletion", shortstat.stdout)
-            info.insertions = int(plus.group(1)) if plus else 0
-            info.deletions = int(minus.group(1)) if minus else 0
+        # "added removed path", or for a rename an empty path with both names after it.
+        for plus, minus, path, target in re.findall(
+            r"(\d+)\t(\d+)\t(?:([^\0]+)|\0[^\0]+\0([^\0]+))\0", stat.stdout
+        ):
+            if (path or target) not in hidden:
+                info.insertions += int(plus)
+                info.deletions += int(minus)
 
     info.branches = _local_branches(root, info.branch)
     remote_refs = _run(
@@ -534,7 +600,7 @@ def _read_worktrees(root: Path, info: RepoInfo) -> None:
 
 
 def _layout(root: Path) -> RepoInfo:
-    """The part of :func:`inspect` that :func:`prepare` reads: branches and checkouts.
+    """What :func:`prepare` and :func:`remove_worktree` need: branches and checkouts.
 
     ``inspect`` serves the Git panel, so it also walks the whole working tree
     (``status``), diffs it and asks for remotes, the default branch and a free
@@ -574,16 +640,19 @@ def brief(folder: str | Path) -> dict[str, Any] | None:
     # No optional locks: the board reads every workspace at once while agents
     # run their own git commands there, and must never make one of them fail.
     status = _run(
-        ["--no-optional-locks", "status", "--porcelain=v2", "--branch",
-         "--untracked-files=normal"],
+        ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
         root,
         timeout=_BRIEF_TIMEOUT_S,
+        passive=True,
     )
     if status.returncode != 0:
         return None
-    _parse_status(status.stdout, info)
+    hidden = _parse_status(status.stdout, info, root)
     changed = sum(
-        1 for line in status.stdout.splitlines() if line.startswith(("1 ", "2 ", "u ", "? "))
+        1
+        for line in status.stdout.splitlines()
+        if line.startswith(("1 ", "2 ", "u ", "? "))
+        and not (line.startswith("1 .M ") and line.split(" ", 8)[8] in hidden)
     )
     return {
         "branch": info.branch,
@@ -594,6 +663,7 @@ def brief(folder: str | Path) -> dict[str, Any] | None:
         "changed_files": changed,
         "untracked": info.untracked,
         "clean": info.clean,
+        "not_checked": info.unchecked,
         "conflicted": info.conflicted,
         # A linked worktree keeps a ``.git`` FILE pointing at the shared repository.
         "worktree": (root / ".git").is_file(),
@@ -660,10 +730,11 @@ def _new_worktree_target(root: Path, branch: str) -> Path:
 
 def _exclude_worktree_dir(root: Path) -> None:
     """List ``.worktrees/`` in the repository's LOCAL exclude file, once."""
-    result = _run(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], root)
+    # Relative to root, unless it is absolute: `--path-format` needs git 2.31.
+    result = _run(["rev-parse", "--git-path", "info/exclude"], root)
     if result.returncode != 0 or not result.stdout.strip():
         return
-    exclude = Path(result.stdout.strip())
+    exclude = root / result.stdout.strip()
     line = f"/{WORKTREE_DIR}/"
     try:
         existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
@@ -1024,7 +1095,7 @@ def commit_all(folder: str | Path, message: str) -> str:
     if not text:
         raise GitError("The commit needs a message.", code="invalid")
     _ok(["add", "--all"], root, what="stage the changes")
-    if _run(["diff", "--cached", "--quiet"], root).returncode == 0:
+    if _run(["diff", "--cached", "--quiet"], root, passive=True).returncode == 0:
         raise GitError("There is nothing to commit.", code="clean")
     _ok(["commit", "-m", text], root, what="commit")
     return _ok(["rev-parse", "--short", "HEAD"], root).strip()
@@ -1113,12 +1184,14 @@ def pull(folder: str | Path, *, rebase: bool = False) -> str:
                 code="diverged",
             )
         raise GitError(f"Git could not pull: {_reason(result)}")
-    if info.staged or info.unstaged or info.conflicted:
+    if info.dirty and _uncommitted(root):
         raise GitError("Commit your changes first, then rebase.", code="dirty")
     # =merges: a local merge commit is replayed as a merge, not flattened away.
     result = _run(["pull", "--rebase=merges"], root, timeout=_NETWORK_TIMEOUT_S)
     if result.returncode != 0:
-        conflicts = _run(["diff", "--name-only", "--diff-filter=U"], root).stdout.split()
+        conflicts = _run(
+            ["diff", "--name-only", "--diff-filter=U"], root, passive=True
+        ).stdout.split()
         _run(["rebase", "--abort"], root)
         if conflicts:
             shown = ", ".join(conflicts[:5]) + (" …" if len(conflicts) > 5 else "")
@@ -1347,7 +1420,7 @@ def merge_back(folder: str | Path, *, into: str = "") -> str:
     info = inspect(path)
     if not info.is_repo or not info.branch:
         raise GitError("Check out a branch before merging it back.", code="detached")
-    if info.staged or info.unstaged or info.conflicted:
+    if info.dirty and _uncommitted(Path(info.root)):
         raise GitError("Commit this branch's changes first, then merge it back.", code="dirty")
     target = (into or info.default_branch).strip()
     if not target or target == info.branch:
@@ -1359,14 +1432,17 @@ def merge_back(folder: str | Path, *, into: str = "") -> str:
             code="not_checked_out",
         )
     where = Path(holder.path)
-    clean = _run(["status", "--porcelain", "--untracked-files=no"], where)
-    if clean.returncode != 0 or clean.stdout.strip():
+    if _uncommitted(where):
         raise GitError(
             f"{where} has uncommitted changes on {target} — commit them first.", code="dirty"
         )
-    result = _run(["merge", "--no-ff", "--no-edit", info.branch], where)
+    # The commits themselves, not what "git replace" or a grafts file shows in their place.
+    real = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": ""}
+    result = _run(["merge", "--no-ff", "--no-edit", info.branch], where, extra_env=real)
     if result.returncode != 0:
-        conflicts = _run(["diff", "--name-only", "--diff-filter=U"], where).stdout.split()
+        conflicts = _run(
+            ["diff", "--name-only", "--diff-filter=U"], where, passive=True
+        ).stdout.split()
         _run(["merge", "--abort"], where)
         if conflicts:
             shown = ", ".join(conflicts[:5]) + (" …" if len(conflicts) > 5 else "")
@@ -1379,6 +1455,16 @@ def merge_back(folder: str | Path, *, into: str = "") -> str:
     return _ok(["rev-parse", "--short", "HEAD"], where).strip()
 
 
+def _has_submodule(tree: Path) -> bool:
+    """Git also asks for --force then: a submodule can hold commits that are nowhere else."""
+    modules = _ok(["rev-parse", "--git-path", "modules"], tree).strip()
+    entries = _ok(["ls-files", "-sz"], tree, passive=True).split("\0")
+    return (tree / modules).is_dir() or any(
+        entry.startswith("160000 ") and (tree / entry.partition("\t")[2] / ".git").exists()
+        for entry in entries
+    )
+
+
 def remove_worktree(
     folder: str | Path, worktree: str | Path, *, force: bool = False, delete_branch: bool = False
 ) -> str:
@@ -1389,26 +1475,38 @@ def remove_worktree(
     deleted only when asked AND fully merged (``git branch -d``, never ``-D``).
     """
     path = _folder(folder)
-    info = inspect(path)
-    if not info.is_repo:
+    root = repo_root(path)
+    if root is None:
         raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    info = _layout(root)
     tree = next((entry for entry in info.worktrees if _same_path(entry.path, worktree)), None)
     if tree is None:
         raise GitError("That worktree does not belong to this repository.", code="not_found")
     if tree.main:
         raise GitError("The main checkout cannot be removed.", code="invalid")
     main_root = Path(info.main_root)
-    if Path(tree.path).is_dir() and not force:
-        dirty = _run(["status", "--porcelain"], Path(tree.path))
-        if dirty.returncode == 0 and dirty.stdout.strip():
-            count = len(dirty.stdout.strip().splitlines())
+    target = Path(tree.path)
+    if target.is_dir() and not force:
+        # What git asks itself without --force, but not with the programs the worktree names.
+        # A file it cannot check counts as a change: removing it could lose an edit.
+        if not _same_path(repo_root(target) or "", target):
+            raise GitError(f"{target.name} is no checkout of its own any more.")
+        status = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=normal"]
+        status.append("--ignore-submodules=none")
+        rows = _ok(status, target, what="read the worktree", passive=True).split("\0")[:-1]
+        hidden = unchecked(target)
+        untouched = hidden - unchecked_edits(target, hidden)
+        count = len(set(rows) - {f" M {name}" for name in untouched})
+        if count or _has_submodule(target):
             plural = "s" if count != 1 else ""
-            raise GitError(
-                f"{Path(tree.path).name} has {count} uncommitted change{plural}. Remove it anyway?",
-                code="dirty",
-            )
-    args = ["worktree", "remove", *(["--force"] if force else []), tree.path]
-    _ok(args, main_root, what="remove the worktree")
+            what = f"{count} uncommitted change{plural}" if count else "a submodule"
+            raise GitError(f"{target.name} has {what}. Remove it anyway?", code="dirty")
+    _ok(
+        ["-c", "core.longpaths=true", "worktree", "remove", "--force", tree.path],
+        main_root,
+        what="remove the worktree",
+        passive=True,
+    )
     summary = f"Removed {Path(tree.path).name}."
     if delete_branch and tree.branch:
         result = _run(["branch", "-d", tree.branch], main_root)

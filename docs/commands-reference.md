@@ -9,7 +9,7 @@ Every command below is available on four surfaces backed by the SAME endpoint an
 - **CLI** — `dodaios commands list` / `dodaios commands show <id>` to browse; execute via the curated command or `dodaios api <tag> <op>`.
 - **REST** — the endpoint listed per command (machine-readable catalog: `GET /api/commands`).
 
-Commands marked **requires confirmation** never run on a bare voice request — Dodaios asks first (two-turn confirm); the CLI needs `--yes`.
+Commands marked **requires confirmation** never run on a bare voice request — Dodaios asks first (two-turn confirm), except in Bypass permissions, where nothing asks; the CLI needs `--yes`.
 
 ## `society-agent-catalog` — Read available agent models
 

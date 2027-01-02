@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from dodaios.agentic_ide import github_link
 from scripts import merge_consent
 from scripts.previews import center, runtime
 from scripts.previews.pool import Pool
@@ -508,3 +510,64 @@ def test_agent_link_shows_only_a_thread_the_app_named_for_the_pull_request(pool,
     finally:
         app.shutdown()
         app.server_close()
+
+
+PERSONS_BUS = "unix:path=/run/user/1000/bus"
+
+
+@pytest.fixture
+def signed_in_cli(monkeypatch):
+    """`gh auth token` answers from the OS keyring, whatever HOME is."""
+    monkeypatch.setattr(github_link, "_gh_cached", None)
+    monkeypatch.setattr(github_link, "_app_token", lambda: None)
+    monkeypatch.setattr(github_link.shutil, "which", lambda _name: "gh")
+    monkeypatch.setattr(
+        github_link.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="canary\n"),
+    )
+
+
+def test_the_persons_own_app_uses_the_github_cli_login(monkeypatch, signed_in_cli):
+    monkeypatch.delenv("JARVIS_PREVIEW_SLOT", raising=False)
+    assert github_link.credential().source == "gh"
+
+
+@pytest.mark.parametrize("slot", ["0", "1", "3"])
+def test_a_preview_slot_never_uses_the_github_cli_login(monkeypatch, signed_in_cli, slot):
+    monkeypatch.setenv("JARVIS_PREVIEW_SLOT", slot)
+    assert github_link.credential() is None
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_the_preview_environment_shuts_the_github_cli_out_of_the_keyring(
+    monkeypatch, tmp_path, desktop
+):
+    # `gh` finds the keyring without HOME or any variable. Only a token variable
+    # (it wins over the keyring) or another bus address (Linux) keeps it out.
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", PERSONS_BUS)
+    monkeypatch.setattr(runtime, "desktop_available", lambda: True)
+    env = runtime.environment(tmp_path / "builder", 1)
+    if desktop:
+        items = [dict(number=1, agent="Example", view="chats")]
+        runtime.native_launch(tmp_path, items, 1, env)
+    assert env.get("GH_TOKEN") or env.get("DBUS_SESSION_BUS_ADDRESS") not in (None, PERSONS_BUS)
+
+
+@pytest.mark.parametrize("slot", ["", "2"])
+def test_a_preview_leaves_the_persons_windows_account_alone(monkeypatch, slot):
+    """Neither the User variables in the registry nor the real browser profiles."""
+    from dodaios.core import config_writer
+    from dodaios.platform import user_dirs
+
+    written = []
+    monkeypatch.setenv("JARVIS_PREVIEW_SLOT", slot)
+    monkeypatch.setenv("JARVIS__BRAIN__PRIMARY", "before")
+    monkeypatch.setattr(config_writer, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(config_writer, "_set_user_env_var_winreg", lambda *a: written.append(a))
+    config_writer._set_user_env_var("JARVIS__BRAIN__PRIMARY", "after")
+    monkeypatch.setattr(user_dirs, "os", SimpleNamespace(name="nt", environ=user_dirs.os.environ))
+    monkeypatch.setattr(user_dirs, "windows_known_folder", lambda _id: "C:/person")
+
+    assert bool(written) is not bool(slot)
+    assert user_dirs.real_local_app_data() == (None if slot else "C:/person")

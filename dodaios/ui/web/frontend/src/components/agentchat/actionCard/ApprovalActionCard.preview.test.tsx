@@ -4,7 +4,7 @@ import type { AgentChatEvent } from "@/lib/agentChatApi";
 import { createAgentChatStore } from "@/store/agentChat";
 import { AgentChatStoreProvider } from "../AgentChatStoreContext";
 import { EMPTY_TIMELINE, reduceEvents, type ToolBlock, type TurnItem } from "../reduce";
-import { parseApprovalCard } from "./approvalInfo";
+import { parseApprovalCard, receiverText } from "./approvalInfo";
 import { ApprovalActionCard } from "./ApprovalActionCard";
 
 let seq = 0;
@@ -79,6 +79,11 @@ describe("the exact-action preview on the approval card", () => {
     expect(screen.queryByTestId("action-card-hard-limit")).toBeNull();
     expect(screen.queryByTestId("action-card-caution")).toBeNull();
     expect(screen.getByTestId("thread-approval").textContent).not.toContain("send_message");
+  });
+
+  it("says who gets a public link in the person's language", () => {
+    expect(receiverText("anyone with the link", (key) => key)).toBe("action_card.preview.anyone");
+    expect(receiverText("ada@known.example", (key) => key)).toBe("ada@known.example");
   });
 
   it("parses the preview and drops an unknown class", () => {

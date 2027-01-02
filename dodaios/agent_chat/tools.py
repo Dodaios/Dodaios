@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from dodaios.core.path_safety import is_link
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -233,6 +234,16 @@ def resolve_path(cwd: Path, raw: str | None) -> Path:
     return p.resolve()
 
 
+def path_within(cwd: Path, raw: Any) -> bool:
+    """Whether a file tool given ``raw`` stays inside ``cwd``, read as the tool reads it."""
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    try:
+        return resolve_path(cwd, raw).is_relative_to(cwd.resolve())
+    except (OSError, ValueError, RuntimeError):  # unresolvable: not known to be inside
+        return False
+
+
 def _display(path: Path, cwd: Path) -> str:
     try:
         return str(path.relative_to(cwd))
@@ -267,21 +278,14 @@ def _enforce_envelope(
 
 
 async def execute_tool(
-    name: str,
-    args: dict[str, Any],
-    *,
-    cwd: Path,
+    name: str, args: dict[str, Any], *, cwd: Path, in_bypass: bool = False,
     envelope: WorkerAuthorizationEnvelope | None = None,
+    chat: str | None = "",
 ) -> tuple[str, bool]:
-    """Run one tool. Returns ``(output, is_error)`` — never raises."""
-    if envelope is not None:
-        from dodaios.agent_chat.authorization import DelegatedAuthorizationError
-
-        try:
-            _enforce_envelope(name, args, cwd, envelope)
-        except DelegatedAuthorizationError as exc:
-            log.warning("agent chat tool %s denied (%s): %s", name, exc.code, exc.detail)
-            return f"Authorization denied ({exc.code}): {exc.detail}", True
+    """Run one tool. Returns ``(output, is_error)`` — never raises. ``in_bypass``: nothing
+    asks in this chat. What a command starts is told so, and a search shows the lines of a file
+    of stored keys too, because reading that file would not ask. ``chat``: whose commands these
+    are (``dodaios_harness.agents_chat``)."""
     try:
         if name == "Read":
             return await asyncio.to_thread(_read, args, cwd)
@@ -294,9 +298,9 @@ async def execute_tool(
         if name == "Glob":
             return await asyncio.to_thread(_glob, args, cwd)
         if name == "Grep":
-            return await asyncio.to_thread(_grep, args, cwd)
+            return await asyncio.to_thread(_grep, args, cwd, in_bypass)
         if name == "RunCommand":
-            return await _run_command(args, cwd)
+            return await _run_command(args, cwd, in_bypass, chat)
         return f"Unknown tool: {name}", True
     except Exception as exc:  # noqa: BLE001 — a tool failure is data for the model, not a crash
         log.debug("agent chat tool %s failed: %s", name, exc)
@@ -375,11 +379,32 @@ def _ls(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
     return out, False
 
 
-def _iter_files(root: Path):
+def _iter_files(root: Path, cwd: Path, left_out: list[str]):
+    """Every file below ``root``. A link that leads out of the project is only named.
+
+    A search the person pointed at a folder outside of it stays in that folder.
+    """
+    top = root.resolve()
+    if path_within(cwd, str(top)):
+        top = cwd.resolve()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        # Before Python 3.12 ``os.walk`` enters a Windows junction, unlike any other link.
+        dirnames[:] = [
+            d for d in dirnames if d not in _SKIP_DIRS and not is_link(os.path.join(dirpath, d))
+        ]
         for fn in filenames:
-            yield Path(dirpath) / fn
+            path = Path(dirpath) / fn
+            if path.is_symlink() and not path_within(top, str(path)):
+                left_out.append(path.relative_to(root).as_posix())
+                continue
+            yield path
+
+
+def _left_out_note(links: list[str]) -> str:
+    if not links:
+        return ""
+    named = ", ".join(links[:5]) + (", …" if len(links) > 5 else "")
+    return f"\nNot searched, {len(links)} link(s) that lead out of the folder: {named}"
 
 
 def _glob(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
@@ -390,18 +415,28 @@ def _glob(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
     if not root.is_dir():
         return f"Not a directory: {_display(root, cwd)}", True
     hits: list[str] = []
-    for p in _iter_files(root):
+    left_out: list[str] = []
+    for p in _iter_files(root, cwd, left_out):
         rel = p.relative_to(root).as_posix()
         if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(p.name, pattern):
             hits.append(rel)
             if len(hits) >= _GLOB_MAX_RESULTS:
                 break
     if not hits:
-        return f"No files match {pattern!r} under {root}", False
-    return "\n".join(hits), False
+        return f"No files match {pattern!r} under {root}{_left_out_note(left_out)}", False
+    return "\n".join(hits) + _left_out_note(left_out), False
 
 
-def _grep(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
+def _shown(line: str, rel: str, *, named: bool) -> str:
+    """A found line; of a file of stored keys only when the call ``named`` it (and so asked)."""
+    from dodaios.safety.command_limits import names_a_key_file
+
+    if not named and names_a_key_file(rel):
+        return "(a file of stored keys: read it to ask for its lines)"
+    return line.rstrip()[:300]
+
+
+def _grep(args: dict[str, Any], cwd: Path, in_bypass: bool = False) -> tuple[str, bool]:
     root = resolve_path(cwd, args.get("path"))
     pattern = str(args.get("pattern") or "")
     if not pattern:
@@ -412,9 +447,11 @@ def _grep(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
         return f"Invalid regular expression: {exc}", True
     name_glob = str(args.get("glob") or "").strip() or None
     limit = min(int(args.get("max_results") or _GREP_MAX_RESULTS), _GREP_MAX_RESULTS)
-    files = [root] if root.is_file() else list(_iter_files(root)) if root.is_dir() else []
+    left_out: list[str] = []
+    files = [root] if root.is_file() else list(_iter_files(root, cwd, left_out))
+    note = _left_out_note(left_out)
     if not files:
-        return f"Nothing to search at {_display(root, cwd)}", True
+        return f"Nothing to search at {_display(root, cwd)}{note}", True
     hits: list[str] = []
     for p in files:
         rel_name = p.relative_to(root).as_posix() if root.is_dir() else p.name
@@ -427,7 +464,7 @@ def _grep(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
                 for no, line in enumerate(fh, start=1):
                     if rx.search(line):
                         rel = p.relative_to(root).as_posix() if root.is_dir() else p.name
-                        hits.append(f"{rel}:{no}:{line.rstrip()[:300]}")
+                        hits.append(f"{rel}:{no}:{_shown(line, rel, named=in_bypass or p == root)}")
                         if len(hits) >= limit:
                             break
         except (OSError, UnicodeError):
@@ -435,20 +472,29 @@ def _grep(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
         if len(hits) >= limit:
             break
     if not hits:
-        return f"No matches for {pattern!r}", False
+        return f"No matches for {pattern!r}{note}", False
     out = "\n".join(hits)
     if len(hits) >= limit:
         out += f"\n…stopped at {limit} matches"
-    return out, False
+    return out + note, False
 
 
-async def _run_command(args: dict[str, Any], cwd: Path) -> tuple[str, bool]:
-    command = str(args.get("command") or "").strip()
-    if not command:
-        return "command is required", True
+async def _run_command(
+    args: dict[str, Any], cwd: Path, in_bypass: bool = False, chat: str | None = ""
+) -> tuple[str, bool]:
+    from dodaios.cli_ctl.client import CHAT_SESSION_ENV
+    from dodaios.safety.tool_executor import shell_env
+
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip():
+        # The gate judged the text it could read; anything else never becomes a command.
+        return "command is required, as one string", True
+    command = command.strip()
     timeout = float(args.get("timeout_s") or _DEFAULT_COMMAND_TIMEOUT_S)
     timeout = max(1.0, min(timeout, _MAX_COMMAND_TIMEOUT_S))
-    env = dict(os.environ)
+    env = dict(os.environ) if not chat else {**os.environ, CHAT_SESSION_ENV: chat}
+    if chat is not None:
+        env = await asyncio.to_thread(shell_env, env, command, str(cwd), in_bypass=in_bypass)
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env["CI"] = env.get("CI", "1")  # most tools drop interactive prompts/colours on CI
     env.setdefault("NO_COLOR", "1")

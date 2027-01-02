@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from dodaios import __version__
+from dodaios.core.uploads import read_zip_member
 from dodaios.memory.vault.models import EVERYONE, KINDS, Memory
 from dodaios.memory.vault.store import SCHEMA_VERSION, MemoryVault
 
@@ -297,6 +298,7 @@ def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
         forgotten = _rows(files.get(_TOMBSTONES, b""))
     else:
         forgotten = _deletions(vault, files, rows[_MEMORIES])
+    forgotten_here = {row["content_hash"] for row in vault.tombstones()}
     for row in forgotten:
         try:
             vault.apply_tombstone(
@@ -327,7 +329,7 @@ def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
             # both when that happened, it points at nothing from here on.
             memory = replace(memory, supersedes_id=None)
         try:
-            if vault.insert_imported(memory):
+            if vault.insert_imported(memory, forgotten_here):
                 report.added += 1
             else:
                 report.skipped += 1
@@ -537,12 +539,16 @@ def _read_folder(path: Path) -> dict[str, bytes]:
     """The bundle files of an unpacked bundle; nothing else in the folder is read."""
     candidates = [path / name for name in sorted(_BUNDLE_FILES)]
     candidates += sorted((path / "items").glob("*.jsonl"))
+    if len(candidates) > MAX_BUNDLE_ENTRIES:
+        raise BundleError("too many files in bundle")
     files: dict[str, bytes] = {}
     total = 0
     for candidate in candidates:
         name = candidate.relative_to(path).as_posix()
         if not candidate.is_file() or not _is_bundle_file(name):
             continue
+        if not candidate.resolve().is_relative_to(path.resolve()):
+            raise BundleError(f"a link out of the bundle: {name}")
         total = _admit(name, candidate.stat().st_size, total)
         files[name] = candidate.read_bytes()
     return files
@@ -597,16 +603,10 @@ def _unzip(data: bytes) -> dict[str, bytes]:
                 if not _is_bundle_file(name):
                     continue
                 total = _admit(name, info.file_size, total)
-                # The size in the header is a claim; one byte more than it
-                # would show a file that is larger than it says.
-                with zf.open(info) as handle:
-                    content = handle.read(info.file_size + 1)
-                if len(content) > info.file_size:
-                    raise BundleError(f"file larger than declared in bundle: {name}")
-                files[name] = content
+                files[name] = read_zip_member(zf, info)
             return files
     except zipfile.BadZipFile as exc:
-        raise BundleError("not a zip file") from exc
+        raise BundleError(f"not a zip file, or a damaged one ({exc})") from exc
 
 
 def _verify(files: dict[str, bytes]) -> None:

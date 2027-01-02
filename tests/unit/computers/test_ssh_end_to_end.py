@@ -6,11 +6,19 @@ vitals read; then a changed server identity is refused until confirmed.
 
 from __future__ import annotations
 
-import pytest
+import sys
 
-from dodaios.computers import identity
+import asyncssh
+import asyncssh.agent
+import pytest
+from asyncssh import agent_win32
+from asyncssh.packet import Byte, SSHPacket, String, UInt32
+
+from dodaios.computers import identity, service
 from dodaios.computers.service import ComputerError, ComputerService
+from dodaios.core import config
 from tests.fakes.fake_ssh_server import TEST_PASSWORD, FakeSshServer
+from tests.unit.core.test_secret_locked_keyring import locked_os_keyring  # noqa: F401
 
 
 @pytest.fixture
@@ -113,6 +121,125 @@ async def test_changed_server_identity_is_refused_until_trusted(
         assert trusted.host_fingerprint != pinned
     finally:
         await impostor.stop()
+
+
+@pytest.mark.parametrize("algorithm", ["ecdsa-sha2-nistp256", "ssh-rsa"])
+async def test_an_identity_of_another_key_type_is_a_changed_identity(
+    computer_service: ComputerService, ssh_server: FakeSshServer, algorithm: str
+) -> None:
+    ssh_server.state.authorized.add(identity.public_key_line())
+    computer = await computer_service.add_server(name="box", host="127.0.0.1", port=ssh_server.port)
+    port = ssh_server.port
+    await ssh_server.stop()
+    other = FakeSshServer(ssh_server.state)
+    other.host_key = asyncssh.generate_private_key(algorithm)
+    await other.start(port)
+    try:
+        checked = await computer_service.check(computer.id)
+    finally:
+        await other.stop()
+
+    assert checked.health.status == "host_key_changed", checked.health.message
+
+
+async def test_a_stored_computer_offers_only_the_credential_of_the_app(
+    computer_service: ComputerService, ssh_server: FakeSshServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No key of the SSH agent, no Kerberos ticket: asyncssh reaches for both by itself.
+
+    asyncssh's own Windows agent module runs here on every OS; only the pipe is fake.
+    """
+    agent_key = asyncssh.generate_private_key("ssh-ed25519")
+    opened: list[str] = []
+
+    class AgentPipe:
+        """The OpenSSH agent pipe, holding one key of the person."""
+
+        def __init__(self, path: str) -> None:
+            opened.append(path)
+            self._out = b""
+
+        def write(self, data: bytes) -> None:
+            message = data[4:]
+            if message[0] == 11:  # SSH_AGENTC_REQUEST_IDENTITIES
+                body = Byte(12) + UInt32(1) + String(agent_key.public_data) + String("person@pc")
+            else:  # SSH_AGENTC_SIGN_REQUEST
+                packet = SSHPacket(message[1:])
+                packet.get_string()
+                body = Byte(14) + String(agent_key.sign(packet.get_string(), b"ssh-ed25519"))
+            self._out += String(body)
+
+        async def readexactly(self, size: int) -> bytes:
+            data, self._out = self._out[:size], self._out[size:]
+            return data
+
+        def close(self) -> None: ...
+
+        async def wait_closed(self) -> None: ...
+
+    def ticket(host: str, *_args: object) -> object:
+        opened.append(f"kerberos:{host}")
+        raise asyncssh.gss.GSSError(0, 0)
+
+    monkeypatch.setattr(agent_win32, "_W10OpenSSHTransport", AgentPipe)
+    monkeypatch.setattr(asyncssh.agent, "open_agent", agent_win32.open_agent)
+    monkeypatch.setattr(asyncssh.connection, "GSSClient", ticket)
+    ssh_server.state.authorized = {agent_key.export_public_key().decode()}  # not the app's key
+
+    computer = await computer_service.add_server(
+        name="box", host="127.0.0.1", port=ssh_server.port, auth="key"
+    )
+
+    assert opened == []
+    assert computer.health.status == "auth_failed"
+
+
+async def test_a_password_that_cannot_be_forgotten_is_not_reported_as_forgotten(
+    computer_service: ComputerService,
+    ssh_server: FakeSshServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    computer = await computer_service.add_server(
+        name="box", host="127.0.0.1", port=ssh_server.port, auth="password",
+        password=TEST_PASSWORD, keep_password=True,
+    )  # fmt: skip
+    monkeypatch.setattr(service, "delete_secret", lambda _key: False)
+
+    with pytest.raises(ComputerError, match="could not be removed"):
+        await computer_service.install_key(computer.id, TEST_PASSWORD)
+
+    switched = computer_service.get(computer.id)
+    assert (switched.auth, switched.health.status) == ("key", "online"), "the new login works"
+
+
+@pytest.mark.usefixtures("locked_os_keyring")
+@pytest.mark.parametrize("login", ["one-time", "kept", "own key", "app key"])
+async def test_a_locked_keyring_does_not_stand_in_the_way_of_a_new_login(
+    login: str,
+    computer_service: ComputerService,
+    ssh_server: FakeSshServer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The delete is refused then for every entry, also for one that never existed."""
+    monkeypatch.setattr(sys, "platform", "linux")  # never the login keychain of a Mac
+    for module in (identity, service):
+        for name in ("get_secret", "set_secret", "delete_secret"):
+            monkeypatch.setattr(module, name, getattr(config, name), raising=False)
+    computer = await computer_service.add_server(
+        name="box", host="127.0.0.1", port=ssh_server.port, auth="password", password=TEST_PASSWORD
+    )
+    own_key = asyncssh.generate_private_key("ssh-ed25519")
+    ssh_server.state.authorized.add(own_key.export_public_key().decode())
+    fields: dict = {
+        "one-time": {"auth": "password", "password": TEST_PASSWORD},
+        "kept": {"auth": "password", "password": TEST_PASSWORD, "keep_password": True},
+        "own key": {"auth": "private_key", "private_key": own_key.export_private_key().decode()},
+        "app key": {"auth": "key"},
+    }[login]
+
+    switched = await computer_service.set_credentials(computer.id, **fields)
+
+    assert switched.health.status == "online"
 
 
 async def test_unreachable_host_is_offline(computer_service: ComputerService) -> None:

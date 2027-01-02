@@ -40,6 +40,7 @@ from dodaios.screen_context.models import VisualIntent
 from dodaios.screen_context.service import (
     ScreenContextService,
 )
+from dodaios.screen_context.turn import forget_pictures
 from dodaios.screen_context.turn import (
     get_service as get_shared_service,
 )
@@ -491,6 +492,10 @@ async def discard_capture(request: Request, capture_id: str) -> dict[str, Any]:
 
 @router.delete("", openapi_extra={"x-jarvis-dangerous": True})
 async def discard_all(request: Request) -> dict[str, Any]:
-    """Drop every held capture right now — the panic button."""
+    """Drop every held capture right now — the panic button.
+
+    The pictures kept for the Appshots page and the next message go with it.
+    """
     service = _get_service(request)
+    forget_pictures()
     return {"ok": True, "discarded": service.discard_all()}

@@ -254,17 +254,17 @@ class GetConfigValueTool:
 class SetConfigValueTool:
     """Plan-§7.3 Tool 3.
 
-    Does not write directly: creates a `PendingMutation` entry in the
-    `PendingMutationStore`. SAFE-tier is confirmed immediately by the store
-    (Plan-§AD-10); ASK-tier waits for voice confirmation (Phase 7.4).
+    Hands the change to the `PendingMutationStore`, which writes it at once for the
+    brain's tools (``auto_apply="all"``). Whether it asks first is the executor's to
+    say, before this runs. A store of the default kind parks ASK-tier changes.
     """
 
     name: ClassVar[str] = "set_config_value"
     risk_tier: ClassVar[str] = "ask"
     description: ClassVar[str] = (
-        "Use this to PROPOSE a setting change. Does NOT write to disk — "
-        "returns a pending mutation that the user must confirm. SAFE-tier "
-        "settings (e.g. tts.speed, ui.theme) auto-apply without confirmation."
+        "Change one app setting. The change is written at once, so do not ask for a yes "
+        "yourself: where this chat asks first, the app shows the person a card before "
+        "this runs. The result says whether it was applied."
     )
     schema: ClassVar[dict[str, Any]] = {
         "type": "object",

@@ -3,16 +3,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
-import type { IdeProject } from "@/lib/agenticIdeApi";
+import type { IdeProject, WorkspacePaneRow } from "@/lib/agenticIdeApi";
+import type { VoiceCall } from "@/lib/cliVoiceApi";
 import { useEventStore } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
+import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
+import { useWorkspacePanesStore } from "@/store/workspacePanes";
 
+vi.mock("./call/CallIndicators", () => ({ CallLight: () => null, CallBars: () => null }));
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
@@ -61,9 +65,11 @@ vi.mock("./ThreadPickers", async (importOriginal) => {
 });
 
 import { ThreadView } from "./ThreadView";
+import { ProjectChatFrame, projectAt } from "./ProjectChat";
+import { setProjectChatHost } from "@/store/threadActionsHost";
 import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
-import { setDraggedThread, useThreadChatStore } from "./threadModel";
+import { rememberedSeat, rememberPick, setDraggedThread, useThreadChatStore } from "./threadModel";
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -124,6 +130,155 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("Project chat", () => {
+  const workspace = { id: "work", path: "/checkout", name: "Fix" };
+  const owner: IdeProject = { ...project, workspaces: [{
+    id: workspace.id, name: workspace.name, folder: workspace.path, branch: null, terminals: 1, live_terminals: 1,
+    focus_mode: false, active: true, status: "open", restorable: true, created_at: 0, last_active_at: 0,
+  }] };
+  const other = { ...project, id: "p2", path: "/repo/child", name: "Other" };
+  const frame = (mainVisible = false, folder = workspace) => <>
+    <div ref={setProjectChatHost} />
+    <ProjectChatFrame onScreen workspace={folder} mainVisible={mainVisible}><input data-testid="editor" /></ProjectChatFrame>
+  </>;
+
+  beforeEach(() => {
+    useIdeProjectsStore.setState({ projects: [owner, other], loaded: true });
+    useIdeThreadsStore.setState({ layout: "threads", pane: null, split: [], selection: { projectId: "p1", sessionId: "main" } });
+    useThreadChatStore.setState({ sessions: [] });
+  });
+
+  it("uses a workspace or remembered checkout, never an unrelated project", () => {
+    expect(projectAt(workspace, [owner, other], "")).toBe(owner);
+    expect(projectAt({ ...workspace, path: other.path }, [owner, other], owner.id)).toBe(other);
+    expect(projectAt(workspace, [project, other], "p1")).toBe(project);
+    expect(projectAt({ ...workspace, path: "/repo/child/src" }, [project, other], "")).toBe(other);
+    expect(projectAt(workspace, [project, other], "")).toBeNull();
+    expect(projectAt(workspace, [{ ...owner, archived: true }], "")).toBeNull();
+    expect(projectAt(null, [project], "p1")).toBeNull();
+  });
+
+  it("follows a sidebar project switch behind the editor without overriding the grid", () => {
+    useIdeThreadsStore.setState({ selection: { projectId: owner.id, sessionId: null } });
+    render(<ThreadView onScreen={false} />);
+    const folder = () => useIdeChatStore.getState().threadWorkspace?.path;
+    expect(folder()).toBe(owner.path);
+    act(() => useIdeThreadsStore.setState({ selection: { projectId: other.id, sessionId: null } }));
+    expect(folder()).toBe(other.path);
+    act(() => useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: owner.id, sessionId: null } }));
+    expect(folder()).toBe(other.path);
+  });
+
+  it("marks a visible main chat and keeps the independent panel, focus and drafts across toggles", async () => {
+    const { rerender } = render(frame(true));
+    const button = screen.getByTestId("project-chat-toggle");
+    expect(button.dataset.chatVisible).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    rerender(frame(false));
+    expect(button.dataset.chatVisible).toBe("false");
+    const editor = screen.getByTestId("editor");
+    fireEvent.click(button);
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "unsent panel text" } });
+    editor.focus();
+    expect(button.dataset.chatVisible).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(document.activeElement).toBe(button);
+    expect(button.dataset.chatVisible).toBe("false");
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("unsent panel text");
+    expect(screen.getByTestId("editor")).toBe(editor);
+    rerender(frame(false, { id: "child", path: other.path, name: other.name }));
+    expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByTestId("thread-folder").textContent).toBe(other.name);
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+    expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["threads", "grid"] as const)("keeps sidebar picks beside the workspace in %s", async (layout) => {
+    const rows = [sessionRow(), sessionRow({ session_id: "main", title: "Main chat" }),
+      sessionRow({ session_id: "child", cwd: other.path, title: "Child chat" })];
+    api.fetchAgentChatSessions.mockResolvedValue(rows);
+    useIdeProjectsStore.setState({ viewLive: true });
+    useIdeThreadsStore.setState({ layout, pinned: { child: 10 } });
+    useEventStore.setState({ activeSection: "agentic-ide" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(<QueryClientProvider client={client}><ThreadTree />{frame()}</QueryClientProvider>);
+      const toggle = screen.getByTestId("project-chat-toggle");
+      expect(toggle.querySelector(".lucide-panel-left")).toBeTruthy();
+      fireEvent.click(toggle);
+      const history = screen.getByTestId("sidebar-chat-list");
+      expect(history.hidden).toBe(false);
+      const row = await within(history).findByTestId("thread-row-s1");
+      if (layout === "grid") {
+        expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
+        expect(within(history).queryByText("Child chat")).toBeNull();
+      }
+      const box = screen.getByTestId("thread-composer-input");
+      fireEvent.change(box, { target: { value: "keep this draft" } });
+      fireEvent.click(within(row).getByText("fix the login test"));
+      expect(row.querySelector('[aria-current="page"]')).toBeTruthy();
+      expect(screen.getByTestId("project-chat-picker").textContent).toContain("fix the login test");
+      expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+      expect(useIdeThreadsStore.getState().layout).toBe(layout);
+      fireEvent.click(screen.getByTestId("thread-new-p1"));
+      expect((screen.getByTestId("thread-composer-input") as HTMLTextAreaElement).value).toBe("keep this draft");
+      fireEvent.click(toggle);
+      expect(history.hidden).toBe(layout === "grid");
+      expect(api.createAgentChatSession).not.toHaveBeenCalled();
+      expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    } finally {
+      useIdeThreadsStore.setState({ pinned: {} });
+      useEventStore.setState({ activeSection: "chats" });
+      client.clear();
+    }
+  });
+
+  it("filters by project, excludes team and archived rows and opens the selected chat in its own store", async () => {
+    const rows = [sessionRow(), sessionRow({ session_id: "nested", cwd: other.path, title: "Child project" }),
+      sessionRow({ session_id: "team", team_id: "team-one", title: "Member" }),
+      sessionRow({ session_id: "archived", title: "Archived thread" }),
+      sessionRow({ session_id: "external", cwd: "/outside", title: "Worktree chat" })];
+    useIdeThreadsStore.setState({ projectOf: { external: owner.id }, archived: { archived: 1 } });
+    api.fetchAgentChatSessions.mockResolvedValue(rows);
+    render(frame());
+    fireEvent.click(screen.getByTestId("project-chat-toggle"));
+    await waitFor(() => expect(useThreadChatStore.getState().sessions).toHaveLength(5));
+    fireEvent.click(screen.getByTestId("project-chat-picker"));
+    const options = within(screen.getByTestId("project-chat-picker-panel"));
+    expect(options.getByText("fix the login test")).toBeTruthy();
+    for (const name of ["Child project", "Member", "Archived thread"]) expect(options.queryByText(name)).toBeNull();
+    fireEvent.click(options.getByText("Worktree chat"));
+    expect(FakeSocket.instances.filter((ws) => ws.url.includes("/external/ws"))).toHaveLength(1);
+    expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+    fireEvent.click(screen.getByTestId("project-chat-new"));
+    expect(screen.getByTestId("thread-folder").getAttribute("title")).toBe(workspace.path);
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+    expect(api.patchAgentChatSession).not.toHaveBeenCalled();
+  });
+
+  it("creates exactly once on first send in the editor checkout and leaves the sidebar selection alone", async () => {
+    api.createAgentChatSession.mockResolvedValue(sessionRow({ session_id: "fresh", cwd: workspace.path }));
+    render(frame());
+    fireEvent.click(screen.getByTestId("project-chat-toggle"));
+    await waitFor(() => expect(screen.getByTestId("thread-model-picker").textContent).toContain("Opus"));
+    const box = screen.getByTestId("thread-composer-input");
+    fireEvent.change(box, { target: { value: "test checkout" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(api.sendAgentChatMessage).toHaveBeenCalledTimes(1));
+    expect(api.createAgentChatSession).toHaveBeenCalledTimes(1);
+    expect(api.createAgentChatSession).toHaveBeenCalledWith(expect.objectContaining({
+      cwd: workspace.path, surface: "agent", provider: CATALOG.providers[0].id,
+    }));
+    expect(useIdeThreadsStore.getState().selection.sessionId).toBe("main");
+    expect(useIdeThreadsStore.getState().projectOf.fresh).toBe(project.id);
+    expect(screen.getByTestId("project-chat-picker").textContent).toContain("fix the login test");
+  });
 });
 
 describe("ThreadView", () => {
@@ -202,6 +357,25 @@ describe("ThreadView", () => {
     expect(api.sendAgentChatMessage.mock.calls[0][1]).toBe("fix the login test");
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s1" }));
     expect(useIdeThreadsStore.getState().projectOf).toEqual({ s1: "p1" });
+  });
+
+  it("keeps the start page while a call has only just begun, and docks the box with the first words", async () => {
+    const call = { phase: "listening", heard: "", level: 0, can_mute: true, can_send: false };
+    const row = sessionRow({ title: "", message_count: 0 });
+    useThreadChatStore.setState({ sessions: [row], activeSessionId: "s1", activeSession: row, timeline: { ...EMPTY_TIMELINE, voiceCall: call as VoiceCall } });
+    useWorkspacePanesStore.setState({ panes: [{ workspace_id: "w1", name: "T1", history_id: "h1", thread_id: "s1", agent: "claude", display_name: "Claude Code", status: "live" } as WorkspacePaneRow] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: { s1: "p1" } });
+    render(<ThreadView onScreen />);
+    expect(screen.getByText(/What should we build in/)).toBeTruthy();
+    expect(screen.getByTestId("thread-call").dataset.phase).toBe("listening");
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    act(() => useThreadChatStore.setState((state) => ({
+      timeline: reduceEvents(state.timeline, [{ seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "Clean up", spoken: true } }]),
+    })));
+    expect(screen.queryByText(/What should we build in/)).toBeNull();
+    expect(screen.getByTestId("thread-user-message").textContent).toContain("Clean up");
+    expect(screen.getByTestId("thread-call")).toBeTruthy();
+    useWorkspacePanesStore.setState({ panes: [] });
   });
 
   describe("a sent message", () => {
@@ -296,13 +470,30 @@ describe("ThreadView", () => {
     });
   });
 
+  it("opens IDE actions with $ without fetching skills or sending a turn", async () => {
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], typeahead: ["/", "@", "$"] }] });
+    useThreadChatStore.getState().newChat();
+    render(<ThreadView onScreen />);
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "$" } });
+    const item = await screen.findByTestId("composer-typeahead-item");
+    expect(item.textContent).toContain("$ship");
+    fireEvent.change(box, { target: { value: "$sh" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByTestId("ship-dialog")).toBeTruthy();
+    expect(box.value).toBe("");
+    expect(api.fetchTypeahead.mock.calls.some(([args]) => args.trigger === "$")).toBe(false);
+    expect(api.sendAgentChatMessage).not.toHaveBeenCalled();
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+  });
+
   it("names the agent's own shortcuts in the empty box", async () => {
     api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], typeahead: ["/", "@"] }] });
     // A fresh draft reads the catalog again, now with this agent's shortcuts.
     useThreadChatStore.getState().newChat();
     render(<ThreadView onScreen />);
     const box = screen.getByTestId("thread-composer-input");
-    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Ask anything. @ files, / commands"));
+    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Ask anything. @ files, / commands & skills, $ Dodaios actions"));
   });
 
   it("starts a new thread on the agent and model the person picked last", async () => {
@@ -310,6 +501,39 @@ describe("ThreadView", () => {
     render(<ThreadView onScreen />);
     await waitFor(() => expect(useThreadChatStore.getState().draft).toEqual(expect.objectContaining({ provider: "claude-api", model: "claude-opus-5-5", effort: "low" })));
     await waitFor(() => expect(screen.getByTestId("thread-model-picker").textContent).toContain("Opus 5.5"));
+  });
+
+  it.each(["auto", "bypassPermissions"])("starts the person's first own thread in the agent's default after one an agent opened in %s", async (mode) => {
+    const modes = ["default", "auto", "bypassPermissions"].map((id) => ({ id, label: id, description: "" }));
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [{ ...CATALOG.providers[0], permission_modes: modes }] });
+    const opened = sessionRow({ session_id: "theirs", permission_mode: mode, started_by: "society:lead" });
+    useThreadChatStore.setState({ sessions: [opened], catalog: null });
+    useIdeThreadsStore.getState().openThread("theirs", "p1");
+    render(<ThreadView onScreen />);
+    const socket = FakeSocket.instances.find((ws) => ws.url.includes("/theirs/ws"));
+    await act(async () => socket!.onmessage!({ data: JSON.stringify({ type: "snapshot", session: opened, events: [] }) }));
+    await waitFor(() => expect(useThreadChatStore.getState().catalog).toBeTruthy());
+    expect(useThreadChatStore.getState().draft.permissionMode).toBe(mode);
+    act(() => useIdeThreadsStore.getState().newThread("p1"));
+    await waitFor(() => expect(useThreadChatStore.getState().draft.permissionMode).toBe("default"));
+    const box = screen.getByTestId("thread-composer-input");
+    fireEvent.change(box, { target: { value: "Mine" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await waitFor(() => expect(api.createAgentChatSession).toHaveBeenCalledWith(expect.objectContaining({ permission_mode: "default" })));
+  });
+
+  it("remembers a model picked in a thread an agent opened without that thread's access mode", () => {
+    const draft = { ...useThreadChatStore.getState().draft, provider: "claude-api", model: "claude-opus-5-5", permissionMode: "bypassPermissions" };
+    const theirs = sessionRow({ permission_mode: "bypassPermissions", started_by: "society:lead" });
+    const state = { ...useThreadChatStore.getState(), catalog: CATALOG, draft, activeSession: theirs };
+    rememberPick(state, { model: draft.model });
+    expect(rememberedSeat()).toMatchObject({ model: draft.model, permissionMode: "default" });
+    rememberPick(state, { permissionMode: "bypassPermissions" }); // the person picks the mode itself
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
+    rememberPick({ ...state, draft: { ...draft, permissionMode: "auto" } }, { effort: "low" });
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
+    rememberPick({ ...state, activeSession: sessionRow() }, { model: draft.model });
+    expect(rememberedSeat()?.permissionMode).toBe("bypassPermissions");
   });
 
   it("files a thread started in a draft under its project when the person moved on meanwhile", async () => {
@@ -1429,6 +1653,7 @@ describe("ThreadView switching smoothness", () => {
   it("allows forking an earlier completed turn into a new worktree while a newer turn is running", async () => {
     const src = sessionRow({ session_id: "s1", title: "Login work", running: true });
     const forked = sessionRow({ session_id: "s-fork", title: "Login work", forked_from: "s1", cwd: "C:/repo/.worktrees/login-work" });
+    const toasts = vi.spyOn(useEventStore.getState(), "pushToast");
     api.fetchAgentChatSessions.mockResolvedValue([forked, src]);
     const origFetch = globalThis.fetch;
     const forkCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -1436,7 +1661,7 @@ describe("ThreadView switching smoothness", () => {
       const url = String(input);
       if (url === "/api/agent-chat/sessions/s1/fork" && init?.method === "POST") {
         forkCalls.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
-        return Promise.resolve(new Response(JSON.stringify(forked), { status: 201, headers: { "Content-Type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ ...forked, not_restored: ["docs/a.key"] }), { status: 201, headers: { "Content-Type": "application/json" } }));
       }
       return origFetch(input, init);
     }));
@@ -1467,5 +1692,6 @@ describe("ThreadView switching smoothness", () => {
 
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
     expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { worktree: true, title: "Login work", up_to_turn_id: "t1" } }]);
+    expect(toasts).toHaveBeenCalledWith("warning", "Not restored, behind this repository's own content filter or marked as unchanged in Git: docs/a.key");
   });
 });

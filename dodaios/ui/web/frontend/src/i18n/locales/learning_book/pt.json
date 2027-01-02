@@ -78,6 +78,7 @@
       "check": "Verificação",
       "parameter": "Definição",
       "coding_policy": "Regra de programação",
+      "folio_policy": "Regra do Folio",
       "skill": "Skill",
       "routine": "Rotina",
       "agent": "Ajudante",
@@ -103,6 +104,7 @@
       "project": "projeto {project}",
       "requests": "de {n} dos teus pedidos",
       "tasks": "medido em {n} tarefas",
+      "decisions": "medido em {n} decisões tiradas à sorte",
       "own_note": "escrita depois de uma ferramenta falhar e uma chamada posterior funcionar"
     },
     "expected": {
@@ -136,7 +138,12 @@
       "held": "Manteve-se de novo em mais {n} tarefas.",
       "not_held": "Não se manteve em mais {n} tarefas.",
       "track": "Mostrada em {shown} dos teus pedidos. Correram bem: {through} de {shown}.",
-      "track_few": "Mostrada em {shown} dos teus pedidos. São poucos para dizer como correram (menos de {min})."
+      "track_few": "Mostrada em {shown} dos teus pedidos. São poucos para dizer como correram (menos de {min}).",
+      "folio_held_new": "Confirmado em {n} novas decisões tiradas à sorte.",
+      "folio_not_held_new": "Não se confirmou em {n} novas decisões tiradas à sorte.",
+      "folio_held_log": "Confirmado de novo em {n} decisões tiradas à sorte da metade que o aprendiz nunca vê, em todo o registo.",
+      "folio_not_held_log": "Não se confirmou em {n} decisões tiradas à sorte da metade que o aprendiz nunca vê, em todo o registo.",
+      "folio_no_effect": "Retirado: não tinha efeito nesta versão."
     },
     "action": {
       "take_back": "Desfazer",

@@ -324,6 +324,11 @@ _FIRST_PAINT_MODULES: tuple[tuple[str, str], ...] = (
 # prefixes listed strictly ahead of broader prefixes).
 _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec(
+        "ui-command",
+        ("/api/ui/open", "/api/ui/layout"),
+        (("dodaios.ui.web.ui_command_routes", "router"),),
+    ),
+    _GroupSpec(
         "frontier", ("/api/frontier",), (("dodaios.ui.web.frontier_routes", "router"),), priority=1
     ),
     _GroupSpec(
@@ -472,12 +477,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         priority=4,
     ),
     _GroupSpec(
-        "sub-agents",
-        ("/api/sub-agents",),
-        (("dodaios.ui.web.sub_agents_routes", "router"),),
-        on_load="sub_agents",
-    ),
-    _GroupSpec(
         "outputs", ("/api/outputs",), (("dodaios.ui.web.outputs_routes", "router"),), priority=2
     ),
     _GroupSpec("downloads", ("/api/downloads",), (("dodaios.ui.web.downloads_routes", "router"),)),
@@ -608,14 +607,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec("appshot", ("/api/appshot",), (("dodaios.ui.web.appshot_routes", "router"),)),
     _GroupSpec("sessions", ("/api/sessions",), (("dodaios.ui.web.sessions_routes", "router"),)),
     _GroupSpec(
-        "runs",
-        ("/api/runs",),
-        (
-            ("dodaios.runs.routes", "router"),
-            ("dodaios.runs.runs_ws", "router"),
-        ),
-    ),
-    _GroupSpec(
         "agent-server",
         ("/api/agent-server",),
         (("dodaios.ui.web.agent_server_routes", "router"),),
@@ -629,24 +620,12 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
             ("dodaios.ui.web.browser_profile_routes", "router"),
         ),
     ),
-    _GroupSpec(
-        "agent-runtimes",
-        ("/api/agent-runtimes",),
-        (("dodaios.ui.web.agent_runtime_routes", "router"),),
-    ),
-    _GroupSpec(
-        "runtime-gateway",
-        ("/api/runtime-gateway/v1",),
-        (("dodaios.ui.web.runtime_gateway_routes", "router"),),
-    ),
     _GroupSpec("drop", ("/api/chat",), (("dodaios.ui.web.drop_routes", "router"),)),
     _GroupSpec(
         "missions",
         ("/api/missions",),
         (
-            ("dodaios.ui.web.missions_auth", "router"),
             ("dodaios.ui.web.missions_routes", "router"),
-            ("dodaios.ui.web.missions_ws_routes", "router"),
         ),
         on_load="missions",
         priority=4,
@@ -876,24 +855,9 @@ def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
             from dodaios.telephony.status import TelephonyManager
 
             app.state.telephony_manager = TelephonyManager()
-    elif name == "sub_agents":
-        if getattr(app.state, "sub_agent_registry", None) is None:
-            try:
-                from dodaios.agents import JarvisAgentRegistry
-
-                reg = JarvisAgentRegistry(bus=server.bus)
-                reg.attach()
-                app.state.sub_agent_registry = reg
-            except Exception as exc:  # noqa: BLE001  # broad-except: optional sub-agent registry
-                logger.opt(exception=exc).warning("JarvisAgentRegistry lazy setup failed")
     elif name == "board":
         if getattr(app.state, "board_store", None) is None:
             server._setup_board(app)
-    elif name == "missions":
-        if getattr(app.state, "missions_ws_manager", None) is None:
-            from dodaios.ui.web.missions_ws_routes import ConnectionManager
-
-            app.state.missions_ws_manager = ConnectionManager()
     elif name == "clis":
         server._ensure_cli_registry(app)
     elif name == "marketplace":
@@ -906,7 +870,6 @@ def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
 
 def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
     """Install documented None/factory placeholders so routes degrade cleanly until warmed."""
-    app.state.sub_agent_registry = None
     app.state.friend_registry = None
     app.state.channel_manager = None
     app.state.channel_chat_bridge = None
@@ -922,7 +885,6 @@ def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
     app.state.mission_manager = None
     app.state.kontrollierer = None
     app.state.mission_tool_approvals = server._mission_tool_approvals
-    app.state.missions_ws_manager = None
     app.state.agent_chat = None
     app.state.agent_chat_factory = server._build_agent_chat_service
     app.state.agent_chat_db = (
@@ -935,7 +897,6 @@ def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
     app.state.achievement_evaluator = None
     app.state.bio_generator = None
     app.state.bio_store = None
-    app.state.preview_registry = None
     try:
         from dodaios.brain.factory import set_society_factory
 

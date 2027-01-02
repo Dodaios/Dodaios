@@ -14,6 +14,7 @@
  * page works neither out by itself. Every number is a count, "x of n", never
  * a percentage.
  */
+import type { ReactNode } from "react";
 import { fill, useT } from "@/i18n";
 import type { CellOutcome, FolioCell, FolioCellRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
@@ -199,6 +200,8 @@ export function CellDetail({
   locale,
   runs,
   onOpenRun,
+  worth = "",
+  children,
 }: {
   cell: FolioCell;
   /** Another source has the same kind and level, so the title names this one's source. */
@@ -207,10 +210,22 @@ export function CellDetail({
   /** The settled runs the page holds, by id, with the title of their work. */
   runs: OpenableRuns;
   onOpenRun: (id: string) => void;
+  /** The person's answers on this kind of work ("worth it: 2 of 3 answers"), beside its outcomes. */
+  worth?: string;
+  /** What follows from them (`Worth.tsx`). */
+  children?: ReactNode;
 }) {
   const t = useT();
   const state = cellState(cell);
-  const meaning = cell.standing ? t(`folio.record.standing.${cell.standing}`) : state === "mastered" ? t("folio.record.mastered_title") : undefined;
+  // What "mastered" means comes from Folio's rules in effect: the backend says so only when a
+  // learned value moved it from the shipped four of five.
+  const mastered = cell.mastered_at ? fill(t("folio.record.mastered_title_at"), cell.mastered_at) : t("folio.record.mastered_title");
+  // Losing ground reads the same span: its last runs are as many as "mastered" is read over.
+  const standing =
+    cell.standing === "losing" && cell.mastered_at
+      ? fill(t("folio.record.standing.losing_at"), { n: cell.mastered_at.of })
+      : cell.standing && t(`folio.record.standing.${cell.standing}`);
+  const meaning = standing || (state === "mastered" ? mastered : undefined);
   return (
     <article className={PANE} data-testid="folio-cell" data-kind={cell.kind} data-level={cell.level} data-source={cell.source} data-state={state}>
       <DetailHead facts={joinFacts([t("folio.record.title"), !shared && word(t, "source", cell.source)])} title={cellTitle(t, cell, shared)}>
@@ -224,6 +239,7 @@ export function CellDetail({
         <div className="flex flex-col gap-1.5">
           <p className="text-foreground" data-testid="folio-cell-counts">
             {cellCounts(t, cell)}
+            {worth && <span data-testid="folio-cell-worth"> · {worth}</span>}
           </p>
           <p className="text-body text-muted-foreground">
             <span data-testid="folio-cell-progress" data-verdict={cell.progress.verdict}>
@@ -243,6 +259,7 @@ export function CellDetail({
           </ol>
         </Block>
       )}
+      {children}
     </article>
   );
 }

@@ -70,7 +70,7 @@
     "login_keep_title": "Continuar a usar a palavra-passe",
     "login_keep_body": "A palavra-passe fica guardada no porta-chaves do teu sistema. Funciona, mas uma chave é mais segura.",
     "password_once_hint": "Usada apenas para este início de sessão. Nunca é guardada.",
-    "password_keep_hint": "Guardada encriptada no porta-chaves do teu sistema, nunca num ficheiro.",
+    "password_keep_hint": "Guardada encriptada no porta-chaves do teu sistema. Se não funcionar, sem encriptação num ficheiro que só a tua conta consegue ler.",
     "key_paste_hint": "Chave pública de {name} — cola-a nas definições de chaves SSH do teu fornecedor",
     "connect": "Ligar",
     "connecting": "A ligar…",

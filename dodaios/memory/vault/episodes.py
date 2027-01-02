@@ -12,10 +12,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any, Final
 
+from dodaios.core.profile_vocabulary import PRIVATE, do_not_record, private_mark
+from dodaios.core.redact import redact_secrets
+from dodaios.memory.secret_guard import contains_secret
 from dodaios.memory.vault.store import MemoryVault
 
 log = logging.getLogger(__name__)
@@ -36,8 +40,10 @@ _SYSTEM: Final[str] = (
     f"Write at most {MAX_EPISODES} episodes worth remembering later: what the user "
     "did, decided, finished or planned. Skip small talk and anything the assistant "
     "merely explained. Each episode is one sentence in the user's language that "
-    "starts with the date (YYYY-MM-DD) and names the outcome.\n"
-    'Return only JSON: {{"episodes": [{{"text": "", "entities": []}}]}}. '
+    "starts with the date (YYYY-MM-DD) and names the outcome. Leave out what is private; "
+    "what the user asked to remember of it is stored already.\n"
+    f"private: {PRIVATE}\n"
+    'Return only JSON: {{"episodes": [{{"text": "", "entities": [], "private": false}}]}}. '
     'Nothing worth keeping: {{"episodes": []}}.'
 )
 
@@ -71,8 +77,8 @@ def _queue(vault: MemoryVault) -> list[dict[str, Any]]:
 
 def enqueue(vault: MemoryVault, session: str, through_seq: int, summary: str) -> bool:
     """Queue a checkpoint summary once; returns False for a duplicate or an empty one."""
-    summary = summary.strip()
-    if not summary:
+    summary = redact_secrets(summary.strip())
+    if not summary or contains_secret(summary):
         return False
     queue = _queue(vault)
     if any(q.get("session") == session and q.get("through_seq") == through_seq for q in queue):
@@ -87,6 +93,84 @@ def enqueue(vault: MemoryVault, session: str, through_seq: int, summary: str) ->
     )
     vault.set_meta(QUEUE_KEY, json.dumps(queue[-MAX_QUEUE:], ensure_ascii=False))
     return True
+
+
+_SENTENCE: Final = re.compile(r"(?s)\S.*?(?:[.!?](?=\s)|[。！？]|\n|\Z)\s*")
+
+
+def forget(vault: MemoryVault, texts: list[str]) -> list[tuple[dict[str, Any], bool]]:
+    """Take every sentence that says a forgotten memory out of the summaries that still wait:
+    the reviewer would write the memory again from it. Returns those summaries as they were,
+    and whether nothing was left of one, for :func:`bring_back`."""
+    from dodaios.memory.vault.runtime import Said
+
+    gone = Said(texts)
+    kept, changed = [], []
+    for item in _queue(vault):
+        # Each with the space after it; the stop in "8.15" ends none.
+        sentences = re.findall(_SENTENCE, str(item.get("summary") or ""))
+        clean = [s for s in sentences if not gone.anywhere_in(s)]
+        if len(clean) == len(sentences):
+            kept.append(item)
+            continue
+        summary = "".join(clean).strip()
+        changed.append((item, not summary))
+        if summary:
+            kept.append({**item, "summary": summary})
+    if changed:
+        vault.set_meta(QUEUE_KEY, json.dumps(kept, ensure_ascii=False))
+    return changed
+
+
+def bring_back(vault: MemoryVault, changed: list[tuple[dict[str, Any], bool]]) -> None:
+    """Undo :func:`forget`. A shortened summary that became episodes meanwhile stays gone."""
+    queue = _queue(vault)
+    places = {(q.get("session"), q.get("through_seq")): i for i, q in enumerate(queue)}
+    again = []
+    for item, emptied in changed:
+        place = places.get((item.get("session"), item.get("through_seq")))
+        if place is not None:
+            queue[place] = item
+        elif emptied:
+            again.append(item)
+    if changed:
+        vault.set_meta(QUEUE_KEY, json.dumps((again + queue)[-MAX_QUEUE:], ensure_ascii=False))
+
+
+def _keep(vault: MemoryVault, item: dict[str, Any], episodes: list[dict[str, Any]]) -> int:
+    """Write what was told from ``item`` and take it off the queue; returns how many were added.
+
+    A forget while the model answered changed the summary or took it away: then the answer may
+    still tell what was forgotten, and nothing of it is kept.
+    """
+    with vault.exclusive():
+        if item not in _queue(vault):
+            return 0
+        added = 0
+        for episode in episodes[:MAX_EPISODES]:
+            text = " ".join(str(episode.get("text") or "").split())
+            if not text or len(text) > MAX_TEXT_CHARS:
+                continue
+            private = private_mark(episode.get("private"))
+            if do_not_record(text) if private is None else private:
+                continue  # nobody asked to keep it
+            entities = [str(e).strip() for e in episode.get("entities") or [] if str(e).strip()]
+            result = vault.remember(
+                text,
+                "episode",
+                entities=entities[:8],
+                origin="inferred",
+                source={
+                    "via": "conversation-checkpoint",
+                    "session": item.get("session"),
+                    "through_seq": item.get("through_seq"),
+                },
+                confidence=0.8,
+            )
+            added += result.action == "added"
+        left = [other for other in _queue(vault) if other != item]
+        vault.set_meta(QUEUE_KEY, json.dumps(left, ensure_ascii=False))
+        return added
 
 
 async def process(vault: MemoryVault, reviewer: Reviewer) -> int:
@@ -111,26 +195,7 @@ async def process(vault: MemoryVault, reviewer: Reviewer) -> int:
             break
         if raw is None:
             break
-        for episode in raw[:MAX_EPISODES]:
-            text = " ".join(str(episode.get("text") or "").split())
-            if not text or len(text) > MAX_TEXT_CHARS:
-                continue
-            entities = [str(e).strip() for e in episode.get("entities") or [] if str(e).strip()]
-            result = await asyncio.to_thread(
-                vault.remember,
-                text,
-                "episode",
-                entities=entities[:8],
-                origin="inferred",
-                source={
-                    "via": "conversation-checkpoint",
-                    "session": item.get("session"),
-                    "through_seq": item.get("through_seq"),
-                },
-                confidence=0.8,
-            )
-            added += result.action == "added"
-        vault.set_meta(QUEUE_KEY, json.dumps(_queue(vault)[1:], ensure_ascii=False))
+        added += await asyncio.to_thread(_keep, vault, item, raw)
     if added:
         vault_runtime.changed()
         log.info("memory episodes: added %d episode(s)", added)

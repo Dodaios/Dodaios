@@ -49,6 +49,10 @@ class BrainRequest:
     max_tokens: int = 32_768
     stream: bool = True
     reasoning_effort: ReasoningEffort | None = None
+    #: How long this one call may wait on the provider, in seconds: a server's silence or
+    #: a CLI's turn, in place of the provider's own limit (connecting keeps its own).
+    #: ``None`` keeps the provider's limits; a provider without one ignores it.
+    timeout_s: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
