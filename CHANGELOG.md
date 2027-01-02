@@ -9,6 +9,8 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+Linux AppImage users, choose Later. Keep Dodaios open. Chats in the old app folder may be lost on exit. Save a consistent backup before updating. See the v8.0.0 release page for instructions.
+
 ### Added
 
 - Open a coding chat beside a file, Grid or another chat. Use the panel button just left of the terminal button and choose a conversation from the current project. Your regular chat history stays visible on the left (#2824).
