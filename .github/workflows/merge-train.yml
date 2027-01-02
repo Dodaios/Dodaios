@@ -38,8 +38,9 @@
 #   plan       read-only token, no secrets, runs no pull-request code.
 #   integrate  read-only token. PR code (regenerators: npm ci, the frontend
 #              build, Python generators) runs here and only here. The AI
-#              resolver's API keys live in ONE step, which runs before any
-#              PR code on that machine; the CLIs are pinned to exact versions.
+#              resolver's API key lives in ONE step, which runs before any
+#              PR code on that machine; the CLI is pinned to an exact version
+#              and ignores the settings of the branch it works on.
 #   apply      the write token, runs no PR code: pushes the integrate job's
 #              git bundles (checked to build on the planned head and main),
 #              labels, comments, approves parked CI runs, enqueues. It acts
@@ -63,8 +64,8 @@
 # starts no merge_group run for an entry GITHUB_TOKEN added - the entry would
 # sit until the queue's timeout. With no queue on main it merges directly.
 #
-# AI conflict resolution is optional: set ANTHROPIC_API_KEY (Claude Code) or
-# OPENAI_API_KEY (Codex CLI). Without a key, semantic conflicts are reported.
+# AI conflict resolution is optional: set ANTHROPIC_API_KEY (Claude Code).
+# Without a key, semantic conflicts are reported.
 
 name: Merge train
 
@@ -172,25 +173,24 @@ jobs:
           git config --global user.name "jarvis-merge-train[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python scripts/ci/agent_integrate.py merge --dir "$RUNNER_TEMP/train"
-      - name: Optional AI conflict resolver (API keys; before any PR code runs)
+      - name: Optional AI conflict resolver (API key; before any PR code runs)
         if: steps.merge.outputs.pending != '0'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          # Exact versions: an unpinned global install would run whatever was
-          # published a minute ago with these keys in its environment. (Claude
-          # Code's own postinstall picks its pinned platform binary.)
-          if [ -n "$ANTHROPIC_API_KEY" ]; then
-            npm install -g @anthropic-ai/claude-code@2.1.292 >/dev/null
-            cmd='claude -p --permission-mode acceptEdits --allowedTools Read,Edit'
-          elif [ -n "$OPENAI_API_KEY" ]; then
-            npm install -g --ignore-scripts @openai/codex@0.160.1 >/dev/null
-            cmd='codex exec --full-auto -'
-          else
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
             echo "No resolver key configured - semantic conflicts are reported, not resolved."
             exit 0
           fi
+          # Exact version: an unpinned global install would run whatever was
+          # published a minute ago with this key in its environment. (Claude
+          # Code's own postinstall picks its pinned platform binary.)
+          npm install -g @anthropic-ai/claude-code@2.1.292 >/dev/null
+          # It starts in a branch's checkout. --restricted ignores that
+          # checkout's settings, removes the tools that run commands and keeps
+          # the file tools inside it; the other two leave out its tool servers
+          # and every tool but Read and Edit.
+          cmd='claude -p --restricted --strict-mcp-config --tools Read,Edit --permission-mode acceptEdits'
           python scripts/ci/agent_integrate.py resolve --dir "$RUNNER_TEMP/train" --resolver-cmd "$cmd"
       # Nothing from a pull request has run on this machine yet. A missing
       # folder (no conflict recorded so far) only warns.

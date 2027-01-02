@@ -429,8 +429,8 @@ human review). The merge train runs on every push to main, after every CI run
    the frontend bundle `dist/` is dropped, main tracks none (see
    "Frontend bundle" below); **append-only** files (CHANGELOG, allowlists,
    `.gitignore`) are union-merged; **everything else** goes
-   to the optional AI resolver (`ANTHROPIC_API_KEY` → Claude Code,
-   `OPENAI_API_KEY` → Codex CLI, both pinned to exact versions). Its result
+   to the optional AI resolver (`ANTHROPIC_API_KEY` → Claude Code, pinned to
+   an exact version). Its result
    must leave no conflict markers and must still parse, and CI re-runs on it
    before anything lands. What stays unresolved aborts cleanly, gets the
    `needs-rebase` label and a comment listing the files. `git rerere`
@@ -448,9 +448,11 @@ the train.
 **Trust.** The train is three jobs with three privilege levels. `plan` has a
 read-only token and no secrets and runs no pull-request code. `integrate` has
 a read-only token: it merges main into each branch in its own worktree, gives
-the AI resolver its API keys in one step that runs before any pull-request
+the AI resolver its API key in one step that runs before any pull-request
 code on that machine, then runs the regenerators (pull-request code) and
-hands the result on as git bundles. `apply` holds the write token, runs no
+hands the result on as git bundles. The resolver ignores the settings files and
+tool servers of the branch it works on, can only read and edit files inside
+that checkout, and has no tool that runs a command. `apply` holds the write token, runs no
 pull-request code, and only pushes bundles that build on the planned head and
 main, labels, comments, approves parked runs and enqueues. No checkout
 persists a token.
