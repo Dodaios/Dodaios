@@ -316,6 +316,11 @@ def _uid_verdict(uid: int) -> Verdict:
     return "system" if uid == 0 else "other"
 
 
+def same_linux_account(client: tuple[str, int], server: tuple[str, int]) -> bool:
+    """Whether the Linux TCP tables confirm this account owns the exact client end."""
+    return sys.platform.startswith("linux") and _linux_owner(*client, *server) == "same"
+
+
 _SOCK_DIAG = 4  # the netlink family; linux/sock_diag.h and linux/inet_diag.h name the rest
 _SOCK_DIAG_BY_FAMILY = 20
 _INET_DIAG_CGROUP_ID = 21
