@@ -141,6 +141,14 @@ rules, "really hang up?", the level the person set on a task or project.
 | The app itself, from a shell | every shell of the assistant and of an agent tells the app's command line who calls, and that refuses what is the person's alone ([dodaios-cli.md](dodaios-cli.md)). For any other program (`curl`, a script) the app looks who is at the other end of the connection, and judges it the same way: what asks first is refused outside Bypass, unless the person said yes to that line. A program under the debugger, and a hook of a repository, says the same when an agent's request starts it (`bypass.callers_env`). The app remembers the programs it started for an agent, so one that takes their place without the mark is still found (`core/calling_program.py`). A line that names this mark to change it or takes it off the app's command line, starts a program where it does not reach (`sudo`, `tmux`, `at`, `ssh` to this computer), or sends a change or the control key to the app's local address asks outside Bypass; it is refused in every mode when the running app keeps that route for the person (`safety/app_calls.py`). The app's WebSockets are routes as well: a program of the assistant opens none on which the person types, speaks or clicks (terminals, voice, the live browser). The person's own coding thread on an API model carries no mark, except where work from outside ordered the turn. A plain read (`curl .../api/health`) is free, and so is any other port |
 | App action | the route's class, not its HTTP method (`app_actions/route_classes.py`); a changing route without a class asks. For a few routes one field of the body decides (`ASKS_FOR_VALUE`, `PERSONS_FIELDS`), or a file it names (`WRITES_FILES`). Code for the debugger (`RUNS_CODE`) is judged as the shell line that does the same. A message written into a chat asks, as it starts a turn there. What is the person's own click or word (a draft card, the answer to a question card) is not offered, and the search says who does it. `this_chat` is judged as the chat it stands for. The assistant's own CLI cannot ask, so outside Bypass the app refuses it there and names `run-app-action` |
 
+On Linux without socket diagnostics, the TCP tables can still confirm the
+account that owns a connection. When only hidden agent programs match,
+the app applies agent restrictions without assigning a chat or carrying
+over its approvals. A separate login in another control group does not
+clear those restrictions for an agent in the app's group. When a personal
+program in that group could own the connection too, the app cannot tell
+them apart. The separate account check for local access still applies.
+
 A command is judged in the words its programs get, not in the text the model
 wrote (`safety/shell_words.py`, `command_impact.simple_commands`): quotes,
 escapes, `;`, `( )`, `then`, `sudo`, `sh -c`, loops and here-documents change
