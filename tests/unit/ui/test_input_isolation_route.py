@@ -212,7 +212,7 @@ class TestRouteContract:
             for r in iter_route_contexts(settings_routes.router.routes)
             if getattr(r, "path", "") == "/api/settings/restart-unelevated"
         )
-        assert route.openapi_extra == {"x-jarvis-dangerous": True}
+        assert route.openapi_extra["x-jarvis-dangerous"] is True
 
     def test_status_route_is_a_plain_get(self):
         route = next(

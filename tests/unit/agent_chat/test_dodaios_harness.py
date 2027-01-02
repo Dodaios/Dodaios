@@ -7,7 +7,10 @@ spawned CLI is actually told.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -196,6 +199,60 @@ def test_the_key_travels_in_the_environment_never_in_argv(monkeypatch):
 
     env = dodaios_harness.apply_env({})
     assert env["JARVIS_CONTROL_API_KEY"] == "super-secret-key"
+
+
+@pytest.mark.parametrize(
+    ("chat", "named", "shape"),
+    [("society:ada", "society:ada", "text"), ("society:ada", "society:ada", "acp"),
+     ("th-1", None, "text"), ("th-2", "society:ada", "text")],
+)
+async def test_an_agents_cli_seat_names_its_chat(monkeypatch, tmp_path, chat, named, shape):
+    """The seat holds the control key: without the chat its calls would count as the person's."""
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.runner_api import TurnHandle
+    from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    monkeypatch.delenv("JARVIS_CHAT_SESSION", raising=False)
+    seen = tmp_path / "env.json"
+    code = (
+        "import json, os; "
+        f"open({str(seen)!r}, 'w').write(json.dumps(os.environ.get('JARVIS_CHAT_SESSION')))"
+    )
+    acp = AcpTurn(turn_id="", cwd=str(tmp_path), prompt_text="hi") if shape == "acp" else None
+    plan = rc.CliPlan(
+        [sys.executable, "-c", code], dict(os.environ), None, shape, None, acp=acp
+    )
+    threads: list[str] = []
+
+    def planner(**_: object) -> rc.CliPlan:
+        threads.append(dodaios_harness._THREAD.get())
+        return plan
+
+    monkeypatch.setitem(rc._PLANNERS, "codex-cli", planner)
+
+    async def nothing(*_: object) -> str:
+        return "deny"
+
+    session = AgentChatSession(
+        session_id=chat, title="", provider="openai-codex", model="", effort="", cwd=str(tmp_path),
+        permission_mode="", vendor_session=None, created_ms=0, updated_ms=0, message_count=0,
+        preview="", surface="agent",
+    )
+    handle = TurnHandle(
+        session=session, turn_id="t1", emit=nothing, request_approval=nothing,
+        cancel=asyncio.Event(), control_service=SimpleNamespace(store=AgentChatStore(":memory:")),
+    )
+    # A coding thread an agent opened works for that agent.
+    handle.control_service.store.set_thread_owner(
+        "th-2", owner_session="society:ada", owner_agent="ada"
+    )
+    await rc.run_cli_turn(handle, "hi", "codex-cli")
+    assert json.loads(seen.read_text()) == named
+    # A turn without an identity is a coding thread's: its tool server learns which one.
+    assert threads == [chat] and dodaios_harness._THREAD.get() == ""
 
 
 def test_both_cli_shapes_point_at_the_same_endpoint(monkeypatch):

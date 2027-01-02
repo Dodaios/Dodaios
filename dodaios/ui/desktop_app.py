@@ -32,9 +32,18 @@ from filelock import FileLock, Timeout
 
 from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
+from dodaios.core.peer_owner import LOCAL_USER, listener_verdict
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
-from dodaios.i18n import catalog as i18n_catalog
-from dodaios.ui.section_windows import section_window
+from dodaios.ui.section_windows import (
+    EDITOR_MIN_SIZE,
+    bar_anchor,
+    bind_bar_visibility,
+    canopy_display,
+    detached_window_options,
+    detached_window_path,
+    section_window,
+    set_chat_expanded,
+)
 
 if TYPE_CHECKING:
     from dodaios.ui.desktop_background import BackgroundStatus
@@ -85,8 +94,7 @@ LOCK_FILE_PATH = DATA_DIR / "jarvis.lock"
 # loads, on all three platforms. The whole app then behaves like a kiosk: no
 # dragging over an answer to copy it, no I-beam cursor, nothing selectable
 # anywhere. Typing still works, which is why it reads as a mysterious quirk of
-# one view rather than a window flag (maintainer, 2026-08-24: "man kann keine
-# Sachen kopieren").
+# one view rather than a window flag (maintainer, 2026-08-24: cannot copy text).
 #
 # Spread into the kwargs of every window created here so no future window can
 # quietly inherit the kiosk again. The page still decides where selection is
@@ -677,18 +685,20 @@ def _focus_request_headers(port: int) -> dict[str, str]:
     methods still require a trusted Origin OR a control-key Bearer. pythonw
     sends neither, so the 2026-08-25 desktop launch saw HTTP 403
     ``Untrusted Origin header.`` and treated a live holder as windowless.
+    The key goes to a program of this person's account only.
     """
     headers: dict[str, str] = {}
     try:
         from dodaios.core.control_key import get_control_key
 
-        key = get_control_key()
+        key = get_control_key() if listener_verdict("127.0.0.1", port) in LOCAL_USER else None
     except Exception:  # noqa: BLE001 — a missing key must not block focusing
         key = None
     if key:
         headers["Authorization"] = f"Bearer {key}"
     else:
-        # No key yet (very early boot): a loopback Origin is enough for the
+        # No key yet (very early boot) or not known whose program it is: a
+        # loopback Origin is enough for the
         # CSRF check on open-access, and browsers cannot spoof this from a
         # foreign page. Prefer Bearer whenever the key exists.
         headers["Origin"] = f"http://127.0.0.1:{int(port)}"
@@ -712,6 +722,8 @@ def _focus_existing_instance() -> bool:
         # window-title path, which needs no HTTP at all.
         return False
     port = int(meta["port"])
+    if listener_verdict("127.0.0.1", port) == "other":
+        return False
     url = f"http://127.0.0.1:{port}/api/window/focus"
     try:
         r = httpx.post(url, headers=_focus_request_headers(port), timeout=1.0)
@@ -756,6 +768,11 @@ def focus_existing_instance_robust() -> bool:
 
     if httpx is not None:
         for port in ports:
+            if listener_verdict("127.0.0.1", port) == "other":
+                # Another account's program: its answer says nothing about this
+                # person's window.
+                logger.warning("port {} belongs to a program of another account", port)
+                continue
             try:
                 r = httpx.post(
                     f"http://127.0.0.1:{port}/api/window/focus",
@@ -1693,119 +1710,6 @@ def acquire_single_instance_lock(
                     "Dodaios lock is held but the holder is not responding."
                 ) from last_exc
             time.sleep(0.3)
-
-
-# ---------------------------------------------------------------------------
-# Conductor -> voice bridge
-# ---------------------------------------------------------------------------
-# Conductor is a standalone OSS package that must never import ``jarvis``, so
-# it cannot reach the EventBus itself. It hands out structured facts through
-# the ``on_event`` callback its Runner has always had; THIS side turns them
-# into a sentence and publishes it — the same seam every other embedded
-# component uses to get the bus.
-#
-# Division of labour: Conductor decides WHETHER a finished run is news
-# (``conductor.core.notify`` — state changes only, never every-run chatter);
-# Jarvis decides WHAT IS SAID and in WHICH LANGUAGE, so no locale is ever
-# baked into the standalone package.
-
-#: One plain sentence per news kind and locale. No job ids, no exit codes, no
-#: stack traces — the user hears the outcome; the technical reason rides along
-#: in ``AnnouncementRequested.detail``, which the transcript shows and the
-#: voice never speaks. Runtime voice output is the closed product surface, so
-#: these strings stay localized (AGENTS.md).
-_CONDUCTOR_NEWS_PHRASES: dict[str, dict[str, str]] = i18n_catalog.nested_table(
-    "ui.desktop.conductor_news_phrases"
-)
-
-
-def _conductor_news_sentence(kind: str, job_name: str, language: str) -> str:
-    """Render one piece of Conductor news as a plain, speakable sentence.
-
-    Returns ``""`` for an unknown kind or a nameless job — an announcement
-    that cannot say WHICH job it means is worse than no announcement.
-    """
-    phrases = _CONDUCTOR_NEWS_PHRASES.get(kind)
-    if phrases is None:
-        return ""
-    name = " ".join(str(job_name or "").split())
-    if not name:
-        return ""
-    return phrases.get(language, phrases["en"]).format(name=name)
-
-
-def _make_conductor_announcer(
-    bus: Any,
-    brain_ref: Callable[[], Any],
-    reply_language_ref: Callable[[], str],
-) -> Callable[[str, dict[str, Any]], Any]:
-    """Build the Conductor ``on_event`` callback that speaks its news.
-
-    Everything except ``job.news`` is ignored here: the ``run.*`` lifecycle
-    stream belongs to the dashboard, not to the voice. The callback is a
-    coroutine function, so ``Runner._emit`` schedules it as its own task and
-    the Conductor run loop never waits on the bus, the brain, or TTS.
-    """
-
-    async def _on_conductor_event(event: str, payload: dict[str, Any]) -> None:
-        from conductor import NEWS_EVENT
-
-        if event != NEWS_EVENT or bus is None:
-            return
-        from dodaios.core.events import AnnouncementRequested
-        from dodaios.core.turn_language import (
-            DEFAULT_LOCALE,
-            resolve_output_language,
-        )
-
-        brain: Any = None
-        with suppress(Exception):
-            brain = brain_ref()
-        pin = ""
-        with suppress(Exception):
-            pin = reply_language_ref() or ""
-        # A background job has no user turn to read a language off, so the
-        # pin wins, then the language the conversation is already running in,
-        # then the default locale — resolved through the ONE resolver like
-        # every other output layer (AGENTS.md). The empty text is what
-        # makes the conversation stickiness apply.
-        language = resolve_output_language(
-            pin,
-            "",
-            "",
-            default=DEFAULT_LOCALE,
-            conversation_language=getattr(brain, "conversation_language", ""),
-        )
-        text = _conductor_news_sentence(
-            str(payload.get("kind") or ""),
-            str(payload.get("job_name") or ""),
-            language,
-        )
-        if not text:
-            return
-        try:
-            result = bus.publish(
-                AnnouncementRequested(
-                    source_layer="desktop_app.conductor",
-                    text=text,
-                    language=language,
-                    priority="normal",
-                    # A readback kind: a job that breaks at 03:00 must still
-                    # reach the user with no session open, so it has to
-                    # survive the hangup gate — the same choice
-                    # ``dodaios/tasks/runner.py`` makes for When-Then results.
-                    kind="subagent",
-                    detail=str(payload.get("detail") or "").strip() or None,
-                )
-            )
-            if inspect.isawaitable(result):
-                await result
-        except Exception as exc:  # noqa: BLE001 — news is never worth a crash
-            from loguru import logger as _clog
-
-            _clog.opt(exception=exc).warning("Conductor announcement could not be published")
-
-    return _on_conductor_event
 
 
 # ---------------------------------------------------------------------------
@@ -3971,42 +3875,6 @@ class DesktopApp:
         window = self._detached_windows.get(section_window(view)) if view else self._window
         return set_window_zoom(window, factor)
 
-    def browser_panel_host(self, view: str | None) -> int | None:
-        """The native handle of the window that shows ``view`` (main when None).
-
-        The IDE browser panel puts the user's own browser window inside this
-        window (see ``dodaios.ui.browser_embed``). None off Windows or when that
-        window is not open.
-        """
-        if sys.platform != "win32":
-            return None
-        from dodaios.ui.window_frame import native_hwnd
-
-        window = self._detached_windows.get(section_window(view)) if view else self._window
-        return native_hwnd(window) if window is not None else None
-
-    @staticmethod
-    def _release_browser_panel(window: Any) -> None:
-        """Close the panel's browser window before ``window`` is destroyed.
-
-        A child window goes down with its parent; closing it first lets the
-        browser keep its normal window bounds. Never raises: closing the app
-        window must not depend on it.
-        """
-        if sys.platform != "win32" or window is None:
-            return
-        try:
-            from dodaios.ui.browser_embed import release_host_if_any
-            from dodaios.ui.window_frame import native_hwnd
-
-            hwnd = native_hwnd(window)
-            if hwnd:
-                release_host_if_any(hwnd)
-        except Exception:  # noqa: BLE001
-            from loguru import logger
-
-            logger.exception("The browser panel was not released before the window closed")
-
     def _arm_window_frame(self, window: Any) -> None:
         """Let a frameless Windows window still be resized from its edges.
 
@@ -4166,7 +4034,6 @@ class DesktopApp:
         self._detached_windows[view] = window
         self._arm_window_frame(window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
-        window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
         self._publish_detached_event_threadsafe(view, opened=True)
         return {"ok": True, "already_open": False, "view": view}
@@ -4431,19 +4298,7 @@ class DesktopApp:
         # A `loaded` hook, not `func`: pywebview forgets DOM handlers on every
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
-        if self._window.frameless:
-            self._arm_window_frame(self._window)
-        if sys.platform == "win32":
-            self._window.events.shown += self._park_browser_panel_window
-
-    @staticmethod
-    def _park_browser_panel_window() -> None:
-        """Take charge of a browser panel window the previous app run left behind."""
-        from dodaios.ui.browser_embed import park_left_over_window  # noqa: PLC0415
-
-        threading.Thread(
-            target=park_left_over_window, name="browser-panel-park", daemon=True,
-        ).start()
+        self._arm_window_frame(self._window)
 
     @staticmethod
     def _register_native_drop(window: Any) -> None:
@@ -5551,7 +5406,6 @@ class DesktopApp:
         are released. Explicit Quit always overrides the background preference.
         """
         self._main_window_closing = True
-        self._release_browser_panel(self._window)
         if not self._detached_windows and not self._background_keeps_running():
             self._user_requested_quit = True
             self._begin_quit_from_close()
@@ -5796,10 +5650,9 @@ class DesktopApp:
         self._shutdown_done = True
         _mark_instance_quitting()
         self._window_visible = False
-        if sys.platform == "win32":
-            from dodaios.ui.browser_embed import shutdown_embed
+        from dodaios.ui.electron_host import shutdown_electron_host  # noqa: PLC0415
 
-            shutdown_embed()
+        shutdown_electron_host(self)
         self._destroy_background_keeper()
 
         # A shutting-down backend fails every health probe by design; without
@@ -5937,27 +5790,22 @@ class DesktopApp:
             # a cron tick from still triggering a run mid-shutdown.
             wf_scheduler = getattr(self, "_workflow_scheduler", None)
             wf_store = getattr(self, "_workflow_store", None)
-            cd_scheduler = getattr(self, "_conductor_scheduler", None)
-            cd_store = getattr(self, "_conductor_store", None)
-            if any(x is not None for x in (wf_scheduler, wf_store, cd_scheduler, cd_store)):
+            if wf_scheduler is not None or wf_store is not None:
 
                 async def _workflow_cleanup() -> None:
-                    for sched in (wf_scheduler, cd_scheduler):
-                        try:
-                            if sched is not None:
-                                await sched.stop()
-                        except Exception:  # noqa: BLE001, S110
-                            # One scheduler refusing to stop must not skip the
-                            # other, nor the store closes below.
-                            pass
-                    for st in (wf_store, cd_store):
-                        try:
-                            if st is not None:
-                                await st.close()
-                        except Exception:  # noqa: BLE001, S110
-                            # Same: the process is exiting, so an unclosed
-                            # store handle is released by the OS anyway.
-                            pass
+                    try:
+                        if wf_scheduler is not None:
+                            await wf_scheduler.stop()
+                    except Exception:  # noqa: BLE001, S110
+                        # A scheduler refusing to stop must not skip the store close.
+                        pass
+                    try:
+                        if wf_store is not None:
+                            await wf_store.close()
+                    except Exception:  # noqa: BLE001, S110
+                        # The process is exiting, so an unclosed store handle
+                        # is released by the OS anyway.
+                        pass
 
                 try:
                     asyncio.run_coroutine_threadsafe(

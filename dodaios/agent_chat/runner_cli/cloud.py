@@ -23,8 +23,8 @@ Genuine CLI limits documented here (these runners report ``None``):
 * ``agy-cli``: ``agy --remote-agent`` does not support headless print /
   ``stream-json`` mode yet (as of v1.5.22).
 * ``opencode-cli``, ``kimi-cli``, ``grok-cli``, ``glm-cli``, ``cursor-cli``,
-  ``dsh-cli``, ``custom-cli`` and ACP runtimes (``hermes-cli``,
-  ``openclaw-cli``) have no headless subscription cloud execution flag.
+  ``dsh-cli`` and ``custom-cli`` have no headless subscription cloud
+  execution flag.
 
 Routes and UI views gate exclusively on :func:`cloud_capability` instead of
 hardcoding runner names.

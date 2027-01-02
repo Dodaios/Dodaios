@@ -57,6 +57,7 @@ _UNUSABLE_MARKERS: tuple[str, ...] = (
     "minilm",
     "paraphrase-",
     ":cloud",
+    "-cloud",
 )
 
 _OLLAMA_DEFAULT = "http://127.0.0.1:11434"
@@ -130,11 +131,14 @@ def _ollama_models(base: str, timeout: float) -> list[tuple[str, float]] | None:
         # An unreachable Ollama is a normal state, not an error: the caller
         # renders it as "not reachable" and offers the install/start path.
         return None
+    from dodaios.brain.ollama_inventory import is_cloud_row  # lazy (AP-26)
+
     models = payload.get("models") or []
     out: list[tuple[str, float]] = []
     for entry in models:
         name = str(entry.get("name", "") or "")
-        if not name:
+        # A model a person named themselves can still run on Ollama's servers.
+        if not name or is_cloud_row(entry):
             continue
         try:
             size_gb = float(entry.get("size", 0) or 0) / (1024**3)

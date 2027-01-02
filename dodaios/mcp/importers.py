@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from dodaios.mcp import state as mcp_state
 log = logging.getLogger(__name__)
 
 _OWN_MCP_PATHS: Final[frozenset[str]] = frozenset(
-    {"/api/control/mcp", "/api/control/mcp/agents"}
+    {"/api/control/mcp", "/api/control/mcp/agents", "/api/control/assistant-tools"}
 )
 _OWN_BRIDGE_MODULES: Final[frozenset[str]] = frozenset(
     {"dodaios.mcp.agents.bridge", "jarvis.mcp.agents.bridge"}
@@ -165,10 +166,19 @@ def _is_dodaios_own_server(entry: dict[str, Any]) -> bool:
     return False
 
 
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_ENV_REFERENCE = re.compile(r"(?:Bearer )?\$[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
 def _str_dict(raw: Any) -> dict[str, str]:
+    """Keep only references; literal values may contain credentials."""
     if not isinstance(raw, dict):
         return {}
-    return {str(k): str(v) for k, v in raw.items() if v is not None}
+    return {
+        str(k): v.strip()
+        for k, v in raw.items()
+        if isinstance(v, str) and _ENV_REFERENCE.fullmatch(v.strip())
+    }
 
 
 def _normalize_standard_entry(entry: dict[str, Any], label: str) -> dict[str, Any] | None:
@@ -194,7 +204,7 @@ def _normalize_standard_entry(entry: dict[str, Any], label: str) -> dict[str, An
         token_env = entry.get("bearer_token_env_var")
         if (
             isinstance(token_env, str)
-            and token_env.strip()
+            and _ENV_NAME.fullmatch(token_env.strip())
             and not any(k.lower() == "authorization" for k in headers)
         ):
             headers["Authorization"] = f"Bearer ${token_env.strip()}"

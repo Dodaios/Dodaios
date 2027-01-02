@@ -22,6 +22,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
+from dodaios.core.profile_vocabulary import private_topic
+
 log = logging.getLogger(__name__)
 
 #: ``source.via`` of every memory this module writes.
@@ -235,6 +237,8 @@ def note_user_text(text: str, *, session_id: str = "", timezone: str = "") -> in
                 "project",
                 origin="inferred",
                 confidence=0.7,
+                # Their own promise with a day, asked back once: kept, but never always in mind.
+                sensitivity="sensitive" if private_topic(loop.text) else "normal",
                 due_at=_due_at(loop.due, timezone),
                 source={"via": VIA, "session": session_id, "said": loop.said},
             )

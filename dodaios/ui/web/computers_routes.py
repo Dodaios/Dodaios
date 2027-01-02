@@ -65,10 +65,14 @@ from dodaios.computers import (
 )
 from dodaios.computers.models import Computer
 from dodaios.computers.service import ComputerError, get_service
+from dodaios.core.config import unreadable_credential_file
+from dodaios.ui.web.private_validation import PrivateValidationRoute
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/computers", tags=["computers"])
+router = APIRouter(
+    prefix="/api/computers", tags=["computers"], route_class=PrivateValidationRoute
+)
 
 
 def _fail(exc: ComputerError) -> HTTPException:
@@ -391,9 +395,14 @@ def _known_provider(provider_id: str) -> None:
 @router.put("/cloud/{provider_id}/token")
 async def save_cloud_token(provider_id: str, body: TokenBody) -> dict[str, Any]:
     _known_provider(provider_id)
+    token = body.token.strip()
+    if not (token.isascii() and token.isprintable()) or " " in token:
+        # No HTTP header can carry it; a curly quote from a web page is the usual case.
+        message = "This is not an API token: it has a character no token has. Copy it again."
+        raise HTTPException(status_code=400, detail={"message": message, "kind": None})
     previous = cloud.token(provider_id)
     try:
-        cloud.save_token(provider_id, body.token)
+        cloud.save_token(provider_id, token)
         # Prove the token before calling it connected; a typo should say so now.
         servers = await get_service().cloud_servers(provider_id)
     except cloud.CloudError as exc:
@@ -415,10 +424,10 @@ async def save_cloud_token(provider_id: str, body: TokenBody) -> dict[str, Any]:
 def forget_cloud_token(provider_id: str) -> dict[str, Any]:
     _known_provider(provider_id)
     try:
-        cloud.forget_token(provider_id)
+        copy = cloud.forget_token(provider_id)
     except cloud.CloudError as exc:
         raise HTTPException(status_code=500, detail={"message": exc.message, "kind": None}) from exc
-    return {"connected": False}
+    return {"connected": False, "unreadable_copy": copy}
 
 
 @router.get("/cloud/{provider_id}/servers")
@@ -555,7 +564,8 @@ async def remove_computer(computer_id: str, destroy_vm: bool = False) -> dict[st
     from dodaios.computers.remote_terminal import forget_pool
 
     forget_pool(computer_id)
-    return {"removed": removed}
+    copy = unreadable_credential_file()
+    return {"removed": removed} | ({"unreadable_copy": copy} if copy else {})
 
 
 @router.post("/{computer_id}/check")

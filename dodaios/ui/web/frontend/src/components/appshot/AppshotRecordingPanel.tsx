@@ -104,7 +104,11 @@ export function AppshotRecordingPanel({ settings, saving, onSaved, onSettings, c
         <p className="mt-1 text-xs text-muted-foreground">
           {recording.display_name ? `${recording.display_name} · ` : ""}
           {recording.width} × {recording.height} · {recording.fps} FPS · {recording.bitrate_mbps} Mbps
+          {recording.microphone === "on" ? ` · ${t("appshots.recording_microphone_on")}` : ""}
         </p>
+      )}
+      {(recording?.phase === "recording" || recording?.phase === "saved") && recording.microphone === "unavailable" && (
+        <p role="alert" className="mt-2 text-sm text-destructive">{t("appshots.recording_microphone_unavailable")}</p>
       )}
       {Boolean(recording?.dropped_frames) && <p className="mt-1 text-xs text-muted-foreground">
         {t("appshots.recording_dropped_hint")}

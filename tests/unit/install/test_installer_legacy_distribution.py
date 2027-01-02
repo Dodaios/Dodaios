@@ -72,7 +72,9 @@ def test_the_earlier_name_is_uninstalled_before_anything_is_installed(monkeypatc
     pip = [str(installer.venv_python()), "-m", "pip"]
     assert commands[0] == [*pip, "uninstall", "-y", "personal-jarvis"]
     assert all("uninstall" not in command for command in commands[1:])
-    assert commands[1][len(pip) :] == ["install", "-e", ".", "--no-deps"]
+    assert commands[1][len(pip) :][:2] == ["install", "--require-hashes"]  # the build tools
+    editable = ["install", "-e", ".", "--no-deps", "--no-build-isolation"]
+    assert commands[2][len(pip) :] == editable
 
 
 def test_a_current_install_runs_no_uninstall(monkeypatch):

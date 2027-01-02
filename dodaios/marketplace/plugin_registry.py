@@ -491,10 +491,7 @@ class PluginToolRegistry:
         self._clients[plugin.id] = client
         self._last_errors.pop(plugin.id, None)
         for tool_def in tool_defs:
-            # A catalog may raise the approval floor, never lower it. New
-            # connectors that can publish or modify records opt into ask.
-            tier = "ask" if (plugin.mcp_server or {}).get("risk_tier") == "ask" else self._risk_tier
-            adapter = MCPToolAdapter(client, tool_def, risk_tier=tier)
+            adapter = MCPToolAdapter(client, tool_def, risk_tier=self._tier_for(plugin))
             self._tools[adapter.name] = adapter
         try:
             from dodaios.core.capabilities import get_registry as _get_cap_registry
@@ -505,6 +502,20 @@ class PluginToolRegistry:
                 _register_plugin_capability(_get_cap_registry(), plugin.id, _ctx.registry.list())
         except Exception as exc:  # broad-except: capability is best-effort
             log.debug("paired cap register failed for %s: %s", plugin.id, exc)
+
+    def _tier_for(self, plugin: PluginSpec) -> RiskTier:
+        """The approval tier of a plugin's tools.
+
+        A catalog may raise the approval floor, never lower it. New connectors
+        that can publish or modify records opt into ask. A word nobody knows
+        was meant to say something, so it asks as well.
+        """
+        declared = str((plugin.mcp_server or {}).get("risk_tier") or "").strip().lower()
+        if not declared:
+            return self._risk_tier
+        order: tuple[RiskTier, ...] = ("safe", "monitor", "ask", "block")
+        wanted: RiskTier = next((tier for tier in order if tier == declared), "ask")
+        return max(self._risk_tier, wanted, key=order.index)
 
     @staticmethod
     async def _start_and_list(client: Any) -> list[dict[str, Any]]:

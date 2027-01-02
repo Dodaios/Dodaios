@@ -19,7 +19,6 @@ vi.mock("@/hooks/useVoiceMode", () => ({
 
 // The sections below the providers own their data sources and have their own
 // tests; here they only need to stay out of the way.
-vi.mock("@/components/AgentAccountsPanel", () => ({ AgentAccountsPanel: () => null }));
 // GPT-Live's own form has its own tests; here it only has to place the key row.
 vi.mock("@/components/providers/LiveProfile", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/providers/LiveProfile")>()),

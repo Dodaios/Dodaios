@@ -53,6 +53,7 @@ from starlette.types import Message, Receive
 from dodaios.core.config import normalize_pet_id
 from dodaios.core.pet_defaults import DEFAULT_PET_ID
 from dodaios.ui.pets.states import NO_PET_ID
+from dodaios.ui.web.upload_intake import limited_receive
 
 log = logging.getLogger(__name__)
 

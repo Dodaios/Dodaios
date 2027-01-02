@@ -58,8 +58,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from dodaios.agent_chat import desktop_app
 from dodaios.agent_chat.effort import default_effort, effort_levels
 from dodaios.brain.model_catalog import CURATED_MODELS, GROK_BUILD_MODELS
+from dodaios.workspace import cli_voice
 
 log = logging.getLogger(__name__)
 
@@ -80,10 +82,6 @@ Runner = Literal[
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
-    # Society agent runtimes (``service.EXTERNAL_RUNTIME_RUNNERS``): picked by
-    # the agent's runtime, never by a provider row.
-    "hermes-cli",
-    "openclaw-cli",
 ]
 
 
@@ -161,6 +159,8 @@ class ProviderRow:
             "native_resume": self.native_resume,
             "agent": self.agent,
             "successor": self.successor,
+            "cli_voice": cli_voice.describe(self.agent),
+            "opens_in_app": desktop_app.app_of(self.agent),
             # A custom CLI has no effort knob: its command line is the user's.
             "effort_levels": [] if self.runner == CUSTOM_RUNNER else list(effort_levels(self.id)),
             "default_effort": "" if self.runner == CUSTOM_RUNNER else default_effort(self.id),
@@ -633,7 +633,7 @@ def offers(surface: str, provider_id: str) -> bool:
 #: ``API_KEY_ACCOUNT`` runs on the provider's saved API key.
 API_KEY_ACCOUNT: Final[str] = "api-key"
 #: ``SUBSCRIPTION_ACCOUNT`` runs on the subscription login even when an API key
-#: is saved too (Hermes / OpenClaw: only through the official Claude CLI).
+#: is saved too, through the official Claude CLI.
 SUBSCRIPTION_ACCOUNT: Final[str] = "subscription"
 #: Both reserved values: never the id of a real login.
 ACCESS_ACCOUNTS: Final[frozenset[str]] = frozenset({API_KEY_ACCOUNT, SUBSCRIPTION_ACCOUNT})

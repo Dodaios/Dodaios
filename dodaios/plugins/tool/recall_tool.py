@@ -25,6 +25,7 @@ class RecallTool:
     name: str = "recall"
     risk_tier: str = "safe"
     is_action_tool: bool = False
+    read_only: bool = True
     description: str = (
         "Read one thing by its id: a message or report in this conversation (ev:<n>), a turn "
         "(turn:<id>), thread (thread:<id>), job (job_<id>), trigger event (trg:<id>), artifact "

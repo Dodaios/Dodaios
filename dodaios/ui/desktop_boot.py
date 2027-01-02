@@ -786,6 +786,8 @@ class BackendBoot:
             )
             from loguru import logger
 
+            from dodaios.channels.chat_bridge import outside_failure
+
             brain = await _await_brain_ready()
 
             # ------------------------------------------------------------------
@@ -840,8 +842,7 @@ class BackendBoot:
                 await server.bus.publish(
                     ResponseGenerated(
                         trace_id=evt.trace_id,
-                        text=message,
-                        language="en",
+                        **outside_failure(evt.source_layer, evt.text, message),
                         source_layer="brain",
                     )
                 )
@@ -942,8 +943,7 @@ class BackendBoot:
                 await server.bus.publish(
                     ResponseGenerated(
                         trace_id=evt.trace_id,
-                        text=message,
-                        language="en",
+                        **outside_failure(evt.source_layer, evt.text, message),
                         source_layer="brain",
                     )
                 )

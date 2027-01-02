@@ -639,8 +639,9 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
             "Writes Agentic IDE task briefs and background text through your "
             "own OpenCode install — no key stored in Dodaios. OpenCode uses "
             "the providers you signed in to with 'opencode auth login', or "
-            "its free models. Runs read-only. Too slow to start for spoken "
-            "replies, so it is not offered as a voice brain."
+            "its free models. A model billed by API key is not used for this. "
+            "Runs read-only. Too slow to start for spoken replies, so it is "
+            "not offered as a voice brain."
         ),
     ),
     ProviderSpec(

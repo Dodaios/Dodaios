@@ -43,6 +43,9 @@ DANGEROUS_MARKERS: tuple[str, ...] = (
     "/cancel",
     "/config/set",
     "/secret",
+    "/delete",
+    "/bulk-delete",
+    "/remove",
 )
 
 FLAG = "x-jarvis-dangerous"

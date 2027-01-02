@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { storedVoiceBubbleOpen, storeVoiceBubbleOpen } from "@/components/agentic/voiceBubblePlacement";
@@ -25,6 +25,7 @@ import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
+import { ProjectChatFrame } from "@/components/agentic/threads/ProjectChat";
 import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
 import { readProjectFeed } from "@/components/agentic/threads/useIdeProjectsFeed";
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
@@ -109,10 +110,14 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   useEffect(() => {
     if (!threads) setGridMounted(true);
   }, [threads]);
-  const hasThreadShells = useThreadTerminalsStore((state) => state.shells.length > 0);
+  const hasShells = useThreadTerminalsStore((state) => state.shells.length > 0);
   // The code editor lies over the grid or the thread; both stay mounted underneath.
   // The editor opens files from the side panel, so it follows the panel's workspace.
   const ideWorkspace = usePanelWorkspace();
+  // Keep the drawer on the visible workspace, even while a hidden pane updates.
+  useLayoutEffect(() => {
+    useThreadTerminalsStore.getState().setFolder(ideWorkspace?.path ?? "");
+  }, [ideWorkspace?.path]);
   const stagedPane = useIdeChatStore((state) => state.stagedPane);
   const editorShown = useCodeEditorStore((state) => state.visible && state.tabs.some((tab) => tab.workspaceId === ideWorkspace?.id));
   // A maximized side panel (the Verse) covers the grid, which only turns invisible
@@ -806,19 +811,11 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       </Suspense>
     )}
 
-    <main className="min-h-0 flex-1">
+    <ProjectChatFrame workspace={ideWorkspace} mainVisible={threads && !editorShown && !panelCoversGrid} onScreen={onScreen}>
       <IdeSidePanelFrame markInUse={paneStyle === "minimal"} appearance={appearance ?? undefined} onScreen={onScreen}>
       <div className="relative h-full min-h-0">
-      {/* The thread over its terminal drawer. Both stay mounted in the grid
-          too, so switching back to Chat restores scroll, timelines, and shells
-          without remounting. */}
-      <div className={cn("h-full min-h-0 flex-col", threads ? "flex" : "hidden")}>
-        {threadsMounted && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && threads && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} /></div>}
-        {hasThreadShells && (
-          <Suspense fallback={null}>
-            <ThreadTerminalDrawer onScreen={onScreen && threads && !editorShown && !panelCoversGrid} />
-          </Suspense>
-        )}
+      <div hidden={!threads} className="h-full min-h-0">
+        {threadsMounted && <ThreadColumns onScreen={onScreen && threads && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} />}
       </div>
       {/* The grid stays mounted behind the threads once visited: its terminals
           keep running and come back exactly as they were when the layout switches back. */}
@@ -841,7 +838,13 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       <CodeEditorHost workspaceId={ideWorkspace?.id ?? null} workspacePath={ideWorkspace?.path ?? ""} stagedPane={stagedPane} />
       </div>
       </IdeSidePanelFrame>
-    </main>
+    </ProjectChatFrame>
+    {/* A separate row keeps the drawer clear of both the editor and a maximized panel. */}
+    {hasShells && (
+      <Suspense fallback={null}>
+        <ThreadTerminalDrawer onScreen={onScreen} />
+      </Suspense>
+    )}
 
     {hotkeysEnabled && (
       <Suspense fallback={null}>

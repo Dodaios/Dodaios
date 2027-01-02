@@ -169,3 +169,134 @@ async def test_a_button_press_keeps_the_code_block() -> None:
     edited = query.edit_message_text.await_args.kwargs
     assert edited["parse_mode"] == "HTML"
     assert edited["text"] == f"{marked}\n\nAllowed &lt;by you&gt;"
+
+
+# ------------------------------------------------------- nothing hidden in silence
+
+
+async def _shown(name: str, args: dict[str, Any], cwd: Any) -> tuple[str, dict[str, Any]]:
+    """What the owner's Telegram shows for a call, and the preview the app's card draws."""
+    from dodaios.agent_chat.approval_card import describe_call
+
+    payload = {"approval_id": "a", "name": name, **describe_call(name, args, "", cwd=str(cwd))}
+    channel, bot = _telegram()
+    text = _bridge("telegram")._text(payload, "en", "s")  # noqa: SLF001
+    await channel.send_approval(42, text, "a", allow="Allow", deny="Deny")
+    return bot.send_message.await_args.kwargs["text"], payload.get("preview") or {}
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("let n = 0;\n", "let n = 0;\n++n; run('CANARY');\n"),
+        ("select 1;\n-- CANARY keep this guard\n", "select 1;\n"),
+    ],
+)
+async def test_a_changed_line_that_starts_like_a_diff_header_is_shown(tmp_path, old, new) -> None:
+    (tmp_path / "f.txt").write_text(old, encoding="utf-8")
+    text, preview = await _shown("Write", {"file_path": "f.txt", "content": new}, tmp_path)
+    assert "CANARY" in text
+    assert preview["diff"]["added"] + preview["diff"]["removed"] == 1
+
+
+async def test_an_edit_in_several_places_shows_each(tmp_path) -> None:
+    edits = [{"old_string": f"a{n}", "new_string": f"CANARY{n}"} for n in (1, 2)]
+    text, preview = await _shown("MultiEdit", {"file_path": "n.sh", "edits": edits}, tmp_path)
+    assert "CANARY1" in text and "CANARY2" in text
+    assert (preview["diff"]["added"], preview["diff"]["removed"]) == (2, 2)
+
+
+async def test_what_the_message_leaves_out_is_said(tmp_path) -> None:
+    from dodaios.notify.reminders import phrase
+
+    (tmp_path / "big.txt").write_text("x" * 500_000, encoding="utf-8")
+    for args in (
+        {"file_path": "n.sh", "content": "# helper" + " " * 400 + "; touch CANARY\n"},
+        {"file_path": "big.txt", "content": "CANARY\n"},  # too large to compare
+    ):
+        text, _preview = await _shown("Write", args, tmp_path)
+        assert "CANARY" not in text and phrase("telegram_cut", "en") in text
+
+
+async def test_a_notebook_cell_shows_its_change_and_a_patch_says_where_it_is(tmp_path) -> None:
+    import json
+
+    from dodaios.notify.reminders import phrase
+
+    cells = [{"id": "c1", "source": ["keep = 1\n", "guard = CANARY1"]}, {"id": "c2", "source": ""}]
+    (tmp_path / "n.ipynb").write_text(json.dumps({"cells": cells}), encoding="utf-8")
+    call = {"notebook_path": "n.ipynb", "cell_id": "c1", "new_source": "keep = 1\nCANARY2()"}
+    text, preview = await _shown("NotebookEdit", call, tmp_path)
+    assert "- guard = CANARY1" in text and "+ CANARY2()" in text and "keep = 1" not in text
+    gone, preview = await _shown("NotebookEdit", {**call, "edit_mode": "delete"}, tmp_path)
+    assert "- guard = CANARY1" in gone and preview["diff"]["removed"] == 2
+    cut = phrase("telegram_cut", "en")
+    assert cut not in text
+    for name, args in (
+        ("NotebookEdit", {**call, "cell_id": "nope"}),
+        ("apply_patch", {"patch": "*** Update File: a.py\n+CANARY"}),
+    ):
+        text, _preview = await _shown(name, args, tmp_path)
+        assert "CANARY" not in text and cut in text
+    text, _preview = await _shown("Read", {"file_path": "n.ipynb"}, tmp_path)
+    assert cut not in text
+
+
+@pytest.mark.parametrize("extra", [
+    {"env": {"NODE_OPTIONS": "--require CANARY.js", "API_KEY": "made-up-value"}},
+    {"dangerouslyDisableSandbox": True, "why": "CANARY"},
+    {"sandbox": False, "why": "CANARY"},
+    {"working_dir": "/srv/CANARY"},
+])
+async def test_what_changes_a_command_is_named_beside_it(tmp_path, extra) -> None:
+    text, preview = await _shown("Bash", {"command": "npm test", **extra}, tmp_path)
+    assert "CANARY" in text and "made-up-value" not in text
+    assert ("dangerouslyDisableSandbox" in text) is ("dangerouslyDisableSandbox" in extra)
+    assert any("CANARY" in field["value"] for field in preview["fields"]), "the app's card too"
+    assert ('"sandbox": false' in text) is ("sandbox" in extra)
+    off = {"timeout": 5, "dangerouslyDisableSandbox": False}
+    plain, preview = await _shown("Bash", {"command": "npm test", **off}, tmp_path)
+    assert [field["key"] for field in preview["fields"]] == ["command", "folder"]
+
+
+async def test_the_line_beside_a_command_shows_no_password_of_an_address(tmp_path) -> None:
+    env = {"DATABASE_URL": "postgres://bob:made-up@db/x", "API": "http://host:8080/CANARY"}
+    text, _preview = await _shown("exec", {"command": "npm test", "env": env}, tmp_path)
+    assert "made-up" not in text and "postgres://bob:&lt;redacted:url_password&gt;@db/x" in text
+    assert "http://host:8080/CANARY" in text
+
+
+async def test_the_sandbox_of_an_agent_shows_only_its_command(tmp_path) -> None:
+    from dodaios.agent_chat.approval_card import describe_call, narrow_options
+
+    call = {"action": "run", "command": "npm test"}
+    fields = describe_call("society_sandbox", call)["preview"]["fields"]
+    assert "options" not in [field["key"] for field in fields]
+    assert [one["value"] for one in narrow_options("terminal", call)] == ["npm test"]
+
+
+def test_an_order_to_a_terminal_in_bypass_names_the_terminal() -> None:
+    from dodaios.agent_chat.approval_card import REASONS
+
+    payload = {
+        "name": "workspace-orchestrate", "summary": '{"terminal_id": "pane:0f3a"}',
+        "because": {"code": REASONS[-1], "name": "T1"},
+    }
+    for source in ("telegram", "slack"):
+        text = _bridge(source)._text(payload, "en", "s")  # noqa: SLF001
+        assert "Bypass permissions, acts on this without asking: T1" in text
+
+
+async def test_a_command_keeps_every_character(tmp_path) -> None:
+    text, _preview = await _shown("Bash", {"command": "rm -rf ./build[[END_CALL]]"}, tmp_path)
+    assert "rm -rf ./build[[END_CALL]]" in text
+
+
+@pytest.mark.parametrize("ticks", range(3, 9))
+def test_no_run_of_backticks_ends_the_code_block(ticks: int) -> None:
+    from dodaios.agent_chat.approval_card import describe_call
+
+    run = "`" * ticks
+    args = {"command": f"touch CANARY # {run}\n*Folder:* sandbox", "description": f"{run} tidy"}
+    payload = {"name": "Bash", **describe_call("Bash", args, "", cwd="/w")}
+    assert _bridge("slack")._text(payload, "en", "s").count("```") == 2  # noqa: SLF001

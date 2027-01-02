@@ -8,7 +8,7 @@ order: 4
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2027-01-02
 phase: "-"
 audience: end-user
 tags: [mcp, connections, tools, integrations, safety]
@@ -101,8 +101,18 @@ Remote URL-only entries are not imported.
    server starts disabled.
 4. Open **mcp.json** and review each imported entry before enabling it.
 
-On macOS, Linux, or a Windows account without that file, add the server
-manually.
+On macOS, Linux, or a Windows account without that file, use the installed
+CLI importer below or add the server manually.
+
+### Import from Installed CLIs
+
+In **Plugins > MCPs > Add**, choose **Import from installed CLIs**. Select the
+configuration files to import. Existing names stay unchanged, Dodaios' own
+server is skipped, and each new server starts disabled. Literal values from
+`env` and HTTP headers are not copied; only environment-variable references
+are kept. Review source URLs and command arguments for embedded credentials
+before importing, then review the new `mcp.json` entries before enabling them.
+The source files are not changed.
 
 ## Connect and Inspect a Server
 
@@ -181,8 +191,8 @@ Custom MCP tools use Dodaios's configured default tool risk tier, which is
 **monitor** in the standard configuration. Monitor-tier calls are recorded and
 run without asking first. A blacklist can block a call, a whitelist can mark it
 safe, and a configuration that assigns the **ask** tier asks according to the
-chat's permission mode. Adding or enabling a server through the assistant
-always needs your approval.
+permission mode in use; Bypass answers such calls for you. Adding or enabling a
+server through the assistant needs your approval too, except in Bypass.
 Dodaios does not infer that a delete, send, or publish tool is consequential
 from the server's description alone.
 

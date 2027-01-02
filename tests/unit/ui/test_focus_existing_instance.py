@@ -95,6 +95,7 @@ def test_focus_headers_send_the_control_key_when_one_exists(monkeypatch):
     from dodaios.ui import desktop_app
 
     monkeypatch.setattr("dodaios.core.control_key.get_control_key", lambda: "jctl_test_key")
+    monkeypatch.setattr(desktop_app, "listener_verdict", lambda _host, _port: "same")
     headers = desktop_app._focus_request_headers(47821)
     assert headers["Authorization"] == "Bearer jctl_test_key"
     assert "Origin" not in headers

@@ -84,6 +84,7 @@ _DECLARED: Final[dict[str, dict[str, tuple[tuple[str, ...], str]]]] = {
         "delete_message": ((), "destructive"),
         "trash_message": ((), "modify"),
         "modify_message": ((), "modify"),
+        "create_draft": ((), "modify"),
         "*": ((), "read"),
     },
     "slack": {"post_message": (("channel",), "outbound"), "*": ((), "read")},

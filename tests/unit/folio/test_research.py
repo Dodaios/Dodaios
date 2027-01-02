@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from dodaios.core.protocols import BrainDelta, BrainRequest
+from dodaios.core.trigger_context import CapacityDeferred
 from dodaios.folio import capacity, sources
 from dodaios.folio import investigate as inv
 from dodaios.folio.research import Research
 from dodaios.folio.store import FolioStore, Investigation, Proposal
 from dodaios.self_build import brain
+from tests.fakes.slow_model_server import SlowModelServer
 from tests.unit.self_build.code_sandbox import git, sandbox
 
 from .world import FakeThread, make_world
@@ -186,6 +190,82 @@ async def test_busy_seat_yields_to_the_person_and_another_seat_can_work(
     assert cancelled.is_set()
     with pytest.raises(capacity.ForegroundActive):
         await capacity.complete(None, "s", "p", occupied_seats=lambda: {"*"}, max_tokens=50)
+
+
+async def test_a_free_seat_that_gives_nothing_fails_even_while_another_is_the_persons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seats = [brain.Seat("first", None, "subscription"), brain.Seat("second", None, "local")]
+    monkeypatch.setattr(brain, "seats", lambda config: seats)
+    asked: list[str] = []
+    occupied: set[str] = set()
+    taken: set[str] = set()
+
+    async def ask(seat: brain.Seat, *args: Any, **kwargs: Any) -> str | None:
+        asked.append(seat.provider)
+        if seat.provider in taken:
+            occupied.add(seat.provider)  # the person takes it while it thinks
+            await asyncio.Event().wait()
+        return None  # ran past its time, or answered nothing
+
+    monkeypatch.setattr(brain, "ask_seat", ask)
+    for busy, free in (("first", "second"), ("second", "first")):
+        # One seat is the person's; the other was free and gave nothing. Waiting for the
+        # person would only repeat the call the free seat could not answer.
+        occupied.clear()
+        occupied.add(busy)
+        asked.clear()
+        with pytest.raises(CapacityDeferred) as raised:
+            await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+        assert not isinstance(raised.value, capacity.ForegroundActive)
+        assert asked == [free]
+    # One seat is the person's and they take the other half way: only they stopped it.
+    occupied.clear()
+    occupied.add("first")
+    taken.add("second")
+    with pytest.raises(capacity.ForegroundActive):
+        await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+    # The only seat was free, and the person takes it half way: only they stopped it.
+    seats.remove(seats[0])
+    occupied.clear()
+    with pytest.raises(capacity.ForegroundActive):
+        await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+    assert occupied == {"second"}
+
+
+async def test_the_time_a_call_may_take_travels_with_it_to_the_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not only research's own wait: the request carries the time (``BrainRequest.
+    timeout_s``), so the seat's connection or CLI waits as long instead of its default."""
+    sent: list[BrainRequest] = []
+
+    class Seat:
+        async def complete(self, request: BrainRequest) -> AsyncIterator[BrainDelta]:
+            sent.append(request)
+            yield BrainDelta(content="answer")
+
+    monkeypatch.setattr(brain, "seats", lambda config: [brain.Seat("local", None, "local")])
+    monkeypatch.setattr(brain, "_instantiate", lambda seat: Seat())
+    prompt = "p" * 3_000
+    assert await capacity.complete(None, "s", prompt, occupied_seats=set, max_tokens=50) == "answer"
+    assert [request.timeout_s for request in sent] == [capacity.seconds_for("s", prompt, 50)]
+
+
+@pytest.mark.parametrize("provider", ["local-openai", "ollama"])
+async def test_a_slow_local_seat_gets_its_whole_time_on_its_own_connection(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """A model on a CPU alone sends nothing while it reads the prompt. The time a call
+    may take (``capacity.seconds_for``) reaches the real provider's own connection, so
+    the seat is not given up when the provider's read limit (120 s, here 0.3 s) passes
+    in silence."""
+    monkeypatch.setattr(brain, "seats", lambda config: [brain.Seat(provider, "m", "local")])
+    with SlowModelServer(silence_s=1.0) as server:
+        server.install(monkeypatch, read_s=0.3)
+        reply = await capacity.complete(None, "s", "p", occupied_seats=set, max_tokens=50)
+        assert server.chats == 1
+    assert reply == "answer"
 
 
 def test_workflow_scenario_measures_actions_on_both_revisions(tmp_path: Path) -> None:
@@ -376,3 +456,84 @@ def test_legacy_idea_is_adopted_once_and_an_approved_order_is_preserved(tmp_path
     (item,) = store.investigations("proj")
     assert item.question == "Export" and item.state == "scope" and item.data["level"] == 3
     assert store.proposal("approved").state == "queued"
+
+
+async def _one_round(world: Any, work: Path, monkeypatch: pytest.MonkeyPatch, ask: Any, *said: str):
+    """One look for a new question in a confirmed project; ``said`` is the team talk."""
+    key = world.add(work, threads=4)
+    await world.folio.sync()
+    await world.folio.confirm()
+
+    async def team() -> list[str]:
+        return list(said)
+
+    monkeypatch.setattr(world.folio._research, "ask", ask)
+    await world.folio._research.step(world.store.project(key), [], room=3, team=team)
+    return world.store.investigations(key)
+
+
+async def test_a_round_without_team_talk_is_not_shown_what_came_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A follow-up question would lose the mark, and start in modes 2 and 3 by itself."""
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    key = world.add(work, threads=4)
+    await world.folio.sync()
+    talk = "add a telemetry uploader"
+    data = {"reason": "r", "terms": ["x"], "basis": "b", "subject": "", "from_team": True}
+    world.store.start_investigation(
+        Investigation("t1", key, f"Should we {talk}?", "a" * 40, "closed", data)
+    )
+    world.store.add_proposal(
+        Proposal(id="", project=key, source="signal", kind="fix", title=talk, prompt="p")
+    )
+    shown: list[str] = []
+
+    async def ask(instruction: str, payload: Any) -> dict[str, Any]:
+        shown.append(str(payload))
+        return {}
+
+    monkeypatch.setattr(world.folio._research, "ask", ask)
+    project = world.store.project(key)
+    await world.folio._research.discover(project, "a" * 40, [], [])
+    assert shown and not any(talk in text for text in shown)
+    await world.folio._research.discover(project, "a" * 40, [], ["ana in #dev: hello"])
+    assert talk in shown[-1], "with team talk of its own the next question is marked anyway"
+
+
+async def test_a_question_that_quotes_a_team_message_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = "ana in #dev: proj fails since the sync job was moved to the other host"
+
+    async def ask(instruction: str, data: Any) -> dict[str, Any]:
+        if instruction != inv.QUESTION:
+            return {}
+        return {"question": "Why?", "reason": f"They say: {said}", "terms": ["def add"]}
+
+    world = make_world(tmp_path, monkeypatch)
+    assert await _one_round(world, sandbox(tmp_path), monkeypatch, ask, said) == []
+
+
+async def test_research_never_shows_a_model_the_target_of_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    (tmp_path / "private").write_text("CANARY-OUTSIDE", encoding="utf-8")
+    (work / ".env").write_text("CANARY-IGNORED", encoding="utf-8")
+    (work / "GEMINI.md").symlink_to(work / ".env")
+    (work / "CONTRIBUTING.md").symlink_to(tmp_path / "private")
+    (work / "CLAUDE.md").symlink_to("AGENTS.md")
+    git(work, "add", "CLAUDE.md", "GEMINI.md", "CONTRIBUTING.md")
+    git(work, "commit", "-m", "links")
+    shown: list[str] = []
+
+    async def ask(instruction: str, data: Any) -> dict[str, Any]:
+        shown.append(str(data))
+        return {}
+
+    await _one_round(world, work, monkeypatch, ask)
+    assert "CANARY" not in shown[0]
+    assert shown[0].count("Use type hints in new code.") == 2, "AGENTS.md and the link to it"

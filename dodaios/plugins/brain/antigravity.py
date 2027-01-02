@@ -144,6 +144,8 @@ def _build_argv(
     Antigravity print mode activates on piped input without ``--print``.
     Keeping input out of argv avoids both Windows and POSIX argument limits.
     """
+    if model.startswith("-"):  # it would be read as another option
+        raise RuntimeError("The model set for the Google CLI is not a model id.")
     if cli.kind == "agy":
         return [
             *cli.argv_prefix,
@@ -260,7 +262,8 @@ class AntigravityBrain:
 
         prompt = self._render_prompt(req)
         argv = _build_argv(cli, prompt, self._model, _agy_effort(req))
-        async for delta in self._complete_via_pipe(argv, prompt):
+        limit = getattr(req, "timeout_s", None) or self._cli_timeout_s
+        async for delta in self._complete_via_pipe(argv, prompt, limit):
             yield delta
 
     def _build_child_env(self, *, harden_path: bool) -> dict[str, str]:
@@ -282,7 +285,9 @@ class AntigravityBrain:
             redirect_home_env(env, iso)
         return env
 
-    async def _complete_via_pipe(self, argv: list[str], prompt: str) -> AsyncIterator[BrainDelta]:
+    async def _complete_via_pipe(
+        self, argv: list[str], prompt: str, limit: float
+    ) -> AsyncIterator[BrainDelta]:
         """Drive the official Google CLI with UTF-8 stdin and JSON stdout."""
         env = await asyncio.to_thread(self._build_child_env, harden_path=True)
         workdir = tempfile.mkdtemp(prefix="jarvis-antigravity-brain-")
@@ -314,7 +319,7 @@ class AntigravityBrain:
         # communicate drains both output pipes while sending the full prompt;
         # the same deadline covers a child that never consumes its input.
         comm_task = asyncio.create_task(proc.communicate(input=prompt.encode("utf-8")))
-        deadline = t0 + self._cli_timeout_s
+        deadline = t0 + limit
         stdout_bytes = b""
         stderr_bytes = b""
 
@@ -362,10 +367,10 @@ class AntigravityBrain:
             await _kill()
             log.warning(
                 "AntigravityBrain: no answer within %.0fs (killed)",
-                self._cli_timeout_s,
+                limit,
             )
             raise RuntimeError(
-                f"Antigravity (Google login) did not answer within {self._cli_timeout_s:.0f}s."
+                f"Antigravity (Google login) did not answer within {limit:.0f}s."
             ) from exc
         finally:
             with suppress(OSError):
@@ -389,10 +394,10 @@ class AntigravityBrain:
         if not answer:
             detail = stderr_bytes.decode("utf-8", errors="replace").strip()[:300]
             log.warning(
-                "AntigravityBrain: empty answer after %.1fs rc=%s detail=%s",
+                "AntigravityBrain: empty answer after %.1fs rc=%s (%d chars of detail)",
                 elapsed,
                 proc.returncode,
-                detail[:200],
+                len(detail),
             )
             raise RuntimeError(
                 "Antigravity (Google login) returned no answer" + (f": {detail}" if detail else ".")

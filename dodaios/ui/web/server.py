@@ -20,11 +20,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, WebSocket
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from dodaios import __version__
+from dodaios.control import get_kill_switch
 from dodaios.core.bus import EventBus, get_default_bus
 from dodaios.core.config import JarvisConfig
 from dodaios.core.events import (
@@ -34,6 +35,7 @@ from dodaios.core.events import (
 )
 from dodaios.terminal import PtyManager
 
+from .control_auth import keep_from_assistant
 from .fast_bootstrap import dist_file  # noqa: F401 -- patched via this module
 from .spa_build import (
     missing_build_watch,  # noqa: F401 -- patched via this module
@@ -301,6 +303,7 @@ class WebServer(
             docs_url="/api/_swagger" if self.cfg.ui.dev_mode else None,
             redoc_url=None,
             openapi_url="/api/openapi.json",
+            dependencies=[Depends(keep_from_assistant)],
         )
 
         # CORS only for the Vite dev server — production serves the frontend
@@ -389,6 +392,9 @@ class WebServer(
         # skills_routes). Other routes will use it too going forward.
         app.state.config = self.cfg
         app.state.bus = self.bus
+        # The emergency stop reaches every registered token, with or without computer use.
+        get_kill_switch().bind(self.bus)
+        app.state.ws_clients = self._clients
 
         # Voice boot-readiness mirror. WS events are one-shot, so a tab that
         # connects after warm-up finished would never see VoiceBootStatus.

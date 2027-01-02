@@ -44,14 +44,17 @@ def list_app_actions() -> dict[str, Any]:
 
 @router.put("/{action_id}/mode")
 def set_app_action_mode(action_id: str, body: ModeBody) -> dict[str, Any]:
-    from dodaios.app_actions.catalog import live_catalog
+    from dodaios.app_actions.catalog import live_catalog, live_pointers
     from dodaios.app_actions.policy import effective_tier, set_mode
 
     entry = live_catalog().get(action_id)
-    if entry is None:
+    # An operation with a command of its own (``skill-enable``) takes a mode too.
+    if entry is None and action_id not in live_pointers():
         raise HTTPException(404, "Unknown action")
     policy = set_mode(action_id, body.mode)
-    return {"id": action_id, "mode": policy.get(action_id), "tier": effective_tier(entry, policy)}
+    mode = policy.get(action_id)
+    tier = effective_tier(entry, policy) if entry else mode or "ask"
+    return {"id": action_id, "mode": mode, "tier": tier}
 
 
 def _kind(method: str) -> str:

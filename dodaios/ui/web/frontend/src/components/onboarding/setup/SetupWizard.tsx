@@ -8,7 +8,7 @@
  * for Voice & Wake Word or the 30-second tour.
  */
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -23,7 +23,8 @@ import { useChordCapture } from "@/views/settings/useChordCapture";
 import { GuidePetFigure } from "../pet/GuidePet";
 import { TOUR_LAYER_ATTR } from "../tourEvents";
 import { QuietAction } from "../ui";
-import { ConnectStep } from "./ConnectStep";
+import { ConnectStep, type ConnectOutcome } from "./ConnectStep";
+import type { FirstSeatPick } from "@/lib/firstSeat";
 import type { WizardStepId } from "./setupSteps";
 
 const OnboardingVoiceProviders = lazy(() => import("@/views/apikeys/VoiceProviderSetup"));
@@ -47,6 +48,7 @@ export function SetupWizard({
   onStep,
   onTakeTour,
   onComplete,
+  onPick,
   onWakeRestartChange,
 }: {
   step: WizardStepId;
@@ -59,7 +61,9 @@ export function SetupWizard({
   /** Start the optional 30-second guided tour. */
   onTakeTour: () => void;
   /** Finish setup directly into the workspace (`connected` = anything ready). */
-  onComplete: (connected: boolean) => void;
+  onComplete: (connected: boolean) => Promise<void>;
+  /** What the person connected during setup; the first chat starts on it. */
+  onPick: (pick: FirstSeatPick) => void;
   /** Notify whether wake-word activation changed during this setup session. */
   onWakeRestartChange: (required: boolean) => void;
 }) {
@@ -95,6 +99,7 @@ export function SetupWizard({
               onOpenVoice={() => onStep("voice")}
               onTakeTour={onTakeTour}
               onComplete={onComplete}
+              onPick={onPick}
             />
           )}
           {step === "voice" && (
@@ -103,7 +108,7 @@ export function SetupWizard({
               restartRequired={restartRequired}
               onBack={() => onStep("connect")}
               onTakeTour={onTakeTour}
-              onFinish={() => onComplete(true)}
+              onFinish={() => void onComplete(true)}
               onWakeRestartChange={onWakeRestartChange}
             />
           )}
@@ -181,26 +186,28 @@ function ConnectStepFrame({
   onOpenVoice,
   onTakeTour,
   onComplete,
+  onPick,
 }: {
   onOpenVoice: () => void;
   onTakeTour: () => void;
-  onComplete: (anything: boolean) => void;
+  onComplete: (anything: boolean) => Promise<void>;
+  onPick: (pick: FirstSeatPick) => void;
 }) {
   const t = useT();
-  const [anything, setAnything] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const onConnectedChange = useCallback((any: boolean, isChecking?: boolean) => {
-    setAnything(any);
-    setChecking(Boolean(isChecking));
-  }, []);
+  const [outcome, setOutcome] = useState<ConnectOutcome>("checking");
+  const [finishing, setFinishing] = useState(false);
+  const anything = outcome === "ready" || outcome === "chosen";
 
   return (
     <>
-      <StepHead title={t("first_run.connect.title")} lede={t("first_run.connect.lede")} />
+      <StepHead
+        title={t(outcome === "ready" ? "first_run.connect.title" : "first_run.connect.title_connect")}
+        lede={t("first_run.connect.lede")}
+      />
       <div className="mt-5">
-        <ConnectStep onConnectedChange={onConnectedChange} />
+        <ConnectStep onOutcome={setOutcome} onPick={onPick} />
       </div>
-      {!checking && !anything && (
+      {outcome === "nothing" && (
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground" data-testid="setup-connect-nothing">
           {t("first_run.connect.nothing_yet")}
         </p>
@@ -219,11 +226,15 @@ function ConnectStepFrame({
       >
         <Button
           variant={anything ? "default" : "outline"}
-          onClick={() => onComplete(anything)}
+          disabled={finishing}
+          onClick={() => {
+            setFinishing(true);
+            void onComplete(anything);
+          }}
           data-testid="onboarding-primary"
         >
           {anything ? t("first_run.connect.start_coding") : t("first_run.connect.later")}
-          <ArrowRight aria-hidden />
+          {finishing ? <Loader2 aria-hidden className="animate-spin" /> : <ArrowRight aria-hidden />}
         </Button>
       </StepFooter>
     </>

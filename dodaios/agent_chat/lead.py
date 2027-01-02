@@ -312,6 +312,18 @@ def search_conversation(query: str, *, limit: int = 6) -> list[dict[str, Any]]:
     return rows
 
 
+def _repeats_one_of(text: str, reasons: list[str]) -> bool:
+    """Whether a message is a failure's own text: the same, or one is most of the other.
+
+    An answer may well hold the word "error" or "timeout" the turn ended with.
+    """
+    for reason in reasons:
+        less, more = sorted((" ".join(text.split()), " ".join(reason.split())), key=len)
+        if less and less in more and 2 * len(less) >= len(more):
+            return True
+    return False
+
+
 def _joined(parts: list[str]) -> str:
     return chr(10).join(p for p in parts if p).strip()
 
@@ -321,7 +333,8 @@ class LeadReport:
     """How an :func:`answer_in_lead` call ended, for a caller that must say so.
 
     ``status``: ``done`` (an answer), ``empty`` (the turn finished without
-    text), ``error`` / ``cancelled`` (the turn ended that way), ``timeout``,
+    text), ``error`` / ``cancelled`` (the turn ended that way; ``error`` also
+    after the agent had written something, which is returned), ``timeout``,
     ``not_sent`` (the queued message never started) or ``no_session``.
     """
 
@@ -420,7 +433,7 @@ async def answer_in_lead(
 
         async def handle(kind: str, payload: dict[str, Any]) -> bool:
             """Fold one event of our turn; True once the turn is over."""
-            if kind == "assistant_text":
+            if kind == "assistant_text" and not payload.get("from_error"):
                 parts.append(str(payload.get("text") or ""))
             elif kind in ("approval_required", "question_required"):
                 card = _card_of(kind, payload)
@@ -440,8 +453,11 @@ async def answer_in_lead(
                     report.usage_limited = hit is not None and hit.kind == "usage"
                 text_out = _joined(parts)
                 report.status = (
-                    status if status in ("error", "cancelled") and not text_out
-                    else "done" if text_out else "empty"
+                    status
+                    if status == "error" or (status == "cancelled" and not text_out)
+                    else "done"
+                    if text_out
+                    else "empty"
                 )
                 return True
             return False
@@ -567,10 +583,10 @@ async def post_learned(receipts: list[dict[str, Any]]) -> None:
     """Record in the conversation's log what the assistant just learned.
 
     A written notice (``memory_learned``) with one row per change and the
-    message it was learned from. A background record
-    (``events.is_background_notice``): no chat draws it, the Memory page lists
-    what was learned. Never spoken. A missing conversation or service is not
-    an error: the memory is already saved.
+    message it was learned from, never what it says: a forget does not reach
+    this copy. A background record (``events.is_background_notice``): no chat
+    draws it, the Memory page lists what was learned. Never spoken. A missing
+    conversation or service is not an error: the memory is already saved.
     """
     try:
         from dodaios.society.runtime import current_runtime
@@ -586,13 +602,8 @@ async def post_learned(receipts: list[dict[str, Any]]) -> None:
             {
                 "op": str(r.get("op") or ""),
                 "id": str(r.get("id") or ""),
-                "text": str(r.get("text") or ""),
                 # Where it was said, so the notice links back to the message.
-                **{
-                    k: r[k]
-                    for k in ("session_id", "turn_id", "message_seq", "evidence")
-                    if r.get(k)
-                },
+                **{k: r[k] for k in ("session_id", "turn_id", "message_seq") if r.get(k)},
             }
             for r in receipts[:8]
             if r.get("text")
@@ -603,7 +614,7 @@ async def post_learned(receipts: list[dict[str, Any]]) -> None:
                 {
                     "kind": "memory_learned",
                     "status": "done",
-                    "text": rows[0]["text"],
+                    "text": "",
                     "items": rows,
                 },
             )

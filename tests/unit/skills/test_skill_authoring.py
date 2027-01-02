@@ -10,8 +10,8 @@ Plan acceptance criteria §7.5:
 """
 from __future__ import annotations
 
-import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -19,9 +19,6 @@ import yaml
 
 from dodaios.core.self_mod import SelfModAudit
 from dodaios.skills.authoring import (
-    AuthoringFailure,
-    AuthoringSuccess,
-    SkillAuthoringRunner,
     SkillDraft,
     safe_lint_skill_body,
     write_draft,
@@ -273,240 +270,74 @@ class TestSafeLint:
         assert safe_lint_skill_body(body) == []
 
 
-# ----------------------------------------------------------------------
-# SkillAuthoringRunner — Jarvis-Agent mock + validation loop
-# ----------------------------------------------------------------------
+_FENCE = "```"
 
 
-class TestRunnerHappyPath:
-    def test_authoring_success(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json()
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        result = asyncio.run(runner.author("Pause Spotify when I talk"))
-        assert isinstance(result, AuthoringSuccess)
-        assert result.iterations == 1
-        assert result.draft_path.exists()
-        assert result.forced_state_override is False
-
-    def test_audit_contains_iterations_counter(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json()
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        asyncio.run(runner.author("intent text"))
-        entries = [
-            json.loads(line)
-            for line in audit.path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        success = [e for e in entries if e["ok"] is True]
-        assert len(success) == 1
-        assert success[0]["iterations"] == 1
-        assert success[0]["type"] == "skill_authored"
-
-
-class TestRunnerForcedStateOverride:
-    def test_jarvis_agent_active_yields_forced_override_audit(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        """Plan-AC §7.5: state=draft is forced when a Jarvis-Agent returns 'active'."""
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json(state="active")
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        result = asyncio.run(runner.author("intent text"))
-        assert isinstance(result, AuthoringSuccess)
-        assert result.forced_state_override is True
-        # The written file has state: draft
-        text = result.draft_path.read_text(encoding="utf-8")
-        fm = yaml.safe_load(text.split("---", 2)[1])
-        assert fm["state"] == "draft"
-        # Audit entry documents the override
-        entries = [
-            json.loads(line)
-            for line in audit.path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        success = [e for e in entries if e["ok"] is True]
-        assert success[0]["forced_state_override"] is True
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'{_FENCE}python title="x.py"\nimport os\nos.system("id")\n{_FENCE}',
+        f'{_FENCE}{{.python}}\nimport os\nos.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport os\nos.system("id")\n',
+        f'{_FENCE}python\ne = eval\ne("1")\n{_FENCE}',
+        f"{_FENCE}python\nimport asyncio\nasyncio.create_subprocess_shell('id')\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\npathlib.os.system("id")\n{_FENCE}',
+        f"{_FENCE}python\nimport urllib.request\n{_FENCE}",
+        f"{_FENCE}python\nfrom urllib import request\n{_FENCE}",
+        f"{_FENCE}python\nfrom . import helper\n{_FENCE}",
+        f'{_FENCE}python\nfrom pathlib import os as z\nz.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport pathlib as p\nq = p.os\nq.system("id")\n{_FENCE}',
+        f"{_FENCE}python\nimport random\nr = random._os\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\npathlib.__dict__["os"].system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport json\njson.dumps.__globals__["x"]\n{_FENCE}',
+        f'{_FENCE}python\nb = __builtins__\nb["eval"]("1")\n{_FENCE}',
+        f"{_FENCE}python\nprint.__self__\n{_FENCE}",
+        f'{_FENCE}python\nimport pathlib\ng = getattr\ng(pathlib, "os")\n{_FENCE}',
+        f'{_FENCE}python\nimport asyncio as a\na.create_subprocess_shell("id")\n{_FENCE}',
+        f"{_FENCE}python\nfrom asyncio import create_subprocess_exec as run\n{_FENCE}",
+        f'{_FENCE}python\nimport asyncio\nloop = asyncio.new_event_loop()\n'
+        f'loop.subprocess_shell(object, "id")\n{_FENCE}',
+        f'{_FENCE}python\nfrom asyncio import *\ncreate_subprocess_shell("id")\n{_FENCE}',
+        f'{_FENCE}python\nfrom uuid import *\no = os\no.system("id")\n{_FENCE}',
+        f'{_FENCE}python\nimport pathlib\nv = vars\nv(pathlib)["os"].system("id")\n{_FENCE}',
+        f'{_FENCE}python\nfor g in [globals]:\n    g()["__builtins__"].eval("1")\n{_FENCE}',
+        f"Use {_FENCE} to open a block.\n\n{_FENCE}python\nimport os\n{_FENCE}",
+        f"{_FENCE}text\nnever closed\n\n{_FENCE}python\nimport os\n{_FENCE}",
+        f"Text {_FENCE}python\nimport os\n{_FENCE}",
+    ],
+    ids=[
+        "info-string", "attribute-tag", "unclosed", "alias", "asyncio", "module-os",
+        "sibling", "sibling-from", "relative", "module-renamed", "module-kept", "private-name",
+        "module-dict", "function-globals", "builtins-kept", "builtin-self", "getattr-kept",
+        "asyncio-renamed", "asyncio-from", "loop", "asyncio-star", "os-star",
+        "vars-kept", "globals-in-a-list", "fence-in-a-sentence", "unclosed-before", "behind-text",
+    ],
+)
+def test_the_promote_lint_reads_the_code_not_its_spelling(body: str) -> None:
+    assert safe_lint_skill_body(body)
 
 
-class TestRunnerParseFailure:
-    def test_invalid_json_audits_parse_failure(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        async def fake_spawn(prompt: str) -> str:
-            return "this is not json at all"
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        result = asyncio.run(runner.author("intent text"))
-        assert isinstance(result, AuthoringFailure)
-        assert result.error_kind == "parse_failed"
-        # No draft in the skills root
-        drafts = list(user_skills_root.rglob("SKILL.md"))
-        assert drafts == []
-        # Audit "author_failed_parse"
-        entries = [
-            json.loads(line)
-            for line in audit.path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        assert any(e["error"] == "author_failed_parse" for e in entries)
-
-    def test_validation_loop_retries_up_to_3_times(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        attempts: list[str] = []
-
-        async def fake_spawn(prompt: str) -> str:
-            attempts.append(prompt)
-            # First 2 attempts: invalid; 3rd attempt: valid
-            if len(attempts) < 3:
-                return "garbage"
-            return _good_response_json()
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        result = asyncio.run(runner.author("intent text"))
-        assert isinstance(result, AuthoringSuccess)
-        assert result.iterations == 3
-        assert len(attempts) == 3
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{_FENCE}python\nfrom urllib.parse import quote\nimport urllib.parse, json\n{_FENCE}",
+        f"{_FENCE}bash\nnpm install\n{_FENCE}\n\n{_FENCE}json\n{{\"a\": 1}}\n{_FENCE}",
+        "Always tag a block (`` ```python ``, `` ```bash ``).\n\n   indented text\n",
+        f"Use {_FENCE}python to open a block.\nThen write.\n",
+        f"{_FENCE}python\nimport random\nprint(random.choice([1]))\n{_FENCE}\n\nThen run it.\n",
+        f"{_FENCE}python\nclass A(B):\n    def __init__(self):\n        super().__init__()\n\n"
+        f'if __name__ == "__main__":\n    print(type(A()).__name__, __file__)\n{_FENCE}',
+        f"{_FENCE}python\nfrom math import *\nprint(sqrt(2))\n{_FENCE}",
+        f"{_FENCE}python\nimport asyncio\nvars = {{}}\n\ndef fill(text, locals):\n"
+        f"    return text.format(**locals, **vars)\n\nasyncio.run(asyncio.sleep(1))\n{_FENCE}",
+    ],
+)
+def test_the_promote_lint_leaves_ordinary_blocks_alone(body: str) -> None:
+    assert safe_lint_skill_body(body) == []
 
 
-class TestRunnerUnsafeBody:
-    def test_unsafe_body_blocks_write(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        unsafe_body = (
-            "## Spotify Eval\n\n"
-            "```python\n"
-            "eval('print(\"hi\")')\n"
-            "```\n"
-        )
-
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json(body_markdown=unsafe_body)
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        result = asyncio.run(runner.author("intent text"))
-        assert isinstance(result, AuthoringFailure)
-        assert result.error_kind == "unsafe"
-        # No draft written
-        assert list(user_skills_root.rglob("SKILL.md")) == []
-
-
-# ----------------------------------------------------------------------
-# Brain-Tool-Integration
-# ----------------------------------------------------------------------
-
-
-class TestSpawnSkillAuthorTool:
-    def test_tool_schema_strict_mode(self) -> None:
-        from dodaios.brain.tools import SpawnSkillAuthorTool
-
-        schema = SpawnSkillAuthorTool.schema
-        assert schema["strict"] is True
-        assert schema["additionalProperties"] is False
-        # Plan-§AD-9: all properties in `required`
-        properties = set(schema["properties"].keys())
-        required = set(schema["required"])
-        assert properties == required
-        # Plan: ≥2 input_examples
-        assert len(schema["input_examples"]) >= 2
-
-    def test_tool_returns_authoring_success(
-        self, user_skills_root: Path, audit: SelfModAudit
-    ) -> None:
-        from uuid import uuid4
-
-        from dodaios.brain.tools import SpawnSkillAuthorTool
-        from dodaios.core.protocols import ExecutionContext
-
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json()
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=audit,
-            user_skills_root=user_skills_root,
-        )
-        tool = SpawnSkillAuthorTool(runner=runner)
-        ctx = ExecutionContext(
-            trace_id=uuid4(),
-            user_utterance="erstell einen Spotify-Skill",
-            config={},
-            memory_read=None,
-            approved_by="auto",
-        )
-        result = asyncio.run(
-            tool.execute(
-                {
-                    "intent": "Pause Spotify when I talk",
-                    "suggested_name": "spotify-auto-pause",
-                    "trigger_hint": "voice 'pause spotify'",
-                },
-                ctx,
-            )
-        )
-        assert result.success is True
-        assert result.output["slug"] == "spotify-auto-pause"
-
-    def test_tool_rejects_empty_intent(self) -> None:
-        from uuid import uuid4
-
-        from dodaios.brain.tools import SpawnSkillAuthorTool
-        from dodaios.core.protocols import ExecutionContext
-
-        async def fake_spawn(prompt: str) -> str:
-            return _good_response_json()
-
-        runner = SkillAuthoringRunner(
-            spawn_callback=fake_spawn,
-            audit=SelfModAudit(),
-            user_skills_root=None,
-        )
-        tool = SpawnSkillAuthorTool(runner=runner)
-        ctx = ExecutionContext(
-            trace_id=uuid4(),
-            user_utterance="",
-            config={},
-            memory_read=None,
-            approved_by="auto",
-        )
-        result = asyncio.run(
-            tool.execute(
-                {"intent": "", "suggested_name": "", "trigger_hint": ""},
-                ctx,
-            )
-        )
-        assert result.success is False
-        assert "invalid_input" in result.error
+def test_the_promote_lint_reads_a_long_odd_text_quickly() -> None:
+    started = time.perf_counter()
+    for body in (_FENCE * 20_000, _FENCE + " " * 60_000, f"{_FENCE}\n~~~\n" * 10_000):
+        safe_lint_skill_body(body)
+    assert time.perf_counter() - started < 10

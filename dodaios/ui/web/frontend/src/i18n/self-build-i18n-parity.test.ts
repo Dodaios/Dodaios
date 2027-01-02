@@ -89,7 +89,6 @@ describe("self-build strings", () => {
     const src = join(__dirname, "..");
     const files = [
       join(src, "views", "SelfBuildView.tsx"),
-      join(src, "views", "settings", "SelfBuildGroup.tsx"),
       join(src, "components", "selfBuild", "BuiltByBadge.tsx"),
       ...walk(join(src, "views", "selfBuild")),
     ];

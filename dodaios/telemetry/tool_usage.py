@@ -3,7 +3,7 @@
 The flight recorder already writes every ``ActionExecuted`` event, on every
 surface, into ``data/flight_recorder/YYYY-MM-DD.jsonl``. Nothing counted them:
 the question "which tools does this install really use" could only be answered
-per voice session (``dodaios/runs``), or as a days-used histogram that never
+per voice session, or as a days-used histogram that never
 filled. This module answers it for a window of days, from the files that are
 already there. It records nothing and changes no behaviour.
 

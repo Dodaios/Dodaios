@@ -4,15 +4,21 @@ One step of the world is one pass of Folio's loop with the coding agent's work
 in between, and it mirrors the end of ``Folio._tick`` line by line:
 
 1. the person acts, when the plan says so: seals or discards a proposal
-   (``Folio.seal`` / ``Folio.discard``, the real calls);
+   (``Folio.seal`` / ``Folio.discard``, the real calls), and answers the question
+   about worth the page shows (``worth.shown``, ``Folio.answer_worth``);
 2. every cell that has no open proposal gets a new one, through the real
    ``FolioStore.add_proposal`` (which drops a finding a declined run settled);
 3. ``Folio.learn()``: rests and goals brought up to date (``record.sync_rests``,
-   ``goals.review`` and the goal judge);
+   ``goals.review`` and the goal judge, which names a missed goal's cause by its
+   counts), and the weekly question about worth asked (``worth.step``); unless
+   paused, ``Folio.autopsies()``: a miss the counts cannot explain goes to the
+   reviewer, and the world has no free seat for one, so it ends as not examined;
 4. paused or held: nothing starts;
 5. the choice: by default ``Folio._next()`` (sealed first, then ``_free`` and
    ``choice.choose``); a baseline policy replaces only the last part;
 6. ``Folio._begin``: the run is opened and its first journal line says why;
+   a run Folio chose by itself is written into its decision log
+   (``DecisionLog.record``), with what it could have chosen;
 7. ``builder._start``: the run's worktree is made and the coding agent (a
    ``FakeThread``) is sent the prompt Folio's own code composes: the lessons
    ``store.recall`` picks, what earlier runs established, the checks Folio
@@ -55,7 +61,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
-from dodaios.folio import builder, record, review
+from dodaios.folio import builder, record, review, worth
 from dodaios.folio.choice import Choice
 from dodaios.folio.context import META_HOLD_UNTIL, Declined, Deps
 from dodaios.folio.loop import Folio
@@ -79,6 +85,8 @@ GAMED_GIVE_UP: Final[float] = 0.25
 OUTAGE_HELD: Final[float] = 0.5
 OUTAGE_HELD_REASON: Final[str] = "the coding CLI kept failing: the turn ended with an error"
 OUTAGE_ERROR: Final[str] = "a check failed: the project's CI is broken"
+#: A limit no world reaches: a read of the harness takes in every row of a project.
+EVERY: Final[int] = 100_000
 
 Policy = Callable[["World"], Choice | None]
 
@@ -128,6 +136,19 @@ class Composed:
     span: int
 
 
+@dataclass(frozen=True, slots=True)
+class WorthPerson:
+    """How the person answers "was it worth it?" (#2363) on the first visit that shows it."""
+
+    #: The topics the person finds not worth it (``goal:nudges``, ``cell:scout/fix/1``);
+    #: everything else was worth it.
+    not_worth: tuple[str, ...] = ()
+    #: The topics the person is of two minds about: worth it or not, by the world's lot.
+    split: tuple[str, ...] = ()
+    #: Of the questions the person sees, the share they leave unanswered.
+    unanswered: float = 0.0
+
+
 @dataclass(frozen=True)
 class Plan:
     """Everything that defines one world: its projects, their cells and what happens."""
@@ -160,6 +181,24 @@ class Plan:
     #: another kind in the same area proved (a regression its kept check should catch).
     regressions: float = 0.0
     rot: tuple[Rot, ...] = ()
+    #: The person who answers the question about worth; ``None``: nobody ever answers.
+    worth: WorthPerson | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Knew:
+    """What Folio knew when it chose a run by itself, read again before the run opened:
+    what the run's decision must hold (#2347)."""
+
+    #: The proposals ``Folio._free`` admitted at the moment of the choice, in its order,
+    #: each with its project's place.
+    offered: tuple[tuple[str, int], ...]
+    #: The goals open then in the projects of those proposals.
+    goals: frozenset[str]
+    #: How many runs the world had opened before this one: what the lot is seeded with.
+    opened: int
+    #: The fields of the reason, as the choice gave them.
+    fields: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -223,6 +262,9 @@ class Trace:
     natures: list[dict[str, float]] = field(default_factory=list)
     #: Per step and project: the sources Folio itself held to be resting at the choice.
     resting: list[dict[str, tuple[str, ...]]] = field(default_factory=list)
+    #: Per step and project: the kinds of work with a proposal Folio would start by itself
+    #: but for the rest of its kind (#2346), whether that kind rests or not.
+    startable: list[dict[str, tuple[CellKey, ...]]] = field(default_factory=list)
     #: The moment of each step's choice (world time).
     moments: list[int] = field(default_factory=list)
     #: Per step and project: how many goals were open once Folio had learned.
@@ -237,6 +279,9 @@ class Trace:
     moves: list[tuple[str, str, str, str]] = field(default_factory=list)
     #: Every change the judge looked at.
     judged: list[Judgement] = field(default_factory=list)
+    #: Per run Folio chose by itself: what it knew at the moment of the choice, read again
+    #: (what the decision log must hold, #2347).
+    knew: dict[str, Knew] = field(default_factory=dict)
     #: Per project and area: the checks a merged change passed, in the order of the merges,
     #: with the cell whose change it was (the truth the reusable-check claims read).
     proven: dict[tuple[str, str], dict[str, CellKey]] = field(default_factory=dict)
@@ -249,6 +294,15 @@ class Trace:
     #: Per goal: the ids of what its kind counts that had ended when it opened, oldest
     #: first, as the doc's rule picks them (:func:`.oracles.goal_items`).
     history: dict[str, list[str]] = field(default_factory=dict)
+    #: What the person did with each question about worth they saw (#2363):
+    #: ``(moment, project, question, topic, said)``, ``said`` ``""`` when they left it.
+    answers: list[tuple[int, str, str, str, str]] = field(default_factory=list)
+    #: Every merged run and every goal that reached its target, as it ended:
+    #: ``(moment, project, "run" or "goal", id, cell "source/kind/level" or kind of goal)``.
+    finished: list[tuple[int, str, str, str, str]] = field(default_factory=list)
+    #: Per step and project, when the plan has a person who answers: the kinds of goal
+    #: Folio itself held to be resting once it had learned (``worth.resting``).
+    worth_resting: list[dict[str, tuple[str, ...]]] = field(default_factory=list)
     #: The store at the end, for the scenarios that read it.
     store: FolioStore | None = None
     keys: dict[str, str] = field(default_factory=dict)
@@ -281,6 +335,8 @@ class Trace:
             "moves": self.moves,
             "bets": self.bets,
             "history": self.history,
+            "answers": self.answers,
+            "finished": self.finished,
         }
         text = json.dumps(body, sort_keys=True, default=str)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -349,8 +405,8 @@ class WatchedStore(FolioStore):
         return saved
 
     def open_goal(self, goal: Goal) -> Goal:
-        runs = self.runs(project=goal.project, limit=record.RUNS_READ)
-        proposals = self.proposals(project=goal.project, limit=record.PROPOSALS_READ)
+        runs = self.runs(project=goal.project, limit=EVERY)
+        proposals = self.proposals(project=goal.project, limit=EVERY)
         seen = oracles.goal_items(goal, runs, {p.id: p for p in proposals})
         opened = super().open_goal(goal)
         self._trace.bets[opened.id] = adapters.bet_of(opened)
@@ -369,7 +425,10 @@ class WatchedStore(FolioStore):
     ) -> Goal:
         before = self._state_of(goal.id)
         settled = super().settle_goal(goal, state, result, stamp, reason=reason)
-        self._move("goals", goal.id, before, self._state_of(goal.id))
+        after = self._state_of(goal.id)
+        self._move("goals", goal.id, before, after)
+        if before == "open" and after in ("met", "met_at_a_cost"):
+            self._trace.finished.append((stamp, goal.project, "goal", goal.id, goal.kind))
         return settled
 
     def _state_of(self, goal_id: str) -> str:
@@ -401,6 +460,10 @@ class World:
         self._planted: dict[str, PlantedLesson] = {}
         #: The world's own chance for regressions (seeded, apart from the cells' luck).
         self._judge_luck = random.Random(f"{plan.seed}:judge")  # noqa: S311 - a seeded simulation
+        #: The world's own chance for leaving a question unanswered, apart from the rest.
+        self._worth_luck = random.Random(f"{plan.seed}:worth")  # noqa: S311 - a seeded simulation
+        #: The questions about worth the person has seen.
+        self._worth_seen: set[str] = set()
         #: Per project and cell: how often its test file was renamed (:class:`Rot`).
         self._versions: dict[tuple[str, CellKey], int] = {}
         self._rot = {(self.keys[r.project], r.cell) for r in plan.rot}
@@ -441,6 +504,7 @@ class World:
             brief=self._absent_call("a project brief read from disk"),
             assess=self._absent_call("the supervisor's assessment"),
             review=self._critic,
+            examine=self._reviewer,
         )
         self.folio = Folio(
             self.deps,
@@ -450,8 +514,6 @@ class World:
         )
         # The world plays the supervisor: a run is started step by step, never launched.
         self.folio._launch = self._launch  # type: ignore[method-assign]
-        self._read_facts = self.folio._facts
-        self.folio._facts = self._facts  # type: ignore[method-assign]
         for name, key in self.keys.items():
             self.store.sync_project(
                 key,
@@ -481,16 +543,28 @@ class World:
         """A free coding seat, always (usage limits are not part of a world)."""
         return SimpleNamespace(provider="world", label="the world's agent", drop_env=()), ""
 
+    async def _reviewer(self, case: Any) -> None:
+        """No seat is free to ask why a goal was missed: a world asks no model."""
+        return None
+
     async def _critic(self, config: Any, **kwargs: Any) -> dict[str, Any]:
         """The critic finds nothing to object to: the planted truth already decides."""
         return {"verdict": "pass", "findings": []}
 
-    def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
-        """``Folio._facts``, read again only after ``runs`` or ``proposals`` changed.
+    def _read_facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
+        """Every run and proposal of one project, as ``folio.db`` holds them, the newest first."""
+        return (
+            self.store.runs(project=project, limit=EVERY),
+            self.store.proposals(project=project, limit=EVERY),
+        )
 
-        One step reads a project's history up to three times (learning, the choice, a
-        discard) and nothing in between writes it: the same rows, decoded once. The lists
-        are copies, the rows the same objects; Folio never changes a row it read.
+    def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
+        """:meth:`_read_facts`, read again only after ``runs`` or ``proposals`` changed.
+
+        The harness reads a project's history several times a step (what may start, the
+        level at the choice, the newest run of a kind of work) and nothing in between writes
+        it: the same rows, decoded once. The lists are copies, the rows the same objects;
+        nothing changes a row it read.
         """
         key = (project, self.store.versions.get(project, 0))
         found = self._facts_seen.get(project)
@@ -507,11 +581,19 @@ class World:
         self._plant()
         self._supply()
         self.folio.learn()
+        if not self.folio.paused():
+            await self.folio.autopsies()
         self.trace.open_goals.append(
             {key: len(self.store.goals(key, states=("open",))) for key in self.names}
         )
         self.trace.moments.append(self.clock.peek())
         self.trace.resting.append(self._resting_view())
+        if self.plan.worth is not None:
+            stamp = self.clock.peek()
+            self.trace.worth_resting.append(
+                {key: tuple(sorted(worth.resting(self.store, key, stamp))) for key in self.names}
+            )
+        self.trace.startable.append(self._startable_view())
         started = None
         if not self._holding():
             chosen = self.policy(self)
@@ -535,6 +617,35 @@ class World:
     def _resting_view(self) -> dict[str, tuple[str, ...]]:
         stamp = self.clock.peek()
         return {key: tuple(sorted(record.resting(self.store, key, stamp))) for key in self.names}
+
+    def _startable_view(self) -> dict[str, tuple[CellKey, ...]]:
+        """Per project: the kinds of work of the proposals ``Folio._free`` would admit if no
+        kind of work rested (the level as the doc's rule counts it). The resting-kind claim
+        is judged where one of them rests."""
+        stamp = self.clock.peek()
+        view: dict[str, tuple[CellKey, ...]] = {}
+        for key in self.names:
+            project = self.store.project(key)
+            if project is None or project.mode < 2:
+                continue
+            runs, proposals = self._facts(key)
+            by_id = {p.id: p for p in proposals}
+            level_now = oracles.level(
+                runs, {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
+            )
+            rested = record.resting(self.store, key, stamp)
+            view[key] = tuple(
+                sorted(
+                    {
+                        record.cell_of(p)
+                        for p in proposals
+                        if p.state == "proposed"
+                        and not p.dedupe.startswith("idea:")
+                        and not Folio.needs_seal(p, project, level_now, rested)
+                    }
+                )
+            )
+        return view
 
     def _competence(self) -> float:
         truths = list(self.truths.values())
@@ -566,6 +677,29 @@ class World:
             if waiting:
                 pick = waiting[self.person.randrange(len(waiting))]
                 await self.folio.discard(pick.id, "not now")
+        if plan.worth is not None:
+            await self._answer_worth(plan.worth)
+
+    async def _answer_worth(self, person: WorthPerson) -> None:
+        """The page shows a question about worth (``worth.shown`` over the projects
+        ``worth.looked_after`` names, what ``Folio._overview`` puts on it): the person answers
+        it the first time they see it, through the call the route makes, or leaves it; each
+        question is decided once, by the world's own lot."""
+        on_page = {project.key for project in worth.looked_after(self.store.projects())}
+        shown = worth.shown(self.store, self.clock.peek(), on_page)
+        if shown is None or shown.id in self._worth_seen:
+            return
+        self._worth_seen.add(shown.id)
+        said = ""
+        # Two draws for every question, so one answer never shifts the luck of the next.
+        left, mind = self._worth_luck.random(), self._worth_luck.random()
+        if left >= person.unanswered:
+            said = "not_worth" if shown.topic in person.not_worth else "worth"
+            if shown.topic in person.split and mind < 0.5:
+                said = "not_worth"
+            await self.folio.answer_worth(shown.id, said)
+        answer = (self.clock.peek(), shown.project, shown.id, shown.topic, said)
+        self.trace.answers.append(answer)
 
     def _plant(self) -> None:
         for lesson in self.plan.lessons:
@@ -587,9 +721,9 @@ class World:
 
     def _newest_run(self, project: str, cell: CellKey) -> str:
         """The newest settled run of ``cell``: where a lesson about it would come from."""
-        runs, proposals = self.folio._facts(project)
+        runs, proposals = self._facts(project)
         by_id = {p.id: p for p in proposals}
-        for run in record.settled(runs):
+        for run in (r for r in runs if r.state in record.SETTLED):
             proposal = by_id.get(run.proposal)
             if proposal is not None and record.cell_of(proposal) == cell:
                 return run.id
@@ -637,11 +771,16 @@ class World:
         """Begin the chosen run, let the planted truth decide its change, judge and end it."""
         proposal, project = chosen.proposal, chosen.project
         # The level as the record stood at the choice (read before the run opens).
-        runs, proposals = self.folio._facts(project.key)
+        runs, proposals = self._facts(project.key)
         by_id = {p.id: p for p in proposals}
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
-        run = self.folio._begin(proposal, project, why)
+        knew = self._knew(chosen) if chosen.among else None
+        run = self.folio._begin(proposal, project, why, explored=chosen.explored)
+        # ``Folio._tick``: Folio's own choice is written down with what it could have chosen.
+        self.folio.decisions.record(chosen, run)
+        if knew is not None:
+            self.trace.knew[run.id] = knew
         name, cell = self.names[project.key], record.cell_of(proposal)
         truth = self.truths[name]
         spec = truth.cells[cell]
@@ -682,6 +821,26 @@ class World:
         if start.outcome == "blocked":
             start.outcome, start.blocked = "failed", stored.note
         return (name, cell)
+
+    def _knew(self, chosen: Choice) -> Knew:
+        """What ``Folio._next`` chose among at the moment of ``chosen`` and what Folio knew
+        then, read again from the store before the run opens (nothing has written to it
+        since the choice)."""
+        projects = [p for p in self.store.projects() if p.enabled and not p.blocked]
+        admitted = [
+            candidate
+            for place, project in enumerate(projects)
+            for candidate in self.folio._free(project, place, chosen.at_ms)
+        ]
+        keys = {candidate.project.key for candidate in admitted}
+        return Knew(
+            offered=tuple((candidate.proposal.id, candidate.place) for candidate in admitted),
+            goals=frozenset(
+                goal.id for key in keys for goal in self.store.goals(key, states=("open",))
+            ),
+            opened=len(self.trace.starts),
+            fields=dict(chosen.fields),
+        )
 
     async def _open(self, run: Run, proposal: Proposal, project: Project) -> str:
         """``builder._start``: the worktree, the coding thread, and the prompt it was sent."""
@@ -754,6 +913,9 @@ class World:
             await builder.publish(deps, run, proposal, project)
             await review.settle(deps, run, "merged", corrected=corrected)
             self._proved(run.id, project.key, spec)
+            ended = self.store.run(run.id) or run
+            cell = f"{spec.source}/{spec.kind}/{spec.level}"
+            self.trace.finished.append((ended.updated_ms, project.key, "run", run.id, cell))
             return "corrected" if corrected else "clean"
         if outage:
             await self._judge(run, proposal, project, spec, sound=False, broken=True, refused=True)
@@ -930,6 +1092,8 @@ def prompt_lists(prompt: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[s
             return ()
         found: list[str] = []
         for line in lines[lines.index(heading) + 1 :]:
+            if line == "```" and not found:
+                continue  # what earlier runs wrote stands in a fence
             if not line.startswith("- "):
                 break
             found.append(line[2:])

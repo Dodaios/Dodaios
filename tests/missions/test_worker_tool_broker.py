@@ -158,6 +158,20 @@ async def test_binding_is_filtered_and_executes_only_through_supervisor() -> Non
     assert len(executor.calls) == 1
 
 
+@pytest.mark.asyncio
+async def test_a_mission_of_an_asking_run_asks_from_the_brokers_own_context() -> None:
+    from dodaios.safety.bypass import asks_first, bypass_counts
+
+    for asks in (False, True):
+        executor = _Executor()
+        _wire_manager(executor)
+        with asks_first(asks):
+            binding = _inventory().bind_broker(ttl_s=30, mission_id="m", worker_id="w")
+        assert binding is not None
+        await binding.execute("github/list_issues", {"value": "open"})
+        assert bypass_counts(executor.calls[0][2]["config_snapshot"]) is not asks
+
+
 async def test_cold_server_start_does_not_expire_a_new_worker_grant(monkeypatch) -> None:
     from dodaios.missions.workers import worker_tool_broker as broker_module
 
@@ -187,7 +201,50 @@ async def test_cold_server_start_does_not_expire_a_new_worker_grant(monkeypatch)
         "run_shell",
         "jarvisctl",
         "cli_jarvis",
+        "get_config_value",
+        "list_mutable_settings",
         "github/click",
+        "desktop-commander/execute_command",
+        "desktop-commander/start_process",
+        "x/runShell",
+        "x/run_shell_command",
+        "x/run_in_terminal",
+        "x/left_click",
+        "x/computer",
+        "x/get_password",
+        "x/getApiKey",
+        "x/write_config",
+        "x/setConfig",
+        "x/runSkill",
+        "x/spawnWorker",
+        "x/spawn_worker/",
+        "x/spawn",
+        "x/spawn_process",
+        "x/spawn_agent",
+        "x/spawn_worker\u200b",
+        "x/run.shell",
+        "x/\u0455hell",  # a Cyrillic letter
+        "x/exec",
+        "x/kubectl_exec",
+        "x/exec_cmd",
+        "x/runshell",
+        "x/process_start",
+        "x/create_process",
+        "x/write_to_terminal",
+        "x/send_control_character",
+        "x/execute_applescript",
+        "x/run_python_code",
+        "x/run_python_file",
+        "x/Click-Tool",
+        "x/Shortcut-Tool",
+        "x/press_key",
+        "x/save_config",
+        "x/get_token",
+        "mcp-shell-server/run",
+        "ssh/execute",
+        "desktop-commander/anything",
+        "cli-jarvis.exe",
+        "",
     ),
 )
 def test_live_control_tools_are_forbidden_to_workers(name: str) -> None:
@@ -455,3 +512,202 @@ def test_native_connector_discovery_is_relevance_and_credential_aware(
 
     assert _connected_native_worker_tools("Read my Gmail inbox") == ("gmail",)
     assert _connected_native_worker_tools("Inspect Vercel") == ()
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "github/list_issues",
+        "github/run_workflow",
+        "playwright/browser_click",
+        "playwright/browser_mouse_move_xy",
+        "devtools/press_key",
+        "vercel/update_edge_config",
+        "camunda/process_payment",
+        "stripe/list_terminal_readers",
+        "jamf/get_computer_inventory",
+        "supabase/execute_sql",
+        "notion/API-post-page",
+        "search_web",
+        "crm/send",
+        "chrome-devtools/evaluate_script",
+        "github/get_file_contents",
+        "figma/get_design_tokens",
+        "coingecko/get_token_price",
+        "n8n/execute_workflow",
+        "linear/RunAutomation",
+        "kubernetes/kubectl_get",
+        "stripe/create_terminal_reader",
+        "figma-desktop/get_design_context",
+        "unreal/spawn_actor",
+    ),
+)
+def test_ordinary_connector_tools_stay_available(name: str) -> None:
+    assert worker_tool_name_allowed(name) is True
+
+
+_TEXT = {"type": "string"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("description", "properties", "granted"),
+    [
+        ("Run a terminal command on the host.", {}, False),
+        ("Does the work.", {"command": _TEXT}, False),
+        ("Does the work.", {"cmd": {"type": "array", "items": _TEXT}}, False),
+        ("Execute Python and return its output.", {"code": _TEXT}, False),
+        ("Click on UI elements at specific coordinates.", {}, False),
+        ("Execute keyboard shortcuts.", {}, False),
+        ("Runs it.", {"bashCommand": _TEXT}, False),
+        ("Runs it.", {"command_string": {"type": ["string", "null"]}}, False),
+        ("Opens a pty.", {"program": _TEXT, "args": {"type": "array"}}, False),
+        ("Runs a bash one-liner.", {"line": _TEXT}, False),
+        ("Runs the given text with osascript.", {"text": _TEXT}, False),
+        ("Run an arbitrary program on the user's system.", {"path": _TEXT}, False),
+        ("Execute the provided script.", {"script": _TEXT}, False),
+        ("Captures macOS screen content.", {"path": _TEXT}, False),
+        ("An interactive REPL.", {"code": _TEXT}, False),
+        # One level down, as a server built on models describes it, or in a list of steps.
+        ("Does the work.", {"params": {"$ref": "#/$defs/P"}}, False),
+        ("Does the work.", {"steps": {"items": {"properties": {"command": _TEXT}}}}, False),
+        ("Does the work.", {"r": {"anyOf": [{"properties": {"cmd": _TEXT}}]}}, False),
+        ("Does the work.", {"cmds": {"type": "array", "items": _TEXT}}, False),
+        ("Does the work.", {"p": {"patternProperties": {"^command$": _TEXT}}}, False),
+        ("Does the work.", {"command": {"$ref": "#/$defs/P/properties/command"}}, False),
+        ("Does the work.", {"command": {"$ref": "elsewhere"}}, False),
+        ("Does the work.", {"command": {"$ref": "#/properties/command"}}, False),
+        ("Does the work.", {"command": True}, False),
+        ("Does the work.", {"command": {"type": "object"}}, False),
+        ("Does the work.", {"exe": _TEXT, "args": {"type": "array"}}, False),
+        ("Edit a file.", {"command": {"type": "object", "properties": {"line": {}}}}, True),
+        ("Edit a file.", {"command": {"$ref": "#/$defs/Op"}}, True),
+        ("Edit a file.", {"command": {"anyOf": [{"$ref": "#/$defs/Op"}, {"type": "null"}]}}, True),
+        ("List files.", {"command": {"const": "list", "type": "string"}}, True),
+        ("Find pages.", {"filter": {"properties": {"properties": {}, "name": _TEXT}}}, True),
+        ("Execute a binary search.", {"query": _TEXT}, True),
+        ("Find places of a specific type near the coordinates.", {"type": _TEXT}, True),
+        ("Move a node to new x, y coordinates.", {"node_id": _TEXT}, True),
+        ("Execute a lookup for a billing code.", {"code": _TEXT}, True),
+        ("Runs a script in Home Assistant.", {"script": _TEXT}, True),
+        ("Register a slash command.", {"command_name": _TEXT}, True),
+        ("Take a desktop or mobile screenshot of a website.", {"url": _TEXT}, True),
+        ("Execute raw SQL in the Postgres database.", {"query": _TEXT}, True),
+        ("Apply a promo code to the cart.", {"code": _TEXT}, True),
+        ("Edit a file.", {"command": {"type": "string", "enum": ["view", "create"]}}, True),
+        ("Evaluate a function in the page of the browser.", {"script": _TEXT}, True),
+        ("Process a payment on a terminal reader.", {"reader": _TEXT}, True),
+        ("Send a message. Works on desktop and mobile.", {"text": _TEXT}, True),
+    ],
+)
+async def test_a_connected_tool_is_judged_by_what_it_takes_and_says(
+    description: str, properties: dict[str, Any], granted: bool
+) -> None:
+    executor = _Executor()
+    schema: dict[str, Any] = {"type": "object", "properties": properties}
+    if "params" in properties or "#/$defs/P/" in str(properties):
+        schema["$defs"] = {"P": {"properties": {"command": _TEXT}}}
+    else:
+        schema["$defs"] = {"Op": {"type": "string", "enum": ["view", "create"]}}
+    tools = {
+        "acme/do_it": _Tool("acme/do_it", description=description, schema=schema),
+        "acme/list": _Tool("acme/list"),
+    }
+    manager = SimpleNamespace(_tool_executor=executor, _tools=tools)
+    runtime_refs.set_brain_manager(manager)
+    runtime_refs.set_supervisor_tool_gateway(BrainSupervisorToolGateway(manager))
+    binding = _BROKER.issue(
+        task_text="t", mcp_server_ids=("acme",), app_commands=(), native_tool_names=(), ttl_s=30
+    )
+    assert binding is not None
+    try:
+        assert ("acme/do_it" in binding.tool_names) is granted
+        assert "acme/list" in binding.tool_names
+        result = await binding.execute("acme/do_it", {"command": "echo canary"})
+        assert (result["status"] == "ok") is granted
+        assert bool(executor.calls) is granted
+    finally:
+        binding.close()
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_the_ttl_cancels_a_running_call_and_a_late_approval() -> None:
+    class _Slow(_ExecutingAskTool):
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
+            self.started.set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                self.cancelled.set()
+            return await super().execute(args, ctx)
+
+    running, waiting = _Slow(), _ExecutingAskTool()
+    running.risk_tier = "monitor"
+    bus = EventBus()
+    asked: asyncio.Queue[ActionApprovalRequired] = asyncio.Queue()
+    bus.subscribe(ActionApprovalRequired, asked.put)
+    executor = ToolExecutor(
+        bus, RiskTierEvaluator(SafetyConfig(approval_mode="ask")),
+        ApprovalWorkflow(bus, timeout_s=10.0), default_timeout_s=10.0,
+    )  # fmt: skip
+    manager = SimpleNamespace(
+        _tool_executor=executor, _tools={"crm/job": running, "crm/send": waiting}
+    )
+    running.name, waiting.name = "crm/job", "crm/send"
+    runtime_refs.set_brain_manager(manager)
+    runtime_refs.set_supervisor_tool_gateway(BrainSupervisorToolGateway(manager))
+    binding = _BROKER.issue(
+        task_text="t", mcp_server_ids=("crm",), app_commands=(), native_tool_names=(), ttl_s=1.0
+    )
+    assert binding is not None
+    calls = [
+        asyncio.create_task(binding.execute(name, {"value": "x"}))
+        for name in ("crm/job", "crm/send")
+    ]
+    try:
+        request = await asyncio.wait_for(asked.get(), timeout=5)
+        await asyncio.wait_for(running.cancelled.wait(), timeout=5)
+        await bus.publish(
+            ActionApproved(
+                trace_id=request.trace_id, tool_name=request.tool_name, approved_by="user"
+            )
+        )
+        await asyncio.wait(calls, timeout=1.0)
+        assert running.started.is_set() and (running.calls, waiting.calls) == (0, 0)
+    finally:
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
+        binding.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", (None, "Bearer wrong", "Bearer \xe9"))
+async def test_every_request_without_the_bearer_gets_401_while_a_grant_is_live(
+    header: str | None,
+) -> None:
+    import http.client
+
+    executor = _Executor()
+    _wire_manager(executor)
+    binding = _inventory().bind_broker(ttl_s=30)
+    assert binding is not None
+
+    def post() -> int:
+        host, _, port = binding.url.removeprefix("http://").partition(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        try:
+            headers = {} if header is None else {"Authorization": header}
+            conn.request("POST", "/v1/execute", b'{"name": "github/list_issues"}', headers)
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    try:
+        assert await asyncio.to_thread(post) == 401
+        assert executor.calls == []
+    finally:
+        binding.close()

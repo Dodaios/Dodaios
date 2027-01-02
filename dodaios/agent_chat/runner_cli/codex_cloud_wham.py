@@ -32,6 +32,7 @@ from dodaios.agent_chat.runner_cli.cloud import (
     _get_cloud_json as _chatgpt_get_json,
 )
 from dodaios.agent_chat.runner_cli.title_writes import persist_title
+from dodaios.core.git_safe import person_git_prefix
 from dodaios.core.native_title import clean_native_title
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -578,7 +579,7 @@ def apply_diff_with_git(diff_text: str, cwd: Path) -> tuple[bool, str]:
         return False, "No diff available to apply."
     try:
         proc = subprocess.run(  # noqa: S603 — fixed git argv, no shell
-            ["git", "apply", "--whitespace=nowarn", "-"],
+            [*person_git_prefix(hooks=True), "apply", "--whitespace=nowarn", "-"],
             cwd=str(cwd),
             input=diff_text.encode("utf-8"),
             capture_output=True,

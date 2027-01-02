@@ -389,6 +389,9 @@ def test_the_replay_takes_the_first_move_and_stops_the_cli(tmp_path: Path) -> No
     # Whatever the person's settings allow, a replay can change no file.
     denied = argv[argv.index("--disallowedTools") + 1].split(",")
     assert {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"} <= set(denied)
+    # Nor leave a schedule or a task list behind, nor run one of the person's hooks.
+    assert {"CronCreate", "TaskCreate", "Skill"} <= set(denied)
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"disableAllHooks": True}
     assert argv.count("--disallowedTools") == 1
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
     assert "bypassPermissions" not in argv

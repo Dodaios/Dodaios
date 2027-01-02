@@ -89,6 +89,29 @@ async def test_ask_seat_is_none_when_the_seat_times_out(monkeypatch) -> None:
     assert await brain.ask_seat(SEAT, "s", "p") is None
 
 
+async def test_ask_and_ask_seat_give_a_seat_the_loops_two_minutes_unless_told_otherwise(
+    monkeypatch,
+) -> None:
+    """The self-build loop's own calls keep :data:`brain.TIMEOUT_S`, 120 s; only a caller
+    that names its own time (research's ``capacity.seconds_for``) gives a seat longer."""
+    assert brain.TIMEOUT_S == 120.0
+    waited: list[float | None] = []
+    wait_for = asyncio.wait_for
+
+    async def timed(awaitable: Any, **given: Any) -> Any:
+        if getattr(getattr(awaitable, "cr_code", None), "co_name", "") == "aggregate":
+            waited.append(given["timeout"])  # the wait for a seat's answer
+        return await wait_for(awaitable, **given)
+
+    monkeypatch.setattr(brain.asyncio, "wait_for", timed)
+    monkeypatch.setattr(brain, "_instantiate", lambda _seat: _Brain("ok"))
+    monkeypatch.setattr(brain, "seats", lambda _c: [SEAT])
+    assert await brain.ask(None, "s", "p") == "ok"
+    assert await brain.ask_seat(SEAT, "s", "p") == "ok"
+    assert await brain.ask_seat(SEAT, "s", "p", timeout_s=2_400.0) == "ok"
+    assert waited == [120.0, 120.0, 2_400.0]
+
+
 async def test_ask_seat_lets_a_cancel_through(monkeypatch) -> None:
     monkeypatch.setattr(brain, "_instantiate", lambda _s: _Brain(error=asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):
@@ -145,3 +168,30 @@ async def test_ask_seat_is_none_when_building_the_seat_raises(monkeypatch) -> No
 
     monkeypatch.setattr(brain, "_instantiate", boom)
     assert await brain.ask_seat(SEAT, "s", "p") is None
+
+
+@pytest.mark.parametrize(
+    ("signed_in", "expected"),
+    [
+        (["claude-cli"], "claude-api"),
+        (["codex"], "openai-codex"),
+        (["antigravity"], ""),
+        (["grok-build"], ""),
+        (["opencode"], ""),
+        (["ollama"], "ollama"),
+        (["antigravity", "opencode", "codex", "ollama"], "openai-codex"),
+    ],
+)
+def test_a_self_built_routine_gets_a_seat_that_can_ask(
+    monkeypatch: pytest.MonkeyPatch, signed_in: list[str], expected: str
+) -> None:
+    """Its run may only look, so a seat that cannot ask would refuse every run."""
+    from dodaios.agent_chat.permissions import society_mode_supported
+    from dodaios.agent_chat.service import resolve_runner
+
+    seats = [brain.Seat(name, None, "subscription") for name in signed_in]
+    monkeypatch.setattr(brain, "seats", lambda _config: seats)
+    provider = brain.provider_for_runs(object())
+    assert provider == expected
+    if provider:
+        assert society_mode_supported(resolve_runner(provider, surface="society"), "ask")

@@ -145,6 +145,26 @@ def _trusted_broker_family(plugin_id: str, client_id: str) -> str | None:
     return None
 
 
+def _issued_to_plugin(
+    config: PkceLoopbackConfig, client_id: str | None, broker_family: str | None
+) -> bool:
+    """Whether a stored grant was made for the plugin that holds this id today.
+
+    An id can change hands: a community plugin takes the name of a retired
+    built-in one, or an entry is pointed at another server. The old grant with
+    its client secret must then neither go to the new token endpoint nor be
+    renewed by our broker for the new plugin.
+    """
+    from dodaios.marketplace.catalog_data import load_catalog
+    from dodaios.marketplace.connect_helpers import oauth_client_family, shipped_oauth_spec
+
+    if load_catalog().by_id(config.plugin_id) is None:
+        return True
+    if broker_family:
+        return oauth_client_family(config.plugin_id) == broker_family
+    return client_id == config.client_id or shipped_oauth_spec(config.plugin_id) is not None
+
+
 @dataclass(frozen=True)
 class _GrantFields:
     access: str | None
@@ -447,6 +467,10 @@ class PkceLoopbackHandler:
             client_id = self._config.client_id
             client_secret = self._config.client_secret
             broker_family = self._config.token_broker
+        if not _issued_to_plugin(self._config, bound_client_id, broker_family):
+            raise RuntimeError(
+                "this sign-in was made for another plugin or server; reconnect required"
+            )
         broker = _broker(broker_family)
         refresh_body = {
             "grant_type": "refresh_token",

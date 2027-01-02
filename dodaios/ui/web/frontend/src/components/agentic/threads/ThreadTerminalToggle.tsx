@@ -4,11 +4,10 @@ import { useT } from "@/i18n";
 import { drawerShown, useThreadTerminalsStore } from "@/store/threadTerminals";
 
 /**
- * Pulls the thread layout's terminal drawer up and down.
+ * Pulls the IDE's terminal drawer up and down.
  *
  * It sits at the right end of the window caption, before the side panel
- * toggle, and only while the IDE shows threads: the terminal grid is all
- * terminals already. The first press in a folder starts its first shell.
+ * toggle. The first press in a folder starts its first shell.
  * Kept free of the drawer's own module: the caption is in the startup chunk
  * and must not pull xterm into it.
  */

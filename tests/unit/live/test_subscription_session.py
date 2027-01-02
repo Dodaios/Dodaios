@@ -525,6 +525,19 @@ async def test_partial_tool_proposal_is_discarded_when_followup_interrupts_reaso
         await session.handle_control({"type": "cancel_work"})
 
 
+@pytest.fixture(autouse=True)
+def _short_silence_after_a_yes(monkeypatch):
+    monkeypatch.setattr("dodaios.live.session.ANSWER_SILENCE_S", 0.05)
+
+
+async def _ask_aloud(session, text):
+    """The model voices an approval question; only then can a yes answer it."""
+    await session._event({
+        "type": "session.output_transcript.done", "event_id": f"asked-{text}",
+        "transcript": text, "start_ms": 0, "end_ms": 1, "snapshot": True,
+    })
+
+
 @pytest.mark.parametrize("hangup_pending", [False, True])
 async def test_followup_yes_keeps_action_approval_and_hangup_consent_separate(
     make_session, hangup_pending,
@@ -555,6 +568,7 @@ async def test_followup_yes_keeps_action_approval_and_hangup_consent_separate(
         session._jobs.add(job)
         job.add_done_callback(session._job_finished)
         await reasoning.entered[0].wait()
+        await _ask_aloud(session, "Please confirm")
         await delegate_input(session, "answer", "Yes")
         await asyncio.wait_for(wait_for_jobs(session), 1)
         assert len(gateway.confirmed) == (0 if hangup_pending else 1)
@@ -640,6 +654,7 @@ async def test_followup_after_approval_reuses_effect_not_the_confirmation(make_s
         completed_response("result", [spoken_result("The previous action already completed")]),
     ], paused=(1,))
     try:
+        await _ask_aloud(session, "Shall I inspect it?")
         await delegate_input(session, "approve", "Yes")
         await asyncio.wait_for(reasoning.entered[1].wait(), 1)
         await delegate_input(session, "followup", "Also tell me what happened.")

@@ -107,11 +107,10 @@ def society_agent_of(session_id: str) -> str:
     return session_id[len(SOCIETY_SESSION_PREFIX):].split(":", 1)[0].strip()
 
 
-# The ledger caller of every model call a Hermes / OpenClaw agent makes
-# through Jarvis' model gateway, and the chat runners those agents run on.
-# Once the gateway metered its calls, its ledger rows are the bill for those
-# turns: a runtime's own usage report may be missing or approximate, and
-# counting both would bill each call twice.
+# Past spend only: agents once ran on Hermes and OpenClaw through a model
+# gateway. Its ledger caller, and the chat runners those turns carry. The
+# gateway's ledger rows are the bill for those turns; counting the runtime's
+# own usage report too would bill each call twice.
 RUNTIME_CALLER = "agent-runtime"
 RUNTIME_RUNNERS: frozenset[str] = frozenset({"hermes-cli", "openclaw-cli"})
 

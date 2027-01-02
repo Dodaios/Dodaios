@@ -78,6 +78,12 @@ class VapidKeys:
         self._lock = threading.Lock()
         self._private: ec.EllipticCurvePrivateKey | None = None
 
+    def _owner_only(self) -> None:
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:  # Windows ACLs do not take POSIX modes; the user profile protects it
+            pass
+
     def _write_json(self, payload: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         body = json.dumps(payload, indent=2)
@@ -86,10 +92,7 @@ class VapidKeys:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(body)
             os.replace(name, self.path)
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:  # Windows ACLs do not take POSIX modes; the user profile protects it
-                pass
+            self._owner_only()
         except OSError:
             try:
                 os.unlink(name)
@@ -279,7 +282,11 @@ class WebPushSender:
     ) -> str:
         """``"sent"``, ``"gone"`` (the phone unsubscribed) or ``"failed"``."""
         plaintext = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        body = encrypt_payload(plaintext, subscription)
+        try:
+            body = encrypt_payload(plaintext, subscription)
+        except ValueError:  # the phone's key is unusable; the other phones still get the note
+            log.warning("mobile push: a phone's encryption key is unusable; it gets no pushes")
+            return "failed"
         headers = {
             "Authorization": self.keys.authorization(subscription.endpoint),
             "Content-Encoding": "aes128gcm",

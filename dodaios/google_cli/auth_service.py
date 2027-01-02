@@ -17,7 +17,9 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +110,12 @@ _CRED_TYPE_GENERIC = 1
 _ERROR_NOT_FOUND = 1168
 
 
+def _keyring_is_the_persons() -> bool:
+    """True in a preview slot: the OS credential store belongs to the person's account,
+    not to the preview, whatever its HOME says (docs/dev-preview.md)."""
+    return bool(os.environ.get("JARVIS_PREVIEW_SLOT"))
+
+
 def _advapi32() -> Any:
     import ctypes
 
@@ -145,7 +153,9 @@ def _agy_keychain_login_present() -> bool:
 
 
 def _agy_keyring_login_present() -> bool:
-    """True when agy's login entry exists in the Windows Credential Manager or macOS Keychain."""
+    """Check for the native login entry without requesting its value."""
+    if _keyring_is_the_persons():
+        return False
     if sys.platform == "darwin":
         return _agy_keychain_login_present()
     if sys.platform != "win32":
@@ -182,7 +192,9 @@ def agy_login_present(home: Path | None = None) -> bool:
 
 
 def _delete_agy_keyring_login() -> None:
-    """Remove agy's Credential Manager or Keychain login entry; absent is not an error."""
+    """Remove agy's Credential Manager login entry; absent is not an error."""
+    if _keyring_is_the_persons():
+        return
     if sys.platform == "darwin":
         code = _mac_keychain("delete-generic-password")
         if code not in (0, _KEYCHAIN_ITEM_NOT_FOUND):  # item absent is already disconnected
@@ -423,17 +435,25 @@ class GoogleCliAuthService:
         logout`` would hang like ``agy login``. Removing the OAuth login files IS
         the disconnect; this clears BOTH the Gemini CLI's ``oauth_creds.json`` and
         the agy token under ``antigravity-cli/`` (else Disconnect is a no-op for an
-        agy login). The isolated brain home re-syncs to the absent login on the
-        next turn (see ``isolated_home``), so agy logs out there too. agy 1.4
-        logs in through the OS keyring instead, so its Credential Manager entry
-        is removed as well.
+        agy login), and the copies in the assistant's and the usage reading's
+        isolated homes, which would stay usable until a later turn. agy 1.4 logs
+        in through the OS keyring instead, so its Credential Manager entry is
+        removed as well.
 
-        Returns ``(ok, error)``; ``ok`` is True when the login files are gone.
+        Returns ``(ok, error)``; ``ok`` is True when the login files are gone. A copy
+        that cannot be deleted does not keep the others.
         """
-        try:
-            for path in _oauth_login_paths(_gemini_home()):
-                path.unlink(missing_ok=True)
-            _delete_agy_keyring_login()
-            return True, None
-        except OSError as exc:
-            return False, str(exc)
+        from . import usage
+        from .isolated_home import iso_home_root, isolated_login_paths
+
+        paths = [*_oauth_login_paths(_gemini_home())]
+        for root in (iso_home_root(), usage._usage_home_root()):
+            paths += isolated_login_paths(root)
+        steps: list[Callable[[], None]] = [partial(p.unlink, missing_ok=True) for p in paths]
+        errors: list[str] = []
+        for step in (*steps, _delete_agy_keyring_login):
+            try:
+                step()
+            except OSError as exc:
+                errors.append(str(exc))
+        return not errors, "; ".join(errors) or None

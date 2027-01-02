@@ -101,3 +101,23 @@ async def test_wiki_note_refuses_inactive_caller(rt: SocietyRuntime, tmp_path: P
     res = await tool.execute({"text": "x"}, CTX)
     assert res.success is False
     assert not (tmp_path / "vault").exists()
+
+
+async def test_grep_reads_through_no_link_out_of_the_workspace(rt: SocietyRuntime, tmp_path: Path):
+    from dodaios.society.surface import society_tools
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "inside.txt").write_text("inside", encoding="utf-8")
+    (tmp_path / "outside.txt").write_text("OUTSIDE-CANARY", encoding="utf-8")
+    try:
+        (ws / "notes.txt").symlink_to(tmp_path / "outside.txt")  # e.g. from a cloned repository
+    except OSError:
+        pytest.skip("this account may not create links")
+    cfg = SimpleNamespace(
+        wiki=SimpleNamespace(vault_root=str(tmp_path / "v")),
+        memory=SimpleNamespace(data_dir=str(tmp_path / "d")),
+    )
+    session = SimpleNamespace(session_id="society:scout", cwd=str(ws), permission_mode="ask")
+    res = await society_tools(cfg, None, session)["Grep"].execute({"pattern": "."}, CTX)
+    assert "inside.txt" in str(res.output) and "OUTSIDE-CANARY" not in str(res.output)

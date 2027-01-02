@@ -13,6 +13,9 @@ Safety rules every function follows:
   do not exist yet (a new file, a rename target) are checked the same way.
 * **Never inside ``.git``.** Editing git's own database through the editor
   corrupts a checkout; those paths are refused outright.
+* **Never the app's own records.** The audit log, the self-change registry and the
+  self-mod log are append-only (docs/self-change.md), also when the data folder is
+  opened as a project. Reading them stays possible.
 * **Optimistic concurrency.** A read returns a ``version`` (a content hash).
   A save names the version it was based on; if a coding agent changed the file
   in the meantime the save is refused with :class:`EditConflict` instead of
@@ -38,6 +41,7 @@ from pathlib import Path, PurePosixPath
 
 from loguru import logger
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.path_safety import UnsafePathError, contained_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -168,10 +172,46 @@ def _refuse_git(parts: list[str] | tuple[str, ...]) -> None:
     """Refuse a path inside git's own database.
 
     Windows drops trailing dots and spaces from a name, so ``.git.`` opens
-    ``.git``; compare the name as the file system will read it.
+    ``.git``; compare the name as the file system will read it. ``GIT~1`` is
+    its short name there, which Git itself refuses on every system.
     """
-    if any(part.rstrip(". ").lower() == ".git" for part in parts):
+    if any(part.rstrip(". ").lower() in (".git", "git~1") for part in parts):
         raise EditError("Files inside .git cannot be edited here.")
+
+
+#: What the app keeps in its data folder as the record of what was done.
+_RECORDS = (
+    "trust",
+    "self_mod.log",
+    "self_changes.db",
+    "self_changes.db-wal",
+    "self_changes.db-shm",
+)
+
+
+def holds_records(target: Path) -> bool:
+    """Whether ``target`` is one of the app's own records, lies in one or holds one."""
+    from dodaios.core import config
+
+    place = Path(os.path.realpath(target).casefold())
+    data = Path(os.path.realpath(config.DATA_DIR).casefold())
+    records = [data / name for name in _RECORDS]
+    return any(place.is_relative_to(r) or r.is_relative_to(place) for r in records)
+
+
+def _refuse_records(target: Path) -> None:
+    """Refuse a change to the app's own records, or to a folder that holds them."""
+    if holds_records(target):
+        raise EditError("This is a record Dodaios keeps; it cannot be changed here.")
+
+
+def _refuse_own_secret(target: Path) -> None:
+    """Refuse the app's own key files, and to copy or move a folder with one in it: under
+    another path nothing would know the file any more."""
+    from dodaios.core.secret_files import holds_own_secret
+
+    if holds_own_secret(target):
+        raise EditError("This holds a secret of the app.")
 
 
 def _check_resolved(root: str | os.PathLike[str], target: Path) -> None:
@@ -197,6 +237,8 @@ def _resolve(root: str | os.PathLike[str], path: str) -> tuple[str, Path]:
     if target == Path(os.path.realpath(os.fspath(root))):
         raise EditError("Give a file path inside the workspace.")
     _check_resolved(root, target)
+    if target.is_file():  # a folder is looked through file by file
+        _refuse_own_secret(target)
     return relative, target
 
 
@@ -399,6 +441,7 @@ def write_text_file(
     and refused when a file already sits there.
     """
     relative, target = _resolve(root, path)
+    _refuse_records(target)
     data = _encode(text, encoding)
     if len(data) > MAX_EDITABLE_BYTES:
         raise EditError("That file is too large to save from the editor.")
@@ -429,6 +472,7 @@ def write_text_file(
 def create_entry(root: str | os.PathLike[str], path: str, *, directory: bool) -> str:
     """Create an empty file or a folder (with missing parents)."""
     relative, target = _resolve(root, path)
+    _refuse_records(target)
     if target.exists():
         raise EditError("Something with that name already exists.")
     if directory:
@@ -445,6 +489,9 @@ def rename_entry(root: str | os.PathLike[str], source: str, destination: str) ->
     """Rename or move a file or folder inside the workspace."""
     _, source_path = _resolve_entry(root, source)
     relative, target = _resolve_entry(root, destination)
+    _refuse_records(source_path)
+    _refuse_records(target)
+    _refuse_own_secret(source_path)
     if not (source_path.is_symlink() or source_path.exists()):
         raise EditError("That file or folder no longer exists.")
     # On a case-insensitive disk "readme.md" -> "README.md" names the same
@@ -494,6 +541,8 @@ def copy_entry(
     """
     _, source_path = _resolve_entry(root, source)
     _, target = _resolve_entry(root, destination)
+    _refuse_records(target)
+    _refuse_own_secret(source_path)
     if not (source_path.is_symlink() or source_path.exists()):
         raise EditError("That file or folder no longer exists.")
     if not target.parent.is_dir():
@@ -523,17 +572,12 @@ _LIST_TIMEOUT_S = 15.0
 def _git_listed_files(base: Path) -> list[str] | None:
     """Tracked plus untracked-but-not-ignored files, or None outside a checkout."""
     try:
+        argv, env = passive_git(
+            base, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
         result = subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.quotePath=false",
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
+            argv,
+            env=env,
             cwd=str(base),
             capture_output=True,
             timeout=_LIST_TIMEOUT_S,
@@ -604,6 +648,7 @@ def delete_entry(root: str | os.PathLike[str], path: str, *, permanent: bool = F
     has not agreed to a permanent delete.
     """
     _, target = _resolve_entry(root, path)
+    _refuse_records(target)
     if not (target.is_symlink() or target.exists()):
         raise EditError("That file or folder no longer exists.")
     if not permanent:

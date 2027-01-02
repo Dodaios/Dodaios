@@ -38,6 +38,8 @@ export interface ProviderFamily {
   hidden_ids: string[];
   /** Member rows of `/api/jarvis-agent/status`. */
   agent_ids: string[];
+  /** Coding-agent CLI registry key when this family owns a coding CLI. */
+  cli_agent?: string | null;
 }
 
 /** One worker row of `/api/jarvis-agent/status` (the fields this page reads). */

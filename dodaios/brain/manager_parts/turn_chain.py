@@ -351,7 +351,8 @@ class _TurnChainMixin(_HostBase):
             # override only adds a folder and, in plan mode, takes the
             # writing hands away.
             _turn_tools = self._apply_turn_override_tools(_turn_tools, turn_override)
-        return _turn_tools
+        asked = screen_context.request(user_text)
+        return self._only_reading_tools_on_a_look(_turn_tools, asked, screen_context.has_image)
 
     async def _chain_dispatch(
         self,
@@ -401,6 +402,8 @@ class _TurnChainMixin(_HostBase):
             if prefer_tool_model
             else self._override_dispatch_kwargs(turn_override)
         )
+        asked = t.screen_context.request(user_text)
+        _disp_kwargs = self._held_to_reading(_disp_kwargs, asked, t.screen_context.has_image)
         await _m._settle_context_window(brain)
         disp = self._build_dispatcher(
             brain, tools_override=_turn_tools, **_disp_kwargs

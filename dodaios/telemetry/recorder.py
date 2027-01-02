@@ -3,6 +3,9 @@
 Activated as a wildcard subscriber (`bus.subscribe_all`) and writes every
 event as one line into `data/flight_recorder/YYYY-MM-DD.jsonl`.
 
+Every string is masked (``core.redact``): this is a debug copy, the chat and the
+transcript stores hold what the person said.
+
 Binary data > 64 KB (e.g. screenshots) is not dumped inline; instead it is
 externalized into `blobs/<hash>.<ext>` and referenced via `{"__file__": "..."}`
 — this keeps the JSONL jq-friendly.
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from dodaios.core.events import Event
+from dodaios.core.redact import redact_data
 
 if TYPE_CHECKING:
     from dodaios.core.bus import EventBus
@@ -52,9 +56,9 @@ def _json_default(value: Any) -> Any:
     if isinstance(value, bytes):
         return {"__bytes__": base64.b64encode(value).decode("ascii")}
     if dataclasses.is_dataclass(value):
-        return dataclasses.asdict(value)  # type: ignore[arg-type]
+        return redact_data(dataclasses.asdict(value))  # type: ignore[arg-type]
     if hasattr(value, "model_dump"):       # Pydantic
-        return value.model_dump(mode="json")
+        return redact_data(value.model_dump(mode="json"))
     raise TypeError(f"Not JSON-serializable: {type(value).__name__}")
 
 
@@ -163,9 +167,9 @@ class FlightRecorder:
             elif isinstance(value, bytes) and len(value) > limit:
                 payload[name] = self._store_blob(value, hint=name)
             elif dataclasses.is_dataclass(value) and not isinstance(value, type):
-                payload[name] = dataclasses.asdict(value)
+                payload[name] = redact_data(dataclasses.asdict(value))
             else:
-                payload[name] = value
+                payload[name] = redact_data(value)
         # The contract says UUID, but this is a wildcard observer of EVERY
         # event, and a publisher that hands over a string trace id must cost
         # telemetry one line, not the event: ``.hex`` on a str raised here on

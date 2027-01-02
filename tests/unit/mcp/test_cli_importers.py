@@ -38,6 +38,10 @@ def test_discover_and_import_across_json_toml_and_opencode(monkeypatch, tmp_path
                 "mcpServers": {
                     "filesystem": {"command": "npx", "args": ["-y", "@mcp/fs"], "env": {"A": "1"}},
                     "dodaios": {"type": "http", "url": "http://127.0.0.1:47821/api/control/mcp/"},
+                    "current_self": {
+                        "type": "http",
+                        "url": "http://127.0.0.1:47821/api/control/assistant-tools/",
+                    },
                     "dodaios-agents": {
                         "command": "python",
                         "args": ["-m", "dodaios.mcp.agents.bridge"],
@@ -96,7 +100,10 @@ def test_discover_and_import_across_json_toml_and_opencode(monkeypatch, tmp_path
                     "remote_wiki": {
                         "type": "remote",
                         "url": "https://wiki.example.test/mcp",
-                        "headers": {"X-Api": "v1"},
+                        "headers": {
+                            "Authorization": "Bearer literal-test-secret",
+                            "X-Env": "$DOCS_TOKEN",
+                        },
                     },
                 }
             }
@@ -137,12 +144,16 @@ def test_discover_and_import_across_json_toml_and_opencode(monkeypatch, tmp_path
     assert saved["blender"] == {"command": "my-custom-blender", "enabled": True}
     # Self-loop entries never imported.
     assert "dodaios" not in saved
+    assert "current_self" not in saved
     assert "dodaios-agents" not in saved
     assert "self_loop" not in saved
     # Newly imported servers start disabled and keep secret placeholders.
     assert saved["linear"]["headers"]["Authorization"] == "Bearer $LINEAR_TOKEN"
     assert saved["linear"]["enabled"] is False
     assert saved["remote_docs"]["url"] == "https://docs.example.test/mcp"
+    assert saved["remote_wiki"]["headers"] == {"X-Env": "$DOCS_TOKEN"}
+    assert saved["filesystem"]["env"] == {}
+    assert "literal-test-secret" not in json.dumps(saved)
     assert saved["local_search"]["command"] == "npx"
     assert saved["local_search"]["args"] == ["-y", "search-mcp"]
     assert saved["local_search"]["env"] == {"SEARCH_KEY": "$SEARCH_KEY"}

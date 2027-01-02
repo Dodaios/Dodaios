@@ -40,8 +40,10 @@ from typing import Any
 from dodaios.core.profile_vocabulary import (
     BOOL_FIELDS,
     CANONICAL_FIELDS,
-    DO_NOT_RECORD,
     LIST_FIELDS,
+    PRIVATE,
+    do_not_record,
+    private_mark,
 )
 from dodaios.core.protocols import ToolResult
 
@@ -123,16 +125,17 @@ class UpdateProfileTool:
                 "type": "string",
                 "description": "The user's own words that justify this fact (audit trail).",
             },
+            "private": {"type": "boolean", "description": f"{PRIVATE} Private: not stored."},
         },
         "required": ["cluster", "field", "value"],
     }
     input_examples: list[dict[str, Any]] = [
         {"cluster": "identity", "field": "preferred_address", "value": "Boss",
-         "evidence": "Call me Boss from now on."},
+         "evidence": "Call me Boss from now on.", "private": False},
         {"cluster": "values", "field": "top_values", "value": "Sushi",
-         "evidence": "My favourite food is sushi."},
+         "evidence": "My favourite food is sushi.", "private": False},
         {"cluster": "identity", "field": "primary_language", "value": "German",
-         "evidence": "Let's switch everything to German."},
+         "evidence": "Let's switch everything to German.", "private": False},
     ]
 
     def __init__(self, *, profile_resolver: Callable[[], Any], bus: Any = None) -> None:
@@ -165,14 +168,13 @@ class UpdateProfileTool:
 
         # Privacy gate — never persist do-not-record categories. Return success
         # (not an error) so the brain does not retry or claim a failure.
-        haystack = f"{value} {evidence}".lower()
-        if any(p in haystack for p in DO_NOT_RECORD):
+        if private_mark(args.get("private")) or do_not_record(f"{value} {evidence}"):
             log.info("update_profile: declined (privacy category) for %s.%s", cluster, field)
             return ToolResult(
                 success=True,
                 output=(
                     "Not stored — that touches a do-not-record category "
-                    "(politics / religion / health). Profile unchanged."
+                    "(politics / religion / health / relationship trouble). Profile unchanged."
                 ),
             )
 

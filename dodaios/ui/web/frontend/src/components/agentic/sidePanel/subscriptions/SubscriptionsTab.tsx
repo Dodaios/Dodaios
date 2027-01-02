@@ -12,10 +12,9 @@ import {
 } from "@/lib/agentAccountsApi";
 import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
 import { cn } from "@/lib/utils";
-import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { AutoSwitchBar, SeatSwitchProvider, SwitchSeatButton } from "./SeatSwitch";
-import { AddSubscription } from "./AddSubscription";
+import { AddSubscription, ToolMark } from "./AddSubscription";
 import { BankedResets } from "./BankedResets";
 import {
   groupSubscriptions,
@@ -23,6 +22,7 @@ import {
   resetText,
   tightestWindow,
   windowLength,
+  withSingleLogins,
   type SubscriptionGroup,
   type SubscriptionRow,
 } from "./subscriptionsModel";
@@ -293,7 +293,7 @@ function SubscriptionBlock({ group, now, revision, onUsage }: { group: Subscript
   return (
     <section data-testid="subscription-group" data-platform={group.platform} className="px-2 py-2">
       <header className="flex items-center gap-2 px-2 pb-1">
-        <ProviderLogo providerId={group.platform} label={group.displayName} size="sm" />
+        <ToolMark platform={group.platform} label={group.displayName} />
         <h3 className="min-w-0 flex-1 truncate text-[12px] font-semibold text-foreground">{group.displayName}</h3>
         <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{group.rows.length}</span>
       </header>
@@ -315,7 +315,7 @@ export function SubscriptionsTab() {
   const t = useT();
   const { accounts, usage, error, loading, refresh, updateUsage, revision } = useSubscriptions();
   const now = useMinuteClock();
-  const groups = groupSubscriptions(accounts, usage);
+  const groups = groupSubscriptions(...withSingleLogins(accounts, usage));
   const toolNames = Object.fromEntries(groups.map((group) => [group.platform, group.displayName]));
   return (
     <SeatSwitchProvider onSwitched={refresh} toolNames={toolNames}>
@@ -362,7 +362,7 @@ export function SubscriptionsTab() {
             {groups.map((group) => (
               <SubscriptionBlock key={group.platform} group={group} now={now} revision={revision} onUsage={updateUsage} />
             ))}
-            {accounts && <AddSubscription platforms={accounts.platforms ?? []} />}
+            {accounts && <AddSubscription accounts={accounts} />}
           </div>
         </div>
       </div>

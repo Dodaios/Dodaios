@@ -354,7 +354,7 @@ async def installed_models() -> tuple[set[str], str | None]:
     names = {
         str(m.get("name") or "").strip()
         for m in payload.get("models") or []
-        if not str(m.get("name") or "").endswith(":cloud") and not m.get("remote")
+        if not ollama_inventory.is_cloud_row(m)
     }
     return {n for n in names if n}, None
 

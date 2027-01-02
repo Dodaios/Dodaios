@@ -91,4 +91,4 @@ and every open window reloads the designs.
 
 The same actions are the commands `design-list`, `design-save`,
 `design-apply`, `design-reset` and `design-delete` (`docs/commands-reference.md`),
-so Dodaios reaches them as tools. `design-delete` asks first.
+so Dodaios reaches them as tools. `design-delete` asks first, except in Bypass.

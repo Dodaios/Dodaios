@@ -18,9 +18,10 @@ from typing import Any
 from dodaios.folio.context import Deps
 from dodaios.folio.github import Pull
 from dodaios.folio.loop import Folio
-from dodaios.folio.store import FolioStore
+from dodaios.folio.store import FolioStore, now_ms
 from dodaios.folio.supervisor import Verdict, carry_on, looks_unfinished
 from dodaios.self_build.code import brief as brief_mod
+from dodaios.self_build.code import gitcmd
 from dodaios.self_build.code.github import Snapshot
 from dodaios.self_build.code.store import CodeStore
 from tests.fakes.fake_folio_thread import FakeThread
@@ -29,7 +30,9 @@ from tests.fakes.fake_folio_thread import FakeThread
 class FakeHost:
     """GitHub: pull requests by number, with what was asked of them."""
 
-    def __init__(self) -> None:
+    def __init__(self, root: Path) -> None:
+        #: Holds the bare remotes (``code_sandbox.sandbox``): a pull request's head is real.
+        self.root = root
         self.pulls: dict[int, Pull] = {}
         self.calls: list[tuple[str, int]] = []
         self.rights = "ADMIN"
@@ -56,6 +59,13 @@ class FakeHost:
     def get(self, repo: str, number: int) -> Pull:
         return self.pulls[number]
 
+    def mine(self, repo: str) -> list[Pull]:
+        return [
+            pull
+            for pull in self.pulls.values()
+            if pull.state == "OPEN" and pull.author == self.login() and not pull.fork
+        ]
+
     def create(
         self, repo: str, *, head: str, base: str, title: str, body: str, draft: bool
     ) -> Pull:
@@ -66,6 +76,13 @@ class FakeHost:
             url=f"https://x/{number}#{head}",
             state="OPEN",
             draft=draft,
+            head_oid=gitcmd.out(
+                ["rev-parse", "--verify", "--quiet", f"refs/heads/{head}"],
+                self.root / "github.com" / f"{repo}.git",
+            ),
+            base=base,
+            author=self.login(),
+            created_ms=now_ms(),
         )
         self.pulls[number] = pull
         self.calls.append(("create", number))
@@ -161,7 +178,7 @@ def make_world(tmp_path: Path, monkeypatch: Any) -> World:
     monkeypatch.setattr(brain, "_override", no_model)
     store = FolioStore(tmp_path / "data" / "folio.db")
     code_store = CodeStore(tmp_path / "data" / "self_build_code.db")
-    thread, host = FakeThread(), FakeHost()
+    thread, host = FakeThread(), FakeHost(tmp_path)
     world_ref: list[World] = []
 
     async def seat() -> tuple[Any, str]:

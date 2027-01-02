@@ -64,6 +64,84 @@ def test_unparseable_or_absurd_reset_is_none(message: str) -> None:
     assert sh.parse_reset_time(message, now=NOW) is None
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("You've hit your usage limit. Try again at 9:57 PM.", datetime(2026, 11, 10, 21, 57)),
+        ("You’ve hit your usage limit. Try again at 12:05 PM.", datetime(2026, 11, 10, 12, 5)),
+        ("You've hit your limit · resets 12am", datetime(2026, 11, 11)),
+        ("Your quota will reset after 46h35m3s.", datetime(2026, 11, 12, 10, 35, 3)),
+    ],
+)
+def test_reset_clock_and_compact_duration(message: str, expected: datetime) -> None:
+    assert sh.parse_reset_time(message, now=NOW) == expected.timestamp()
+
+
+def test_legacy_limit_epoch_is_bounded() -> None:
+    message = "Claude AI usage limit reached|1749924000"
+    assert sh.parse_reset_time(message, now=1749923000) == 1749924000
+    assert sh.parse_reset_time(message, now=1749924000) is None
+    assert sh.parse_reset_time(message, now=1748924000) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Last request at 9:57 PM.",
+        "Try again at 9",
+        "Try again at 9:57:30 PM.",
+        "Try again at 9:573 PM.",
+        "Try again at 9:57 PM UTC.",
+        "Try again at 9:57 PM tomorrow.",
+        "Try again at 9:57 PM. Try again at 11:00 PM.",
+        "Try again at 13:57 PM.",
+        "Try again at 9:77 PM.",
+        "Try again at 9:57 AM.",  # a past same-day retry, not tomorrow
+        "resets 3pm (Invalid/Zone)",
+        "resets 12:99 pm",
+        "resets 3:000pm",
+        "reset after 1h2bad",
+        "reset after 1h 2bad",
+        "reset after 46h35m-3s",
+        "resets at 2026-11-11T12:15:00+00:99",
+        "resets at 2026-11-11T12:15:00Z. Resets at 2026-11-12T12:15:00Z.",
+        "Try again at Nov 11th, 2026 9:57 PM. Try again at Nov 12th, 2026 9:57 PM.",
+        "Try again in 1h. Try again in 3h.",
+        "Retry-After: 120. Retry-After: 240.",
+        "Your limit will reset at 2026-11-10 15:26:14",  # provider timezone unspecified
+        "Your usage limits will reset when your monthly cycle ends on 11/11/2026.",
+    ],
+)
+def test_a_partial_or_ambiguous_time_is_not_a_deadline(text: str) -> None:
+    assert sh.parse_reset_time(f"Usage limit reached. {text}", now=NOW) is None
+
+
+def test_midnight_and_a_dated_retry_across_new_year() -> None:
+    end = datetime(2026, 12, 31, 23).timestamp()
+    after = datetime(2027, 1, 1, 0, 5).timestamp()
+    assert sh.parse_reset_time("Try again at Jan 1st, 2027 12:05 AM.", now=end) == after
+    assert sh.parse_reset_time("Try again at 12:05 AM.", now=after - 120) == after
+
+
+@pytest.mark.parametrize(
+    ("before", "clock", "expected"),
+    [
+        ("2026-03-28T16:00Z", "3pm", "2026-03-29T13:00Z"),
+        ("2026-10-24T16:00Z", "3pm", "2026-10-25T14:00Z"),
+        ("2026-03-28T16:00Z", "2:30am", None),  # skipped
+        ("2026-10-24T16:00Z", "2:30am", None),  # repeated
+    ],
+)
+def test_next_reset_uses_the_named_zones_calendar(
+    before: str, clock: str, expected: str | None
+) -> None:
+    now = datetime.fromisoformat(before).timestamp()
+    message = f"You've hit your session limit · resets {clock} (Europe/Berlin)"
+    assert sh.parse_reset_time(message, now=now) == (
+        datetime.fromisoformat(expected).timestamp() if expected else None
+    )
+
+
 # -- classification ----------------------------------------------------------
 @pytest.mark.parametrize(
     ("message", "cls"),

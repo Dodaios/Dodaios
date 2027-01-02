@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import random
 import tempfile
@@ -192,9 +193,12 @@ _CACHE_READ_KEYS = ("cache_hit_tokens", "cache_read_input_tokens", "cached_input
 _CACHE_WRITE_KEYS = ("cache_write_tokens", "cache_creation_input_tokens")
 
 
-def usage_cost_usd(model: str, usage: dict[str, Any]) -> float:
+def usage_cost_usd(model: str, usage: dict[str, Any]) -> float | None:
     """USD for one usage block: uncached input, output, cache reads at the
-    vendor's read rate and cache writes at :data:`CACHE_WRITE_PREMIUM`."""
+    vendor's read rate and cache writes at :data:`CACHE_WRITE_PREMIUM`.
+
+    None when the block counts nothing: a provider that sends empty counts has
+    reported no usage, and the call then costs its whole reservation."""
     from dodaios.brain.cost import calculate_cost_usd, resolve_rates
 
     def first(keys: tuple[str, ...]) -> int:
@@ -209,15 +213,22 @@ def usage_cost_usd(model: str, usage: dict[str, Any]) -> float:
                     return 0
         return 0
 
-    cost = calculate_cost_usd(
-        model, first(_INPUT_KEYS), first(_OUTPUT_KEYS), first(_CACHE_READ_KEYS)
-    )
+    fresh, output, cached = map(first, (_INPUT_KEYS, _OUTPUT_KEYS, _CACHE_READ_KEYS))
     written = first(_CACHE_WRITE_KEYS)
+    if not (fresh or output or cached or written):
+        return None
+    cost = calculate_cost_usd(model, fresh, output, cached)
     if written:
         rates = resolve_rates(model)
         if rates is not None:
             cost += written * rates[0] * CACHE_WRITE_PREMIUM / 1_000_000
     return cost
+
+
+def with_usage(so_far: float | None, model: str, usage: dict[str, Any]) -> float | None:
+    """A call's cost with one more usage block; None while nothing was reported."""
+    cost = usage_cost_usd(model, usage)
+    return so_far if cost is None else (so_far or 0.0) + cost
 
 
 class WorkerCapacityUnavailable(RuntimeError):
@@ -444,9 +455,10 @@ class DailyPaidLedger:
 
     Automatic (setting-based) calls reserve against :data:`PAID_DAILY_CAP_USD`;
     manual approvals are recorded for reporting and never blocked by it. The
-    file is rewritten atomically under a lock and pruned to the window; an
-    unreadable file fails closed (no automatic budget left) until it is
-    rewritten.
+    file is rewritten atomically under a lock and pruned to the window. An
+    unreadable file fails closed (no automatic budget left) and stays as it is
+    until everything it can hold is older than the window. A booking that could
+    not be stored still counts in this process.
     """
 
     def __init__(
@@ -461,6 +473,7 @@ class DailyPaidLedger:
         self._clock = clock
         self._lock = threading.Lock()
         self._reserved = 0.0
+        self._unstored: list[dict[str, Any]] = []
 
     @property
     def cap_usd(self) -> float:
@@ -471,25 +484,22 @@ class DailyPaidLedger:
 
     def _entries(self) -> list[dict[str, Any]] | None:
         """Entries inside the window, or None when the file is unreadable."""
+        cutoff = self._clock() - DAILY_WINDOW_S
+        path = self._path()
         try:
-            raw = json.loads(self._path().read_text(encoding="utf-8"))
+            entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+            if not all(math.isfinite(e["ts"]) and math.isfinite(e["usd"]) for e in entries):
+                raise ValueError("an entry is not a number")
         except FileNotFoundError:  # nothing recorded yet
-            return []
-        except (OSError, ValueError):
+            entries = []
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
             log.warning("capacity: daily paid ledger unreadable — automatic paid use blocked",
                         exc_info=True)
-            return None
-        entries = raw.get("entries") if isinstance(raw, dict) else None
-        if not isinstance(entries, list):
-            return None
-        cutoff = self._clock() - DAILY_WINDOW_S
-        return [
-            e for e in entries
-            if isinstance(e, dict)
-            and isinstance(e.get("ts"), (int, float))
-            and isinstance(e.get("usd"), (int, float))
-            and e["ts"] >= cutoff
-        ]
+            written = path.stat().st_mtime if path.exists() else cutoff
+            if written >= cutoff:
+                return None
+            entries = []  # written so long ago that nothing in it counts any more
+        return [e for e in [*entries, *self._unstored] if e["ts"] >= cutoff]
 
     def _write(self, entries: list[dict[str, Any]]) -> None:
         path = self._path()
@@ -556,19 +566,22 @@ class DailyPaidLedger:
             cost = max(float(actual_usd), 0.0)
             if cost <= 0:
                 return
-            entries = self._entries() or []
-            entries.append({
+            self._unstored.append({
                 "ts": self._clock(),
                 "usd": round(cost, 6),
                 "automatic": automatic,
                 "mission_id": mission_id,
             })
+            entries = self._entries()
+            if entries is None:
+                return  # rewriting an unreadable file would forget what it holds
             try:
                 self._write(entries)
             except OSError:
-                # The in-memory mission ledger still caps this mission; the
-                # daily view just misses the entry. Logged, never silent.
+                # The entry stays in memory and counts until a write succeeds.
                 log.exception("capacity: daily paid ledger write failed")
+            else:
+                self._unstored.clear()
 
 
 _DEFAULT_DAILY: DailyPaidLedger | None = None
@@ -885,6 +898,7 @@ __all__ = [
     "read_checkpoint",
     "resume_backoff_s",
     "usage_cost_usd",
+    "with_usage",
     "worker_family",
     "write_checkpoint",
 ]

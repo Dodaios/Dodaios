@@ -63,6 +63,8 @@ class DebugSession:
         self._state = SessionState(breakpoints=tuple(breakpoints))
         self._on_change = on_change
         self._process: subprocess.Popen[str] | None = None
+        #: Whom the program works for (``cli_ctl.client.as_assistant``), ``""`` for the person.
+        self.told = ""
         self._stopping = False
         self._breakpoint_lock = threading.Lock()
 
@@ -155,10 +157,12 @@ class DebugSession:
             return pause
 
     def _spawn(self, argv: Sequence[str], extra_env: Mapping[str, str]) -> subprocess.Popen[str]:
-        env = dict(os.environ)
-        env.update(extra_env)
+        from dodaios.cli_ctl.client import ASSISTANT_CALLER_ENV
+        from dodaios.safety.bypass import callers_env
+
+        env = {**callers_env(os.environ), **extra_env}
+        self.told = env.get(ASSISTANT_CALLER_ENV, "")
         try:
-            # The person's own program, started because they asked for it.
             process = subprocess.Popen(
                 list(argv),
                 cwd=str(self.launch.cwd),

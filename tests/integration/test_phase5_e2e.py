@@ -48,11 +48,9 @@ pytestmark = pytest.mark.phase5
 # ======================================================================
 
 def test_entry_points_registered_for_phase5():
-    """pyproject.toml hat screenshot + dispatch-to-admin eingetragen."""
+    """pyproject.toml registers the screenshot harness."""
     harness_eps = {ep.name for ep in _md.entry_points(group="jarvis.harness")}
-    tool_eps = {ep.name for ep in _md.entry_points(group="jarvis.tool")}
     assert "screenshot" in harness_eps
-    assert "dispatch-to-admin" in tool_eps
 
 
 # ======================================================================
@@ -232,8 +230,7 @@ def test_phase5_sections_are_disabled_by_default():
     from dodaios.core import config as cfg
     raw = cfg._RAW_CONFIG if hasattr(cfg, "_RAW_CONFIG") else {}
 
-    phase5_sections = ["vision", "computer_use", "admin_helper",
-                       "task_queue", "kill_switch", "cost"]
+    phase5_sections = ["vision", "computer_use", "task_queue", "kill_switch", "cost"]
     for section in phase5_sections:
         data = raw.get(section, {}) if isinstance(raw, dict) else {}
         if isinstance(data, dict) and "enabled" in data:

@@ -68,9 +68,11 @@ jobs:
       # each with its reason.
       scan-args: |-
         -L requirements.txt
+        -L requirements-full.txt
+        -L install/requirements-bootstrap.txt
         -L dodaios/voice_engine/requirements-engine.txt
         -L scripts/ci/requirements-build.txt
-        -L scripts/ci/requirements-ci-tools.txt
+        -L scripts/ci/requirements-playwright.txt
         -L scripts/ci/requirements-desktop-uv.txt
         -L scripts/ci/requirements-native-crypto-test.txt
         -L scripts/ci/requirements-pip-audit.txt

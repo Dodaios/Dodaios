@@ -56,6 +56,8 @@ class AppshotTool:
         "screen; otherwise leave it at 'window'."
     )
     risk_tier = "monitor"
+    #: Events and logs never carry what the screen shows (docs/screen-context.md 4.3).
+    private_output = True
     schema = {
         "type": "object",
         "properties": {

@@ -449,6 +449,16 @@ def _mutate(token: str, action: str, params: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
+def ship_revision(token: str, pr: dict[str, Any], method: str) -> str:
+    """Submit exactly this head. Never enable future auto-merge or remove approval labels."""
+    repo, number, head = pr["repo"], pr["number"], pr["headRefOid"]
+    action = "ENQUEUE" if pr["isMergeQueueEnabled"] else "MERGE"
+    _mutate(token, action, _mutation_input(pr, action, head, "", method))
+    invalidate_pr_state(repo, number)
+    github_status.changed_here(repo, number, pr["headRefName"])
+    return "queued" if action == "ENQUEUE" else "merged"
+
+
 def _request_queue(token: str, pr: dict[str, Any], head: str, method: str) -> None:
     """Merge through the base branch's merge queue the way the repository's own
     tooling does: auto-merge, so GitHub queues it once its required checks pass.

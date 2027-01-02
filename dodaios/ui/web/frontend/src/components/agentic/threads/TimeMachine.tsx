@@ -5,6 +5,7 @@ import type { NoticeItem, TurnItem } from "@/components/agentchat/reduce";
 import { Button } from "@/components/ui/button";
 import { BrandedSelect } from "@/components/ui/select";
 import { fill, useT, useUiLanguage } from "@/i18n";
+import { nameFiles } from "@/lib/checkpointApi";
 import { changeApi, type Changes, type ChangeFile, type Conflict, type Review } from "@/lib/turnChanges";
 import { robustCopy } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
@@ -171,6 +172,7 @@ function Machine({ sessionId, turnId, action: initialAction, disabled, writing, 
             })),
           ]}
         />}
+        {!!data.left_out?.length && <p role="note" className="break-words text-sm text-muted-foreground">{fill(t("ide_threads.not_shown"), { files: nameFiles(data.left_out) })}</p>}
         {!data.files.length && <p className="text-sm text-muted-foreground">{t("thread_turn.turn_diff_empty")}</p>}
         {data.files.map((file) => <FileSelection key={file.path} file={file} picked={picked} disabled={busy}
           toggle={(keys, on) => setPicked((prev) => on ? [...new Set([...prev, ...keys])] : prev.filter((key) => !keys.includes(key)))} />)}

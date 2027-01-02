@@ -1,4 +1,4 @@
-import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
+import type { AgentChatProvider, AgentChatSession, AgentChatSurface, CreateSessionInput } from "@/lib/agentChatApi";
 import { onLadder } from "@/lib/effortLadder";
 
 export interface ComposerDraft {
@@ -137,4 +137,22 @@ export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<Composer
   const changed = (["model", "accountId", "computerId", "provider"] as const)
     .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
   return changed ? { ...patch, speed: "" } : patch;
+}
+
+export function offeredMode(mode: string, provider: AgentChatProvider | null): string {
+  return onLadder(mode, (provider?.permission_modes ?? []).map((row) => row.id), provider?.default_permission_mode ?? "");
+}
+
+export function draftSessionInput(d: ComposerDraft, surface: AgentChatSurface, provider: AgentChatProvider | null): CreateSessionInput {
+  return {
+    provider: d.provider,
+    ...(d.accountId ? { account_id: d.accountId } : {}),
+    model: d.model,
+    effort: d.effort,
+    ...(d.speed ? { speed: d.speed } : {}),
+    cwd: d.cwd || null,
+    permission_mode: offeredMode(d.permissionMode, provider),
+    surface,
+    ...(d.computerId ? { computer_id: d.computerId } : {}),
+  };
 }

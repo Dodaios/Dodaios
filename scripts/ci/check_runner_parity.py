@@ -5,8 +5,7 @@ protocol/capability contracts, never hardcoded to one CLI alone (AGENTS.md).
 This static gate enforces two invariants:
 
 1. Every coding-agent runner in ``CLI_RUNNERS`` (``dodaios/agent_chat/runner_cli/plans.py``)
-   plus the external ACP runtimes (``hermes-cli``, ``openclaw-cli``), ``api``
-   and ``brain`` is explicitly classified in
+   plus ``api`` and ``brain`` is explicitly classified in
    ``dodaios/agent_chat/context_window.py::CONTEXT_WINDOW_CAPABILITIES``, and
    every ``supported: False`` entry declares a written ``reason`` (genuine CLI
    limit).
@@ -33,7 +32,7 @@ _THREADS_UI = (
     _REPO / "dodaios" / "ui" / "web" / "frontend" / "src" / "components" / "agentic" / "threads"
 )
 
-_EXTRA_RUNNERS = frozenset({"hermes-cli", "openclaw-cli", "api", "brain"})
+_EXTRA_RUNNERS = frozenset({"api", "brain"})
 
 _SINGLE_CLI_PY = re.compile(
     r"""\brunner\s*[!=]=\s*["'](?:claude|codex|agy|grok|opencode|kimi|glm|cursor|devin|dsh)-cli["']"""

@@ -208,13 +208,17 @@ class TypeTextTool:
                     output=None,
                     error=f"text input unavailable: pyautogui import failed: {exc}",
                 )
+            from dodaios.platform.self_input import synthetic_input  # noqa: PLC0415
+
+            def _typewrite(value: str, *, delay_s: float) -> None:
+                # Marked as our own keys: typed text must not start a dictation.
+                with synthetic_input():
+                    pyautogui.typewrite(value, interval=delay_s)
+
             try:
                 await asyncio.to_thread(
                     _type_for_expected_window,
-                    lambda value, *, delay_s: pyautogui.typewrite(
-                        value,
-                        interval=delay_s,
-                    ),
+                    _typewrite,
                     text,
                     delay_s,
                     expected_signature,

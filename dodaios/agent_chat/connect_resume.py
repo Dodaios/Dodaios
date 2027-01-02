@@ -93,11 +93,14 @@ class ConnectResume:
     async def _continue(
         self, session_id: str, turn_id: str, label: str, *, request_override: str = ""
     ) -> None:
+        from dodaios.safety.bypass import asks_first
+
         from .send_queue import has_waiting
         from .service import NoSuchSession, SessionBusy
 
         svc = self._service
         try:
+            order = await asyncio.to_thread(svc.turn_order, session_id, turn_id)
             events = await asyncio.to_thread(svc.store.list_events, session_id, tail=400)
             request = " ".join(request_override.split())[:_REQUEST_CHARS] or _request_of(
                 events, turn_id
@@ -107,12 +110,13 @@ class ConnectResume:
             while time.monotonic() < deadline:
                 if not svc.is_running(session_id) and not has_waiting(svc, session_id):
                     try:
-                        await svc.send(
-                            session_id,
-                            prompt,
-                            display_text=request or label,
-                            background_result=True,
-                        )
+                        with asks_first(order):  # the rest of the request asks as its turn did
+                            await svc.send(
+                                session_id,
+                                prompt,
+                                display_text=request or label,
+                                background_result=True,
+                            )
                     except SessionBusy:
                         pass  # another turn took the seat first; try again shortly
                     except NoSuchSession:  # the chat was deleted: nothing left to continue

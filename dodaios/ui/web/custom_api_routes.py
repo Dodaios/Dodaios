@@ -5,44 +5,29 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from dodaios.core.credential_file import why_not_saved
+from dodaios.core.plugin_token_store import StoreRefused
 from dodaios.core.protocols import SupervisorToolRequest
+from dodaios.core.redact import redact_secrets
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.marketplace.custom_api import ApiDefinition, CustomApiStore
 from dodaios.marketplace.custom_api_discovery import ApiDiscoveryError, normalized_name
 from dodaios.marketplace.custom_api_openapi import OpenApiImportError
+from dodaios.ui.web.private_validation import PrivateValidationRoute
 
 log = logging.getLogger(__name__)
 
 
-class _PrivateValidationRoute(APIRoute):
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def private_handler(request: Request):
-            try:
-                return await handler(request)
-            except RequestValidationError as exc:
-                # FastAPI's default validation response repeats the invalid
-                # input, including a credential nested in the submitted body.
-                locations = [".".join(str(p) for p in e["loc"]) for e in exc.errors()]
-                raise HTTPException(
-                    422, "Invalid API configuration at " + ", ".join(locations)
-                ) from None
-
-        return private_handler
-
-
 router = APIRouter(
-    prefix="/api/custom-apis", tags=["custom-apis"], route_class=_PrivateValidationRoute
+    prefix="/api/custom-apis", tags=["custom-apis"], route_class=PrivateValidationRoute
 )
 
 
@@ -56,6 +41,7 @@ class ApiStatus(BaseModel):
     definition: ApiDefinition
     has_credential: bool
     tools_ready: bool
+    unreadable_copy: Path | None = None
 
 
 class RunApiActionRequest(BaseModel):
@@ -147,6 +133,12 @@ async def list_api_connections(request: Request) -> list[ConnectionSummary]:
     return [await _connection_summary(request, definition) for definition in definitions]
 
 
+def _refuse_key_as_name(name: str, credential: str) -> None:
+    """The name goes to a web search."""
+    if credential.strip() in name or redact_secrets(name) != name:
+        raise HTTPException(422, {"code": "service_not_found"})
+
+
 @router.post("/connect", response_model=ConnectionSummary)
 async def connect_api_by_name(body: ConnectApiRequest, request: Request) -> ConnectionSummary:
     """Add a service using its name and API key, or replace an existing key."""
@@ -166,6 +158,7 @@ async def connect_api_by_name(body: ConnectApiRequest, request: Request) -> Conn
     else:
         if not credential:
             raise HTTPException(422, {"code": "key_required"})
+        _refuse_key_as_name(body.name, credential)
         registry = _registry(request)
         discovery = getattr(request.app.state, "custom_api_discovery", None)
         if discovery is None:
@@ -203,7 +196,12 @@ async def connect_api_by_name(body: ConnectApiRequest, request: Request) -> Conn
     return await _connection_summary(request, definition)
 
 
-@router.patch("/connections/{api_id}", response_model=ConnectionSummary)
+@router.patch(
+    "/connections/{api_id}",
+    response_model=ConnectionSummary,
+    # Resuming gives every agent the service back.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def set_api_connection_enabled(
     api_id: str, body: ConnectionEnabledRequest, request: Request
 ) -> ConnectionSummary:
@@ -264,33 +262,38 @@ async def save_custom_api(api_id: str, body: SaveApiRequest, request: Request) -
     if api_id != body.definition.id:
         raise HTTPException(422, "API ID does not match the definition")
     try:
-        await asyncio.to_thread(
+        copy = await asyncio.to_thread(
             _store(request).save,
             body.definition,
             body.credential.get_secret_value() if body.credential is not None else None,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    except StoreRefused as exc:
+        log.warning("Saved custom API %s, but its earlier key is not removed", api_id)
+        detail = f"Saved, but the earlier key is not removed: it may still be in {exc.store}."
+        raise HTTPException(503, detail) from None
     except (OSError, RuntimeError):
         log.warning("Could not persist custom API %s", api_id)
-        raise HTTPException(503, "API storage is unavailable; try again") from None
+        raise HTTPException(503, why_not_saved("API storage is unavailable; try again")) from None
     await _refresh(request)
-    return await _status(request, body.definition)
+    status = await _status(request, body.definition)
+    return status.model_copy(update={"unreadable_copy": copy})
 
 
 @router.delete("/{api_id}")
-async def delete_custom_api(api_id: str, request: Request) -> dict[str, bool]:
+async def delete_custom_api(api_id: str, request: Request) -> dict[str, Any]:
     """Remove an API's definition, key and live tools."""
     try:
-        await asyncio.to_thread(_store(request).delete, api_id)
+        copy = await asyncio.to_thread(_store(request).delete, api_id)
     except ValueError:
         raise HTTPException(422, "Invalid API ID") from None
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as exc:
         log.warning("Could not fully remove custom API %s", api_id)
-        raise HTTPException(503, "Credential removal failed; retry removal") from None
+        raise HTTPException(503, f"Credential removal failed; retry removal: {exc}") from None
     finally:
         await _refresh(request)
-    return {"deleted": True}
+    return {"deleted": True, "unreadable_copy": copy}
 
 
 @router.post("/{api_id}/actions/{action_id}/run")

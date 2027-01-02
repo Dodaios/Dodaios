@@ -40,6 +40,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
 
+from dodaios.core.git_safe import passive_git
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 __all__ = ["CommitFiles", "look"]
@@ -50,10 +51,6 @@ _TIMEOUT_S: Final[float] = 60.0
 _GREP_TIMEOUT_S: Final[float] = 1.5
 #: A file read in full (a ``Read``, a ``Grep`` line by line): the tool reads it whole too.
 _WHOLE: Final[int] = 1 << 62
-
-
-def _env() -> dict[str, str]:
-    return {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def _text(blob: bytes) -> str:
@@ -79,13 +76,13 @@ class CommitFiles:
     def _git(
         self, args: list[str], *, timeout: float = _TIMEOUT_S
     ) -> subprocess.CompletedProcess[bytes] | None:
-        argv = ["git", "-C", str(self.root), "-c", "core.quotePath=false", *args]
         try:
+            argv, env = passive_git(self.root, args)
             return subprocess.run(  # noqa: S603 - fixed git argv, read only
                 argv,
                 capture_output=True,
                 timeout=timeout,
-                env=_env(),
+                env=env,
                 check=False,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
             )
@@ -94,9 +91,9 @@ class CommitFiles:
             return None
 
     def exists(self) -> bool:
-        """Whether the clone holds the commit."""
-        done = self._git(["cat-file", "-e", f"{self.commit}^{{commit}}"])
-        return done is not None and done.returncode == 0
+        """Whether the clone holds the commit with every file; a partial clone may not."""
+        done = self._git(["ls-tree", "-r", "-l", "-z", "--full-tree", self.commit])
+        return done is not None and done.returncode == 0 and b" BAD\t" not in done.stdout
 
     def _listing(self) -> dict[str, int]:
         if self._sizes is not None:
@@ -123,12 +120,13 @@ class CommitFiles:
     def _read_blob(self, rel: str) -> bytes | None:
         with self._lock:
             if self._batch is None or self._batch.poll() is not None:
+                argv, env = passive_git(self.root, ["cat-file", "--batch"])
                 self._batch = subprocess.Popen(  # noqa: S603 - fixed git argv, read only
-                    ["git", "-C", str(self.root), "cat-file", "--batch"],
+                    argv,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    env=_env(),
+                    env=env,
                     creationflags=NO_WINDOW_CREATIONFLAGS,
                 )
             proc = self._batch

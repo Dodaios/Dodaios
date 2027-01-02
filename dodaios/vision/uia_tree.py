@@ -32,10 +32,14 @@ from dodaios.core.protocols import CancelToken, Observation, UIANode
 from dodaios.core.win32_dpi import per_monitor_dpi_context
 
 from .pruning import (
+    DEEP_WALK_DEPTH,
     DEFAULT_INTERESTING_ROLES,
     DEFAULT_MAX_NODES,
     RawNode,
     prune_tree,
+    tree_observation,
+    walk_deadline,
+    walk_was_cut,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,6 +159,7 @@ class UIATreeSource:
         *,
         cancel_token: CancelToken | None = None,
         window_title_filter: str | None = None,
+        with_raw: bool = False,
     ) -> Observation:
         if self._closed:
             raise RuntimeError("UIATreeSource is closed")
@@ -181,30 +186,20 @@ class UIATreeSource:
         nodes_before = 0
         depth_used = self._depth_ladder[0]
         pruned: list[RawNode] = []
+        everything: list[RawNode] = []
+        cut = False
         window_title = ""
         active_pid = 0
         for depth in self._depth_ladder:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RuntimeError(f"cancelled: {cancel_token.reason}")
-            traverse_fn = self._traverser or self._traverse_via_pywinauto
-            if not self._traversal_gate.acquire(blocking=False):
+            walked = await self._walk(depth, window_title_filter)
+            if walked is None:
                 return self._fallback_observation(depth)
-            loop = asyncio.get_running_loop()
-            try:
-                traversal = loop.run_in_executor(
-                    None,
-                    _run_traverser_and_release,
-                    self._traversal_gate,
-                    traverse_fn,
-                    depth,
-                    window_title_filter,
-                )
-                traversal.add_done_callback(_consume_traversal_exception)
-            except Exception:
-                self._traversal_gate.release()
-                raise
-            window_title, active_pid, raw_nodes = await asyncio.shield(traversal)
-            nodes_before = len(raw_nodes)
+            window_title, active_pid, raw_nodes = walked
+            if depth == _DEPTH_RETRY_LADDER[0]:
+                everything = raw_nodes
+                cut = walk_was_cut(raw_nodes, max_depth=depth)
             pruned = prune_tree(
                 raw_nodes,
                 max_depth=depth,
@@ -212,7 +207,7 @@ class UIATreeSource:
                 monitor_bounds=monitor_bounds,
                 min_overlap=self._min_overlap,
             )
-            depth_used = depth
+            nodes_before, depth_used = len(raw_nodes), depth
             if len(pruned) <= self._max_nodes:
                 break
 
@@ -235,21 +230,39 @@ class UIATreeSource:
         # deduplicate on pure UIA trees.
         tree_hash = self._hash_tree(window_title, active_pid, nodes)
 
-        return Observation(
-            trace_id=uuid4(),
-            timestamp_ns=time.time_ns(),
-            screenshot_path=None,
-            screenshot_hash=tree_hash,
-            nodes=nodes,
-            window_title=window_title,
-            active_pid=active_pid,
-            source=source,
-            pruning_stats={
-                "nodes_before": nodes_before,
-                "nodes_after": len(nodes),
-                "depth_used": depth_used,
-            },
+        return tree_observation(
+            tree_hash, nodes, window_title, active_pid, source,
+            stats={"nodes_before": nodes_before, "depth_used": depth_used, "cut": int(cut)},
+            raw_nodes=everything if with_raw else (),
         )
+
+    async def deep_nodes(self) -> list[RawNode]:
+        """The unpruned tree, below the depth :meth:`observe` stops at."""
+        walked = await self._walk(DEEP_WALK_DEPTH, None)
+        return walked[2] if walked is not None else []
+
+    async def _walk(
+        self, depth: int, window_title_filter: str | None
+    ) -> tuple[str, int, list[RawNode]] | None:
+        """One traversal off the loop, or None while an earlier one still runs."""
+        traverse_fn = self._traverser or self._traverse_via_pywinauto
+        if not self._traversal_gate.acquire(blocking=False):
+            return None
+        loop = asyncio.get_running_loop()
+        try:
+            traversal = loop.run_in_executor(
+                None,
+                _run_traverser_and_release,
+                self._traversal_gate,
+                traverse_fn,
+                depth,
+                window_title_filter,
+            )
+            traversal.add_done_callback(_consume_traversal_exception)
+        except Exception:
+            self._traversal_gate.release()
+            raise
+        return await asyncio.shield(traversal)
 
     @staticmethod
     def _fallback_observation(depth: int) -> Observation:
@@ -357,7 +370,10 @@ class UIATreeSource:
 
         nodes: list[RawNode] = []
         try:
-            _flatten(root, depth=0, max_depth=max_depth, parent_index=-1, out=nodes)
+            _flatten(
+                root, depth=0, max_depth=max_depth, parent_index=-1, out=nodes,
+                deadline=walk_deadline(max_depth),
+            )  # fmt: skip
         except Exception:  # noqa: BLE001
             logger.warning("UIA traversal aborted", exc_info=True)
 
@@ -426,9 +442,10 @@ def _flatten(
     max_depth: int,
     parent_index: int,
     out: list[RawNode],
+    deadline: float | None = None,
 ) -> None:
-    """Recursive flatten traversal. Strictly obeys `max_depth`."""
-    if depth > max_depth:
+    """Recursive flatten traversal. Strictly obeys `max_depth` and `deadline`."""
+    if depth > max_depth or (deadline is not None and time.monotonic() >= deadline):
         return
     try:
         role = str(getattr(element, "control_type", "") or "")
@@ -510,6 +527,7 @@ def _flatten(
             max_depth=max_depth,
             parent_index=my_index,
             out=out,
+            deadline=deadline,
         )
 
 

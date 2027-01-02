@@ -10,6 +10,7 @@ import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
+import { warnUnreadableCopy, warnUnreadableStore } from "@/lib/unreadableCopy";
 import { clearPluginPrewarm, prewarmPluginConnect } from "@/hooks/useSignIn";
 import {
   openExternalTabNow,
@@ -151,6 +152,7 @@ export function PluginsView({
         body: JSON.stringify(body),
       });
       if (!res.ok) {
+        if (res.status === 500) void warnUnreadableStore();
         const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
         throw new Error(err.detail || `connect failed (HTTP ${res.status})`);
       }
@@ -165,8 +167,10 @@ export function PluginsView({
   const disconnectMutation = useMutation({
     mutationFn: async (pluginId: string) => {
       const res = await fetch(`/api/marketplace/plugins/${pluginId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
+      if (res.status === 500) void warnUnreadableStore();
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail ?? `HTTP ${res.status}`);
+      return warnUnreadableCopy(body);
     },
     onSuccess: (_result, pluginId) => {
       publishPluginStatus(pluginId, "not_connected");

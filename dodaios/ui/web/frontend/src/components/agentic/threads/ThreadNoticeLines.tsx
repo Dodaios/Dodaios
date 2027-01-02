@@ -5,6 +5,7 @@ import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } fro
 import { RUNNER_SWITCHED, type NoticeItem, type TimelineItem } from "@/components/agentchat/reduce";
 import { useRunLocale } from "@/components/runs/format";
 import { fill, useT } from "@/i18n";
+import { nameFiles } from "@/lib/checkpointApi";
 import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { cn } from "@/lib/utils";
 
@@ -91,6 +92,19 @@ export function ContinuedLine() {
   return <p role="note" data-testid="thread-continued" className="text-center text-xs text-muted-foreground">{t("thread_turn.limit_resume.continued")}</p>;
 }
 
+/** The new agent has no access mode like the picked one and gives more (`service.access_raised`). */
+export function AccessRaisedLine() {
+  const t = useT();
+  return <p role="alert" data-testid="thread-access-raised" className="text-center text-xs text-destructive">{t("ide_threads.access_raised")}</p>;
+}
+
+/** The CLI does not start in the mode the person set as its default, so the thread runs in a lower one (`service.access_lowered`). */
+export function AccessLoweredLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const words = { refused: String(item.data.refused ?? ""), mode: String(item.data.mode ?? "") };
+  return <p role="note" data-testid="thread-access-lowered" className="text-center text-xs text-muted-foreground">{fill(t("ide_threads.access_lowered"), words)}</p>;
+}
+
 /** The `notice.kind` a move of the thread to another machine leaves (`thread_moves.py`). */
 export const THREAD_MOVED_KIND = "thread_moved";
 
@@ -99,6 +113,9 @@ export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
 /** Thread notices emitted while waiting for internet connectivity and upon auto-resume (`network_resume.py`). */
 export const NETWORK_WAITING_KIND = "network_waiting";
 export const NETWORK_RESUMED_KIND = "network_resumed";
+
+/** The agent's own voice mode could not be started for the thread (`thread_voice.py`). */
+export const VOICE_FAILED_KIND = "voice_failed";
 
 /**
  * Drop notices that belong outside the thread transcript.
@@ -113,12 +130,22 @@ export function quietNoticeLine(item: NoticeItem): ReactElement | null {
   if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
   if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
   if (item.kind === RUNNER_SWITCHED) return <RunnerSwitchedLine item={item} />;
+  if (item.kind === "access_raised") return <AccessRaisedLine />;
+  if (item.kind === "access_lowered") return <AccessLoweredLine item={item} />;
   if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
   if (item.kind === CHECKPOINT_REVERTED_KIND) return <CheckpointRevertedLine item={item} />;
   if (item.kind === NETWORK_WAITING_KIND || item.kind === NETWORK_RESUMED_KIND) {
     return <NetworkResumeLine item={item} />;
   }
+  if (item.kind === VOICE_FAILED_KIND) return <VoiceFailedLine item={item} />;
   return null;
+}
+
+function VoiceFailedLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  return <p data-testid="thread-voice-failed" role="note" className="py-1 text-center text-xs text-muted-foreground">
+    {fill(t("ide_threads.voice.failed"), { reason: item.text })}
+  </p>;
 }
 
 /** Quiet divider line showing that the conversation (and optionally files) reverted to a checkpoint. */
@@ -126,6 +153,7 @@ export function CheckpointRevertedLine({ item }: { item: NoticeItem }) {
   const t = useT();
   const restoreCode = Boolean(item.data?.restore_code);
   const count = typeof item.data?.restored_count === "number" ? item.data.restored_count : 0;
+  const left = Array.isArray(item.data?.not_restored) ? item.data.not_restored.map(String) : [];
   const label = restoreCode
     ? count > 0
       ? fill(t("thread_turn.reverted_with_files"), { count: String(count) })
@@ -136,7 +164,7 @@ export function CheckpointRevertedLine({ item }: { item: NoticeItem }) {
       <span aria-hidden className="h-px flex-1 bg-border/80" />
       <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
         <RotateCcw aria-hidden className="h-3 w-3 shrink-0 text-accent" />
-        <span className="truncate">{label}</span>
+        <span className={left.length ? "break-words" : "truncate"}>{label}{left.length > 0 && `. ${fill(t("ide_threads.not_restored"), { files: nameFiles(left) })}`}</span>
       </span>
       <span aria-hidden className="h-px flex-1 bg-border/80" />
     </div>

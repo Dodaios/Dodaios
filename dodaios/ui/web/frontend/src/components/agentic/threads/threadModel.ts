@@ -382,3 +382,30 @@ export function rememberedSeat(): ThreadSeat | null {
     return null;
   }
 }
+
+/**
+ * Remember what the person picked in the open thread. The access mode of a thread an agent opened
+ * is no pick of theirs, unless it is what they picked now.
+ */
+export function rememberPick({ activeSession, catalog, draft }: ReturnType<ThreadChatStore["getState"]>, picked: Partial<ThreadSeat>): void {
+  if (!activeSession?.started_by || picked.permissionMode !== undefined) return rememberSeat(draft);
+  const last = rememberedSeat();
+  const usual = catalog?.providers.find((row) => row.id === draft.provider)?.default_permission_mode ?? "";
+  rememberSeat({ ...draft, permissionMode: last?.provider === draft.provider ? last.permissionMode : usual });
+}
+
+/**
+ * What a new thread starts on: the last pick, else the newest thread the person started, else
+ * the agent at hand in its default access mode. A thread an agent opened stands in a mode nobody
+ * picked here, so it lends a new one nothing of it.
+ */
+export function startingSeat({ catalog, sessions, draft }: ReturnType<ThreadChatStore["getState"]>): ThreadSeat {
+  const picked = rememberedSeat();
+  if (picked) return picked;
+  const rows = catalog?.providers ?? [];
+  const cli = new Set(rows.filter((row) => row.agent || row.harness).map((row) => row.id));
+  const newest = sessions.filter((row) => cli.has(row.provider) && !row.started_by).sort((x, y) => y.created_ms - x.created_ms)[0];
+  if (newest) return { provider: newest.provider, model: newest.model, effort: newest.effort, permissionMode: newest.permission_mode };
+  const usual = rows.find((row) => row.id === draft.provider)?.default_permission_mode;
+  return { provider: draft.provider, model: draft.model, effort: draft.effort, permissionMode: usual ?? "" };
+}

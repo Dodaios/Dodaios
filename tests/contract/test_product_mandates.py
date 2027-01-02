@@ -5,8 +5,8 @@ Each test names the rule and says how to comply. Pure file reads: fast, no app.
 from __future__ import annotations
 
 import json
-from html.parser import HTMLParser
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest

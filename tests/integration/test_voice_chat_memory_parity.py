@@ -291,6 +291,7 @@ async def test_voice_tool_result_requires_fresh_approval_and_applies_once(world)
         approval = {"approval_id": receipt["approval_id"]}
         early = await invoke("too-early", "confirm_action", approval)
         assert not early["success"] and not target.exists()
+        await _event(call, "output_transcript_delta", "May I write it?")
         await _event(call, "input_transcript", "Yes.", is_final=True)
         approved = await invoke("yes", "confirm_action", approval)
         assert approved["success"] and target.read_text(encoding="utf-8") == "Verified."

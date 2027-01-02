@@ -5,10 +5,11 @@ each file too, and ``webkitRelativePath`` is not part of what a multipart body
 carries — so the UI sends a parallel ``paths`` field holding a JSON array in
 the same order as the files.
 
-Reading happens with a ceiling rather than whole: ``UploadFile`` spools to
-disk, so an oversized upload has to be refused while it is being absorbed, not
-after. The count is checked before the first read, because refusing a dropped
-home directory should not cost two thousand file reads first.
+Reading happens with a ceiling rather than whole. FastAPI writes the whole
+form to disk before a route runs, so the ceiling of the request itself lies in
+:class:`UploadRoute`, which counts while the body arrives; the one per file is
+checked on what was read. The count is checked before the first read, because
+refusing a dropped home directory should not cost two thousand file reads first.
 
 This module is deliberately the only bridge between FastAPI and
 ``dodaios.core.uploads`` — the staging rules themselves stay framework-free and
@@ -17,9 +18,12 @@ testable without a request.
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Callable, Coroutine
+from typing import Any, Final
 
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request, Response, UploadFile
+from fastapi.routing import APIRoute
+from starlette.types import Message, Receive
 
 from dodaios.core.uploads import (
     MAX_UPLOAD_FILE_BYTES,
@@ -27,6 +31,53 @@ from dodaios.core.uploads import (
     MAX_UPLOAD_TOTAL_BYTES,
     UploadRejected,
 )
+
+#: The files, and beside each its part header and its path.
+_MAX_REQUEST_BYTES: Final[int] = MAX_UPLOAD_TOTAL_BYTES + MAX_UPLOAD_FILE_COUNT * 1024
+
+
+def _too_large() -> str:
+    return f"The upload is larger than {MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)} MB in total."
+
+
+def limited_receive(receive: Receive, limit: int, detail: str) -> Receive:
+    """Wrap ``receive`` so a body stops at ``limit`` bytes, whatever it declared."""
+    seen = 0
+
+    async def counting() -> Message:
+        nonlocal seen
+        message = await receive()
+        if message.get("type") == "http.request":
+            seen += len(message.get("body", b""))
+            if seen > limit:
+                raise HTTPException(status_code=413, detail=detail)
+        return message
+
+    return counting
+
+
+class _UploadRequest(Request):
+    def form(self, **_defaults: Any) -> Any:
+        # Starlette's own limit is half of what an upload may hold.
+        return super().form(max_files=MAX_UPLOAD_FILE_COUNT)
+
+
+class UploadRoute(APIRoute):
+    """An ``APIRoute`` that refuses an oversized multipart body while it arrives."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def limited(request: Request) -> Response:
+            if request.headers.get("content-type", "").lower().startswith("multipart/"):
+                declared = request.headers.get("content-length", "")
+                if declared.isdecimal() and int(declared) > _MAX_REQUEST_BYTES:
+                    raise HTTPException(status_code=413, detail=_too_large())
+                receive = limited_receive(request.receive, _MAX_REQUEST_BYTES, _too_large())
+                request = _UploadRequest(request.scope, receive)
+            return await handler(request)
+
+        return limited
 
 
 def parse_upload_paths(raw: str | None, count: int) -> list[str] | None:
@@ -84,8 +135,7 @@ async def read_upload_entries(
     total = 0
     for index, upload in enumerate(files):
         path = (supplied[index] if supplied else "") or upload.filename or ""
-        # One byte past the ceiling is enough to know it is too large, and it
-        # keeps a 2 GB drop from being absorbed before it is refused.
+        # One byte past the ceiling is enough to know it is too large.
         data = await upload.read(MAX_UPLOAD_FILE_BYTES + 1)
         if len(data) > MAX_UPLOAD_FILE_BYTES:
             limit_mb = MAX_UPLOAD_FILE_BYTES // (1024 * 1024)
@@ -95,11 +145,7 @@ async def read_upload_entries(
             )
         total += len(data)
         if total > MAX_UPLOAD_TOTAL_BYTES:
-            limit_mb = MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)
-            raise HTTPException(
-                status_code=413,
-                detail=f"The upload is larger than {limit_mb} MB in total.",
-            )
+            raise HTTPException(status_code=413, detail=_too_large())
         entries.append((path, data))
     return entries
 

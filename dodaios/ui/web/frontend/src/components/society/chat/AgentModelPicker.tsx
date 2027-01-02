@@ -10,22 +10,21 @@ import { useT } from "@/i18n";
 import type { CuratedModel } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import { effortsFor, type BrainSeat } from "../create/brainPicker";
-import { RuntimeProviderUnsupported, useUpdateAgentModel, type SocietyAgent } from "../data";
+import { useUpdateAgentModel, type SocietyAgent } from "../data";
 import { rankModels } from "@/lib/modelRanking";
 import { formatModelCost, formatModelUseCase, modelSearchExtras } from "@/lib/modelPresentation";
 import { ModelCostTag } from "@/components/agentchat/ModelCostTag";
 import { orderBy, useProviderOrder } from "@/lib/providerOrder";
-import { collapsibleModels, matchesModel, modelEffort, modelGroupOrder, modelSeats, providerTitle, runtimeSeats, seatBlocked, visibleModels } from "./modelChoices";
-import { blockedReasonKey } from "../create/seatChoice";
+import { collapsibleModels, matchesModel, modelEffort, modelGroupOrder, modelSeats, providerTitle, visibleModels } from "./modelChoices";
 
 import { useModelMenuData } from "./useModelMenuData";
-import { RuntimeStatusRow, useAgentRuntimes } from "../card/RuntimePicker";
+import { useAccessWays } from "@/lib/modelAccessWays";
 import { providerChoices, API_KEY_ACCOUNT, SUBSCRIPTION_ACCOUNT } from "../create/seatChoice";
 import { modelAccessFamily, preferredModelAccess, useModelAccess } from "@/lib/modelAccess";
 import { ModelAccessSwitch } from "@/components/providers/ModelAccessSwitch";
 
 type Submenu = { provider: string; model?: CuratedModel; anchor: DOMRect };
-type PickerSeat = BrainSeat & { key: string; family: string; accessAccount: string };
+type PickerSeat = BrainSeat & { key: string; family: string; accessAccount: string; extraUsage?: boolean };
 const menuRow = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-popover-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none disabled:opacity-45";
 
 const FAVORITES = "favorites";
@@ -72,28 +71,13 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
 
   const chatCatalog = useAgentChat((state) => state.surface === "society" ? state.catalog : null);
   const chatConnections = useAgentChat((state) => state.connections);
-  const { options, providers, live, modelErrors, loading: catalogLoading, refreshing: catalogRefreshing, failed: catalogFailed, refresh: refreshData } = useModelMenuData(chatCatalog, chatConnections,
+  const { options, providers, live, modelErrors, loading, refreshing, failed, refresh: refreshData } = useModelMenuData(chatCatalog, chatConnections,
     { [agent.provider]: agent.accountId ?? "", ...Object.fromEntries(Object.entries(accounts).map(([key, account]) => [key.slice(0, key.lastIndexOf(":")), account])) });
-  const runtimes = useAgentRuntimes();
-  const external = Boolean(agent.runtime && agent.runtime !== "jarvis");
-  const loading = catalogLoading || (external && runtimes.isPending);
-  const refreshing = catalogRefreshing || (external && runtimes.isFetching);
-  const failed = catalogFailed || (external && runtimes.isError);
-  const supportedKey = (Array.isArray(runtimes.data?.supported_providers) ? runtimes.data.supported_providers : []).join(",");
-  const gatewayKey = (Array.isArray(runtimes.data?.subscription_providers) ? runtimes.data.subscription_providers : []).join(",");
-  const loginKey = (Array.isArray(runtimes.data?.login_providers) ? runtimes.data.login_providers : []).join(",");
-  const seats = useMemo(() => {
-    const all = modelSeats(options, providers ?? [], live);
-    // Hermes / OpenClaw run on an API key, a local model or a subscription
-    // Jarvis' model gateway serves; never a subscription CLI's own loop.
-    if (!external) return all;
-    const list = (key: string) => key.split(",").filter(Boolean);
-    return runtimeSeats(all, list(supportedKey), list(gatewayKey), list(loginKey));
-  }, [options, providers, live, external, supportedKey, gatewayKey, loginKey]);
-  const accessKey = JSON.stringify(runtimes.data?.access ?? {});
-  const blockedKey = JSON.stringify(external ? runtimes.data?.access_blocked ?? {} : {});
-  const choices = useMemo(() => providerChoices(seats, JSON.parse(accessKey), external, JSON.parse(blockedKey)).sort((a, b) =>
-    Math.min(...a.options.map((option) => modelGroupOrder(option.seat))) - Math.min(...b.options.map((option) => modelGroupOrder(option.seat)))), [seats, accessKey, blockedKey, external]);
+  const ways = useAccessWays();
+  const seats = useMemo(() => modelSeats(options, providers ?? [], live), [options, providers, live]);
+  const accessKey = JSON.stringify(ways.data ?? {});
+  const choices = useMemo(() => providerChoices(seats, JSON.parse(accessKey)).sort((a, b) =>
+    Math.min(...a.options.map((option) => modelGroupOrder(option.seat))) - Math.min(...b.options.map((option) => modelGroupOrder(option.seat)))), [seats, accessKey]);
   const accessSeats = useMemo<PickerSeat[]>(() => choices.flatMap((choice) => choice.options.map((option) => ({
     ...option.seat, key: `${option.seat.provider.id}:${option.kind}`, family: choice.id, accessAccount: option.accountId,
   }))), [choices]);
@@ -102,7 +86,6 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
     const stored = agent.provider === seat.provider.id ? agent.accountId ?? "" : "";
     return accounts[seat.key] ?? (stored && stored !== API_KEY_ACCOUNT && stored !== SUBSCRIPTION_ACCOUNT ? stored : seat.accessAccount);
   };
-  const blockedFor = (seat: PickerSeat) => external ? seatBlocked(seat, runtimes.data?.access_blocked, currentAccount(seat)) : "";
   const preferredEffort = (seat: BrainSeat, model: CuratedModel) => modelEffort(seat, model.id, seat.provider.id === agent.provider ? agent.effort : seat.provider.default_effort);
   // useT returns a new function each render; memoize by its actual labels.
   const titleKey = JSON.stringify(accessSeats.map((seat) => providerTitle(seat, t)));
@@ -221,16 +204,14 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
   }, [open]);
 
   async function save(seat: PickerSeat, model: CuratedModel, effort = preferredEffort(seat, model)) {
-    if (busy || inFlight.current || blockedFor(seat)) return;
+    if (busy || inFlight.current) return;
     inFlight.current = true; setSaving(true); onSavingChange(true); setError(null);
     try {
       await update(agent.agentId, { provider: seat.provider.id, model: model.id, effort, account_id: currentAccount(seat) });
       rememberAccess(seat.family, seat.kind);
       setOpen(false); setSubmenu(null); trigger.current?.focus();
     } catch (err) {
-      setError(err instanceof RuntimeProviderUnsupported
-        ? t("society.runtime.provider_unsupported")
-        : `${t("society.chat.model_save_failed")} (${err instanceof Error ? err.message : String(err)})`);
+      setError(`${t("society.chat.model_save_failed")} (${err instanceof Error ? err.message : String(err)})`);
     } finally {
       inFlight.current = false; setSaving(false); onSavingChange(false);
     }
@@ -238,7 +219,7 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
 
   async function refresh() {
     setSubmenu(null);
-    await Promise.all([refreshData(), runtimes.refetch()]);
+    await Promise.all([refreshData(), ways.refetch()]);
   }
 
   function moveFocus(event: KeyboardEvent, container: HTMLElement | null) {
@@ -275,7 +256,7 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
     const cost = formatModelCost(model, { access: seat.kind, extraUsage: seat.extraUsage }, t);
     const subline = [owner ? providerTitle(seat, t) : "", model.note, useCase?.tip].filter(Boolean).join(" · ");
     return <div key={value} className={cn("group flex items-center", selected && "bg-secondary/70")}>
-      <button type="button" role="menuitemradio" aria-checked={selected} disabled={busy || saving || Boolean(blockedFor(seat))} data-menu-choice
+      <button type="button" role="menuitemradio" aria-checked={selected} disabled={busy || saving} data-menu-choice
         onKeyDown={(event) => {
           if (event.key === "ArrowRight" && effortsFor(seat, model.id).length) {
             event.preventDefault(); event.stopPropagation();
@@ -321,7 +302,6 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
         <span className="ap-line-label">{t("society.chat.model")}</span>
         <span className="ap-line-value">{agent.model || agent.providerLabel || t("society.chat.model_default")}{agent.effort ? ` · ${effortLabel(agent.effort, t)}` : ""}</span>
       </> : <>
-        {external ? <ProviderLogo providerId={agent.runtime!} label={t(`society.runtime.${agent.runtime}`)} size="sm" /> : null}
         {agent.provider ? <ProviderLogo providerId={agent.provider} label={agent.providerLabel} size="sm" /> : null}
         <span className="truncate">{agent.model || agent.providerLabel || t("society.chat.model_default")}</span>
         {agent.effort ? <span className="shrink-0 opacity-70">{effortLabel(agent.effort, t)}</span> : null}
@@ -346,11 +326,6 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
           </RailButton>)}
         </div> : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {agent.tier !== "lead" ? (
-          <div className="shrink-0 border-b border-border px-3 py-2.5">
-            <RuntimeStatusRow runtime={agent.runtime ?? "jarvis"} />
-          </div>
-        ) : null}
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2.5">
           <Search className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
           <input ref={input} aria-label={t("society.chat.model_search")} placeholder={t("society.chat.model_search")}
@@ -398,9 +373,6 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
                 <Users className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{seat.accounts.find((account) => account.id === currentAccount(seat))?.label ?? t("society.chat.model_active_account")}</span><ChevronDown className="h-2.5 w-2.5 shrink-0" aria-hidden />
               </button> : null}
             </div>
-            {blockedFor(seat) ? <p role="note" className="px-3 pb-1 text-xs text-warning" data-testid={`agent-model-blocked-${seat.provider.id}`}>
-              {t(blockedReasonKey(blockedFor(seat)))}
-            </p> : null}
             <div id={choicesId}>
               {lineup.map(toRow)}
               {folded.length ? <button type="button" data-menu-choice disabled={busy || saving} aria-expanded={olderOpen} onClick={toggleOlder}

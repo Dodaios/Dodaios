@@ -21,15 +21,26 @@ _REQUEST = re.compile(
     r"(?:delete|remove|erase|lösch|lösche|entferne|borra|elimina|apaga)\s+"
     r"(?:(?:the file|the folder|the directory|die Datei|den Ordner|el archivo|la carpeta|"
     r"o ficheiro|a pasta|o diret[oó]rio)\s+)?"  # i18n-allow: pt input vocabulary
-    + _OPERAND,
+    + _OPERAND
+    # Chinese puts no blank behind the verb.
+    + r"|(?:请|請)?(?:删除|刪除|移除)(?:文件夹|文件|目录|資料夾|檔案)?\s*"  # i18n-allow
+    + _OPERAND.replace("?P<", "?P<zh_"),
     re.IGNORECASE,
 )
 _COMMAND = re.compile(
-    r"(?:rm\s+(?:(?:-r|--recursive)\s+)?(?:--\s+)?|Remove-Item\s+(?:-LiteralPath\s+)?)"
+    r"(?:rm\s+(?:(?:-r|--recursive)\s+)?(?:--\s+)?|(?P<cmdlet>Remove-Item)\s+(?:-LiteralPath\s+)?)"
     + _OPERAND
-    + r"(?:\s+-Recurse)?",
+    + r"(?P<behind>\s+-Recurse)?",
     re.IGNORECASE,
 )
+
+
+def _reads_otherwise_on_posix(invocation: re.Match[str], operand: str) -> bool:
+    """Unquoted/double-quoted backslashes can change the actual operand, and to BSD rm
+    PowerShell's trailing ``-Recurse`` is a second file."""
+    if invocation["cmdlet"] or invocation["behind"]:
+        return True
+    return "\\" in operand and invocation.group("single") is None
 
 
 def command_confirms_destruction(
@@ -43,15 +54,16 @@ def command_confirms_destruction(
     if request is None or invocation is None:
         return False
     requested = next(value for value in request.groups() if value is not None)
-    operand = next(value for value in invocation.groups() if value is not None)
+    operand = next(v for v in invocation.group("single", "double", "bare") if v is not None)
     # Do not normalize paths: shell/platform semantics can differ. Exact spelling
     # is required, and an entire filesystem is never implicit consent.
     if operand != requested or ".." in operand.replace("\\", "/").split("/"):
         return False
     if windows is None:
         windows = sys.platform == "win32"
-    if not windows and "\\" in operand and invocation.group("single") is None:
-        # POSIX unquoted/double-quoted backslashes can change the actual operand.
+    if not windows and _reads_otherwise_on_posix(invocation, operand):
         return False
     path = PureWindowsPath(operand) if windows else PurePosixPath(operand)
-    return path.is_absolute() and str(path) != path.anchor
+    # Windows drops a dot or a blank at the end of a name: "C:\\. " is the drive.
+    renamed = windows and re.search(r"[. ](?:[\\/]|$)", operand) is not None
+    return path.is_absolute() and str(path) != path.anchor and not renamed

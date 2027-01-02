@@ -9,12 +9,14 @@ import {
   FRESH_PREFETCH_MS,
   invalidateFileCache,
   isInsideFolderPath,
+  loadFileEditor,
   loadGitDiffCached,
   loadTextFileCached,
   peekCachedDiff,
   peekCachedGrant,
   peekCachedTextFile,
   prefetchSideFile,
+  preparedFileEditor,
   resolveGrantedPathCached,
   seedCachedTextFile,
   workspaceRelativePath,
@@ -38,8 +40,7 @@ import type { SavedFile } from "./FileEditor";
 import { HtmlStaticPreview } from "./HtmlStaticPreview";
 
 // The editor engine is several megabytes: it loads lazily (and prewarms on hover/idle).
-const loadFileEditor = () => import("./FileEditor");
-const FileEditor = lazy(loadFileEditor);
+const LazyFileEditor = lazy(loadFileEditor);
 
 /** Width at which Split mode lays source and preview side by side instead of stacked. */
 const SPLIT_HORIZONTAL_MIN_PX = 640;
@@ -60,6 +61,7 @@ export function fileLanguage(path: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? "" : "";
 }
+
 
 type SideFileView = "file" | "change" | "preview" | "split";
 
@@ -167,6 +169,8 @@ function peekCachedSideResult(
  * streaming so files appear immediately instead of waiting on git.
  */
 export function FileTab() {
+  // Keep this component type stable once mounted, including across tab changes.
+  const [FileEditor] = useState(() => preparedFileEditor ?? LazyFileEditor);
   const t = useT();
   const file = useSideFileStore((state) => state.file);
   const nonce = useSideFileStore((state) => state.nonce);
@@ -575,7 +579,7 @@ export function FileTab() {
           className={cn("h-full w-full", shown === "split" && cn("flex min-h-0", splitWide ? "flex-row" : "flex-col"), !showLiveEditor && "hidden")}>
           <div className={shown === "split" ? cn("min-h-0 min-w-0 flex-1", splitWide ? "border-r border-border" : "border-b border-border") : "h-full w-full"}>
           <Suspense fallback={
-            <QuickFileView text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
+            <QuickFileView path={persistentEditor.path} text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
               line={activeEditTarget?.line ?? file.line} label={t("ide_side_panel.file.loading")} />
           }>
             <FileEditor

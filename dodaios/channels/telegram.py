@@ -31,11 +31,19 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.channels.base import (
+    ONE_OWNER,
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
+    message_time,
 )
-from dodaios.channels.chat_text import readable_text, telegram_html, without_fences
+from dodaios.channels.chat_text import (
+    message_text,
+    readable_text,
+    request_text,
+    telegram_html,
+    without_fences,
+)
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
@@ -227,11 +235,6 @@ class TelegramChannel:
                 "Install via: pip install 'python-telegram-bot>=22,<23'"
             ) from exc
 
-        # python-telegram-bot polls through httpx, which logs every request URL
-        # at INFO — and every Bot API URL carries the token.
-        from dodaios.core.redact import redact_logger
-
-        redact_logger("httpx")
         await self._validate_token(token)
         if owner_user_id(self._cfg) is None:
             # Fail closed: the bot still starts, but every update is ignored.
@@ -286,6 +289,8 @@ class TelegramChannel:
 
         self._started = True
         log.info("TelegramChannel started (bot=@%s)", self._bot_username)
+        if len(self._cfg.allowed_user_ids) > 1:
+            log.info(ONE_OWNER, "TelegramChannel")
 
     async def stop(self) -> None:
         if not self._started:
@@ -411,6 +416,11 @@ class TelegramChannel:
                 log.debug("Telegram message without text or readable media dropped")
                 return
 
+            told = str(getattr(user, "language_code", "") or "")
+            is_owner = is_owner_private(user, getattr(msg_obj, "chat", None), self._cfg)
+            if told and is_owner:
+                # The owner's Telegram language words their approval requests.
+                self.owner_language = told
             friend = await self._resolve_friend(chat_id, user)
             session = self._session_for_chat(chat_id, user)
             reply_to = getattr(msg_obj, "reply_to_message", None)
@@ -430,7 +440,7 @@ class TelegramChannel:
                 session_id=session.session_id,
                 kind="voice" if any(m.kind == "voice" for m in media) else "text",
                 content=text,
-                metadata=meta,
+                metadata={**meta, "telegram_owner": is_owner},
                 media=media,
             )
             await self._deliver(
@@ -526,15 +536,22 @@ class TelegramChannel:
                 out.append(ChannelMedia(kind=kind, name=name, data=data, mime=mime))  # type: ignore[arg-type]
         return tuple(out)
 
+    @property
+    def telegram_config(self) -> TelegramConfig:
+        """The settings this channel runs with; its allowlist names the owner."""
+        return self._cfg
+
+    def _unclaimed(self) -> bool:
+        """True when no valid Telegram owner user ID is configured (fail-closed)."""
+        return owner_user_id(self._cfg) is None
+
     def _is_allowed(self, update: Any) -> bool:
         msg = getattr(update, "message", None)
         return msg is not None and is_owner_private(
             getattr(msg, "from_user", None), getattr(msg, "chat", None), self._cfg
         )
 
-    def _unclaimed(self) -> bool:
-        """Drop queued updates when no valid owner is configured."""
-        return owner_user_id(self._cfg) is None
+    message_time,
 
     async def _resolve_friend(self, chat_id: int, user: Any) -> Friend | None:
         if self._friends is None:
@@ -614,7 +631,7 @@ class TelegramChannel:
         except (TypeError, ValueError):
             log.warning("Invalid telegram_chat_id: %r — drop", chat_id_raw)
             return
-        await self._send_text(chat_id, msg.content, language="en")
+        await self._send_text(chat_id, msg.content, language="en", metadata=msg.metadata)
 
     async def broadcast_event(self, event: Event) -> None:
         """No-op: Telegram routing goes through InflightMap, not broadcast."""
@@ -763,7 +780,10 @@ class TelegramChannel:
             return
         try:
             await self._app.bot.edit_message_text(
-                chat_id=chat_id, message_id=message_id, text=text, reply_markup=None
+                chat_id=chat_id,
+                message_id=message_id,
+                text=readable_text(text),
+                reply_markup=None,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("Telegram edit_message failed: %s", _safe_error(exc))
@@ -857,11 +877,11 @@ class TelegramChannel:
         except Exception as exc:  # noqa: BLE001
             log.debug("Telegram callback edit failed: %s", _safe_error(exc))
 
-    async def _send_text(self, chat_id: int, text: str, *, language: str) -> None:
+    async def _send_text(self, chat_id: int, text: str, *, language: str, metadata: dict[str, Any] | None = None) -> None:
         if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
             log.debug("TelegramChannel send aborted: unavailable recipient")
             return
-        cleaned = readable_text(text)
+        cleaned = message_text(text, metadata or {})
         if not cleaned:
             log.debug("TelegramChannel send aborted: nothing to send")
             return
@@ -894,7 +914,7 @@ class TelegramChannel:
             if key == "timestamp_ns":
                 continue
             text_lines.append(f"- {key}: {value}")
-        text = "\n".join(text_lines)
+        text = readable_text("\n".join(text_lines))
         try:
             await self._app.bot.send_message(
                 chat_id=chat_id, text=text, parse_mode="Markdown"

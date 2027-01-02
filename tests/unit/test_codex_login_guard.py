@@ -262,6 +262,31 @@ def test_guardian_rejects_a_binary_hash_mismatch() -> None:
         )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ctime is the creation time on Windows")
+def test_guardian_rejects_a_binary_that_changed_while_it_was_hashed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = tmp_path / "codex"
+    good = b"#!/bin/sh\nexit 0\n" + b"#" * (3 * 1024 * 1024)
+    binary.write_bytes(good)
+    before = binary.stat()
+    real_read, chunks = os.read, []
+
+    def read(fd: int, size: int) -> bytes:
+        chunk = real_read(fd, size)
+        chunks.append(chunk)
+        if len(chunks) == 1:  # already hashed: swap these bytes and put the mtime back
+            time.sleep(0.05)
+            with open(binary, "r+b") as handle:
+                handle.write(b"#!/bin/sh\nexit 9\n")
+            os.utime(binary, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return chunk
+
+    monkeypatch.setattr(codex_login_guard.os, "read", read)
+    with pytest.raises(ValueError, match="verification failed"):
+        codex_login_guard._open_verified_binary(str(binary), hashlib.sha256(good).hexdigest())
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows environment names are caseless")
 def test_guardian_normalizes_windows_environment_names_and_rejects_aliases(
     tmp_path: Path,

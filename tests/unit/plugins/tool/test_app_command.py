@@ -201,8 +201,7 @@ async def test_direct_realtime_tool_uses_the_terminal_visible_in_chat(
     """A stale model argument cannot overrule the exact deictic utterance."""
     from dodaios.agentic_ide import session as session_mod
 
-    t1 = SimpleNamespace(name="T1")
-    t4 = SimpleNamespace(name="T4")
+    t1, t4 = (SimpleNamespace(name=n, agent="codex", permission_mode="auto") for n in ("T1", "T4"))
     session = SimpleNamespace(
         terminals=[t1, t4],
         contextual_terminal=lambda: t4,
@@ -210,7 +209,9 @@ async def test_direct_realtime_tool_uses_the_terminal_visible_in_chat(
     monkeypatch.setattr(
         session_mod,
         "get_registry",
-        lambda: SimpleNamespace(session=session),
+        lambda: SimpleNamespace(
+            session=session, find_terminal=lambda name: (session, {"T1": t1, "T4": t4}[name])
+        ),
     )
     calls: dict = {}
     context = SimpleNamespace(
@@ -233,8 +234,7 @@ async def test_direct_realtime_tool_keeps_an_explicit_terminal(
 ) -> None:
     from dodaios.agentic_ide import session as session_mod
 
-    t1 = SimpleNamespace(name="T1")
-    t4 = SimpleNamespace(name="T4")
+    t1, t4 = (SimpleNamespace(name=n, agent="codex", permission_mode="auto") for n in ("T1", "T4"))
     session = SimpleNamespace(
         terminals=[t1, t4],
         contextual_terminal=lambda: t4,
@@ -242,7 +242,9 @@ async def test_direct_realtime_tool_keeps_an_explicit_terminal(
     monkeypatch.setattr(
         session_mod,
         "get_registry",
-        lambda: SimpleNamespace(session=session),
+        lambda: SimpleNamespace(
+            session=session, find_terminal=lambda name: (session, {"T1": t1, "T4": t4}[name])
+        ),
     )
     calls: dict = {}
     context = SimpleNamespace(

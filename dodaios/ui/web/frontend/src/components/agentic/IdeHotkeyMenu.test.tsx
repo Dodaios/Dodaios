@@ -12,6 +12,9 @@ function setup(enabled = true) {
   const passed: number[] = [];
   const view = render(<>
     <textarea aria-label="terminal" onKeyDown={(event) => terminalKeys.push(event.key)} />
+    <section data-ide-terminal-drawer>
+      <textarea aria-label="shell" onKeyDown={(event) => terminalKeys.push(event.key)} />
+    </section>
     <IdeHotkeyMenu enabled={enabled} agents={AGENTS} pane="T1" onAction={(action) => actions.push(action)}
       onRenamePane={(name) => renames.push(name)} onPassThrough={() => passed.push(1)} />
   </>);
@@ -24,6 +27,18 @@ function setup(enabled = true) {
 }
 
 describe("IdeHotkeyMenu", () => {
+  it("leaves the drawer's keystrokes in its shell, even with a grid pane selected", () => {
+    const { leader, key, actions, terminalKeys, passed, isOn } = setup();
+    screen.getByLabelText("shell").focus();
+    leader();
+    expect(isOn()).toBe(false);
+    leader();
+    key({ key: "v", code: "KeyV" });
+    expect(terminalKeys).toEqual(["b", "b", "v"]);
+    expect(passed).toEqual([]);
+    expect(actions).toEqual([]);
+  });
+
   it("one Ctrl+B turns the mode on, without the terminal seeing the chord", () => {
     const { leader, terminalKeys, isOn } = setup();
     leader();

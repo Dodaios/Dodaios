@@ -20,6 +20,7 @@
       "model_auto_resolved": "自动（{provider}）",
       "model_local": "此电脑上的 {provider}",
       "no_model": "还没有为此设置模型。",
+      "stays_here": "你的文字留在这台电脑上，不会被修改。请在下方选择一个模型来发送。",
       "key": "{provider} 密钥",
       "sample": "示例文字",
       "test": "测试",

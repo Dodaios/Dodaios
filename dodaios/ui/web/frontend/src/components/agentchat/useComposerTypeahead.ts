@@ -102,6 +102,8 @@ interface Seat {
   provider: string;
   cwd: string;
   triggers: readonly string[];
+  /** Commands owned by the IDE. Native skill lists still belong to the runner. */
+  commands?: readonly (TypeaheadItem & { open: (before: string, after: string) => void })[];
   /** The Jarvis chat's model and permission stance — what its tool catalog is read for. */
   model?: string;
   stance?: string;
@@ -244,7 +246,8 @@ export function useComposerTypeahead(
       return;
     }
     const caret = draft?.caret ?? box?.selectionStart ?? text.length;
-    const next = activeToken(text, caret, seatRef.current.triggers);
+    const current = seatRef.current;
+    const next = activeToken(text, caret, current.commands ? [...current.triggers, "$"] : current.triggers);
     if (next && dismissedStart.current === next.start) {
       setToken(null);
       return;
@@ -266,6 +269,7 @@ export function useComposerTypeahead(
   const seatKey = `${seat.surface}|${seat.provider}|${seat.cwd}|${seat.model ?? ""}|${seat.stance ?? ""}`;
   const triggersKey = seat.triggers.join(",");
   const trigger = token?.trigger ?? null;
+  const localMenu = trigger === "$" && !!seat.commands;
   const query = token?.query ?? "";
   const requestKey = trigger ? `${trigger}|${seatKey}|${isStaticTrigger(trigger) ? "" : query}` : "";
 
@@ -356,7 +360,7 @@ export function useComposerTypeahead(
   }, [trigger, query, seatKey, seat.surface, cacheVersion, fetched, requestKey, t]);
 
   useEffect(() => {
-    if (!trigger) {
+    if (!trigger || localMenu) {
       abortRef.current?.abort();
       setLoading(false);
       return;
@@ -457,7 +461,7 @@ export function useComposerTypeahead(
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [trigger, query, seatKey, requestKey, readStatic, bumpCache]);
+  }, [trigger, query, seatKey, requestKey, readStatic, bumpCache, localMenu]);
 
   // A draft that already opens with a command (restored after a thread
   // switch, dictated, pasted) reads the list too, so the command is known
@@ -494,6 +498,7 @@ export function useComposerTypeahead(
 
   const items = useMemo(() => {
     if (!trigger) return [];
+    if (localMenu) return filterItems(seat.commands ?? [], query);
     if (immediate) {
       return trigger === "@" && immediate.items.length > MENTION_DISPLAY_LIMIT
         ? immediate.items.slice(0, MENTION_DISPLAY_LIMIT)
@@ -505,9 +510,9 @@ export function useComposerTypeahead(
         : fetched.items;
     }
     return [];
-  }, [trigger, immediate, fetched, requestKey, query]);
+  }, [trigger, immediate, fetched, requestKey, query, localMenu, seat.commands]);
 
-  const effectiveLoading = Boolean(trigger) && loading && !immediate?.complete && items.length === 0;
+  const effectiveLoading = !localMenu && Boolean(trigger) && loading && !immediate?.complete && items.length === 0;
 
   // A new query starts at the top; a longer list never leaves the highlight past its end.
   useEffect(() => {
@@ -529,6 +534,13 @@ export function useComposerTypeahead(
       const box = textareaRef.current;
       const field = fieldRef?.current;
       if (!token) return;
+      const command = seatRef.current.commands?.find((entry) => entry === item);
+      if (command) {
+        setToken(null);
+        const text = box?.value ?? value;
+        command.open(text.slice(0, token.start), text.slice(token.end));
+        return;
+      }
       if (item.nodeType) {
         // The typed `@word` goes; the chip in front of the box says it instead.
         const text = field?.getDraft().text ?? box?.value ?? value;
@@ -570,7 +582,7 @@ export function useComposerTypeahead(
     [token, textareaRef, fieldRef, value, setValue, refresh, onNodeType, onChoice],
   );
 
-  const open = Boolean(token) && (effectiveLoading || items.length > 0 || query.length > 0);
+  const open = Boolean(token) && (effectiveLoading || items.length > 0 || (query.length > 0 && !localMenu));
 
   const onKeyDown = useCallback(
     (ev: KeyboardEvent<HTMLElement>): boolean => {

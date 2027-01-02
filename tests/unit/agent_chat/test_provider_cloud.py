@@ -296,7 +296,6 @@ def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
         "grok-cli",
         "glm-cli",
         "cursor-cli",
-        "hermes-acp",
     ):
         assert cloud_mod.cloud_capability(runner) is None
 
@@ -372,9 +371,6 @@ def test_plan_agy_cloud_omits_local_only_flags(
     assert "--remote-agent" in plan.argv
     assert "--project" in plan.argv
     assert "--add-dir" not in plan.argv
-    assert plan.after_turn is None
-    assert not (tmp_path / ".agents").exists()
-    assert "--output-format" in plan.argv
     assert "--dangerously-skip-permissions" not in plan.argv
     assert "--conversation" in plan.argv
 

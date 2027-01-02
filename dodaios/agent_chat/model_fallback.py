@@ -23,6 +23,7 @@ This module holds the parts that need no CLI process:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -260,12 +261,7 @@ _UNUSABLE_MODEL = re.compile(
     r"(?:oauth )?token has expired|invalid api key|please run /login",
     re.IGNORECASE,
 )
-#: "resets 3pm (Europe/Berlin)": a time of day, the next one.
-_CLOCK_RESET = re.compile(
-    r"resets\s+(?:at\s+)?(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?\s*(?P<meridiem>[ap]\.?m\.?)"
-    r"(?:\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z_+-]+)*)\))?",
-    re.IGNORECASE,
-)
+_EXHAUSTED_PREFIX = "Usage limit reached on every model this thread can use ("
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,14 +296,18 @@ class LimitSignal:
         return self.rejected or self.rate_limited or self.usage_limit
 
 
-def _epoch(value: Any) -> float | None:
+def _epoch(value: Any, *, relative: bool = False) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):  # a malformed field: no reset time, not a failure
+    except (TypeError, ValueError, OverflowError):  # malformed field, no reset time
         return None
+    if relative:
+        return time.time() + number if 0 < number <= _MAX_RESET_S else None
     if number > 1e12:  # milliseconds
         number /= 1000.0
-    return number if number > 0 else None
+    return number if 0 < number <= time.time() + _MAX_RESET_S else None
 
 
 def limit_from_claude_line(signal: LimitSignal, obj: dict[str, Any]) -> None:
@@ -349,8 +349,7 @@ def limit_from_codex_error(signal: LimitSignal, err: Any) -> None:
         signal.usage_limit = True
         resets = _epoch(err.get("resets_at"))
         if resets is None:
-            seconds = _epoch(err.get("resets_in_seconds"))
-            resets = time.time() + seconds if seconds else None
+            resets = _epoch(err.get("resets_in_seconds"), relative=True)
         signal.resets_at = resets or signal.resets_at
     elif "ratelimit" in code.replace("_", ""):
         signal.rate_limited = True
@@ -412,6 +411,28 @@ def limit_from_acp_error(signal: LimitSignal, error: Any) -> None:
     scope = str(data.get("limitType") or data.get("model") or data.get("scope") or "")
     if scope:
         signal.limit_type = scope
+
+
+
+
+def limit_from_opencode_error(err: dict[str, Any]) -> LimitSignal | None:
+    """OpenCode 2 reports a free-tier delay in ms or wraps the provider's 429."""
+    if err.get("status") != 429 or err.get("type") not in ("provider.free-limit", "provider.quota"):
+        return None
+    signal = LimitSignal(usage_limit=True)
+    delay = err.get("retryAfterMs")
+    if isinstance(delay, int) and not isinstance(delay, bool) and 0 < delay <= _MAX_RESET_S * 1000:
+        signal.resets_at = time.time() + delay / 1000
+    response = err.get("response")
+    body = response.get("body") if isinstance(response, dict) else None
+    if isinstance(body, str) and err["type"] == "provider.quota":
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            return signal  # a response body is optional and must never reach the log
+        if isinstance(data, dict):
+            limit_from_codex_error(signal, data.get("error"))
+    return signal
 
 
 def family_of(model: str) -> str:
@@ -495,29 +516,9 @@ def parse_reset(text: str | None, *, now: float | None = None) -> float | None:
         from dodaios.brain import seat_health
 
         dated = seat_health.parse_dated_reset(text, now=base, max_reset_s=_MAX_RESET_S)
-    except (ImportError, ValueError):
-        log.debug("model_fallback: dated reset parser unavailable", exc_info=True)
-        dated = None
-    if dated is not None:
-        return dated
-    match = _CLOCK_RESET.search(text)
-    if match:
-        zone = _zone(match.group("tz"))
-        hour = _hour24(int(match.group("hour")), match.group("meridiem"))
-        if hour is not None:
-            here = datetime.fromtimestamp(base, tz=zone) if zone else datetime.fromtimestamp(base)
-            at = here.replace(
-                hour=hour, minute=int(match.group("minute") or 0), second=0, microsecond=0
-            )
-            stamp = at.timestamp()
-            if stamp <= base:
-                stamp += 86400
-            return stamp
-    try:
-        from dodaios.brain import seat_health
-
-        return seat_health.parse_reset_time(text, now=base)
-    except Exception:  # noqa: BLE001 — no reset time is a valid answer
+        return dated or seat_health.parse_reset_time(text, now=base)
+    except (ImportError, ValueError, OverflowError, OSError):
+        log.debug("model_fallback: reset time unavailable")
         return None
 
 
@@ -549,7 +550,9 @@ def detect(
             family = model_fam or model.strip()
         elif model_fam and re.search(rf"\b{re.escape(model_fam.lower())}\b", low_text):
             family = model_fam
-    if signal is not None and signal.hit:
+    # The exhausted-chain summary reports the first model available again.
+    # Only for that summary does the signal belong to a different (last) run.
+    if signal is not None and signal.hit and not text.startswith(_EXHAUSTED_PREFIX):
         long_wait = (
             signal.resets_at is not None and signal.resets_at - time.time() > _RATE_DEFAULT_S
         )
@@ -806,7 +809,8 @@ def iso_utc(at: float | None) -> str:
     """``at`` as the "2026-11-16T23:00Z" form the failed-turn card reads."""
     if not at:
         return ""
-    return datetime.fromtimestamp(at, tz=UTC).strftime("%Y-%m-%dT%H:%MZ")
+    moment = datetime.fromtimestamp(at, tz=UTC)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ" if moment.second else "%Y-%m-%dT%H:%MZ")
 
 
 def switch_notice(
@@ -865,7 +869,7 @@ def exhausted_error(spent: list[Spent]) -> str:
     """The turn's error when the chain ran out: the card reads "usage limit" and the time."""
     labels = ", ".join(s.label for s in spent)
     first = min((s.until for s in spent if s.until), default=None)
-    text = f"Usage limit reached on every model this thread can use ({labels})."
+    text = f"{_EXHAUSTED_PREFIX}{labels})."
     if first:
         text += f" The first one resets at {iso_utc(first)}."
     return text
@@ -924,6 +928,7 @@ __all__ = [
     "limit_from_agy_result",
     "limit_from_claude_line",
     "limit_from_codex_error",
+    "limit_from_opencode_error",
     "limit_label",
     "limited_until",
     "model_label",

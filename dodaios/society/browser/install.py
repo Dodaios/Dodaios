@@ -291,6 +291,11 @@ def _system_deps_hint(python: Path) -> str:
     )
 
 
+#: Every package is a wheel whose hash the app ships. Building one from source
+#: would fetch and run build tools that no lock names.
+_LOCKED = ("--require-hashes", "--only-binary=:all:")
+
+
 def ensure_installed(
     data_dir: Path | None = None, *, repair: bool = False, system_dependencies: bool = False
 ) -> dict[str, Any]:
@@ -328,7 +333,7 @@ def ensure_installed(
                     "pip",
                     "install",
                     "--upgrade",
-                    "--require-hashes",
+                    *_LOCKED,
                     "-r",
                     str(requirements_path().with_name("bootstrap.lock")),
                 ],
@@ -342,7 +347,7 @@ def ensure_installed(
                     "pip",
                     "install",
                     "--disable-pip-version-check",
-                    "--require-hashes",
+                    *_LOCKED,
                     *bundled_wheel_args(),
                     "-r",
                     str(requirements_path()),

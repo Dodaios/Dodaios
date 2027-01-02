@@ -16,9 +16,11 @@ import pytest
 
 from dodaios.core.protocols import SupervisorToolDescriptor
 from dodaios.cu.direct import tool_schema
-from dodaios.live import native
+from dodaios.live import chat_handoff, native
+from dodaios.live import runtime as live_runtime
 from dodaios.live import tools as live_tools
 from dodaios.live.native import NativeLiveVoiceSession
+from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
 from dodaios.realtime.protocol import RealtimeEvent
@@ -708,3 +710,40 @@ async def test_a_background_approval_can_be_given_once_its_question_was_told(
         "c9", "confirm_action", {"approval_id": approval_id}, tools.revision
     )
     assert approved["success"] is True
+
+
+@pytest.mark.parametrize("session_class", [LiveVoiceSession, NativeLiveVoiceSession])
+@pytest.mark.asyncio
+async def test_a_tool_released_after_the_call_ended_still_reports_what_it_did(
+    tmp_path, monkeypatch, session_class,
+):
+    """The call's record stays open for it, or an action that ran is told as failed."""
+    left = []
+    monkeypatch.setattr(live_runtime, "_detached", set())
+    monkeypatch.setattr(
+        chat_handoff, "record_post_hangup_result", lambda _call, work: left.append(work))
+
+    async def send(_message):
+        return None
+
+    session = session_class(
+        session_id="ended", send_json=send, send_binary=send, providers=[gemini_like_provider()],
+        config=SimpleNamespace(brain=SimpleNamespace(reply_language="auto")))
+    gateway = FakeToolGateway(_catalog())
+    release = gateway.hold("brief-agent")
+    session._ledger = LiveLedger(tmp_path / "live.sqlite3")
+    session._tools = tools = LiveTools(
+        gateway, session._ledger, "ended", language="en", backend_model="")
+    tools.user_text = _FIRST_ORDER
+    job = asyncio.create_task(tools.execute_releasable(
+        "c1", *_call("brief-agent"), tools.revision, deadline_s=0.5))
+    session._track_job(job)
+    await asyncio.wait_for(gateway.execution_started.wait(), _HANG_GUARD_S)
+    await session.end()
+    assert not job.done()
+    assert (await asyncio.wait_for(job, _HANG_GUARD_S))["pending"]
+    await asyncio.sleep(0.1)
+    assert live_runtime._detached  # the record is still open
+    release.set()
+    await asyncio.wait_for(asyncio.gather(*live_runtime._detached), _HANG_GUARD_S)
+    assert [(work.tool, work.status) for work in left] == [("brief-agent", "done")]

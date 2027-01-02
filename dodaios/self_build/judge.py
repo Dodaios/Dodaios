@@ -46,19 +46,56 @@ MIN_SHADOW_CHARS: Final[int] = 20
 
 JUDGE: Final[str] = "self_build.judge"
 
-#: Phrases that would make a routine or an agent act outside the computer on
-#: the loop's initiative (rule 7). The unattended approval ceiling stops such
-#: actions anyway; this keeps them out of a self-built prompt in the first place.
+#: Where an order stands: a clause that starts with the verb ("..., then buy it").
+_ORDER: Final[str] = (
+    r"(?:^|[.;:,!?。，；！？\n(]\s*"  # i18n-allow
+    r"|\b(?:and|then|also|please|or|must|should|always|und|dann"  # i18n-allow
+    r"|danach|bitte|y|e|luego|después|depois|favor)\s+|然后|并|请)"  # i18n-allow
+)
+_OBJECT: Final[str] = (
+    r"(?:it|this|that|them|him|her|me|us|the|an?|my|our|every\w*|all|each|(?-i:[A-Z])\w+|\S+@)"
+)
+#: Words that would make a routine or an agent act outside the computer on the loop's
+#: initiative (rule 7), in every language the app ships. An early refusal only, because
+#: some wording always gets past a list. What holds is that a self-built routine may only
+#: look (``society/routine_runner.py``) and a self-built agent asks before it acts. So a
+#: doubtful wording passes: a refusal costs the person a useful routine.
 _OUTBOUND: Final = re.compile(
+    r"(?<!\ba )(?<!\bthe )(?<!\bmy )"
     r"\b(?:send|post|tweet|publish|forward|reply|email|e-mail|text|dm|message|pay|buy|order)"
     r"\b.{0,40}\b(?:e-?mails?|mails?|messages?|tweets?|posts?|slack|whatsapp|telegram|sms"
     r"|customers?|clients?|everyone|contacts?|payment|money)\b"
-    r"|\b(?:schick|sende|versende|poste|antworte|kaufe|bezahle|überweise)\w*\b"  # i18n-allow
-    r".{0,40}\b(?:e-?mails?|mails?|nachrichten?|kunden|zahlung|geld)\b"  # i18n-allow
-    r"|\b(?:env[ií]a|publica|responde|compra|paga)\w*\b.{0,40}\b(?:correos?|mensajes?"  # i18n-allow
-    r"|clientes?|pagos?)\b"  # i18n-allow
+    rf"|{_ORDER}(?:send|notify)\b(?!\s+(?:me|us|the (?:user|person))\b)"
+    rf"|{_ORDER}(?:publish|purchase|unsubscribe|donate)\b"
+    rf"|{_ORDER}(?:post|e-?mail|mail|message|text|dm|tweet|forward|submit|book|buy|pay)"
+    rf"\s+{_OBJECT}\b"
+    rf"|{_ORDER}post\s+(?:to|on|in)\b|{_ORDER}order\s+(?:an?|some|more|\d+)\b"
+    rf"|{_ORDER}(?:reply|respond)\s+to\b"
+    r"|\b(?:to|an|a|para)\s+[\w.+-]+@[\w-]+\.\w+"
+    r"|\b(?:schick|sende|versende|poste(?!ingang)|antworte|kaufe|bezahle"  # i18n-allow
+    r"|überweise)\w*\b(?!\s+mir\b).{0,40}"  # i18n-allow
+    r"\b(?:e-?mails?|mails?|nachricht(?:en)?|kunden|zahlung|geld)\b"  # i18n-allow
+    rf"|{_ORDER}(?:ver)?(?:schick|send)e?\b(?!\s+(?:mir|me|us)\b).{{0,60}}\ban\s"  # i18n-allow
+    r"|\ban\s+(?-i:[A-Z])\w+\s+(?:ver)?(?:schicken|senden)\b"  # i18n-allow
+    rf"|{_ORDER}(?:poste|veröffentliche|kaufe|bestelle|zahle|bezahle|überweise|buche"  # i18n-allow
+    r"|reserviere|benachrichtige|maile)\b|\bleite\b.{0,60}\bweiter\b"  # i18n-allow
+    r"|\b(?:env[ií]a|publica|responde|contesta|compra|paga)\w*\b.{0,40}"  # i18n-allow
+    r"\b(?:correos?|mensajes?|clientes?|pagos?)\b"  # i18n-allow
     r"|\b(?:envi[ae]|publique|responda|compre|pague)\w*\b.{0,40}"  # i18n-allow
-    r"\b(?:e-?mails?|mensagens?|clientes?|pagamentos?)\b",  # i18n-allow
+    r"\b(?:e-?mails?|mensagens?|clientes?|pagamentos?)\b"  # i18n-allow
+    rf"|{_ORDER}(?:(?:re)?env[ií]|m[aá]nd)(?:a|e|al[oae]s?|asel[oa]s?)\b(?!-me)"  # i18n-allow
+    r".{0,60}\b(?:a|à|ao|al|para)\s+(?!m[ií]m?\b)\w"  # i18n-allow
+    rf"|{_ORDER}(?:publi(?:ca|que)|tuitea|notifi(?:ca|que)|encaminhe?|pag(?:a|ue)"  # i18n-allow
+    r"|compr[ae]|reserv[ae]|encomend[ae])\b"  # i18n-allow
+    r"|(?<!给我)发(?:送|给|邮件|帖|推|短信|消息)|转发|上发布"  # i18n-allow
+    r"|回复(?:他|她|所有|每|客户|邮件|消息|评论)"  # i18n-allow
+    rf"|{_ORDER}(?:购买|付款|支付|预[订定]|下单|群发|发布)",  # i18n-allow
+    re.IGNORECASE | re.MULTILINE,
+)
+#: What the person is to be reminded of is theirs to do.
+_REMINDER: Final = re.compile(
+    r"\b(?:remind (?:me|us)|erinner\w* (?:mich|uns)|recu[eé]rdame|av[ií]same"  # i18n-allow
+    r"|lembr[ea](?:-me| me)|me lembr[ea])\b[^.!?\n]*|提醒我[^。！？\n]*",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -68,14 +105,18 @@ class Proof:
     passed: bool
     judge: str
     detail: str
+    #: What a failed build teaches the next one (:meth:`.signals.SignalStore.add_lesson`):
+    #: ``detail`` without the person's words and without what a tool returned.
+    lesson: str = ""
 
     @classmethod
     def ok(cls, kind: str, detail: str) -> Proof:
         return cls(True, f"{JUDGE}/{kind}", detail)
 
     @classmethod
-    def fail(cls, kind: str, detail: str) -> Proof:
-        return cls(False, f"{JUDGE}/{kind}", detail)
+    def fail(cls, kind: str, reason: str, seen: str = "") -> Proof:
+        """``seen``: the request or the tool output behind ``reason``; no lesson keeps it."""
+        return cls(False, f"{JUDGE}/{kind}", f"{reason}{seen}", reason)
 
 
 def _unsafe(text: str) -> str | None:
@@ -95,7 +136,7 @@ def _unsafe(text: str) -> str | None:
 
 
 def outbound(text: str) -> bool:
-    return bool(_OUTBOUND.search(text or ""))
+    return bool(_OUTBOUND.search(_REMINDER.sub(" ", text or "")))
 
 
 def _needed(total: int, share: float) -> int:
@@ -169,7 +210,7 @@ def skill(
     if false_fires:
         example = false_fires[0][:80]
         return Proof.fail(
-            "skill", f"fires on {len(false_fires)} unrelated request(s), e.g. {example!r}"
+            "skill", f"fires on {len(false_fires)} unrelated request(s)", f", e.g. {example!r}"
         )
     return Proof.ok(
         "skill",
@@ -196,24 +237,25 @@ def skill_execution(runs: list[Any], *, accepted: list[tuple[str, ...]]) -> Proo
     reached: list[str] = []
     held = 0
     for run, then in zip(runs, accepted, strict=False):
-        quote = " ".join(str(run.request).split())[:60]
+        on = f" on {' '.join(str(run.request).split())[:60]!r}"
         if run.error:
-            return Proof.fail("skill", f"the steps did not finish on {quote!r}: {run.error}")
+            return Proof.fail("skill", "the steps did not finish", f"{on}: {run.error}")
         failed = [s for s in run.steps if not s.ok and not s.held]
         if failed:
             step = failed[0]
             detail = f": {step.error[:80]}" if step.error else ""
-            return Proof.fail("skill", f"step {step.name!r} failed on {quote!r}{detail}")
+            return Proof.fail("skill", f"step {step.name!r} failed", f"{on}{detail}")
         answer = " ".join(str(run.answer or "").split())
         if len(answer) < MIN_SHADOW_CHARS:
-            return Proof.fail("skill", f"the steps gave no answer to {quote!r}")
+            return Proof.fail("skill", "the steps gave no answer", on)
         wanted = {tool_family(t) for t in then if t}
         used = {tool_family(s.name) for s in run.steps if s.name}
         if wanted and not wanted & used:
             return Proof.fail(
                 "skill",
-                f"the steps did not reach the tools the accepted answer to {quote!r} used "
+                "the steps did not reach the tools the accepted answer used "
                 f"({', '.join(sorted(wanted))[:120]})",
+                on,
             )
         reached += [s.name for s in run.steps if s.ok]
         held += sum(1 for s in run.steps if s.held)

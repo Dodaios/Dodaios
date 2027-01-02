@@ -41,4 +41,15 @@ describe("Trust: activity log", () => {
     // Read-only: nothing but GETs ever leaves this view.
     expect(calls.every((c) => c.startsWith("GET "))).toBe(true);
   });
+
+  it("names rows without a seal instead of calling the log changed", async () => {
+    const chain = { ok: false, rows: 9, broken_at: 4, unsealed: [[4, 4], [7, 9]] };
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ ...PAGE, chain }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    await loadLocaleChunk("trust");
+    render(<TrustView initialTab="audit" />);
+    const line = await screen.findByTestId("audit-chain");
+    expect(line.textContent).toContain("Entries 4, 7–9 have no seal");
+    expect(line.className).not.toContain("destructive");
+  });
 });

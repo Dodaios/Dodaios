@@ -107,6 +107,12 @@ _CODING_AGENT_OPTIONS: Final[tuple[str, ...]] = (
 )
 
 
+#: What the workspace tool answers when it opened nothing, with or without a question back.
+_NOT_STARTED: Final[frozenset[str]] = frozenset(
+    {"needs_clarification", "unavailable", "not_accepted", "stale_target"}
+)
+
+
 def _coding_agent_options(options: Mapping[str, Any]) -> dict[str, Any]:
     """Extract forwarded ``coding_agent`` options while preserving explicit ``image_refs=[]``."""
     out = {k: options[k] for k in _CODING_AGENT_OPTIONS if k != "image_refs" and options.get(k)}
@@ -213,6 +219,12 @@ def _handoff_state(kind: str, data: dict[str, Any] | None) -> str:
     return state if state in jobs.STATES else initial
 
 
+def _nothing_started(kind: str, success: bool, data: dict[str, Any] | None) -> bool:
+    """Whether a hand-off failed. The workspace tool also answers with a question or a reason
+    when it opened nothing."""
+    return not success or (kind == "coding_agent" and (data or {}).get("status") in _NOT_STARTED)
+
+
 def _reason_of(data: Any) -> str:
     """Why a hand-off did not go through, read from its result.
 
@@ -303,7 +315,7 @@ class DelegateTool:
         "sending messages/emails, spending money, or deleting data), "
         "'pane:<terminal id, call-sign or thread code>' "
         "(a coding agent already open), 'team_thread' (several models plan, build and "
-        "review one task; asks the person first), 'mission' (one background worker in its "
+        "review one task; asks first where the chat asks), 'mission' (one background worker in its "
         "own checkout, for a real work product), 'routine' (work on a schedule), "
         "'skill:<slug>' (load an installed skill to follow now). The result only says the "
         "work was handed over, never that it is done. wait='until_done' also waits up to "
@@ -405,6 +417,13 @@ class DelegateTool:
         if isinstance(parsed, tuple) and parsed[0] == "team_thread":
             return "ask"  # several model seats on one task
         return self.risk_tier
+
+    def reversibility_for_args(self, args: dict[str, Any]) -> str | None:
+        """A teammate's calls are judged one by one, and a skill is a text. A coding agent,
+        a mission or a new routine stays undeclared, as the tool behind it is."""
+        parsed = parse_target((args or {}).get("target"))
+        plain = "tasks" not in (args or {}) and isinstance(parsed, tuple)
+        return "reversible" if plain and parsed[0] in ("agent", "skill") else None
 
     def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
         summary = {
@@ -753,7 +772,7 @@ class DelegateTool:
         data = result.output if isinstance(result.output, dict) else None
         artifacts_id = _find_job_id(list(result.artifacts))
         job_id = _find_job_id(result.output) or artifacts_id
-        if not result.success:
+        if _nothing_started(kind, result.success, data):
             status = str((data or {}).get("status") or (data or {}).get("state") or "")
             state = (
                 status
@@ -877,8 +896,10 @@ async def _check_team_brief(
 
 
 async def _run(tool: Any, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
+    from dodaios.safety.tool_executor import execute_inner
+
     clean = {k: v for k, v in args.items() if v is not None}
-    return await tool.execute(clean, ctx)
+    return await execute_inner(tool, clean, ctx)
 
 
 def _readiness_of(data: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -899,6 +920,10 @@ def _answer(
     artifacts: tuple[Any, ...] = (),
     readiness: dict[str, Any] | None = None,
 ) -> ToolResult:
+    from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL
+
+    if error == VOICE_CONFIRM_SENTINEL:  # the implementation asks first; the yes runs that one
+        return ToolResult(success=False, output=detail, error=error)
     output: dict[str, Any] = {"job_id": job_id, "target": target, "state": state}
     if error:
         output["error"] = error

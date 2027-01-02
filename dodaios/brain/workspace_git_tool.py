@@ -11,6 +11,9 @@ log = logging.getLogger(__name__)
 
 # Operations that only look; everything else changes the repository.
 _READS = frozenset({"state", "worktrees", "pull_requests"})
+# These leave the computer: they ask, like the app actions for the same
+# (``app_actions.route_classes``).
+_SENDS = frozenset({"push", "pull_request"})
 _OPS = (
     "state",
     "worktrees",
@@ -26,7 +29,8 @@ _OPS = (
 
 class WorkspaceGitTool:
     name = "workspace-git"
-    # The user's own repository actions: carried out when asked and logged.
+    # The user's own repository actions: carried out when asked and logged. What is
+    # sent to the remote asks first (``risk_tier_for_args``).
     risk_tier = "monitor"
     is_action_tool = True
     description = (
@@ -93,7 +97,8 @@ class WorkspaceGitTool:
         self._envelope = envelope
 
     def risk_tier_for_args(self, args: dict) -> str:
-        return "safe" if args.get("op") in _READS else "monitor"
+        op = args.get("op")
+        return "safe" if op in _READS else "ask" if op in _SENDS else "monitor"
 
     def read_only_for_args(self, args: dict) -> bool:
         return args.get("op") in _READS

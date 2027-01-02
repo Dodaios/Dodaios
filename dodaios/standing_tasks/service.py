@@ -13,7 +13,8 @@ subscription is connected: the routine is pinned to the subscription seat the
 front page runs on when there is one, and the routine runner's billing hold
 applies either way. How much a run may do is not only wording: a ``watch`` or
 ``prepare`` run gets a chat in the ``ask`` permission mode, an ``act`` run gets
-at most what the chat it was accepted in allowed (:func:`permission_mode`).
+at most what the chat it was accepted in allowed, or the app's mode when the owner
+wrote the task by hand (:func:`permission_mode`).
 
 The routine runner calls :func:`precheck_skip`, :func:`run_context`,
 :func:`permission_mode`, :func:`run_not_started` and :func:`after_run`.
@@ -23,7 +24,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 import time
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -512,6 +516,7 @@ async def propose(
             "standing_id": task.id,
             "title": task.title,
             "goal": task.goal,
+            "how": task.how,
             "autonomy": task.autonomy,
             "limits": task.limits,
             "interval_min": task.interval_min,
@@ -525,15 +530,29 @@ async def propose(
     return task
 
 
+#: The chat of a yes whose chat nobody could name. No chat has this id, so it grants ``ask``.
+_UNKNOWN_CHAT: Final[str] = "unknown"
+
+
 def _grant_of(runtime: Any, origin_session: str) -> str:
     """The permission mode the task's ``act`` runs may have at most.
 
     The mode of the chat the task was accepted in. A task the owner set up
-    outside a chat gets what an ordinary lead routine gets.
+    outside a chat gets the app's mode, which each run reads (:func:`_app_mode`).
     """
     if not origin_session:
         return "bypass"
     return _session_mode(runtime, origin_session) or "ask"
+
+
+async def _app_mode(runtime: Any) -> str:
+    """The mode an ordinary lead routine runs in now."""
+    from dodaios.society.roster import LEAD_AGENT_ID
+    from dodaios.society.routine_runner import own_mode
+
+    if runtime is None:
+        return "ask"
+    return own_mode(runtime.config(), await runtime.roster.get(LEAD_AGENT_ID))
 
 
 def _session_mode(runtime: Any, session_id: str) -> str:
@@ -625,11 +644,14 @@ async def take_on(
 
 
 async def accept(standing_id: str, *, origin_session: str = "") -> StandingTask:
-    """The owner says yes to a proposal: it becomes active."""
+    """The owner says yes to a proposal: it becomes active.
+
+    A proposal is a card in a chat. When that chat is not known, an ``act`` run asks.
+    """
     task = _require(standing_id)
     if task.state != "proposed":
         raise StandingError("state", f'"{task.title}" is {task.state}, not a proposal.')
-    return await _activate(task, origin_session)
+    return await _activate(task, origin_session or _UNKNOWN_CHAT)
 
 
 async def decline(standing_id: str) -> StandingTask:
@@ -908,7 +930,8 @@ async def permission_mode(
     needs an approval, and the runner refuses such a card at once
     (:func:`refuse_open_cards`), so the call does not run. ``act`` runs in the
     mode of the chat the task was accepted in, never more, and less when that
-    chat has been narrowed since.
+    chat has been narrowed since. One the owner wrote by hand runs in the app's
+    mode as it is now, like an ordinary lead routine.
 
     Raises ``RuntimeError`` when the run must ask but its seat (``provider``)
     cannot ask in a chat: such a run would act unasked, so it does not start.
@@ -921,10 +944,11 @@ async def permission_mode(
     if task is not None and task.autonomy == "act":
         session_id, saved = get_store().grant(standing_id)
         mode = saved if saved in _MODE_ORDER else "ask"
-        current = _session_mode(_runtime(), session_id) if session_id else ""
+        runtime = _runtime()
+        current = _session_mode(runtime, session_id) if session_id else await _app_mode(runtime)
         if current and _MODE_ORDER[current] < _MODE_ORDER[mode]:
             mode = current
-    if mode == "ask" and provider and not _can_ask(provider, account_id):
+    if mode == "ask" and provider and not can_ask(provider, account_id):
         raise RuntimeError(
             "This standing task may not act unasked, and its model cannot ask for an "
             "approval in a background run, so the run did not start. Pick a model for the "
@@ -933,7 +957,7 @@ async def permission_mode(
     return mode
 
 
-def _can_ask(provider: str, account_id: str) -> bool:
+def can_ask(provider: str, account_id: str) -> bool:
     """Whether a routine chat on this seat honours the ``ask`` mode."""
     from dodaios.agent_chat.permissions import society_mode_supported
     from dodaios.agent_chat.service import resolve_runner
@@ -964,54 +988,130 @@ _LOOKING_TOOLS: Final[frozenset[str]] = frozenset(
 _FILE_WRITING_TOOLS: Final[frozenset[str]] = frozenset({"Write", "Edit", "MultiEdit"})
 
 
-def _inside(path: str, folder: str) -> bool:
+def _placed(path: str, folder: str) -> tuple[Path, ...]:
+    """``path`` relative to the run's folder: where it leads, then as it is written.
+
+    Empty when it leads outside.
+    """
     if not path or not folder:
-        return False
+        return ()
     try:
         target = Path(path).expanduser()
         if not target.is_absolute():
             target = Path(folder) / target
-        return target.resolve().is_relative_to(Path(folder).resolve())
+        real = target.resolve().relative_to(Path(folder).resolve())
+        written = Path(os.path.relpath(target, folder))
     except (OSError, ValueError, RuntimeError):
-        log.info("standing tasks: path %r not placed, so not written unasked", path)
-        return False
+        log.info("standing tasks: a path is not in the run's folder %s", folder)
+        return ()
+    return (real,) if written.parts[:1] == ("..",) else (real, written)
+
+
+#: A glob whose braces stand for more patterns than this is not placed, so it is refused.
+_MAX_ALTERNATIVES: Final[int] = 500
+
+
+def _alternatives(pattern: str) -> list[str]:
+    """The patterns a glob's braces stand for: ``docs/{a,b}/*`` is ``docs/a/*`` and ``docs/b/*``."""
+    found: list[str] = []
+    waiting = [pattern]
+    while waiting:
+        if len(found) + len(waiting) > _MAX_ALTERNATIVES:
+            return [".."]
+        current = waiting.pop()
+        group = re.search(r"\{([^{}]*)\}", current)
+        if group is None:
+            found.append(current)
+            continue
+        for option in group[1].split(","):
+            # ``{1..9}`` stands for a row, which reads as a wildcard.
+            option = re.sub(r"^\w+\.\..+$", "*", option)
+            waiting.append(current[: group.start()] + option + current[group.end() :])
+    return found
+
+
+def _paths_of(name: str, args: dict[str, Any]) -> list[str]:
+    """Every path a file tool's call names; a glob pattern counts by the folder it starts in."""
+    paths = [
+        str(value).strip()
+        for key, value in args.items()
+        if re.search(r"path|file|dir|folder|cwd", key, re.IGNORECASE) and str(value or "").strip()
+    ]
+    pattern = str(args.get("pattern") or "").strip() if name == "Glob" else ""
+    if not pattern:
+        return paths
+    base = str(args.get("path") or "")
+    for start in _alternatives(pattern):
+        if ".." in re.split(r"[/\\]", start):
+            paths.append("..")  # behind a wildcard it cannot be placed: it counts as outside
+        wildcard = re.search(r"[*?\[{]", start)
+        if wildcard is not None:
+            start = re.sub(r"[^/\\]*$", "", start[: wildcard.start()])
+        paths.append(os.path.join(base, start) or ".")
+    return paths
+
+
+def _sets_up_programs(path: Path) -> bool:
+    """Whether a path in the run's folder goes through a dot name (``.git``, ``.claude``,
+    ``.mcp.json``, ``.envrc``): what stands there is executed by a later program. ``HEAD``
+    is the file that turns any folder into a Git repository, whose settings start programs.
+
+    A name is read the way any file system may read it: look-alike and invisible characters
+    folded, ``GIT~1`` is Windows' short name for ``.git``, and Windows opens the file ``HEAD``
+    for ``HEAD.`` and ``HEAD::$DATA`` too.
+    """
+    for part in path.parts:
+        folded = unicodedata.normalize("NFKC", part)
+        folded = "".join(c for c in folded if unicodedata.category(c) != "Cf").strip()
+        if re.match(r"\.|.*~\d|head[. ]*(:|$)", folded, re.IGNORECASE):
+            return True
+    return False
+
+
+def _plainly_below(paths: list[str]) -> bool:
+    """Whether relative paths stay below a folder nobody can name here."""
+    return bool(paths) and all(
+        not path.startswith(("~", "/", "\\"))
+        and ".." not in Path(path.replace("\\", "/")).parts
+        and ":" not in path
+        for path in paths
+    )
 
 
 def run_may(name: str, args: dict[str, Any], *, autonomy: str, folder: str) -> bool:
     """Whether a call that asked for an approval may run in a run nobody watches.
 
-    Looking is confined to the run's own folder (and never vault/credential paths).
-    A level above ``watch`` may also write non-``.git`` files inside the run's
-    own folder. Everything else stays refused.
+    Looking is confined to the run's own folder (and never vault/credential paths, nor what
+    needs the person each time, a file of stored keys for one). A level above ``watch`` may
+    also write files inside the run's own folder, except where programs are set up
+    (:func:`_sets_up_programs`). Everything else stays refused.
     """
+    from dodaios.agent_chat.approval_bridge import rules_never_cover
     from dodaios.credential_broker import vault_guard
 
     bare = str(name or "").strip()
     call_args = dict(args or {})
-    if vault_guard._blocked_call({"tool_name": bare, "tool_input": call_args}):
+    if vault_guard._blocked_call(
+        {"tool_name": bare, "tool_input": call_args, "cwd": folder}
+    ) or rules_never_cover(bare, call_args, folder):
         return False
-    if bare in _FILE_READING_TOOLS:
-        target = str(call_args.get("file_path") or call_args.get("path") or "").strip()
-        if not target:
-            return bool(folder)
-        if not folder:
-            p = Path(target.replace("\\", "/"))
-            return (
-                not target.startswith(("~", "/", "\\"))
-                and not p.is_absolute()
-                and ".." not in p.parts
-                and ":" not in target
-            )
-        return _inside(target, folder)
-    if bare in _LOOKING_TOOLS:
+    if bare in _LOOKING_TOOLS - _FILE_READING_TOOLS:
         return True
-    if autonomy != "watch" and bare in _FILE_WRITING_TOOLS:
-        target = str(call_args.get("file_path") or call_args.get("path") or "").strip()
-        if not _inside(target, folder):
+    writes = autonomy != "watch" and bare in _FILE_WRITING_TOOLS
+    if not writes and bare not in _FILE_READING_TOOLS:
+        return False
+    paths = _paths_of(bare, call_args)
+    if not folder:
+        return not writes and bare != "Glob" and _plainly_below(paths)
+    for path in paths:
+        places = _placed(path, folder)
+        if not places or vault_guard._blocked_call(
+            {"tool_name": bare, "tool_input": {"file_path": str(Path(folder) / places[0])}}
+        ):
             return False
-        parts = Path(target.replace("\\", "/")).parts
-        return ".git" not in parts
-    return False
+        if writes and any(_sets_up_programs(place) for place in places):
+            return False
+    return bool(paths) or not writes
 
 
 def refuse_open_cards(service: Any, session_id: str, tags: Sequence[str] = ()) -> int:
@@ -1022,7 +1122,13 @@ def refuse_open_cards(service: Any, session_id: str, tags: Sequence[str] = ()) -
     later run of the task) until someone found it. A call that only looks
     (:func:`run_may`) is let through; anything else is refused with the reason,
     so the call does not run and the run goes on to prepare the step and ask.
+
+    A coding CLI first asks about each of Dodaios' tools under its long name. At ``act`` that
+    passes, as in an ordinary routine (``routine_runner._park_open_cards``): the gate of the
+    tool itself judges the call when it runs.
     """
+    from dodaios.core.mcp_names import own_cli_tool
+
     refused = 0
     try:
         pending = list(service.pending_approvals(session_id))
@@ -1032,10 +1138,14 @@ def refuse_open_cards(service: Any, session_id: str, tags: Sequence[str] = ()) -
         autonomy = task.autonomy if task is not None else "watch"
         session = service.store.get_session(session_id) if tags else None
         folder = str(getattr(session, "cwd", "") or "")
+        gated = autonomy == "act" and getattr(session, "permission_mode", "") != "always_ask"
         calls = getattr(service, "_approval_call", {})
         for approval_id in pending:
             name, args = calls.get(approval_id) or ("", {})
-            if tags and run_may(name, args, autonomy=autonomy, folder=folder):
+            if tags and (
+                run_may(name, args, autonomy=autonomy, folder=folder)
+                or (gated and own_cli_tool(name) is not None)
+            ):
                 service.resolve_approval(session_id, approval_id, "allow")
                 continue
             refused += bool(

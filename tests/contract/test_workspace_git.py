@@ -127,6 +127,90 @@ async def test_a_worktree_is_created_put_away_with_its_work_and_brought_back(rig
     assert _read(tree / "notes.md") == "unsaved\n"
 
 
+async def test_a_new_worktree_runs_no_script_of_the_repository(rig):
+    _write(rig[2] / "dodaios.json", '{"setup": ["echo x> setup-ran"]}')
+    made = await git(rig, "worktree_create", branch="its")
+    assert made["created"] and "did not run" in made["message"]
+    assert not (Path(made["folder"]) / "setup-ran").exists()
+
+
+@pytest.mark.parametrize("op", ["push", "pull_request"])
+async def test_it_sends_nothing_unasked(rig, op):
+    """Through the real gate; the other workspace tool is no way round it."""
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+
+    ran = []
+
+    async def run(args, *, trace_id):
+        ran.append(args["op"])
+        return {"status": "ok"}
+
+    gateway = SimpleNamespace(run=run)
+    for mode, sent in (("ask", []), ("bypass", [op])):
+        ran.clear()
+        bus = EventBus()
+        executor = ToolExecutor(
+            bus, RiskTierEvaluator(SafetyConfig(approval_mode=mode)), ApprovalWorkflow(bus)
+        )
+        unattended = {"approval_surface": "unattended"}
+        await executor.execute(WorkspaceGitTool(gateway), {"op": op}, config_snapshot=unattended)
+        around = {"action": "git", "op": op}
+        await executor.execute(
+            WorkspaceOrchestrationTool(gateway), around, config_snapshot=unattended
+        )
+        assert ran == sent
+
+
+@pytest.mark.parametrize("stance", ["ask", "accept-edits", "auto", "bypass"])
+async def test_the_same_push_in_a_shell_or_a_connected_program_asks_like_this_one(stance):
+    """Once, until "Always allow" covers it; never in Bypass; with nobody there it does not run."""
+    from dodaios.agent_chat.approval_bridge import ChatApprovalBridge, ChatGrant, approval_ref
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.core.protocols import ToolResult
+    from dodaios.plugins.tool.run_shell import RunShellTool
+    from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
+
+    ran = []
+
+    async def run(args, *, trace_id):
+        ran.append(args)
+        return {"status": "ok"}
+
+    async def execute(args, _ctx):
+        ran.append(args)
+        return ToolResult(True, {})
+
+    shell = RunShellTool()
+    shell.execute = execute
+    connected = SimpleNamespace(name="cli_gh", risk_tier="monitor", schema={}, execute=execute)
+    app_mode = "bypass" if stance == "bypass" else "ask"
+    for tool, args in (
+        (WorkspaceGitTool(SimpleNamespace(run=run)), {"op": "push"}),
+        (shell, {"command": "git push origin main"}),
+        (connected, {"command": "gh pr merge 7"}),
+    ):
+        bus, cards, ref = EventBus(), [], approval_ref("lead")
+        executor = ToolExecutor(
+            bus, RiskTierEvaluator(SafetyConfig(approval_mode=app_mode)), ApprovalWorkflow(bus)
+        )
+
+        async def allow_always(_call, name, _args, _summary, cards=cards):
+            cards.append(name)
+            return "allow_always"
+
+        grant = ChatGrant("lead", "t", stance, set(), allow_always)
+        ChatApprovalBridge(bus).arm(ref, grant)
+        chat = {"approval_surface": "interactive", "approval_ref": ref}
+        for config in (chat, chat, {"approval_surface": "unattended"}):
+            await executor.execute(tool, args, config_snapshot=config)
+        assert cards == [tool.name] * (stance != "bypass")
+        assert len(ran) == (3 if stance == "bypass" else 2)
+        ran.clear()
+
+
 async def test_a_worktree_somebody_has_open_is_not_archived(rig):
     orchestrator, registry, _repo = rig
     made = await git(rig, "worktree_create", branch="busy")
@@ -166,10 +250,12 @@ def test_reads_are_safe_and_changes_are_logged_actions(rig):
         jsonschema.validate({"op": op}, tool.schema)
         assert tool.risk_tier_for_args({"op": op}) == "safe"
         assert tool.describe_args({"op": op})["level"] == "read"
-    for op in ("worktree_create", "worktree_archive", "worktree_restore", "commit", "push",
-               "pull_request"):
+    for op in ("worktree_create", "worktree_archive", "worktree_restore", "commit"):
         jsonschema.validate({"op": op}, tool.schema)
         assert tool.risk_tier_for_args({"op": op}) == "monitor"
+    for op in ("push", "pull_request"):  # they leave the computer
+        jsonschema.validate({"op": op}, tool.schema)
+        assert tool.risk_tier_for_args({"op": op}) == "ask"
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"op": "state", "folder": "C:/elsewhere"}, tool.schema)
 

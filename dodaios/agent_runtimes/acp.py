@@ -56,12 +56,12 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
 )
 from dodaios.agent_chat.terminal_activity import TerminalActivity, terminal_fields
-from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     is_plausible_context,
     normalize_usage,
 )
+from dodaios.agent_runtimes._acp_meta import acp_turn_from_hosted_meta
 from dodaios.agent_runtimes.acp_diff import (  # noqa: F401  # noqa: F401  # noqa: F401
     _ACP_DIFF_MAX_ITEMS,
     _ACP_DIFF_MAX_SOURCE_CHARS,
@@ -179,63 +179,6 @@ async def _ask_with_option_kinds(
         _permission_option_kinds.reset(token)
 
 
-def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
-    servers: list[McpServer] = []
-    for raw in raw_servers or ():
-        if not isinstance(raw, Mapping):
-            continue
-        servers.append(
-            McpServer(
-                name=str(raw.get("name") or ""),
-                url=str(raw.get("url") or ""),
-                headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
-                command=str(raw.get("command") or ""),
-                args=[str(a) for a in (raw.get("args") or ())],
-                env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
-            )
-        )
-    return servers
-
-
-def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
-    value = data.get(key)
-    return str(value) if value else None
-
-
-def _opt_dict(data: Mapping[str, Any], key: str) -> dict[str, Any] | None:
-    value = data.get(key)
-    return dict(value) if isinstance(value, Mapping) else None
-
-
-def _acp_turn_from_hosted_meta(
-    cls: type[AcpTurn], turn_id: str, data: Mapping[str, Any]
-) -> AcpTurn:
-    raw_window = data.get("context_window")
-    return cls(
-        turn_id=turn_id,
-        cwd=str(data.get("cwd") or ""),
-        prompt_text=str(data.get("prompt_text") or ""),
-        resume=_opt_str(data, "resume"),
-        mcp_servers=_mcp_servers_from_meta(data.get("mcp_servers")),
-        auto_allow=bool(data.get("auto_allow")),
-        auto_deny=bool(data.get("auto_deny")),
-        always_ask=bool(data.get("always_ask")),
-        client_name=str(data.get("client_name") or "dodaios"),
-        client_version=str(data.get("client_version") or ""),
-        report_session=_opt_str(data, "report_session"),
-        session_meta=_opt_dict(data, "session_meta"),
-        prompt_meta=_opt_dict(data, "prompt_meta"),
-        mode=str(data.get("mode") or ""),
-        model=str(data.get("model") or ""),
-        effort=str(data.get("effort") or ""),
-        supported_mcp_only=bool(data.get("supported_mcp_only")),
-        idle_limit=bool(data.get("idle_limit", True)),
-        sign_in_hint=str(data.get("sign_in_hint") or ""),
-        runner=str(data.get("runner") or ""),
-        context_window=int(raw_window) if isinstance(raw_window, int) else None,
-        context_model=str(data.get("context_model") or ""),
-    )
-
 @dataclass(slots=True)
 class McpServer:
     """One MCP server handed to the agent with ``session/new``/``session/load``."""
@@ -277,24 +220,38 @@ def normalize_tool_name(name: str) -> str:
     return name
 
 
-def _content_text(content: Any) -> str:
+def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     """Text of an ACP content block, a list of them, or a tool-call content list."""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(_content_text(item) for item in content)
+        return "".join(_content_text(item, include_reasoning=include_reasoning) for item in content)
     if isinstance(content, dict):
-        if content.get("type") == "text":
+        ctype = content.get("type")
+        if ctype in ("thinking", "reasoning"):
+            if not include_reasoning:
+                return ""
+            return str(content.get("text") or content.get("thinking") or "")
+        if ctype == "text":
             return str(content.get("text") or "")
-        if content.get("type") == "content":
-            return _content_text(content.get("content"))
-        if content.get("type") == "diff":
+        if ctype == "content":
+            return _content_text(content.get("content"), include_reasoning=include_reasoning)
+        if ctype == "diff":
             return f"edited {content.get('path') or 'a file'}"
         if "text" in content:
             return str(content.get("text") or "")
     return ""
+
+
+def _is_reasoning_content(content: Any) -> bool:
+    """True when an ACP content block represents model reasoning/thinking."""
+    if isinstance(content, dict):
+        return content.get("type") in ("thinking", "reasoning")
+    if isinstance(content, list) and content:
+        return all(_is_reasoning_content(item) for item in content)
+    return False
 
 
 def _first_text_suggestion(suggestions: Any) -> str:
@@ -375,9 +332,13 @@ class AcpTurn:
     sign_in_hint: str = ""
     #: Optional callback receiving ``available_commands_update`` command dicts.
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
+    #: Optional callback receiving native titles from ``session_info_update``.
+    on_title: Callable[[str], None] | None = None
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
+    #: Latest native session title announced by ``session_info_update``.
+    cli_title: str = ""
     status: str = "done"
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
@@ -473,7 +434,7 @@ class AcpTurn:
     @classmethod
     def from_hosted_meta(cls, turn_id: str, data: Mapping[str, Any]) -> AcpTurn:
         """Rebuild an ``AcpTurn`` from :meth:`to_hosted_meta` after a restart."""
-        return _acp_turn_from_hosted_meta(cls, turn_id, data)
+        return acp_turn_from_hosted_meta(cls, McpServer, turn_id, data)
 
     @staticmethod
     def is_prompt_response(obj: dict[str, Any]) -> bool:
@@ -978,13 +939,34 @@ class AcpTurn:
 
     # ----------------------------------------------------------------- updates
 
+    async def _emit_thought(self, text: str, io: AcpIO) -> None:
+        if not text:
+            return
+        await self._flush_text(io)
+        if self._thought_started is None:
+            self._thought_started = time.perf_counter()
+            await io.emit(
+                make_event(
+                    "reasoning_started",
+                    {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
+                )
+            )
+        self._thought_parts.append(text)
+        await io.emit(
+            make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
+        )
+
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
         sent = params.get("update")
         update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
+            content = update.get("content")
+            if _is_reasoning_content(content):
+                await self._emit_thought(_content_text(content, include_reasoning=True), io)
+                return
             await self._flush_thought(io)
-            text = _content_text(update.get("content"))
+            text = _content_text(content)
             if self._failure_reply:
                 # The rest of a failure notice that arrived in several chunks.
                 self._failure_reply += text
@@ -1006,20 +988,9 @@ class AcpTurn:
                 )
             return
         if kind == "agent_thought_chunk":
-            text = _content_text(update.get("content"))
-            if text:
-                if self._thought_started is None:
-                    self._thought_started = time.perf_counter()
-                    await io.emit(
-                        make_event(
-                            "reasoning_started",
-                            {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
-                        )
-                    )
-                self._thought_parts.append(text)
-                await io.emit(
-                    make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
-                )
+            await self._emit_thought(
+                _content_text(update.get("content"), include_reasoning=True), io
+            )
             return
         if kind in ("tool_call", "tool_call_update"):
             await self._on_tool_update(kind, update, io)
@@ -1057,7 +1028,22 @@ class AcpTurn:
             )
             if suggestion is not None:
                 await io.emit(suggestion)
-        # session_info_update, user_message_chunk: nothing the timeline shows.
+        elif kind == "session_info_update":
+            self._on_session_info(update)
+        # user_message_chunk: nothing the timeline shows.
+
+    def _on_session_info(self, update: dict[str, Any]) -> None:
+        from dodaios.core.native_title import clean_native_title
+
+        title = clean_native_title(update.get("title"))
+        if not title or title == self.cli_title:
+            return
+        self.cli_title = title
+        if self.on_title is not None:
+            try:
+                self.on_title(title)
+            except Exception:  # broad-except: caller callback must never abort an ACP turn
+                log.debug("acp: on_title callback failed", exc_info=True)
 
     def _on_available_commands(self, update: dict[str, Any]) -> None:
         if self.on_commands is None:
@@ -1174,7 +1160,15 @@ class AcpTurn:
     def _format_tool_output(
         update: dict[str, Any], images: list[dict[str, Any]], is_error: bool
     ) -> tuple[str, bool]:
-        output = _content_text(update.get("content"))
+        diffs = _acp_diff_blocks(update.get("content"))
+        if diffs:
+            encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            while len(encoded) > 20_000 and len(diffs) > 1:
+                diffs = diffs[:-1]
+                encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            output = encoded if len(encoded) <= 20_000 else _content_text(update.get("content"))
+        else:
+            output = _content_text(update.get("content"))
         raw = update.get("rawOutput")
         if not output and raw is not None:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
@@ -1592,12 +1586,8 @@ def _error_text(error: dict[str, Any]) -> str:
                 f"Hermes requires at least {minimum} context tokens; this model has {actual}. "
                 "Increase the model context in Settings or choose a model with a larger window."
             )
-        # A Gateway UNAVAILABLE reply behind the SDK's generic wrapper: the
-        # known conditions as a reason, never the reply itself.
-        if known := gateway_unavailable_reason(detail):
-            return known
     if isinstance(data, str) and data:
-        return gateway_unavailable_reason(data) or f"{message}: {data}"
+        return f"{message}: {data}"
     if isinstance(data, dict) and data.get("message"):
         return f"{message}: {data['message']}"
     return message

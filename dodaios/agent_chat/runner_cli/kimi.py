@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
@@ -10,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat import dodaios_harness, mcp_mounts
+from dodaios.agent_chat import app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.context_window_readers import parse_kimi_wire_usage
 from dodaios.agent_chat.events import make_event
@@ -69,6 +70,17 @@ def _kimi_session_after(cwd: Path, started_at: float) -> str | None:
     return handle.id if handle is not None else None
 
 
+def _own_mcp_config() -> list[str]:
+    """The person's own Kimi tool servers as the flag that loads them, if there is a list."""
+    from dodaios.workspace import agents
+
+    home = {agents.KIMI_LEGACY: ".kimi", agents.KIMI_CURRENT: ".kimi-code"}.get(
+        agents.generation_of("kimi") or ""
+    )
+    own = Path.home() / home / "mcp.json" if home else None
+    return ["--mcp-config-file", str(own)] if own is not None and own.is_file() else []
+
+
 def plan_kimi(
     *,
     prompt: str,
@@ -84,6 +96,17 @@ def plan_kimi(
     argv = [*_rc.kimi_argv_prefix(), "--output-format", "stream-json"]
     if model:
         argv += ["--model", model]
+    after_turn = None
+    chat = "" if _REMOTE_PLANNING.get() else app_tools.session_for(identity)
+    if chat:
+        mcp_path = dodaios_harness.write_kimi_mcp_config(chat)
+        if mcp_path is not None:
+            if identity is None:
+                # The flag replaces the person's own list of tool servers, and a
+                # coding thread keeps what the CLI has in a terminal.
+                argv += _own_mcp_config()
+            argv += ["--mcp-config-file", str(mcp_path)]
+            after_turn = functools.partial(dodaios_harness.remove_identity_file, mcp_path)
     # Print mode is autonomous by Kimi's own design (a headless run has nobody
     # to ask), and Kimi Code refuses ``--auto``, ``--yolo`` and ``--plan`` next
     # to ``--prompt`` ("Cannot combine --prompt with --auto", 0.29). Plan is
@@ -92,17 +115,11 @@ def plan_kimi(
         # Long form on purpose: the two Kimi generations disagree on the short
         # flag (``agent_sessions``).
         argv += ["--session", resume]
-    after_turn = None
-    if not _REMOTE_PLANNING.get():
-        mounted = mcp_mounts.kimi_mcp_config_file(identity.session_id if identity else None)
-        if mounted is not None:
-            cfg_path, after_turn = mounted
-            argv += ["--mcp-config-file", str(cfg_path)]
     is_slash = prompt.lstrip().startswith("/")
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
-    if identity is not None and not _REMOTE_PLANNING.get():
+    if chat and identity is not None:  # a coding thread's config holds the key of its turn
         env = dodaios_harness.apply_env(env)
     return CliPlan(
         argv,

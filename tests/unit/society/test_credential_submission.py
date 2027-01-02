@@ -19,6 +19,9 @@ from dodaios.ui.web.agent_chat_routes import router
 from tests.fakes.fake_secret_store import FakeSecretStore
 from tests.unit.society.test_agent_credentials import _SPEC, SECRET, _service_with_turn
 
+#: Made up, in the three-part form of a Discord bot token.
+BOT_TOKEN = "M" * 24 + ".Gabc12." + "s3cr3t" * 6
+
 
 def _discord(monkeypatch: pytest.MonkeyPatch, handler):
     client_type = httpx.AsyncClient
@@ -36,10 +39,10 @@ def _discord(monkeypatch: pytest.MonkeyPatch, handler):
 
 
 @pytest.mark.parametrize("status,body,code", [
-    (401, {"message": SECRET}, "invalid_token"),
-    (403, {"message": SECRET}, "invalid_token"),
-    (429, {"message": SECRET}, "network_error"),
-    (503, {"message": SECRET}, "network_error"),
+    (401, {"message": BOT_TOKEN}, "invalid_token"),
+    (403, {"message": BOT_TOKEN}, "invalid_token"),
+    (429, {"message": BOT_TOKEN}, "network_error"),
+    (503, {"message": BOT_TOKEN}, "network_error"),
     (302, {}, "network_error"),
     (200, {"id": "123", "bot": False}, "invalid_token"),
     (200, {"bot": True}, "invalid_token"),
@@ -53,9 +56,9 @@ async def test_discord_failure_does_not_store_or_echo_the_value(
         status, json=body, headers={"Location": "https://untrusted.invalid/token"},
     ))
     with pytest.raises(CredentialError) as caught:
-        await credentials.save_requested_credential("ada", "DISCORD_BOT_TOKEN", SECRET)
+        await credentials.save_requested_credential("ada", "DISCORD_BOT_TOKEN", BOT_TOKEN)
     assert caught.value.code == code
-    assert SECRET not in str(caught.value)
+    assert BOT_TOKEN not in str(caught.value)
     assert vault.values("ada") == {} and vault.list("ada") == []
     assert len(seen) == 1  # No redirect or automatic retry with the secret.
     assert str(seen[0].url) == "https://discord.com/api/v10/users/@me"
@@ -68,11 +71,12 @@ async def test_discord_success_checks_bot_identity_then_persists(
     vault = CredentialVault(tmp_path, secrets=secrets)
     monkeypatch.setattr(credentials, "current_vault", lambda: vault)
     seen = _discord(monkeypatch, lambda _req: httpx.Response(200, json={"id": "123", "bot": True}))
-    await credentials.save_requested_credential("ada", "DISCORD_BOT_TOKEN", f" {SECRET} ")
-    assert seen[0].headers["authorization"] == f"Bot {SECRET}"
-    assert CredentialVault(tmp_path, secrets=secrets).values("ada") == {"DISCORD_BOT_TOKEN": SECRET}
+    await credentials.save_requested_credential("ada", "DISCORD_BOT_TOKEN", f" {BOT_TOKEN} ")
+    assert seen[0].headers["authorization"] == f"Bot {BOT_TOKEN}"
+    stored = CredentialVault(tmp_path, secrets=secrets).values("ada")
+    assert stored == {"DISCORD_BOT_TOKEN": BOT_TOKEN}
     index = await asyncio.to_thread(lambda: (tmp_path / "ada.json").read_text(encoding="utf-8"))
-    assert SECRET not in index
+    assert BOT_TOKEN not in index
 
 
 @pytest.mark.parametrize("failure,code", [
@@ -83,12 +87,12 @@ async def test_discord_transport_errors_are_safe_and_retryable(
     monkeypatch: pytest.MonkeyPatch, failure, code,
 ) -> None:
     def respond(request):
-        raise failure(SECRET, request=request)
+        raise failure(BOT_TOKEN, request=request)
 
     _discord(monkeypatch, respond)
     with pytest.raises(CredentialError) as caught:
-        await credentials.validate_token("DISCORD_BOT_TOKEN", SECRET)
-    assert caught.value.code == code and SECRET not in str(caught.value)
+        await credentials.validate_token("DISCORD_BOT_TOKEN", BOT_TOKEN)
+    assert caught.value.code == code and BOT_TOKEN not in str(caught.value)
 
 
 async def test_arbitrary_credentials_never_select_a_validation_host(
@@ -99,6 +103,11 @@ async def test_arbitrary_credentials_never_select_a_validation_host(
 
     seen = _discord(monkeypatch, never)
     await credentials.validate_token("CUSTOM_API_KEY", SECRET, label="https://untrusted.invalid")
+    # The agent words the label and the name; neither makes another service's key Discord's.
+    label = "Token for the Discord bot repo"
+    await credentials.validate_token("GITHUB_TOKEN", SECRET, label=label)
+    with pytest.raises(CredentialError, match="not a Discord bot token"):
+        await credentials.validate_token("DISCORD_REPO_TOKEN", SECRET)
     assert seen == []
 
 

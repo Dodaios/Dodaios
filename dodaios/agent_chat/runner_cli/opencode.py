@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, mcp_mounts, model_lists
+from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_opencode_error
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _PLAN_PREAMBLE,
     _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
@@ -25,6 +28,7 @@ from dodaios.agent_chat.runner_cli.base import (
     _catalog_cwd,
     _cli_tool_summary,
     _identity_message,
+    _resolved_cwd,
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
@@ -191,6 +195,19 @@ def _split_opencode_command(prompt: str, cwd: Path) -> tuple[str, str] | None:
     return name, (parts[1].strip() if len(parts) > 1 else "")
 
 
+def _opencode_file_tools(cwd: Path) -> list[str]:
+    """The names of the tools the folder and the person added as files (``tools/deploy.ts``)."""
+    home = Path.home()
+    roots = [folder / ".opencode" for folder in (cwd, *cwd.parents, home)]
+    roots.append(home / ".config" / "opencode")
+    if config_home := os.environ.get("XDG_CONFIG_HOME"):
+        roots.append(Path(config_home) / "opencode")
+    if config_dir := os.environ.get("OPENCODE_CONFIG_DIR"):
+        roots.append(Path(config_dir))
+    folders = [root / kind for root in roots for kind in ("tool", "tools")]
+    return sorted({file.stem for folder in folders for file in folder.glob("*.[jt]s")})
+
+
 def plan_opencode(
     *,
     prompt: str,
@@ -202,18 +219,23 @@ def plan_opencode(
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
     mode = normalize_permission("opencode-cli", permission_mode)
-    command_call = _split_opencode_command(prompt, cwd) if identity is None else None
+    # A command may run programs before the model answers, and as an agent of its
+    # own: in Plan it is only the words the person typed.
+    command_call = (
+        _split_opencode_command(prompt, cwd) if identity is None and mode != "plan" else None
+    )
     # The prompt is a positional of ``run`` (no stdin mode), behind ``--`` so
     # a sentence that starts with a dash is a sentence and not a flag; the
     # identity rides in front of it on a fresh conversation.
     if command_call is None:
-        prompt = _identity_message("opencode-cli", prompt, identity, resume)
+        text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+        prompt = _identity_message("opencode-cli", text, identity, resume)
     argv = [*_rc.opencode_argv_prefix(), "run", "--format", "json", "--thinking"]
     if mode == "auto":
         argv += ["--auto"]
     elif mode == "plan":
-        # OpenCode's own plan agent: read-only by its definition.
-        argv += ["--agent", "plan"]
+        # Not OpenCode's own plan agent: that one refuses edits and keeps its shell.
+        argv += ["--agent", dodaios_harness.OPENCODE_READ_ONLY_AGENT]
     if model:
         argv += ["--model", model]
     if effort:
@@ -228,15 +250,16 @@ def plan_opencode(
     else:
         argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("opencode", _rc._account_env("opencode"))
-    if not _REMOTE_PLANNING.get():
-        if identity is not None:
+    # OpenCode takes its folder from PWD, which still names the app's own.
+    env = {**env, "PWD": str(_resolved_cwd(cwd))}
+    if (chat := app_tools.session_for(identity)) and not _REMOTE_PLANNING.get():
+        if identity is not None:  # a coding thread's config holds the key of its turn
             env = dodaios_harness.apply_env(env)
-        mcp_content = mcp_mounts.opencode_mcp_config_json(
-            identity.session_id if identity else None,
-            existing=env.get("OPENCODE_CONFIG_CONTENT", ""),
-        )
-        if mcp_content:
-            env["OPENCODE_CONFIG_CONTENT"] = mcp_content
+        env = dodaios_harness.apply_opencode_mcp_env(env, chat)
+    env = dodaios_harness.apply_opencode_thread_env(env)
+    if mode == "plan":
+        denied = (*dodaios_harness.OPENCODE_ACTING_TOOLS, *_opencode_file_tools(cwd))
+        env = dodaios_harness.apply_opencode_read_only_env(env, denied)
     return CliPlan(argv, env, None, "opencode", resume)
 
 
@@ -251,6 +274,7 @@ class _OpenCodeState:
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
+    limit: LimitSignal | None = None
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float | None = None
     emitted_text: bool = False
@@ -436,7 +460,7 @@ def _opencode_step_usage(part: dict[str, Any], st: _OpenCodeState) -> list[dict[
     if isinstance(cost, int | float):
         st.cost_usd = (st.cost_usd or 0.0) + float(cost)
     if str(part.get("reason") or "") == "stop":
-        st.status, st.error = "done", None
+        st.status, st.error, st.limit = "done", None, None
         ctx_ev = st.usage_tracker.finish_context_event()
         if ctx_ev is not None:
             out.append(ctx_ev)
@@ -470,7 +494,7 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
             st.emitted_text = True
             st.result_text = text
             # An answer after a retryable error means the retry worked.
-            st.status, st.error = "done", None
+            st.status, st.error, st.limit = "done", None, None
             out.append(
                 make_event(
                     "assistant_text",
@@ -509,6 +533,7 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
         # Terminal unless a later part shows the CLI retried and got through.
         st.status = "error"
         st.error = str(message)
+        st.limit = limit_from_opencode_error(err)
         return out
 
     return out

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 from dodaios.core.config import delete_secret, set_secret
+from dodaios.core.credential_file import unreadable_copy
 
 log = logging.getLogger(__name__)
 
@@ -26,38 +27,32 @@ def _set_discord_enabled(on: bool) -> None:
     set_discord_enabled(on)
 
 
-def _add_discord_allowed_user_id(user_id: int) -> None:
-    from dodaios.core.config_writer import add_discord_allowed_user_id
+def _lock_discord_to_owner(user_id: int) -> None:
+    from dodaios.core.config_writer import lock_channel_to_owner
 
-    add_discord_allowed_user_id(user_id)
-
-
-def _set_discord_pairing(on: bool) -> None:
-    from dodaios.core.config_writer import set_discord_pairing
-
-    set_discord_pairing(on)
+    lock_channel_to_owner("discord", user_id)
 
 
 def on_discord_connected(token: str, allowed_user_id: int | None = None) -> None:
     """Store the bot token + enable the channel. Raises on a secret-store error.
 
-    When ``allowed_user_id`` is given, lock the bot to that owner: append the id
-    to the allowlist and turn trust-on-first-DM off so nobody else can claim it.
+    When ``allowed_user_id`` is given, lock the bot to that owner: the id replaces
+    the allowlist (an earlier owner, whoever paired before) and trust-on-first-DM
+    goes off, so nobody else can command it.
     """
+    # Owner-lock first, in one write: neither a failed step nor a crash puts the
+    # new bot on a channel that whoever writes first can claim.
+    if allowed_user_id is not None:
+        _lock_discord_to_owner(int(allowed_user_id))
     if not set_secret(_SECRET_KEY, token):
         raise RuntimeError("could not store discord_bot_token in the credential store")
-    # Owner-lock BEFORE enabling: the three writes are separate atomic TOML
-    # writes, so enabling last guarantees a crash mid-sequence never leaves the
-    # channel enabled with an open (pair-on-first-DM) allowlist.
-    if allowed_user_id is not None:
-        _add_discord_allowed_user_id(int(allowed_user_id))
-        _set_discord_pairing(False)
     _set_discord_enabled(True)
     log.info("discord connected via marketplace — channel enabled")
 
 
 def on_discord_disconnected() -> None:
-    """Clear the bot token + disable the channel."""
-    delete_secret(_SECRET_KEY)
+    """Disable the channel + clear the bot token. Raises when the token cannot be removed."""
     _set_discord_enabled(False)
+    if delete_secret(_SECRET_KEY) is False and unreadable_copy(_SECRET_KEY) is None:
+        raise RuntimeError("could not remove discord_bot_token from the credential store")
     log.info("discord disconnected via marketplace — channel disabled")

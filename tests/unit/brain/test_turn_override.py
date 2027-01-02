@@ -12,6 +12,7 @@ reads is untouched afterwards.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -727,3 +728,79 @@ async def test_a_manager_wide_value_set_outside_a_turn_still_reads_back() -> Non
     assert m._last_turn_all_failed is True
     m._last_turn_all_failed = False
     assert m._last_turn_all_failed is False
+
+
+# -------------------------------------------------------------- shortcuts
+
+
+@pytest.mark.parametrize(
+    ("override", "allowed"),
+    [
+        (None, True),
+        (TurnOverride(provider=PICK, model=PICK_MODEL), True),
+        (
+            TurnOverride(provider=PICK, model=PICK_MODEL, tool_context={"chat_read_only": True}),
+            False,
+        ),
+        (
+            TurnOverride(
+                provider=PICK, model=PICK_MODEL, tool_context={"tool_origin": "society"}
+            ),
+            False,
+        ),
+    ],
+    ids=["voice", "the lead's chat", "Plan mode", "a team agent"],
+)
+async def test_a_shortcut_stays_inside_the_turns_limits(
+    override: TurnOverride | None, allowed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting a worker, opening, closing or prompting a terminal needs no model turn,
+    but the same right as the tool that does it."""
+    mgr = _manager()
+    mgr._tools = {n: _Tool(n) for n in ("spawn_worker", "navigate")}  # type: ignore[assignment]
+    ran: list[str] = []
+
+    class _Executor:
+        async def execute(self, tool: Any, *_a: Any, **_k: Any) -> Any:
+            ran.append(tool.name)
+            return SimpleNamespace(success=True, output="done", error=None)
+
+    mgr._tool_executor = _Executor()  # type: ignore[assignment]
+    monkeypatch.setattr(mgr, "_heavy_worker_provider_viable", lambda: True)
+    monkeypatch.setattr("dodaios.agentic_ide.intent.owns_turn", lambda _t: False)
+    # The first thing each terminal shortcut does with the words.
+    monkeypatch.setattr(
+        "dodaios.agentic_ide.intent.detect_close_fleet", lambda _t: ran.append("terminal:close")
+    )
+    monkeypatch.setattr(
+        "dodaios.agentic_ide.session.get_registry",
+        lambda: ran.append("terminal:prompt") or SimpleNamespace(session=None),
+    )
+    monkeypatch.setattr(
+        mgr, "_answer_pending_cli_question", lambda _t: ran.append("terminal:open")
+    )
+    token = _TURN_OVERRIDE.set(override)
+    try:
+        await mgr._run_navigation_fast_path("Open the settings.")
+        await mgr._run_agentic_ide_close_fast_path("Close all the terminals.")
+        await mgr._run_agentic_ide_fast_path("Let Kai fix the tests.")
+        await mgr._run_agentic_ide_spawn_fast_path("Open two more terminals.")
+        await mgr._force_spawn_worker("Start a subagent that writes a script for this.")
+        mgr._skill_turn_match = SimpleNamespace(
+            name="heavy", frontmatter=SimpleNamespace(execution="mission")
+        )
+        monkeypatch.setattr(
+            "dodaios.skills.skill_context.try_get_skill_context",
+            lambda: SimpleNamespace(
+                runner=SimpleNamespace(render_instructions=lambda *_a, **_k: "do it")
+            ),
+        )
+        await mgr._maybe_dispatch_skill_mission("run the heavy job now")
+    finally:
+        _TURN_OVERRIDE.reset(token)
+
+    if allowed:
+        assert ran.count("spawn_worker") == 2 and "navigate" in ran
+        assert {"terminal:close", "terminal:prompt", "terminal:open"} <= set(ran)
+    else:  # Plan mode may still open a page of the app
+        assert ran == ([] if "society" in str(override) else ["navigate"])

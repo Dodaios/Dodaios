@@ -107,7 +107,6 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         # Consumers that capture, type or relay: tools, appshot, routes, CLI, bundle ids.
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
-        "dodaios/plugins/tool/verify_localhost.py",
         "dodaios/plugins/harness/computer_use.py",
         "dodaios/appshot/gesture.py",
         "dodaios/ui/web/screen_context_routes.py",
@@ -159,7 +158,6 @@ def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",
         "dodaios/plugins/tool/type_text.py",
-        "dodaios/plugins/tool/verify_localhost.py",
         "dodaios/plugins/wake/macos_output.py",
         "dodaios/speech/diagnose.py",
         "dodaios/ui/web/screen_context_routes.py",
@@ -227,6 +225,16 @@ def test_batches_stay_in_one_directory_and_isolate_slow_files():
     assert ["tests/a/test_slow.py"] in batches
     assert all(len({f.rsplit("/", 1)[0] for f in batch}) == 1 for batch in batches)
     assert sorted(f for batch in batches for f in batch) == sorted(files)
+
+    # Pack known neighbors together across shards, isolate unknowns, and
+    # start the most expensive batch first even when its name sorts last.
+    a, b, new, slow = [f"tests/a/test_{n}.py" for n in ("a", "b", "new", "slow")]
+    files = [new, slow, b, a]
+    history = {a: 5.0, b: 4.0, slow: 50.0}
+    assert run_tests_parallel.shard_batches(files, 1, 1, history) == [[slow], [new], [a, b]]
+    assert run_tests_parallel.shard_batches(files, 1, 2, history) == [[slow]]
+    assert run_tests_parallel.shard_batches(files, 2, 2, history) == [[new], [a, b]]
+    assert run_tests_parallel.shard_batches(files, 1, 1, {}) == [sorted(files)]
 
 
 def test_a_wedged_batch_is_killed_after_minutes_not_after_the_whole_job():

@@ -697,7 +697,9 @@ async def run_brain_turn(
         except ValueError as exc:
             await finish("error", {}, str(exc))
             return
-    system_extra = "\n\n".join(filter(None, (system_extra, handle.progress_guide)))
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL, bypass_rule
+
+    guides = (system_extra, DRAFT_PROTOCOL, bypass_rule(session.permission_mode), handle.progress_guide)
     override = build_override(
         session,
         brain,
@@ -792,7 +794,7 @@ async def run_brain_turn(
                 stance=stance,
                 always_allowed=always_allowed,
                 ask=handle.request_approval,
-                call_id_for=mirror.open_call_id,
+                call_id_for=mirror.open_call_id, cwd=cwd,
                 force_ask=(
                     lambda name, args: requires_explicit_approval(session.session_id, name, args)
                 )
