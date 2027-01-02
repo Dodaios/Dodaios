@@ -112,18 +112,10 @@ Import rules:
 
 ## Import from Installed Coding CLIs and Sync Back
 
-In **Plugins > Skills > Add**, choose **Import from installed CLIs** to see
-skill folders found on this computer. Select sources and import their `SKILL.md`
-folders into Dodaios. Existing Dodaios skills with the same name are kept;
-imported instructions that fail the safety lint arrive as drafts for review.
-The source folders are not changed.
-
-Choose **Sync skills to CLIs** to copy enabled Dodaios skills to selected CLI
-skill folders. This is an explicit action, not a background sync. Built-in
-skills are excluded unless you select the option to include them. A folder
-created manually outside Dodaios is never overwritten. A later sync updates or
-removes only folders marked as managed by Dodaios; review the selected targets
-before syncing. The shared Agents skills folder is the default target.
+In **Plugins > Skills > Add**, import selected CLI folders. Existing names
+are skipped; unsafe instructions become drafts. **Sync to CLIs** explicitly
+copies enabled skills (built-ins optional). Only Dodaios-managed folders
+change; manual folders stay untouched.
 
 ## Create Your Own Skill
 
