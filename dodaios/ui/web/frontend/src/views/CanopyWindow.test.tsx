@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useI18nStore } from "@/i18n";
+import { translate, useI18nStore } from "@/i18n";
 import CanopyWindow from "./CanopyWindow";
 
 const initialUrl = window.location.href;
@@ -91,7 +91,7 @@ it("leaves a conflicting local service untouched in the desktop window", async (
   nativeWindows();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "other" }));
   render(<CanopyWindow />);
-  await screen.findByRole("button", { name: "Canopy starten" });
+  await screen.findByRole("button", { name: translate("sidebar.canopy.start") });
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([UPDATE, "http://127.0.0.1:7820/ready"]);
   expect(document.querySelector("iframe")).toBeNull();
 });
@@ -234,4 +234,35 @@ it("cannot trigger a review handoff when a page opens the window with an opener"
   await screen.findByRole("link");
   expect(fetch).toHaveBeenCalledOnce();
   expect(navigate).not.toHaveBeenCalled();
+});
+
+it.each(["MacIntel", "Linux x86_64"])("previews the campus and opens the %s installer only on request", async platform => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ opened: false }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ opened: true }))
+    .mockResolvedValueOnce(Response.json({ started: true }))
+    .mockResolvedValueOnce(Response.json(installed));
+  render(<CanopyWindow />);
+  const button = await screen.findByRole("button", { name: translate("sidebar.canopy.install") });
+  expect(screen.getByRole("img", { name: translate("sidebar.canopy.preview") })).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fireEvent.click(button);
+  expect(button.hasAttribute("disabled")).toBe(true);
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toContain(translate("sidebar.canopy.package_error"));
+  fireEvent.click(button);
+  await screen.findByText(translate("sidebar.canopy.package_opened"));
+  expect(screen.queryByTitle("Canopy")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(5);
+  expect(fetch).toHaveBeenLastCalledWith("/api/downloads/canopy/install", expect.objectContaining({
+    method: "POST", mode: "same-origin", redirect: "error",
+  }));
+  fireEvent.click(screen.getByRole("button", { name: translate("sidebar.canopy.start") }));
+  await screen.findByTitle("Canopy");
 });

@@ -19,6 +19,7 @@ Endpoints:
     POST /api/downloads/save           Write base64 bytes to ~/Downloads
     POST /api/downloads/canopy         Save the pinned offline Windows installer
     POST /api/downloads/canopy/start   Start the installed studio on a desktop click
+    POST /api/downloads/canopy/install Review a local Unix package in the system installer
     POST /api/downloads/canopy/update  Replace an installed studio older than the pin
     POST /api/downloads/reveal         Open the OS file manager with a saved file selected
     POST /api/downloads/open           Open a saved file with its default app
@@ -216,6 +217,22 @@ async def start_canopy_station(request: Request, response: Response) -> dict[str
         raise HTTPException(status_code=409, detail="canopy-start-unavailable") from exc
     response.headers["Cache-Control"] = "no-store"
     return {"started": True}
+
+
+@router.post("/canopy/install")
+async def open_canopy_installer(request: Request, response: Response) -> dict[str, bool]:
+    platform = await _require_local_canopy_action(request)
+    if platform not in ("darwin", "linux"):
+        raise HTTPException(status_code=404, detail="canopy-unsupported-platform")
+    from dodaios.ui.web.canopy_installer import open_installer
+
+    try:
+        opened = await asyncio.to_thread(open_installer, platform)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("Canopy installer unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=409, detail="canopy-installer-unavailable") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {"opened": opened}
 
 
 @router.post("/canopy/update")

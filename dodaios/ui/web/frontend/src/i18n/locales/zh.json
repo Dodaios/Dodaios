@@ -1218,7 +1218,11 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
-      "package": "在此启动已安装的园区。首次安装时，请打开适用于此电脑的 {installer}。如果使用便携版，请先打开 Canopy，然后重试。",
+      "package": "请选择来自可信来源的本地 {installer}，然后在系统安装程序中确认。如果使用便携版，请先打开它再重试。",
+      "preview": "Canopy 预览 · 红杉林中的校园",
+      "package_error": "无法打开安装程序。请检查安装包或在系统安装程序中手动打开它。",
+      "package_opened": "请在系统窗口中完成安装，然后启动 Canopy。",
+      "unavailable": "无法启动 Canopy。请检查此电脑是否已安装 Canopy。",
       "window": "在独立窗口中打开园区",
       "continue": "在此窗口打开 Canopy",
       "continue_hint": "此预览可直接在此窗口打开园区。请确保 Canopy 已在此计算机上运行。",

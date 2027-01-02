@@ -482,6 +482,7 @@ export default defineConfig({
       allow: [
         __dirname,
         path.resolve(__dirname, "../../../assets/audio"),
+        path.resolve(__dirname, "../../../../canopy/Portal/redwood.jpg"),
         path.resolve(__dirname, "../../pets/builtin/dodaios"),
       ],
     },

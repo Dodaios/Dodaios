@@ -1218,7 +1218,11 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
-      "package": "Start the installed campus here. For first use, open {installer} for this computer. If you have the portable version, open it first, then retry.",
+      "package": "Choose a trusted local {installer} and confirm in the system installer. For a portable copy, open it first and retry.",
+      "preview": "Canopy preview · Campus among the redwoods",
+      "package_error": "Couldn’t open the installer. Check the package or open it manually in your system installer.",
+      "package_opened": "Finish installing in the system window, then select “Start Canopy”.",
+      "unavailable": "Canopy could not start. Check that it’s installed on this computer.",
       "window": "Open the campus in its own window",
       "continue": "Open Canopy in this window",
       "continue_hint": "This preview can open the campus directly in this window. Make sure Canopy is running on this computer.",

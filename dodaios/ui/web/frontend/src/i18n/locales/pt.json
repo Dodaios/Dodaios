@@ -1218,7 +1218,11 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
-      "package": "Inicia o campus instalado aqui. Para instalar pela primeira vez, abre {installer} para este computador. Se usares a versão portátil, abre o Canopy e tenta novamente.",
+      "package": "Escolha um arquivo {installer} local de confiança e confirme no instalador do sistema. Se usar a versão portátil, abra-a e tente novamente.",
+      "preview": "Prévia do Canopy · Campus entre sequoias",
+      "package_error": "Não foi possível abrir o instalador. Confira o pacote ou abra-o manualmente no instalador do sistema.",
+      "package_opened": "Conclua a instalação na janela do sistema e inicie o Canopy.",
+      "unavailable": "Não foi possível iniciar o Canopy. Confira se ele está instalado neste computador.",
       "window": "Abrir o campus em uma janela separada",
       "continue": "Abrir o Canopy nesta janela",
       "continue_hint": "A prévia pode abrir o campus diretamente nesta janela. Verifique se o Canopy está em execução neste computador.",

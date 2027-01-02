@@ -1218,7 +1218,11 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
-      "package": "Starte den installierten Campus hier. Öffne zur Erstinstallation {installer} für diesen Computer. Bei der portablen Version öffne zuerst Canopy und versuche es erneut.",
+      "package": "Wähle eine lokale {installer} aus vertrauenswürdiger Quelle und bestätige die Installation im Systemfenster. Falls du die portable Version hast, öffne sie und versuche es erneut.",
+      "preview": "Canopy-Vorschau · Campus zwischen Mammutbäumen",
+      "package_error": "Das Installationsprogramm konnte nicht geöffnet werden. Prüfe das Paket oder öffne es manuell im Systeminstaller.",
+      "package_opened": "Schließe die Installation im Systemfenster ab und klicke dann auf „Canopy starten“.",
+      "unavailable": "Canopy konnte nicht starten. Prüfe, ob es auf diesem Computer installiert ist.",
       "window": "Campus in einem eigenen Fenster öffnen",
       "continue": "Canopy in diesem Fenster öffnen",
       "continue_hint": "Die Vorschau kann den Campus direkt im eigenen Fenster öffnen. Dafür muss Canopy auf diesem Computer laufen.",
