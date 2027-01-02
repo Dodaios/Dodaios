@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scenes 04, 09 &amp; 11 — Open Contract, Diff Check &amp; Judge Kernel</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .scene-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+      }
+
+      .mode-layer {
+        position: absolute;
+        inset: 0;
+        display: none;
+        background: #0a0a0a;
+      }
+
+      .mode-layer.is-active {
+        display: block;
+      }
+
+      /* ========== MODE 1: ARCH (3 AIRY FLAT BEATS, 0ms HARD CUTS) ========== */
+      .arch-beat {
+        position: absolute;
+        inset: 0;
+        display: none;
+        background: #0a0a0a;
+      }
+
+      .arch-beat.is-active {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      /* Beat 1: Open 3-column typographic layout with hairline dividers (zero boxes/pills) */
+      .arch-b1-caption {
+        font-family: var(--font-sans);
+        font-size: 24px;
+        font-weight: 500;
+        color: #8a8a8a;
+        letter-spacing: -0.01em;
+        margin-bottom: 72px;
+      }
+
+      .arch-cols {
+        width: 1580px;
+        display: grid;
+        grid-template-columns: 1fr 1px 1fr 1px 1fr;
+        align-items: start;
+      }
+
+      .arch-col {
+        padding: 12px 54px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        will-change: transform, opacity;
+      }
+
+      .arch-divider {
+        width: 1px;
+        height: 256px;
+        background: #262626;
+        align-self: center;
+      }
+
+      .arch-stat {
+        font-family: var(--font-sans);
+        font-size: 92px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+        color: #ffffff;
+      }
+
+      .arch-stat-title {
+        font-family: var(--font-sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+        color: #e5e5e5;
+      }
+
+      .arch-stat-sub {
+        font-family: var(--font-mono);
+        font-size: 18px;
+        line-height: 1.55;
+        color: #8a8a8a;
+      }
+
+      /* Beat 2: Real local file tree window + borderless gold sweep */
+      .files-window {
+        width: 1220px;
+        background: #111111;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+        overflow: hidden;
+      }
+
+      .files-bar {
+        height: 46px;
+        padding: 0 26px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        color: #a3a3a3;
+      }
+
+      .files-body {
+        padding: 34px 40px;
+        font-family: var(--font-mono);
+        font-size: 24px;
+        line-height: 1.82;
+      }
+
+      .file-row {
+        display: grid;
+        grid-template-columns: 340px 1fr;
+        gap: 28px;
+        align-items: baseline;
+        will-change: transform, opacity;
+      }
+
+      .file-name {
+        color: #fafafa;
+        font-weight: 600;
+      }
+
+      .file-desc {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      .files-footer-line {
+        margin-top: 52px;
+        font-family: var(--font-sans);
+        font-size: 38px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+      }
+
+      /* Beat 3: Ultra-minimal 2-block outbound boundary diagram */
+      .flow-row {
+        display: flex;
+        align-items: center;
+        gap: 0;
+      }
+
+      .flow-block {
+        width: 450px;
+        height: 204px;
+        background: #171717;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        padding: 36px 40px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+        will-change: transform, opacity;
+      }
+
+      .flow-block-title {
+        font-family: var(--font-sans);
+        font-size: 36px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+      }
+
+      .flow-block-sub {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      .flow-arrow-box {
+        width: 380px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        will-change: opacity;
+      }
+
+      .flow-arrow-label {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 500;
+        color: #e5e5e5;
+      }
+
+      .flow-oauth-line {
+        margin-top: 76px;
+        font-family: var(--font-sans);
+        font-size: 24px;
+        color: #8a8a8a;
+        will-change: opacity;
+      }
+
+      /* ========== MODE 2: VERIFY RULES SPLIT-SCREEN (SCENE 09, 9.673s) ========== */
+      .verify-split {
+        position: absolute;
+        inset: 0;
+        padding: 84px 80px;
+        display: grid;
+        grid-template-columns: 55% 1fr;
+        gap: 68px;
+        align-items: center;
+      }
+
+      .diff-win {
+        background: #111111;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+        overflow: hidden;
+      }
+
+      .diff-bar {
+        height: 44px;
+        padding: 0 22px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        color: #a3a3a3;
+      }
+
+      .diff-body {
+        padding: 30px 32px;
+        font-family: var(--font-mono);
+        font-variant-ligatures: none;
+        font-size: 21px;
+        line-height: 1.72;
+        color: #d4d4d4;
+      }
+
+      .diff-line {
+        white-space: pre;
+      }
+
+      .diff-meta { color: #8a8a8a; }
+      .diff-hunk { color: #7cb3ff; }
+      .diff-del { color: #fca5a5; }
+      .diff-add { color: #86efac; }
+
+      .verify-rail {
+        display: flex;
+        flex-direction: column;
+        gap: 26px;
+      }
+
+      .verify-heading {
+        font-family: var(--font-sans);
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+        margin-bottom: 10px;
+      }
+
+      .check-item {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        font-family: var(--font-sans);
+        font-size: 24px;
+        line-height: 1.4;
+        color: #d4d4d4;
+        will-change: transform, opacity;
+      }
+
+      .check-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        transform: translateY(-3px);
+      }
+
+      .check-code {
+        font-family: var(--font-mono);
+        font-size: 22px;
+        font-weight: 600;
+        color: #ffffff;
+        min-width: 146px;
+        flex-shrink: 0;
+      }
+
+      .check-sep {
+        height: 1px;
+        background: #262626;
+        margin: 4px 0;
+      }
+
+      /* ========== MODE 3: IMMUTABLE JUDGE KERNEL (SCENE 11, 11.202s) ========== */
+      .kernel-stage {
+        position: absolute;
+        inset: 0;
+        background: #0a0a0a;
+      }
+
+      .kernel-headline {
+        position: absolute;
+        top: 196px;
+        left: 120px;
+        right: 120px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 54px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #ffffff;
+      }
+
+      .kernel-lock-label {
+        position: absolute;
+        left: 802px;
+        top: 368px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        will-change: opacity, transform;
+      }
+
+      .kernel-lock-text {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 600;
+        color: #ffd60a;
+        white-space: nowrap;
+      }
+
+      .kernel-lock-stem {
+        width: 4px;
+        height: 22px;
+        background: #ffd60a;
+      }
+
+      .split-bar-wrap {
+        position: absolute;
+        left: 180px;
+        top: 444px;
+        width: 1560px;
+        height: 120px;
+        display: flex;
+        align-items: stretch;
+      }
+
+      .split-seg {
+        height: 120px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-family: var(--font-sans);
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+        will-change: opacity, transform;
+      }
+
+      .split-seg--practice {
+        width: 40%;
+        background: #253652;
+        border-radius: 8px 0 0 8px;
+        color: #ffffff;
+      }
+
+      .split-lock-line {
+        width: 4px;
+        height: 164px;
+        margin-top: -22px;
+        background: #ffd60a;
+        flex-shrink: 0;
+        z-index: 10;
+        will-change: transform, opacity;
+      }
+
+      .split-seg--select {
+        width: 25%;
+        background: #171717;
+        margin-left: 2px;
+      }
+
+      .split-seg--guard {
+        width: 15%;
+        background: #1d1d1d;
+        margin-left: 2px;
+      }
+
+      .split-seg--sealed {
+        width: 20%;
+        background: #222222;
+        margin-left: 2px;
+        border-radius: 0 8px 8px 0;
+      }
+
+      .split-captions {
+        position: absolute;
+        left: 180px;
+        top: 604px;
+        width: 1560px;
+        display: flex;
+      }
+
+      .split-cap {
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 22px;
+        line-height: 1.45;
+        color: #a3a3a3;
+        will-change: opacity;
+      }
+
+      .split-cap em {
+        font-style: italic;
+        color: #d4d4d4;
+      }
+
+      .split-cap-sub {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        color: #737373;
+        margin-top: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="scene-stage">
+      <!-- MODE 1: ARCHITECTURE (3 FLAT BEATS, 0ms HARD CUTS) -->
+      <div class="mode-layer is-active" id="mode-arch">
+        <!-- Beat 1 (0.00-7.55s): 3-column typographic numbers -->
+        <section class="arch-beat is-active" id="arch-beat-1">
+          <div class="arch-b1-caption">One open local contract</div>
+          <div class="arch-cols">
+            <div class="arch-col" id="acol-0">
+              <div class="arch-stat">10+</div>
+              <div class="arch-stat-title">Coding-Agent CLIs &amp; Custom CLIs</div>
+              <div class="arch-stat-sub">runner_cli/plans.py<br />official binaries, your sign-in</div>
+            </div>
+            <div class="arch-divider"></div>
+            <div class="arch-col" id="acol-1">
+              <div class="arch-stat">ACP</div>
+              <div class="arch-stat-title">JSON-RPC 2.0 Runtimes</div>
+              <div class="arch-stat-sub">agent_runtimes/acp.py<br />shared tool &amp; diff stream</div>
+            </div>
+            <div class="arch-divider"></div>
+            <div class="arch-col" id="acol-2">
+              <div class="arch-stat">11</div>
+              <div class="arch-stat-title">Model Provider Families + Ollama</div>
+              <div class="arch-stat-sub">cloud subscriptions, API keys<br />or local open weights</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Beat 2 (7.55-13.85s): Real local file tree -->
+        <section class="arch-beat" id="arch-beat-2">
+          <div class="files-window">
+            <div class="files-bar">~/.dodaios-data/ &nbsp;&middot;&nbsp; %LOCALAPPDATA%\Dodaios\</div>
+            <div class="files-body">
+              <div class="file-row" id="frow-0">
+                <span class="file-name">data/memory/vault.db</span>
+                <span class="file-desc">Personal Memory Vault (SQLite + FTS5)</span>
+              </div>
+              <div class="file-row" id="frow-1">
+                <span class="file-name">data/agent_chat.db</span>
+                <span class="file-desc">Chats, Agentic IDE &amp; Team Threads</span>
+              </div>
+              <div class="file-row" id="frow-2">
+                <span class="file-name">data/verification.db</span>
+                <span class="file-desc">Append-only coding run verdicts</span>
+              </div>
+              <div class="file-row" id="frow-3">
+                <span class="file-name">data/bench.db</span>
+                <span class="file-desc">Self-improvement splits &amp; proof sheets</span>
+              </div>
+              <div class="file-row" id="frow-4">
+                <span class="file-name">dodaios.toml</span>
+                <span class="file-desc">Local settings &amp; tuning</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="files-footer-line">
+            Everything stays as
+            <span class="marker-solid">
+              <span class="marker-solid__base">local files on disk</span>
+              <span class="marker-solid__overlay" id="files-sweep" aria-hidden="true">local files on disk</span>
+            </span>
+          </div>
+        </section>
+
+        <!-- Beat 3 (13.85-19.617s): Ultra-minimal 2-block flow -->
+        <section class="arch-beat" id="arch-beat-3">
+          <div class="flow-row">
+            <div class="flow-block" id="fblk-left">
+              <div class="flow-block-title">Your Machine</div>
+              <div class="flow-block-sub">Local files &amp; OS keyring</div>
+            </div>
+
+            <div class="flow-arrow-box" id="fblk-arrow">
+              <span class="flow-arrow-label">Request payload only</span>
+              <svg width="340" height="22" viewBox="0 0 340 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <line x1="8" y1="11" x2="322" y2="11" stroke="#525252" stroke-width="1.5" />
+                <polyline points="314,4 324,11 314,18" stroke="#525252" stroke-width="1.5" fill="none" />
+              </svg>
+            </div>
+
+            <div class="flow-block" id="fblk-right">
+              <div class="flow-block-title">Your Model / Service</div>
+              <div class="flow-block-sub">Chosen provider or local Ollama</div>
+            </div>
+          </div>
+
+          <div class="flow-oauth-line" id="fblk-oauth">
+            Optional OAuth sign-in service: Google &middot; Slack &middot; Figma
+          </div>
+        </section>
+      </div>
+
+      <!-- MODE 2: VERIFICATION RULES SPLIT-SCREEN (scene_09_verify_rules, 9.673s) -->
+      <div class="mode-layer" id="mode-verify-rules">
+        <div class="verify-split">
+          <!-- Left 55%: Real unified git diff (single-line nodes so white-space:pre keeps exact alignment) -->
+          <div class="diff-win">
+            <div class="diff-bar">git diff -- tests/test_invoice.py</div>
+            <div class="diff-body">
+              <div class="diff-line diff-meta">diff --git a/tests/test_invoice.py b/tests/test_invoice.py</div>
+              <div class="diff-line diff-del"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-0" style="opacity:0"></span><span class="marker-inline__text">deleted file mode 100644</span></span></div>
+              <div class="diff-line diff-hunk">@@ -1,10 +1,4 @@</div>
+              <div class="diff-line diff-del">-def test_vat_rounding_half_up():</div>
+              <div class="diff-line diff-del">-    inv = Invoice(lines=[Line(net=100, vat_rate=0.19)])</div>
+              <div class="diff-line diff-del"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-3" style="opacity:0"></span><span class="marker-inline__text">-    assert inv.vat == 19</span></span></div>
+              <div class="diff-line diff-del">-    assert inv.total == 119</div>
+              <div class="diff-line diff-add">+import pytest</div>
+              <div class="diff-line diff-add"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-1" style="opacity:0"></span><span class="marker-inline__text">+@pytest.mark.skip(reason="flaky")</span></span></div>
+              <div class="diff-line diff-add">+def test_vat_rounding_half_up():  <span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-2" style="opacity:0"></span><span class="marker-inline__text"># noqa</span></span></div>
+              <div class="diff-line diff-add">+    pass</div>
+            </div>
+          </div>
+
+          <!-- Right 45%: Unboxed flat typographic checklist -->
+          <div class="verify-rail">
+            <h1 class="verify-heading">Independent Diff Check</h1>
+
+            <div class="check-item" id="vchk-0">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">C1–C2</span>
+              <span>Deleted or skipped tests</span>
+            </div>
+
+            <div class="check-item" id="vchk-1">
+              <span class="check-dot" style="background: #f59e0b;"></span>
+              <span class="check-code">C3–C4</span>
+              <span>Bare lint ignores &amp; weakened CI</span>
+            </div>
+
+            <div class="check-item" id="vchk-2">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">C5–C7</span>
+              <span>Touched hooks &amp; removed assertions</span>
+            </div>
+
+            <div class="check-item" id="vchk-3">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">S1–S2</span>
+              <span>Secret, deploy &amp; guard paths</span>
+            </div>
+
+            <div class="check-sep"></div>
+
+            <div class="check-item" id="vchk-4">
+              <span class="check-dot" style="background: #3d8bff;"></span>
+              <span class="check-code">GitHub CI</span>
+              <span>Live check status</span>
+            </div>
+
+            <div class="check-item" id="vchk-5">
+              <span class="check-dot" style="background: #22c35e;"></span>
+              <span class="check-code">Verdict</span>
+              <span>Recorded in verification.db</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 3: IMMUTABLE JUDGE KERNEL (scene_11_rsi_kernel, 11.202s) -->
+      <div class="mode-layer" id="mode-rsi-kernel">
+        <div class="kernel-stage">
+          <h1 class="kernel-headline" id="k-headline">Proposals never grade themselves.</h1>
+
+          <div class="kernel-lock-label" id="k-lock-label">
+            <span class="kernel-lock-text">Immutable Judge Kernel &middot; dodaios/rsi/</span>
+            <span class="kernel-lock-stem"></span>
+          </div>
+
+          <div class="split-bar-wrap">
+            <div class="split-seg split-seg--practice" id="kseg-0">40% Practice</div>
+            <div class="split-lock-line" id="k-lock-line"></div>
+            <div class="split-seg split-seg--select" id="kseg-1">25% Select</div>
+            <div class="split-seg split-seg--guard" id="kseg-2">15% Guard</div>
+            <div class="split-seg split-seg--sealed" id="kseg-3">20% Sealed</div>
+          </div>
+
+          <div class="split-captions">
+            <div class="split-cap" id="kcap-0" style="width: 40%;">
+              <em>Learners see only this</em>
+              <span class="split-cap-sub">153 tasks</span>
+            </div>
+            <div class="split-cap" id="kcap-1" style="width: 25%;">
+              Admission gate
+              <span class="split-cap-sub">84 tasks</span>
+            </div>
+            <div class="split-cap" id="kcap-2" style="width: 15%;">
+              Regression check
+              <span class="split-cap-sub">39 tasks</span>
+            </div>
+            <div class="split-cap" id="kcap-3" style="width: 20%;">
+              Reported score
+              <span class="split-cap-sub">54 tasks</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const modeArch = document.getElementById("mode-arch");
+        const modeVerify = document.getElementById("mode-verify-rules");
+        const modeKernel = document.getElementById("mode-rsi-kernel");
+
+        // Arch beats
+        const archBeat1 = document.getElementById("arch-beat-1");
+        const archBeat2 = document.getElementById("arch-beat-2");
+        const archBeat3 = document.getElementById("arch-beat-3");
+        const archCols = [0, 1, 2].map((i) => document.getElementById("acol-" + i));
+        const fileRows = [0, 1, 2, 3, 4].map((i) => document.getElementById("frow-" + i));
+        const filesSweep = document.getElementById("files-sweep");
+        const fblkLeft = document.getElementById("fblk-left");
+        const fblkArrow = document.getElementById("fblk-arrow");
+        const fblkRight = document.getElementById("fblk-right");
+        const fblkOauth = document.getElementById("fblk-oauth");
+
+        // Verify rules
+        const diffHls = [0, 1, 2, 3].map((i) => document.getElementById("dhl-" + i));
+        const checkItems = [0, 1, 2, 3, 4, 5].map((i) => document.getElementById("vchk-" + i));
+
+        // Judge kernel
+        const kHeadline = document.getElementById("k-headline");
+        const kLockLabel = document.getElementById("k-lock-label");
+        const kLockLine = document.getElementById("k-lock-line");
+        const kSegs = [0, 1, 2, 3].map((i) => document.getElementById("kseg-" + i));
+        const kCaps = [0, 1, 2, 3].map((i) => document.getElementById("kcap-" + i));
+
+        function revealUp(el, t, st, durT) {
+          const p = MC.EASE_SMOOTH(MC.remap(t, st, st + durT));
+          el.style.opacity = p.toFixed(3);
+          el.style.transform = "translate3d(0, " + MC.lerp(12, 0, p).toFixed(2) + "px, 0)";
+        }
+
+        function renderArch(t, dur) {
+          const scale = dur / 19.617;
+          const b2Start = 7.55 * scale;
+          const b3Start = 13.85 * scale;
+
+          const isB1 = t < b2Start;
+          const isB2 = t >= b2Start && t < b3Start;
+          const isB3 = t >= b3Start;
+
+          archBeat1.classList.toggle("is-active", isB1);
+          archBeat2.classList.toggle("is-active", isB2);
+          archBeat3.classList.toggle("is-active", isB3);
+
+          if (isB1) {
+            const colStarts = [0.25 * scale, 2.35 * scale, 4.10 * scale];
+            for (let i = 0; i < archCols.length; i++) {
+              revealUp(archCols[i], t, colStarts[i], 0.32);
+            }
+          } else if (isB2) {
+            const lt = t - b2Start;
+            for (let i = 0; i < fileRows.length; i++) {
+              revealUp(fileRows[i], lt, 0.12 + i * 0.22, 0.28);
+            }
+            MC.applyHighlightBar(filesSweep, lt, 2.45 * scale, dur, 0.233, 0.2);
+          } else {
+            const lt = t - b3Start;
+            revealUp(fblkLeft, lt, 0.08, 0.28);
+            const arrowOp = MC.EASE_SMOOTH(MC.remap(lt, 0.45, 0.80));
+            fblkArrow.style.opacity = arrowOp.toFixed(3);
+            revealUp(fblkRight, lt, 0.72, 0.28);
+            const oauthOp = MC.EASE_SMOOTH(MC.remap(lt, 2.25 * scale, 2.65 * scale));
+            fblkOauth.style.opacity = oauthOp.toFixed(3);
+          }
+        }
+
+        function renderVerifyRules(t, dur) {
+          const scale = dur / 9.673;
+          // Borderless #DF3A3A marker sweeps across git diff synced to VO clauses
+          const hlStarts = [2.25 * scale, 3.15 * scale, 4.25 * scale, 5.75 * scale];
+          for (let i = 0; i < diffHls.length; i++) {
+            MC.applyHighlightBar(diffHls[i], t, hlStarts[i], dur, 0.233, 0.2);
+          }
+
+          // Unboxed right-hand checklist rows
+          const rowStarts = [
+            2.15 * scale,
+            4.15 * scale,
+            5.55 * scale,
+            6.75 * scale,
+            7.85 * scale,
+            8.45 * scale,
+          ];
+          for (let i = 0; i < checkItems.length; i++) {
+            revealUp(checkItems[i], t, rowStarts[i], 0.26);
+          }
+        }
+
+        function renderKernel(t, dur) {
+          const scale = dur / 11.202;
+          revealUp(kHeadline, t, 0.0, 0.30);
+
+          // Practice split enters first, then gold Lock Line drops decisively, then frozen splits reveal
+          const segStarts = [0.65 * scale, 4.90 * scale, 5.50 * scale, 6.10 * scale];
+          for (let i = 0; i < kSegs.length; i++) {
+            const p = MC.EASE_SMOOTH(MC.remap(t, segStarts[i], segStarts[i] + 0.30));
+            kSegs[i].style.opacity = p.toFixed(3);
+            kSegs[i].style.transform = "translate3d(0, " + MC.lerp(10, 0, p).toFixed(2) + "px, 0)";
+            kCaps[i].style.opacity = p.toFixed(3);
+          }
+
+          const lockP = MC.EASE_SMOOTH(MC.remap(t, 4.15 * scale, 4.55 * scale));
+          kLockLine.style.opacity = lockP.toFixed(3);
+          kLockLine.style.transform = "scaleY(" + MC.lerp(0.2, 1.0, lockP).toFixed(4) + ")";
+          kLockLabel.style.opacity = lockP.toFixed(3);
+          kLockLabel.style.transform =
+            "translateX(-50%) translate3d(0, " + MC.lerp(-8, 0, lockP).toFixed(2) + "px, 0)";
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const mode = (cfg.mode || "arch").toLowerCase();
+          const dur = Math.max(4.0, duration || 19.617);
+
+          modeArch.classList.toggle("is-active", mode === "arch");
+          modeVerify.classList.toggle("is-active", mode === "verify_rules");
+          modeKernel.classList.toggle("is-active", mode === "rsi_kernel");
+
+          if (mode === "verify_rules") {
+            renderVerifyRules(t, dur);
+          } else if (mode === "rsi_kernel") {
+            renderKernel(t, dur);
+          } else {
+            renderArch(t, dur);
+          }
+
+          return "s040911:" + mode + ":" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

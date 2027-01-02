@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 01 — Tools You Open Just to Ship One PR</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .scene-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+      }
+
+      .hero-title {
+        position: absolute;
+        left: 120px;
+        right: 120px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 64px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.1;
+        color: #fafafa;
+        z-index: 5;
+        will-change: transform, opacity;
+      }
+
+      .windows-layer {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        pointer-events: none;
+      }
+
+      /* Strictly upright (0 deg), neutral flat dark utility windows — zero tilt, zero glow, zero pills */
+      .util-win {
+        position: absolute;
+        background: #141414;
+        border: 1px solid #2a2a2a;
+        border-radius: 10px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        overflow: hidden;
+        will-change: transform, opacity;
+      }
+
+      .util-win--term {
+        background: #0d0d0d;
+      }
+
+      .util-bar {
+        height: 38px;
+        padding: 0 18px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .util-title {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 500;
+        color: #a3a3a3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .util-meta {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        color: #6b6b6b;
+        white-space: nowrap;
+      }
+
+      .util-body {
+        padding: 20px 22px;
+        font-family: var(--font-sans);
+        font-size: 17px;
+        line-height: 1.5;
+        color: #d4d4d4;
+      }
+
+      .util-body--mono {
+        font-family: var(--font-mono);
+        font-variant-ligatures: none;
+        font-size: 16px;
+        line-height: 1.62;
+        color: #d4d4d4;
+      }
+
+      /* Plain browser chat tab layout */
+      .browser-url {
+        height: 30px;
+        margin-bottom: 16px;
+        padding: 0 12px;
+        border-radius: 6px;
+        background: #111111;
+        border: 1px solid #242424;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        color: #8a8a8a;
+        display: flex;
+        align-items: center;
+      }
+
+      .msg-row {
+        padding: 12px 14px;
+        border-radius: 8px;
+        margin-bottom: 10px;
+        font-size: 16px;
+        line-height: 1.48;
+      }
+
+      .msg-row--user {
+        background: #1c1c1c;
+        color: #fafafa;
+      }
+
+      .msg-row--reply {
+        background: #111111;
+        border: 1px solid #242424;
+        color: #b5b5b5;
+      }
+
+      /* Minimal system dictation popover */
+      .dict-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+        font-family: var(--font-mono);
+        font-size: 14px;
+        color: #a3a3a3;
+      }
+
+      .dict-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 999px;
+        background: #df3a3a;
+        flex-shrink: 0;
+      }
+
+      .dict-text {
+        padding: 14px 16px;
+        border-radius: 8px;
+        background: #111111;
+        border: 1px solid #242424;
+        font-size: 17px;
+        line-height: 1.5;
+        color: #e5e5e5;
+      }
+
+      .dict-hint {
+        margin-top: 12px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        color: #8a8a8a;
+      }
+
+      /* Detached slides deck window */
+      .deck-grid {
+        display: grid;
+        grid-template-columns: 112px 1fr;
+        gap: 16px;
+        height: 360px;
+      }
+
+      .deck-rail {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .deck-thumb {
+        height: 62px;
+        border-radius: 6px;
+        background: #1a1a1a;
+        border: 1px solid #262626;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .deck-thumb--active {
+        border-color: #525252;
+      }
+
+      .deck-thumb-bar {
+        height: 5px;
+        border-radius: 2px;
+        background: #383838;
+      }
+
+      .deck-canvas {
+        border-radius: 8px;
+        background: #111111;
+        border: 1px solid #262626;
+        padding: 24px 26px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .deck-h {
+        font-size: 24px;
+        font-weight: 700;
+        color: #fafafa;
+        letter-spacing: -0.02em;
+      }
+
+      .deck-sub {
+        margin-top: 8px;
+        font-size: 15px;
+        color: #8a8a8a;
+      }
+
+      .deck-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 14px;
+        height: 118px;
+        padding-top: 12px;
+      }
+
+      .deck-bars span {
+        flex: 1;
+        border-radius: 3px 3px 0 0;
+        background: #262626;
+      }
+
+      .t-prompt { color: #ffd60a; font-weight: 700; }
+      .t-cmd { color: #fafafa; font-weight: 600; }
+      .t-dim { color: #8a8a8a; }
+      .t-green { color: #4ade80; }
+      .t-red { color: #f87171; }
+      .t-amber { color: #f59e0b; }
+
+      .t-line {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-bottom: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="scene-stage">
+      <h1 class="hero-title" id="pain-title">Tools you open just to ship one PR</h1>
+
+      <!-- Upright (0 deg) realistic neutral utility windows, non-colliding title bars -->
+      <div class="windows-layer">
+        <!-- 1. Plain browser chat tab -->
+        <div class="util-win" id="win-0" style="left: 72px; top: 166px; width: 660px; height: 356px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">Browser — Chat Session</span>
+            <span class="util-meta">tab 14</span>
+          </div>
+          <div class="util-body">
+            <div class="browser-url">https://chat.example/session/14</div>
+            <div class="msg-row msg-row--user">
+              Pasted invoice.py again — VAT is off by 1 cent.
+            </div>
+            <div class="msg-row msg-row--reply">
+              Please also paste money.py and pytest output.
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Minimal system dictation popover -->
+        <div class="util-win" id="win-1" style="left: 1196px; top: 166px; width: 652px; height: 248px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">System Dictation</span>
+            <span class="util-meta">clipboard</span>
+          </div>
+          <div class="util-body">
+            <div class="dict-row">
+              <span class="dict-dot"></span>
+              <span>Transcribed 34 words</span>
+            </div>
+            <div class="dict-text">
+              Fix the half-up VAT rounding bug in invoice.py and add regression tests for net totals.
+            </div>
+            <div class="dict-hint">Copied to clipboard — switch window to paste</div>
+          </div>
+        </div>
+
+        <!-- 3. Detached slides deck -->
+        <div class="util-win" id="win-2" style="left: 72px; top: 560px; width: 660px; height: 448px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">Release_Deck_v7_FINAL.slides</span>
+            <span class="util-meta">read-only copy</span>
+          </div>
+          <div class="util-body">
+            <div class="deck-grid">
+              <div class="deck-rail">
+                <div class="deck-thumb deck-thumb--active">
+                  <div class="deck-thumb-bar" style="width: 75%;"></div>
+                  <div class="deck-thumb-bar" style="width: 50%; background: #2c2c2c;"></div>
+                </div>
+                <div class="deck-thumb">
+                  <div class="deck-thumb-bar" style="width: 60%;"></div>
+                  <div class="deck-thumb-bar" style="width: 80%; background: #2c2c2c;"></div>
+                </div>
+                <div class="deck-thumb">
+                  <div class="deck-thumb-bar" style="width: 68%;"></div>
+                  <div class="deck-thumb-bar" style="width: 45%; background: #2c2c2c;"></div>
+                </div>
+              </div>
+              <div class="deck-canvas">
+                <div>
+                  <div class="deck-h">Q4 Release Readiness</div>
+                  <div class="deck-sub">Screenshot pasted from sheet</div>
+                </div>
+                <div class="deck-bars">
+                  <span style="height: 48%;"></span>
+                  <span style="height: 66%;"></span>
+                  <span style="height: 58%;"></span>
+                  <span style="height: 84%; background: #383838;"></span>
+                  <span style="height: 76%;"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Plain terminal 1 -->
+        <div class="util-win util-win--term" id="win-3" style="left: 480px; top: 244px; width: 680px; height: 304px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">zsh — wt/vat-fix</span>
+            <span class="util-meta">terminal 1</span>
+          </div>
+          <div class="util-body util-body--mono">
+            <div class="t-line"><span class="t-prompt">$</span> <span class="t-cmd">git diff --stat</span></div>
+            <div class="t-line t-dim"> ledger/invoice.py | 16 +++++++++---</div>
+            <div class="t-line"><span class="t-prompt">$</span> <span class="t-cmd">pytest -q tests/test_invoice.py</span></div>
+            <div class="t-line t-green">9 passed in 0.14s</div>
+            <div class="t-line t-dim"># unaware of schema edit in terminal 2</div>
+          </div>
+        </div>
+
+        <!-- 5. Plain terminal 2 -->
+        <div class="util-win util-win--term" id="win-4" style="left: 1088px; top: 452px; width: 760px; height: 312px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">zsh — wt/cli-export</span>
+            <span class="util-meta">terminal 2</span>
+          </div>
+          <div class="util-body util-body--mono">
+            <div class="t-line"><span class="t-prompt">$</span> <span class="t-cmd">git rebase main</span></div>
+            <div class="t-line t-red">CONFLICT (content): Merge conflict in ledger/invoice.py</div>
+            <div class="t-line t-dim">Auto-merging ledger/invoice.py</div>
+            <div class="t-line t-amber">error: could not apply 4a91c2b... export totals</div>
+            <div class="t-line t-dim"># blind to what terminal 1 changed</div>
+          </div>
+        </div>
+
+        <!-- 6. Plain terminal 3 -->
+        <div class="util-win util-win--term" id="win-5" style="left: 576px; top: 674px; width: 760px; height: 334px; opacity: 0;">
+          <div class="util-bar">
+            <span class="util-title">zsh — wt/docs-lint</span>
+            <span class="util-meta">terminal 3</span>
+          </div>
+          <div class="util-body util-body--mono">
+            <div class="t-line"><span class="t-prompt">$</span> <span class="t-cmd">git log -n 2 --oneline</span></div>
+            <div class="t-line t-dim">7e201ab docs: update CLI flags</div>
+            <div class="t-line t-dim">3b190f4 init ledger workspace</div>
+            <div class="t-line"><span class="t-prompt">$</span> <span class="t-cmd">pytest -q tests/test_docs.py</span></div>
+            <div class="t-line t-dim"># no shared memory — re-explaining repo conventions</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const titleEl = document.getElementById("pain-title");
+
+        // Synced directly to scene_01 VO (3.5s..12.2s = local 0.0s..8.7s):
+        // "Chat lives in one window. Dictation in another. Docs and slide decks somewhere else.
+        //  And every coding agent sits in its own terminal, blind to what the others did.
+        //  It is slow, noisy, and fragile."
+        const windows = [
+          { el: document.getElementById("win-0"), startS: 1.05 },
+          { el: document.getElementById("win-1"), startS: 2.25 },
+          { el: document.getElementById("win-2"), startS: 3.45 },
+          { el: document.getElementById("win-3"), startS: 4.75 },
+          { el: document.getElementById("win-4"), startS: 5.65 },
+          { el: document.getElementById("win-5"), startS: 6.55 },
+        ];
+
+        window.registerScene(function (t, duration) {
+          const dur = Math.max(4.0, duration || 8.7);
+          const scale = dur / 8.7;
+
+          // Clean headline starts centered, glides smoothly to y=56px before first window enters
+          const titleIn = MC.EASE_SMOOTH(MC.remap(t, 0.0, 0.28));
+          const titleMove = MC.EASE_SMOOTH(MC.remap(t, 0.65 * scale, 1.02 * scale));
+          const titleY = MC.lerp(470, 56, titleMove);
+
+          titleEl.style.top = titleY.toFixed(1) + "px";
+          titleEl.style.opacity = titleIn.toFixed(3);
+          titleEl.style.transform =
+            "translate3d(0, " + MC.lerp(14, 0, titleIn).toFixed(2) + "px, 0)";
+
+          // Upright 0-degree cascade — zero tilt, clean pop-in, holds ready for hard cut to real app
+          for (let i = 0; i < windows.length; i++) {
+            const w = windows[i];
+            const st = w.startS * scale;
+            if (t < st) {
+              w.el.style.opacity = "0";
+              w.el.style.transform = "translate3d(0, 14px, 0) scale(0.97)";
+              continue;
+            }
+            const p = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.22));
+            const op = MC.clamp01(MC.remap(t, st, st + 0.12));
+            w.el.style.opacity = op.toFixed(3);
+            w.el.style.transform =
+              "translate3d(0, " +
+              MC.lerp(14, 0, p).toFixed(2) +
+              "px, 0) scale(" +
+              MC.lerp(0.97, 1.0, p).toFixed(4) +
+              ")";
+          }
+
+          return "s01:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

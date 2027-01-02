@@ -1,0 +1,363 @@
+/* Dodaios Official Demo Video — Flat Matte Editorial Design System
+ * Zero external CDN dependencies: all fonts resolve strictly to Dodaios's local
+ * bundled @fontsource packages inside the worktree.
+ *
+ * Surface rules:
+ * - Mathematically flat matte #0A0A0A canvas (RGB std dev = 0.0)
+ * - Zero graph-paper grids, zero radial haze smudges, zero colored outer glows
+ * - Zero uppercase monospace pill-badge spam
+ * - Borderless flat marker sweeps (border: none, radius: 2px, 233ms L->R wipe)
+ * - Pixelify Sans restricted strictly to the DODAIOS wordmark in scene_24_sting.html
+ */
+
+/* ---------- Local Bundled Fonts (Offline SIL OFL 1.1) ---------- */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: italic;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-italic.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: italic;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-italic.woff2")
+    format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: block;
+  font-weight: 400;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: block;
+  font-weight: 500;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: block;
+  font-weight: 600;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: block;
+  font-weight: 700;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  font-style: normal;
+  font-display: block;
+  font-weight: 400;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/pixelify-sans/files/pixelify-sans-latin-400-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  font-style: normal;
+  font-display: block;
+  font-weight: 600;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/pixelify-sans/files/pixelify-sans-latin-600-normal.woff2")
+    format("woff2");
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  font-style: normal;
+  font-display: block;
+  font-weight: 700;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource/pixelify-sans/files/pixelify-sans-latin-700-normal.woff2")
+    format("woff2");
+}
+
+/* ---------- Strict Matte Flat Surface Ladder & Brand Tokens ---------- */
+:root {
+  --bg: #0a0a0a;
+  --surface-term: #0d0d0d;
+  --surface-1: #111111;
+  --surface-2: #141414;
+  --surface-3: #171717;
+  --surface-bar: #181818;
+  --surface-4: #1d1d1d;
+  --surface-5: #222222;
+
+  --border: #262626;
+  --border-panel: #2a2a2a;
+  --border-strong: #383838;
+  --divider: #525252;
+
+  --fg-strong: #ffffff;
+  --fg: #fafafa;
+  --fg-body: #e5e5e5;
+  --fg-secondary: #d4d4d4;
+  --muted: #a3a3a3;
+  --faint: #8a8a8a;
+
+  --accent: #3d8bff;
+  --gold: #ffd60a;
+  --success: #22c35e;
+  --warning: #f59e0b;
+  --destructive: #df3a3a;
+  --gh-merged: #a371f7;
+
+  /* Six live Node type accents (dark mode) */
+  --node-docs: hsl(214 92% 70%);
+  --node-slides: hsl(26 92% 66%);
+  --node-sheets: hsl(140 50% 57%);
+  --node-analytics: hsl(352 88% 72%);
+  --node-whiteboard: hsl(322 78% 73%);
+  --node-clips: hsl(182 60% 54%);
+
+  /* Clean neutral drop shadows (zero colored outer glow) */
+  --shadow-soft: 0 14px 36px rgba(0, 0, 0, 0.55);
+  --shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  --font-sans: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-pixel: "Pixelify Sans", monospace;
+}
+
+/* ---------- Global Canvas Reset (Exact 1920x1080 Broadcast Frame) ---------- */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  user-select: none;
+}
+
+html.overlay-transparent,
+body.overlay-transparent {
+  background: transparent !important;
+}
+
+.stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.stage-transparent {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.shell-cmd {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+/* ---------- High-Contrast Off-White SpeedBadge (207x92px at x:64 y:944) ---------- */
+.speed-badge {
+  position: absolute;
+  left: 64px;
+  top: 944px;
+  width: 207px;
+  height: 92px;
+  padding: 0 18px;
+  border-radius: 14px;
+  background: #fafafa;
+  border: none;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  z-index: 65;
+  transform-origin: left bottom;
+  will-change: transform, opacity;
+}
+
+.speed-badge__logo {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.speed-badge__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #0a0a0a;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.speed-badge__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a0a0a;
+}
+
+.speed-badge__text:empty {
+  display: none;
+}
+
+/* ---------- Borderless Flat Highlighter Sweeps (border: none, radius: 2px) ---------- */
+.highlight-bar {
+  position: absolute;
+  border: none;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 50;
+  will-change: clip-path, opacity;
+}
+
+.highlight-bar--gold {
+  background: rgba(255, 214, 10, 0.22);
+}
+
+.highlight-bar--gold-solid {
+  background: #ffd60a;
+}
+
+.highlight-bar--blue {
+  background: rgba(61, 139, 255, 0.26);
+}
+
+.highlight-bar--green {
+  background: rgba(34, 195, 94, 0.28);
+}
+
+.highlight-bar--amber {
+  background: rgba(245, 158, 11, 0.28);
+}
+
+.highlight-bar--red {
+  background: rgba(223, 58, 58, 0.30);
+}
+
+/* Inline tight text-hugging borderless marker sweep */
+.marker-inline {
+  position: relative;
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.marker-inline__bg {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -1px;
+  bottom: -1px;
+  border: none;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 0;
+  will-change: clip-path, opacity;
+}
+
+.marker-inline__text {
+  position: relative;
+  z-index: 1;
+}
+
+/* Solid gold marker with crisp dark-ink reveal synchronized to exact wipe edge */
+.marker-solid {
+  position: relative;
+  display: inline-block;
+  padding: 2px 10px;
+}
+
+.marker-solid__base {
+  position: relative;
+  z-index: 1;
+}
+
+.marker-solid__overlay {
+  position: absolute;
+  inset: 0;
+  padding: 2px 10px;
+  background: #ffd60a;
+  color: #0a0a0a;
+  border: none;
+  border-radius: 2px;
+  z-index: 2;
+  pointer-events: none;
+  white-space: nowrap;
+  will-change: clip-path, opacity;
+}
